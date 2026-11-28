@@ -1,6 +1,12 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Extensions.AI;
-using Topwater;
 using Topwater.AI;
 
 namespace Topwater.Tests;
@@ -8,7 +14,7 @@ namespace Topwater.Tests;
 /// <summary>The shell as a Microsoft.Extensions.AI function.</summary>
 public class AIFunctionTests
 {
-    static Task<object?> Call(AIFunction f, object command) => f.InvokeAsync(new AIFunctionArguments { ["command"] = command }).AsTask();
+    private static Task<object?> Call(AIFunction f, object command) => f.InvokeAsync(new AIFunctionArguments { ["command"] = command }).AsTask();
 
     [Fact]
     public void DescribesItselfAsTheBashTool()
@@ -21,7 +27,7 @@ public class AIFunctionTests
     }
 
     [Fact]
-    public async Task RunsCommandsAndKeepsState()
+    public async Task RunsCommandsAndKeepsStateAsync()
     {
         var f = new Shell().AsAIFunction();
         Assert.Equal("(no output)", await Call(f, "cd /tmp && x=5 && echo hi > a.txt"));
@@ -31,7 +37,7 @@ public class AIFunctionTests
     }
 
     [Fact]
-    public async Task HonoursCancellation()
+    public async Task HonoursCancellationAsync()
     {
         var f = new Shell().AsAIFunction();
         using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
@@ -39,7 +45,7 @@ public class AIFunctionTests
     }
 
     [Fact]
-    public async Task ParallelCallsAreSerialised()
+    public async Task ParallelCallsAreSerialisedAsync()
     {
         var shell = new Shell();
         // two functions over one shell share its lock
@@ -51,13 +57,13 @@ public class AIFunctionTests
     }
 
     /// <summary>A model that asks for one bash call, then answers with what the tool returned.</summary>
-    sealed class FakeModel : IChatClient
+    private sealed class FakeModel : IChatClient
     {
         public List<string> ToolsOffered { get; } = [];
 
         public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
         {
-            ToolsOffered.AddRange(options?.Tools?.Select(t => t.Name) ?? []);
+            this.ToolsOffered.AddRange(options?.Tools?.Select(t => t.Name) ?? []);
             var result = messages.SelectMany(m => m.Contents).OfType<FunctionResultContent>().LastOrDefault();
             return Task.FromResult(result is null
                 ? new ChatResponse(new ChatMessage(ChatRole.Assistant, [new FunctionCallContent("call-1", "bash", new Dictionary<string, object?> { ["command"] = "wc -l < notes.txt; exit 3" })]))
@@ -70,7 +76,7 @@ public class AIFunctionTests
     }
 
     [Fact]
-    public async Task WorksThroughTheFunctionInvokingChatClient()
+    public async Task WorksThroughTheFunctionInvokingChatClientAsync()
     {
         var model = new FakeModel();
         IChatClient innerClient = model;

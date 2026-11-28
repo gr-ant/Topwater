@@ -6,7 +6,7 @@
     <!-- one framework at a time: half the load, and the LibreOffice tests share one profile lock -->
     <TestTfmsInParallel>false</TestTfmsInParallel>
     <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
-    <ImplicitUsings>enable</ImplicitUsings>
+    <ImplicitUsings>disable</ImplicitUsings>
     <Nullable>enable</Nullable>
 
     <IsPackable>false</IsPackable>

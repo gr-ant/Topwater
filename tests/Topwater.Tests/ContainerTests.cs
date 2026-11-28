@@ -1,5 +1,12 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
+using System;
+using System.Collections.Generic;
 using System.Formats.Tar;
+using System.IO;
+using System.Linq;
 using System.Text;
+using System.Threading.Tasks;
 using Topwater.Containers;
 
 namespace Topwater.Tests;
@@ -7,41 +14,56 @@ namespace Topwater.Tests;
 /// <summary>Snapshot to Docker build context and rootfs tar to snapshot, without docker.</summary>
 public class ContainerTests
 {
-    record E(string Name, byte[]? Data = null, TarEntryType Type = TarEntryType.RegularFile, int Uid = 1000, int Mode = 420, string? Link = null);
+    private record E(string Name, byte[]? Data = null, TarEntryType Type = TarEntryType.RegularFile, int Uid = 1000, int Mode = 420, string? Link = null);
 
-    static E F(string name, string text, int uid = 1000) => new(name, Encoding.UTF8.GetBytes(text), Uid: uid);
-    static E D(string name, int uid = 1000) => new(name.TrimEnd('/') + "/", null, TarEntryType.Directory, uid, 493);
-    static E L(string name, string target) => new(name, null, TarEntryType.SymbolicLink, Link: target);
+    private static E F(string name, string text, int uid = 1000) => new(name, Encoding.UTF8.GetBytes(text), Uid: uid);
+    private static E D(string name, int uid = 1000) => new(name.TrimEnd('/') + "/", null, TarEntryType.Directory, uid, 493);
+    private static E L(string name, string target) => new(name, null, TarEntryType.SymbolicLink, Link: target);
 
-    static MemoryStream Tar(params E[] entries)
+    private static MemoryStream Tar(params E[] entries)
     {
         var ms = new MemoryStream();
         using (var w = new TarWriter(ms, TarEntryFormat.Pax, leaveOpen: true))
+        {
             foreach (var e in entries)
             {
                 var t = new PaxTarEntry(e.Type, e.Name) { Uid = e.Uid, Mode = (UnixFileMode)e.Mode, ModificationTime = DateTimeOffset.FromUnixTimeSeconds(1700000000) };
-                if (e.Link != null) t.LinkName = e.Link;
-                if (e.Data != null) t.DataStream = new MemoryStream(e.Data);
+                if (e.Link != null)
+                {
+                    t.LinkName = e.Link;
+                }
+
+                if (e.Data != null)
+                {
+                    t.DataStream = new MemoryStream(e.Data);
+                }
+
                 w.WriteEntry(t);
             }
+        }
+
         ms.Position = 0;
         return ms;
     }
 
-    static Dictionary<string, TarEntry> Read(byte[] layer)
+    private static Dictionary<string, TarEntry> Read(byte[] layer)
     {
         var map = new Dictionary<string, TarEntry>();
         using var r = new TarReader(new MemoryStream(layer));
-        while (r.GetNextEntry(copyData: true) is { } e) map[e.Name.TrimEnd('/')] = e;
+        while (r.GetNextEntry(copyData: true) is { } e)
+        {
+            map[e.Name.TrimEnd('/')] = e;
+        }
+
         return map;
     }
 
-    static string Text(TarEntry e) => new StreamReader(e.DataStream!).ReadToEnd();
+    private static string Text(TarEntry e) => new StreamReader(e.DataStream!).ReadToEnd();
 
-    static async Task<ContainerImportResult> Import(MemoryStream tar, ContainerConfig? config = null, string[]? changes = null, ContainerImportOptions? options = null) =>
+    private static async Task<ContainerImportResult> ImportAsync(MemoryStream tar, ContainerConfig? config = null, string[]? changes = null, ContainerImportOptions? options = null) =>
         await ContainerImport.FromTarAsync(tar, config ?? new ContainerConfig("agent", "/home/agent"), changes, options);
 
-    static Shell Restored(ContainerImportResult r)
+    private static Shell Restored(ContainerImportResult r)
     {
         var sh = new Shell(new ShellOptions { User = r.Snapshot.User });
         sh.Restore(r.Snapshot);
@@ -60,7 +82,7 @@ public class ContainerTests
 
     /// <summary>The agent chooses its working directory and variables; a line break in either must not add a Dockerfile instruction.</summary>
     [Fact]
-    public async Task LineBreaksCannotInjectDockerfileInstructions()
+    public async Task LineBreaksCannotInjectDockerfileInstructionsAsync()
     {
         var sh = new Shell();
         await sh.RunAsync("mkdir -p $'/tmp/x\\nRUN touch /pwned' && cd $'/tmp/x\\nRUN touch /pwned'; export EVIL=$'a\\nRUN touch /pwned2'; export OK=fine");
@@ -100,12 +122,14 @@ public class ContainerTests
         Assert.Subset(ctx.Report.NotCarried.Select(i => i.What).ToHashSet(), new HashSet<string> { "account -ou", "account -og", "owner -oo" });
         Assert.Equal(0, Read(ctx.Layer)["srv/f"].Uid);
         foreach (var user in new[] { "-x", "0" })
+        {
             Assert.Throws<InvalidOperationException>(() => new Shell(new ShellOptions { User = user }).Snapshot().ToBuildContext());
+        }
     }
 
     /// <summary>Home, shell and comment go to useradd as quoted words; the working directory to WORKDIR escaped.</summary>
     [Fact]
-    public async Task PasswdFieldsAndWorkingDirectoryStayData()
+    public async Task PasswdFieldsAndWorkingDirectoryStayDataAsync()
     {
         var sh = new Shell();
         sh.Fs.WriteAllText("/etc/passwd", sh.Fs.ReadAllText("/etc/passwd") + "eve:x:1500:1500:$(touch /p1):/home/e;touch /p2:/bin/sh `touch /p3`\n");
@@ -117,7 +141,7 @@ public class ContainerTests
 
     /// <summary>/proc, /dev and the /bin command stubs never go into the layer.</summary>
     [Fact]
-    public async Task SimulatedPathsAndStubsAreNotExported()
+    public async Task SimulatedPathsAndStubsAreNotExportedAsync()
     {
         var sh = new Shell();
         await sh.RunAsync("echo x > /tmp/t; echo hi > ~/a.txt");
@@ -128,7 +152,7 @@ public class ContainerTests
 
     /// <summary>A new file lands with its mode, owner ids, mtime and parent directory.</summary>
     [Fact]
-    public async Task NewFileKeepsModeOwnerAndMtime()
+    public async Task NewFileKeepsModeOwnerAndMtimeAsync()
     {
         var sh = new Shell();
         await sh.RunAsync("echo hi > ~/a.txt; chmod 600 ~/a.txt");
@@ -144,7 +168,7 @@ public class ContainerTests
 
     /// <summary>Symbolic links go into the layer as links, other names of a file as hard links to its first.</summary>
     [Fact]
-    public async Task LinksAreExportedAsLinks()
+    public async Task LinksAreExportedAsLinksAsync()
     {
         var sh = new Shell();
         await sh.RunAsync("cd; echo hi > a; ln -s a l; ln -s /etc/shadow s; ln a h");
@@ -167,7 +191,7 @@ public class ContainerTests
 
     /// <summary>A deleted default file is reported and removed by the setup script.</summary>
     [Fact]
-    public async Task DeletedDefaultFileIsRemovedInSetup()
+    public async Task DeletedDefaultFileIsRemovedInSetupAsync()
     {
         var sh = new Shell();
         await sh.RunAsync("rm ~/.profile");
@@ -219,7 +243,7 @@ public class ContainerTests
 
     /// <summary>FROM, ENV (only changes, escaped), WORKDIR and USER.</summary>
     [Fact]
-    public async Task DockerfileHasBaseEnvWorkdirUser()
+    public async Task DockerfileHasBaseEnvWorkdirUserAsync()
     {
         var sh = new Shell(new ShellOptions { User = "dev" });
         await sh.RunAsync("""export EXP='a $b "c"'; mkdir -p /tmp/w; cd /tmp/w""");
@@ -236,7 +260,7 @@ public class ContainerTests
 
     /// <summary>The generated rc is valid bash that recreates the state in a fresh shell.</summary>
     [Fact]
-    public async Task SessionScriptRecreatesState()
+    public async Task SessionScriptRecreatesStateAsync()
     {
         var sh = new Shell();
         var r = await sh.RunAsync("""
@@ -270,10 +294,10 @@ public class ContainerTests
 
     /// <summary>Only changed paths and options.Paths are imported; the default machine still works.</summary>
     [Fact]
-    public async Task ImportsOnlySelectedPaths()
+    public async Task ImportsOnlySelectedPathsAsync()
     {
         var tar = Tar(D("home/agent"), F("home/agent/x.txt", "one two\nthree\n"), F("home/agent/skip.txt", "no"), D("srv"), F("srv/s.txt", "s"), F("opt/o.txt", "o"));
-        var r = await Import(tar, changes: ["A /home/agent", "A /home/agent/x.txt"], options: new() { Paths = ["/srv"] });
+        var r = await ImportAsync(tar, changes: ["A /home/agent", "A /home/agent/x.txt"], options: new() { Paths = ["/srv"] });
         var sh = Restored(r);
         Assert.Equal("one two\nthree\n", (await sh.RunAsync("cat ~/x.txt")).Stdout);
         Assert.Equal("2 3 14", string.Join(' ', (await sh.RunAsync("wc < ~/x.txt")).Stdout.Split(' ', StringSplitOptions.RemoveEmptyEntries)).Trim());
@@ -285,20 +309,20 @@ public class ContainerTests
 
     /// <summary>Owners come from the tar's /etc/passwd even when it isn't a change; unknown uids stay numbers.</summary>
     [Fact]
-    public async Task OwnersMapThroughPasswd()
+    public async Task OwnersMapThroughPasswdAsync()
     {
         var tar = Tar(F("etc/passwd", "carol:x:1234:1234::/home/carol:/bin/bash\n"), F("srv/a", "a", uid: 1234), F("srv/b", "b", uid: 4321));
-        var r = await Import(tar, changes: ["A /srv/a", "A /srv/b"]);
+        var r = await ImportAsync(tar, changes: ["A /srv/a", "A /srv/b"]);
         var sh = Restored(r);
         Assert.Equal("carol\n4321\n", (await sh.RunAsync("stat -c '%U' /srv/a /srv/b")).Stdout);
     }
 
     /// <summary>User, working directory and env come from the config; a numeric user maps via passwd.</summary>
     [Fact]
-    public async Task ConfigSetsUserWorkdirEnv()
+    public async Task ConfigSetsUserWorkdirEnvAsync()
     {
         var tar = Tar(F("etc/passwd", "carol:x:1234:1234::/home/carol:/bin/bash\n"));
-        var r = await Import(tar, new ContainerConfig("1234", "/srv/w", ["FOO=bar", "1BAD=x"]));
+        var r = await ImportAsync(tar, new ContainerConfig("1234", "/srv/w", ["FOO=bar", "1BAD=x"]));
         Assert.Equal("carol", r.Snapshot.User);
         var sh = Restored(r);
         Assert.Equal("/srv/w\nbar\n", (await sh.RunAsync("pwd; printenv FOO")).Stdout);
@@ -308,12 +332,12 @@ public class ContainerTests
     /// <summary>Symlinks come back as links, wherever they point (even nowhere, or somewhere the agent can't read); hard links as
     /// copies; an entry below a link (only a crafted archive has one) is reported, never written through it.</summary>
     [Fact]
-    public async Task SymlinksComeBackAsLinks()
+    public async Task SymlinksComeBackAsLinksAsync()
     {
         var tar = Tar(D("srv"), F("srv/x", "data"), D("srv/d"), F("srv/d/f", "in dir"), L("srv/abs", "/srv/x"), L("srv/rel", "../srv/x"),
             L("srv/dl", "/srv/d"), L("srv/gone", "/nowhere"), L("srv/etc", "/etc"), F("srv/etc/evil", "x"),
             new E("srv/hard", null, TarEntryType.HardLink, Link: "srv/x"));
-        var r = await Import(tar, changes: ["A /srv", "A /srv/x", "A /srv/d", "A /srv/d/f", "A /srv/abs", "A /srv/rel", "A /srv/dl", "A /srv/gone", "A /srv/etc",
+        var r = await ImportAsync(tar, changes: ["A /srv", "A /srv/x", "A /srv/d", "A /srv/d/f", "A /srv/abs", "A /srv/rel", "A /srv/dl", "A /srv/gone", "A /srv/etc",
             "A /srv/etc/evil", "A /srv/hard"]);
         var sh = Restored(r);
         Assert.Equal("datadatain dirdata", (await sh.RunAsync("cat /srv/abs /srv/rel /srv/dl/f /srv/hard")).Stdout);
@@ -324,25 +348,25 @@ public class ContainerTests
 
     /// <summary>ELF files are skipped and reported unless IncludeBinaries.</summary>
     [Fact]
-    public async Task ElfSkippedUnlessIncluded()
+    public async Task ElfSkippedUnlessIncludedAsync()
     {
         byte[] elf = [0x7f, (byte)'E', (byte)'L', (byte)'F', 1, 2, 3];
         var changes = new[] { "A /srv/prog" };
-        var r = await Import(Tar(new E("srv/prog", elf)), changes: changes);
+        var r = await ImportAsync(Tar(new E("srv/prog", elf)), changes: changes);
         Assert.DoesNotContain("/srv/prog", r.Report.Carried);
         Assert.Contains(r.Report.NotCarried, i => i.What == "/srv/prog");
 
-        var kept = await Import(Tar(new E("srv/prog", elf)), changes: changes, options: new() { IncludeBinaries = true });
+        var kept = await ImportAsync(Tar(new E("srv/prog", elf)), changes: changes, options: new() { IncludeBinaries = true });
         Assert.Contains("/srv/prog", kept.Report.Carried);
         Assert.Equal(elf, Restored(kept).Fs.ReadAllBytes("/srv/prog"));
     }
 
     /// <summary>"D" lines delete default files; invalid UTF-8 comes back byte-exact.</summary>
     [Fact]
-    public async Task DeletesAndKeepsInvalidUtf8()
+    public async Task DeletesAndKeepsInvalidUtf8Async()
     {
         byte[] raw = [0xff, 0xfe, (byte)'a', 0xc3, 0x28, 0];
-        var r = await Import(Tar(new E("srv/raw", raw)), changes: ["A /srv/raw", "D /home/agent/.profile"]);
+        var r = await ImportAsync(Tar(new E("srv/raw", raw)), changes: ["A /srv/raw", "D /home/agent/.profile"]);
         Assert.Contains("/home/agent/.profile", r.Report.Deleted);
         var sh = Restored(r);
         Assert.NotEqual(0, (await sh.RunAsync("test -e ~/.profile")).ExitCode);
@@ -352,7 +376,7 @@ public class ContainerTests
     /// <summary>Without docker: the exported layer, read back as a container's filesystem, gives the machine back
     /// (files, ~/.bashrc without the hook, the session, history).</summary>
     [Fact]
-    public async Task ExportedLayerReadBackGivesTheMachineBack()
+    public async Task ExportedLayerReadBackGivesTheMachineBackAsync()
     {
         var sh = new Shell();
         await sh.RunAsync("echo hi > ~/a.txt; echo '# mine' >> ~/.bashrc; greet() { echo \"hi $1\"; }; alias ll='ls -l'; x=1; mkdir -p /tmp/w");
@@ -366,7 +390,10 @@ public class ContainerTests
         using (var w = new TarWriter(rootfs, TarEntryFormat.Pax, leaveOpen: true))
         {
             w.WriteEntry(new PaxTarEntry(TarEntryType.RegularFile, "etc/passwd") { DataStream = new MemoryStream("root:x:0:0::/root:/bin/bash\nagent:x:1000:1000::/home/agent:/bin/bash\n"u8.ToArray()) });
-            foreach (var e in layer.Values) w.WriteEntry(e);
+            foreach (var e in layer.Values)
+            {
+                w.WriteEntry(e);
+            }
         }
         rootfs.Position = 0;
         var r = await ContainerImport.FromTarAsync(rootfs, new ContainerConfig("agent", "/tmp/w"), changes);
@@ -380,8 +407,8 @@ public class ContainerTests
         Assert.True(back.Fs.Exists("/home/agent/.profile"));
         Assert.Equal("nl\n", back.Fs.ReadAllText("/tmp/n\nl"));
         Assert.True(back.Fs.Exists("/tmp/x\nD /home/agent/.profile"));
-        const string probe = "pwd; cat ~/a.txt; greet you; alias ll; declare -p x";
-        Assert.Equal((await sh.RunAsync(probe)).Stdout, (await back.RunAsync(probe)).Stdout);
+        const string Probe = "pwd; cat ~/a.txt; greet you; alias ll; declare -p x";
+        Assert.Equal((await sh.RunAsync(Probe)).Stdout, (await back.RunAsync(Probe)).Stdout);
     }
 
     // ---------- hostile input ----------
@@ -393,56 +420,56 @@ public class ContainerTests
     [InlineData("a//b")]
     [InlineData("/abs")]
     [InlineData("a/./b")]
-    public async Task NonCanonicalNamesThrow(string name) =>
-        await Assert.ThrowsAsync<InvalidDataException>(() => Import(Tar(F(name, "x")), changes: ["A /a/b"]));
+    public async Task NonCanonicalNamesThrowAsync(string name) =>
+        await Assert.ThrowsAsync<InvalidDataException>(() => ImportAsync(Tar(F(name, "x")), changes: ["A /a/b"]));
 
     /// <summary>A leading "./" is what some tools write; it is fine.</summary>
     [Fact]
-    public async Task LeadingDotSlashIsAccepted()
+    public async Task LeadingDotSlashIsAcceptedAsync()
     {
-        var r = await Import(Tar(F("./srv/x", "ok")), changes: ["A /srv/x"]);
+        var r = await ImportAsync(Tar(F("./srv/x", "ok")), changes: ["A /srv/x"]);
         Assert.Contains("/srv/x", r.Report.Carried);
     }
 
     /// <summary>Selected bytes over MaxFileSystemBytes throw.</summary>
     [Fact]
-    public async Task TooManyBytesThrows()
+    public async Task TooManyBytesThrowsAsync()
     {
         var limits = new ShellOptions { MaxFileSystemBytes = 1000 };
         await Assert.ThrowsAsync<InvalidDataException>(() =>
-            Import(Tar(new E("srv/big", new byte[2000])), changes: ["A /srv/big"], options: new() { Limits = limits }));
+            ImportAsync(Tar(new E("srv/big", new byte[2000])), changes: ["A /srv/big"], options: new() { Limits = limits }));
     }
 
     /// <summary>More selected entries than MaxExtractEntries throw.</summary>
     [Fact]
-    public async Task TooManyEntriesThrows()
+    public async Task TooManyEntriesThrowsAsync()
     {
         var limits = new ShellOptions { MaxExtractEntries = 3 };
         var files = Enumerable.Range(0, 10).Select(i => F($"srv/f{i}", "x")).ToArray();
         await Assert.ThrowsAsync<InvalidDataException>(() =>
-            Import(Tar(files), options: new() { Paths = ["/srv"], Limits = limits }));
+            ImportAsync(Tar(files), options: new() { Paths = ["/srv"], Limits = limits }));
     }
 
     /// <summary>Garbage is not a tar; a header claiming more data than present is truncated.</summary>
     [Fact]
-    public async Task MalformedArchivesThrow()
+    public async Task MalformedArchivesThrowAsync()
     {
         var garbage = new MemoryStream(Enumerable.Range(0, 2048).Select(i => (byte)(i * 7 + 13)).ToArray());
-        await Assert.ThrowsAsync<InvalidDataException>(() => Import(garbage, changes: ["A /x"]));
+        await Assert.ThrowsAsync<InvalidDataException>(() => ImportAsync(garbage, changes: ["A /x"]));
 
         var good = Tar(new E("srv/f", new byte[2000])).ToArray();
         var cut = new MemoryStream(good[..(512 + 100)]);
-        await Assert.ThrowsAsync<InvalidDataException>(() => Import(cut, changes: ["A /srv/f"]));
+        await Assert.ThrowsAsync<InvalidDataException>(() => ImportAsync(cut, changes: ["A /srv/f"]));
     }
 
     /// <summary>Every /home/*/.bash_history is read for the history, imported or not, so each counts against MaxFileSystemBytes.</summary>
     [Fact]
-    public async Task HistoriesCountAgainstTheByteLimit()
+    public async Task HistoriesCountAgainstTheByteLimitAsync()
     {
         var homes = Enumerable.Range(0, 5).Select(i => new E($"home/u{i}/.bash_history", new byte[30_000])).ToArray();
         var limits = new ShellOptions { MaxFileSystemBytes = 100_000 };
-        await Assert.ThrowsAsync<InvalidDataException>(() => Import(Tar(homes), options: new() { Limits = limits }));
-        await Import(Tar(homes[..2]), options: new() { Limits = limits });
+        await Assert.ThrowsAsync<InvalidDataException>(() => ImportAsync(Tar(homes), options: new() { Limits = limits }));
+        await ImportAsync(Tar(homes[..2]), options: new() { Limits = limits });
     }
 
     /// <summary>A time or owner no snapshot can hold is bad container data, reported as such.</summary>
@@ -450,47 +477,50 @@ public class ContainerTests
     [InlineData("mtime", "100000000000000000000")]
     [InlineData("mtime", "-100000000000000")]
     [InlineData("uid", "-5")]
-    public async Task BadTimesAndOwnersThrowInvalidData(string key, string value)
+    public async Task BadTimesAndOwnersThrowInvalidDataAsync(string key, string value)
     {
         // TarWriter writes its own mtime and uid, so the attribute goes in under a stand-in name of the same length and is renamed after
         var ms = new MemoryStream();
         using (var w = new TarWriter(ms, TarEntryFormat.Pax, leaveOpen: true))
+        {
             w.WriteEntry(new PaxTarEntry(TarEntryType.RegularFile, "srv/x", new Dictionary<string, string> { [key[..^1] + "X"] = value }) { DataStream = new MemoryStream([1]) });
+        }
+
         var bytes = Encoding.Latin1.GetString(ms.ToArray()).Replace(" " + key[..^1] + "X=", " " + key + "=");
-        await Assert.ThrowsAsync<InvalidDataException>(() => Import(new MemoryStream(Encoding.Latin1.GetBytes(bytes)), changes: ["A /srv/x"]));
+        await Assert.ThrowsAsync<InvalidDataException>(() => ImportAsync(new MemoryStream(Encoding.Latin1.GetBytes(bytes)), changes: ["A /srv/x"]));
     }
 
     /// <summary>A path 2,040 levels deep imports; a working directory past 4,096 characters is refused; a uid of 5,000
     /// digits makes the passwd line ignored and the config user root.</summary>
     [Fact]
-    public async Task DeepPathsLongDirectoriesAndHugeIds()
+    public async Task DeepPathsLongDirectoriesAndHugeIdsAsync()
     {
         var deep = string.Concat(Enumerable.Repeat("a/", 2040)) + "f";
-        Assert.Contains("/" + deep, (await Import(Tar(F(deep, "x")), changes: ["A /" + deep])).Report.Carried);
-        await Assert.ThrowsAsync<InvalidDataException>(() => Import(Tar(), new ContainerConfig("agent", string.Concat(Enumerable.Repeat("/a", 3000)))));
+        Assert.Contains("/" + deep, (await ImportAsync(Tar(F(deep, "x")), changes: ["A /" + deep])).Report.Carried);
+        await Assert.ThrowsAsync<InvalidDataException>(() => ImportAsync(Tar(), new ContainerConfig("agent", string.Concat(Enumerable.Repeat("/a", 3000)))));
         var huge = new string('9', 5000);
-        var r = await Import(Tar(F("etc/passwd", $"big:x:{huge}:1::/home/big:/bin/bash\n"), F("srv/f", "x", uid: 0)), new ContainerConfig(huge), ["A /srv/f"]);
+        var r = await ImportAsync(Tar(F("etc/passwd", $"big:x:{huge}:1::/home/big:/bin/bash\n"), F("srv/f", "x", uid: 0)), new ContainerConfig(huge), ["A /srv/f"]);
         Assert.Equal("root", r.Snapshot.User);
-        Assert.Equal("root", (await Import(Tar(), new ContainerConfig("agent\n"))).Snapshot.User); // a final line break is no name
+        Assert.Equal("root", (await ImportAsync(Tar(), new ContainerConfig("agent\n"))).Snapshot.User); // a final line break is no name
     }
 
     /// <summary>Each link to a directory once copied the directory's entries: 20,000 links took minutes.</summary>
     [Fact]
-    public async Task ManyDirectoryLinksImportInLinearTime()
+    public async Task ManyDirectoryLinksImportInLinearTimeAsync()
     {
-        const int n = 20_000;
-        var entries = Enumerable.Range(0, n).SelectMany(i => new[] { D($"srv/d{i}"), F($"srv/d{i}/f", "x"), L($"srv/l{i}", $"/srv/d{i}") }).Prepend(D("srv")).ToArray();
+        const int N = 20_000;
+        var entries = Enumerable.Range(0, N).SelectMany(i => new[] { D($"srv/d{i}"), F($"srv/d{i}/f", "x"), L($"srv/l{i}", $"/srv/d{i}") }).Prepend(D("srv")).ToArray();
         var watch = System.Diagnostics.Stopwatch.StartNew();
-        var r = await Import(Tar(entries), options: new() { Paths = ["/srv"] });
+        var r = await ImportAsync(Tar(entries), options: new() { Paths = ["/srv"] });
         Assert.InRange(watch.Elapsed.TotalSeconds, 0, 120); // was minutes; now a few seconds
-        Assert.Equal("x", (await Restored(r).RunAsync($"cat /srv/l{n - 1}/f")).Stdout);
+        Assert.Equal("x", (await Restored(r).RunAsync($"cat /srv/l{N - 1}/f")).Stdout);
     }
 
     /// <summary>A symlink loop comes back as the loop it is: following it fails, nothing hangs.</summary>
     [Fact]
-    public async Task SymlinkLoopComesBack()
+    public async Task SymlinkLoopComesBackAsync()
     {
-        var r = await Import(Tar(L("srv/a", "/srv/b"), L("srv/b", "/srv/a")), changes: ["A /srv/a", "A /srv/b"]);
+        var r = await ImportAsync(Tar(L("srv/a", "/srv/b"), L("srv/b", "/srv/a")), changes: ["A /srv/a", "A /srv/b"]);
         var run = await Restored(r).RunAsync("readlink /srv/a; cat /srv/a");
         Assert.Equal(("/srv/b\n", "cat: /srv/a: Too many levels of symbolic links\n"), (run.Stdout, run.Stderr));
     }
@@ -499,7 +529,7 @@ public class ContainerTests
     [InlineData('L')] // GNU long name
     [InlineData('K')] // GNU long link
     [InlineData('x')] // PAX extended header
-    public async Task A_huge_tar_header_is_refused_before_it_is_buffered(char type)
+    public async Task A_huge_tar_header_is_refused_before_it_is_bufferedAsync(char type)
     {
         // TarReader reads such a header whole into memory: 256 MB of it took 0.5-1.3 GB. Refused from its size, unread
         var stream = TarHeaders.Huge(type, 64L << 20, Tar(F("srv/f", "x")).ToArray());
@@ -510,16 +540,19 @@ public class ContainerTests
         var name = "srv/" + string.Join('/', Enumerable.Repeat(new string('d', 200), 15)) + "/f";
         var ok = new MemoryStream();
         using (var w = new TarWriter(ok, type == 'x' ? TarEntryFormat.Pax : TarEntryFormat.Gnu, leaveOpen: true))
+        {
             w.WriteEntry(type == 'K' ? new GnuTarEntry(TarEntryType.SymbolicLink, "srv/l") { LinkName = "/" + name }
                 : type == 'x' ? new PaxTarEntry(TarEntryType.RegularFile, name) { DataStream = new MemoryStream("x"u8.ToArray()) }
                 : new GnuTarEntry(TarEntryType.RegularFile, name) { DataStream = new MemoryStream("x"u8.ToArray()) });
+        }
+
         ok.Position = 0;
-        var r = await Import(ok, changes: [type == 'K' ? "A /srv/l" : "A /" + name]);
+        var r = await ImportAsync(ok, changes: [type == 'K' ? "A /srv/l" : "A /" + name]);
         Assert.Equal(type == 'K' ? "/" + name : "x", type == 'K' ? r.Snapshot.Fs.Stat("/srv/l", follow: false).LinkTarget : r.Snapshot.Fs.ReadAllText("/" + name));
     }
 
     [Fact]
-    public async Task The_header_check_follows_a_pax_size()
+    public async Task The_header_check_follows_a_pax_sizeAsync()
     {
         // a PAX "size" gives the next entry's length in place of its header's (0 here): what it covers is data, even data
         // that looks like a huge header, and the next header is found where TarReader finds it
@@ -530,7 +563,7 @@ public class ContainerTests
         Assert.Equal(record.Length, int.Parse(record.Split(' ')[0]));
         var pax = TarHeaders.Header("PaxHeaders/f", 'x', record.Length).Concat(Encoding.ASCII.GetBytes(record)).Concat(new byte[512 - record.Length]);
         var tar = pax.Concat(TarHeaders.Header("srv/f", '0', 0)).Concat(data).Concat(Tar(F("srv/g", "y")).ToArray()).ToArray();
-        var r = await Import(new MemoryStream(tar), changes: ["A /srv/f", "A /srv/g"]);
+        var r = await ImportAsync(new MemoryStream(tar), changes: ["A /srv/f", "A /srv/g"]);
         Assert.Equal(1024, r.Snapshot.Fs.ReadAllBytes("/srv/f").Length);
         Assert.Equal("y", r.Snapshot.Fs.ReadAllText("/srv/g"));
     }

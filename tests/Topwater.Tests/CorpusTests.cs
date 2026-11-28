@@ -1,5 +1,11 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using System.Text.Json;
-using Topwater;
+using System.Threading.Tasks;
 
 namespace Topwater.Tests;
 
@@ -10,36 +16,40 @@ namespace Topwater.Tests;
 /// </summary>
 public class CorpusTests
 {
-    static readonly string Dir = Path.Combine(AppContext.BaseDirectory, "corpus");
+    private static readonly string s_dir = Path.Combine(AppContext.BaseDirectory, "corpus");
 
-    static readonly Dictionary<string, JsonElement> Cases = Directory.GetFiles(Dir, "*.jsonl").Order()
+    private static readonly Dictionary<string, JsonElement> s_cases = Directory.GetFiles(s_dir, "*.jsonl").Order()
         .SelectMany(File.ReadLines).Where(l => l.Trim() != "")
         .Select(l => JsonDocument.Parse(l).RootElement).ToDictionary(c => c.GetProperty("id").GetString()!);
 
-    static readonly Dictionary<string, string> Skips =
-        JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(Path.Combine(Dir, "skip", "csharp.json")))!;
+    private static readonly Dictionary<string, string> s_skips =
+        JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(Path.Combine(s_dir, "skip", "csharp.json")))!;
 
-    static bool Skipped(string id) => Skips.ContainsKey(id) || Skips.ContainsKey(id[..id.LastIndexOf('-')])
+    private static bool Skipped(string id) => s_skips.ContainsKey(id) || s_skips.ContainsKey(id[..id.LastIndexOf('-')])
         // shortcut: .NET 9 and later deflate with zlib-ng, so zip reports 55% where Info-ZIP says 53% (TypeScript skips it
         // too); upgrade if zip gets its own deflate
         || (Environment.Version.Major >= 9 && id == "archives-084");
 
-    public static IEnumerable<object[]> Ids() => Cases.Keys.Where(id => !Skipped(id)).Select(id => new object[] { id });
+    public static IEnumerable<object[]> Ids() => s_cases.Keys.Where(id => !Skipped(id)).Select(id => new object[] { id });
 
     [Fact]
     public void SkipListNamesOnlyRealCases() =>
-        Assert.Empty(Skips.Keys.Where(k => !Cases.ContainsKey(k) && !Cases.Keys.Any(id => id[..id.LastIndexOf('-')] == k)));
+        Assert.Empty(s_skips.Keys.Where(k => !s_cases.ContainsKey(k) && !s_cases.Keys.Any(id => id[..id.LastIndexOf('-')] == k)));
 
     [Theory]
     [MemberData(nameof(Ids))]
-    public async Task Case(string id)
+    public async Task CaseAsync(string id)
     {
-        var c = Cases[id];
+        var c = s_cases[id];
         string? Str(string name) => c.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
         var script = Str("script")!;
         var sh = new Shell();
         await sh.RunAsync("mkdir -p /tmp/w && cd /tmp/w && hash -r");
-        if (Str("setup") is { } setup) await sh.RunAsync(setup);
+        if (Str("setup") is { } setup)
+        {
+            await sh.RunAsync(setup);
+        }
+
         var r = await sh.RunAsync(script);
         if (Str("toolOutput") is { } toolOutput)
         {
@@ -48,8 +58,13 @@ public class CorpusTests
         }
         Assert.Equal(Str("stdout"), r.Stdout);
         if (c.TryGetProperty("exitCode", out var e) && e.ValueKind == JsonValueKind.Number)
+        {
             Assert.True(e.GetInt32() == r.ExitCode, $"exit code: expected {e.GetInt32()}, got {r.ExitCode}; stderr: {r.Stderr}\nscript: {script}");
+        }
+
         if (c.TryGetProperty("quiet", out var q) && q.ValueKind is JsonValueKind.True or JsonValueKind.False)
+        {
             Assert.True(q.GetBoolean() == (r.Stderr.Length == 0), $"bash {(q.GetBoolean() ? "wrote nothing to" : "wrote to")} stderr; this shell wrote: {r.Stderr}\nscript: {script}");
+        }
     }
 }

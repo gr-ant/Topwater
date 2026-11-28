@@ -1,5 +1,11 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
+using System;
+using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -13,8 +19,8 @@ internal sealed record FileItem(string Path, bool IsDirectory, int Mode, string 
     string? LinkTarget = null, string? HardLink = null)
 {
     public bool SameContent(FileItem other) =>
-        IsDirectory == other.IsDirectory && Mode == other.Mode && Owner == other.Owner
-        && LinkTarget == other.LinkTarget && HardLink == other.HardLink && (IsDirectory || Data.AsSpan().SequenceEqual(other.Data));
+        this.IsDirectory == other.IsDirectory && this.Mode == other.Mode && this.Owner == other.Owner
+        && this.LinkTarget == other.LinkTarget && this.HardLink == other.HardLink && (this.IsDirectory || this.Data.AsSpan().SequenceEqual(other.Data));
 }
 
 /// <summary>
@@ -28,8 +34,8 @@ internal sealed class SnapshotData
     /// <summary>By path, ordinal order (parents before children).</summary>
     public required SortedDictionary<string, FileItem> Files { get; init; }
 
-    public string User => (string)Manifest["user"]!;
-    public string Cwd => (string)Manifest["cwd"]!;
+    public string User => (string)this.Manifest["user"]!;
+    public string Cwd => (string)this.Manifest["cwd"]!;
 
     public static SnapshotData Read(ShellSnapshot snapshot)
     {
@@ -38,7 +44,11 @@ internal sealed class SnapshotData
         ms.Position = 0;
         using var zip = new ZipArchive(ms, ZipArchiveMode.Read);
         JsonObject manifest;
-        using (var s = zip.GetEntry("manifest.json")!.Open()) manifest = JsonNode.Parse(s)!.AsObject();
+        using (var s = zip.GetEntry("manifest.json")!.Open())
+        {
+            manifest = JsonNode.Parse(s)!.AsObject();
+        }
+
         var files = new SortedDictionary<string, FileItem>(StringComparer.Ordinal);
         var blobs = new Dictionary<string, byte[]>();
         foreach (var f in manifest["files"]!.AsArray())
@@ -49,11 +59,18 @@ internal sealed class SnapshotData
             if (!dir)
             {
                 var blob = (string?)f["blob"];
-                if (blob == null) data = [];
+                if (blob == null)
+                {
+                    data = [];
+                }
                 else if (!blobs.TryGetValue(blob, out data))
                 {
                     var raw = new MemoryStream();
-                    using (var s = zip.GetEntry("blobs/" + blob)!.Open()) s.CopyTo(raw);
+                    using (var s = zip.GetEntry("blobs/" + blob)!.Open())
+                    {
+                        s.CopyTo(raw);
+                    }
+
                     blobs[blob] = data = raw.ToArray();
                 }
             }
@@ -78,7 +95,7 @@ internal sealed class SnapshotData
             var written = new HashSet<string>(StringComparer.Ordinal);
             var files = new JsonArray();
             bool links = false;
-            foreach (var f in Files.Values)
+            foreach (var f in this.Files.Values)
             {
                 var entry = new JsonObject
                 {
@@ -86,27 +103,52 @@ internal sealed class SnapshotData
                     ["mode"] = Convert.ToString(f.Mode, 8).PadLeft(4, '0'), ["owner"] = f.Owner,
                     ["mtime"] = f.Mtime.ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'", CultureInfo.InvariantCulture),
                 };
-                if (f.LinkTarget != null) entry["target"] = f.LinkTarget;
-                if (f.HardLink != null && Files.TryGetValue(f.HardLink, out var first) && !first.IsDirectory && first.HardLink == null && string.CompareOrdinal(first.Path, f.Path) < 0) entry["link"] = f.HardLink; // else its first name is gone or comes later: a file of its own
+                if (f.LinkTarget != null)
+                {
+                    entry["target"] = f.LinkTarget;
+                }
+
+                if (f.HardLink != null && this.Files.TryGetValue(f.HardLink, out var first) && !first.IsDirectory && first.HardLink == null && string.CompareOrdinal(first.Path, f.Path) < 0)
+                {
+                    entry["link"] = f.HardLink; // else its first name is gone or comes later: a file of its own
+                }
+
                 links |= entry["target"] != null || entry["link"] != null;
                 if (!f.IsDirectory && f.LinkTarget == null)
                 {
                     entry["size"] = f.Data!.Length;
-                    if (f.Binary) entry["binary"] = true;
-                    if (f.ReportedSize != null) entry["reportedSize"] = f.ReportedSize;
+                    if (f.Binary)
+                    {
+                        entry["binary"] = true;
+                    }
+
+                    if (f.ReportedSize != null)
+                    {
+                        entry["reportedSize"] = f.ReportedSize;
+                    }
+
                     if (f.Data.Length > 0)
                     {
                         var blob = Convert.ToHexString(SHA256.HashData(f.Data)).ToLowerInvariant();
                         entry["blob"] = blob;
                         if (written.Add(blob))
-                            using (var s = zip.CreateEntry("blobs/" + blob, CompressionLevel.Fastest).Open()) s.Write(f.Data);
+                        {
+                            using (var s = zip.CreateEntry("blobs/" + blob, CompressionLevel.Fastest).Open())
+                            {
+                                s.Write(f.Data);
+                            }
+                        }
                     }
                 }
                 files.Add(entry);
             }
-            var manifest = (JsonObject)Manifest.DeepClone();
+            var manifest = (JsonObject)this.Manifest.DeepClone();
             manifest["files"] = files;
-            if (links) manifest["version"] = 2; // links need format version 2
+            if (links)
+            {
+                manifest["version"] = 2; // links need format version 2
+            }
+
             using var m = zip.CreateEntry("manifest.json", CompressionLevel.Fastest).Open();
             using var w = new Utf8JsonWriter(m);
             manifest.WriteTo(w);
@@ -117,25 +159,32 @@ internal sealed class SnapshotData
 
     // ---------- variables (the manifest's "variables" list) ----------
 
-    public IEnumerable<JsonObject> Variables => Manifest["variables"]?.AsArray().Select(v => v!.AsObject()) ?? [];
+    public IEnumerable<JsonObject> Variables => this.Manifest["variables"]?.AsArray().Select(v => v!.AsObject()) ?? [];
 
-    public JsonObject? Variable(string name) => Variables.FirstOrDefault(v => (string?)v["name"] == name);
+    public JsonObject? Variable(string name) => this.Variables.FirstOrDefault(v => (string?)v["name"] == name);
 
     /// <summary>Sets an exported scalar variable, replacing whatever had the name.</summary>
     public void SetExported(string name, string value)
     {
-        var list = Manifest["variables"] as JsonArray ?? (JsonArray)(Manifest["variables"] = new JsonArray());
-        if (Variable(name) is { } old) list.Remove(old);
+        var list = this.Manifest["variables"] as JsonArray ?? (JsonArray)(this.Manifest["variables"] = new JsonArray());
+        if (this.Variable(name) is { } old)
+        {
+            list.Remove(old);
+        }
+
         list.Add(new JsonObject { ["name"] = name, ["value"] = value, ["exported"] = true });
     }
 
     /// <summary>Text of a file (UTF-8), or null when it isn't a file here.</summary>
-    public string? Text(string path) => Files.TryGetValue(path, out var f) && !f.IsDirectory ? Encoding.UTF8.GetString(f.Data!) : null;
+    public string? Text(string path) => this.Files.TryGetValue(path, out var f) && !f.IsDirectory ? Encoding.UTF8.GetString(f.Data!) : null;
 
     /// <summary>Removes <paramref name="path"/> and everything below it.</summary>
     public void RemoveTree(string path)
     {
-        foreach (var p in Files.Keys.Where(p => p == path || p.StartsWith(path + "/", StringComparison.Ordinal)).ToList()) Files.Remove(p);
+        foreach (var p in this.Files.Keys.Where(p => p == path || p.StartsWith(path + "/", StringComparison.Ordinal)).ToList())
+        {
+            this.Files.Remove(p);
+        }
     }
 
 }
@@ -151,7 +200,9 @@ internal sealed record Account(string Name, int Uid, int Gid, string Gecos, stri
             var p = line.Split(':');
             if (p.Length == 7 && p[0].Length > 0 && int.TryParse(p[2], NumberStyles.None, CultureInfo.InvariantCulture, out var uid)
                 && int.TryParse(p[3], NumberStyles.None, CultureInfo.InvariantCulture, out var gid))
+            {
                 list.Add(new(p[0], uid, gid, p[4], p[5], p[6]));
+            }
         }
         return list;
     }
@@ -163,7 +214,10 @@ internal sealed record Account(string Name, int Uid, int Gid, string Gecos, stri
         foreach (var line in (text ?? "").Split('\n'))
         {
             var p = line.Split(':');
-            if (p.Length >= 3 && p[0].Length > 0 && int.TryParse(p[2], NumberStyles.None, CultureInfo.InvariantCulture, out var gid)) list.Add((p[0], gid));
+            if (p.Length >= 3 && p[0].Length > 0 && int.TryParse(p[2], NumberStyles.None, CultureInfo.InvariantCulture, out var gid))
+            {
+                list.Add((p[0], gid));
+            }
         }
         return list;
     }

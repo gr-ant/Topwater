@@ -1,8 +1,15 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
+using System;
+using System.Collections.Generic;
+using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Topwater;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Topwater.Tests;
 
@@ -11,10 +18,10 @@ namespace Topwater.Tests;
 /// tests/corpus/git.jsonl; python/tests/test_git.py has the same checks.</summary>
 public class GitTests
 {
-    const string Ident = "export GIT_AUTHOR_NAME=A GIT_AUTHOR_EMAIL=a@example.com GIT_COMMITTER_NAME=A GIT_COMMITTER_EMAIL=a@example.com "
+    private const string Ident = "export GIT_AUTHOR_NAME=A GIT_AUTHOR_EMAIL=a@example.com GIT_COMMITTER_NAME=A GIT_COMMITTER_EMAIL=a@example.com "
         + "GIT_AUTHOR_DATE='2026-01-02T03:04:05Z' GIT_COMMITTER_DATE='2026-01-02T03:04:05Z'";
 
-    static async Task<Shell> Repo(ShellOptions? options = null)
+    private static async Task<Shell> RepoAsync(ShellOptions? options = null)
     {
         var sh = new Shell(options);
         var r = await sh.RunAsync($"{Ident}; mkdir -p /tmp/w && cd /tmp/w && git init -q && echo a > f && git add f && git commit -qm one");
@@ -22,15 +29,19 @@ public class GitTests
         return sh;
     }
 
-    static byte[] Zlib(byte[] data)
+    private static byte[] Zlib(byte[] data)
     {
         var ms = new MemoryStream();
-        using (var z = new ZLibStream(ms, CompressionLevel.Optimal, leaveOpen: true)) z.Write(data);
+        using (var z = new ZLibStream(ms, CompressionLevel.Optimal, leaveOpen: true))
+        {
+            z.Write(data);
+        }
+
         return ms.ToArray();
     }
 
     /// <summary>Writes an object the way a hostile repository could (raw: the stored bytes, whatever they hash to).</summary>
-    static string Put(Shell sh, string kind, byte[] body, byte[]? raw = null)
+    private static string Put(Shell sh, string kind, byte[] body, byte[]? raw = null)
     {
         byte[] data = [.. Encoding.ASCII.GetBytes($"{kind} {body.Length}\0"), .. body];
         var sha = Convert.ToHexString(SHA1.HashData(data)).ToLowerInvariant();
@@ -39,20 +50,20 @@ public class GitTests
         return sha;
     }
 
-    static byte[] B(string s) => Encoding.UTF8.GetBytes(s);
+    private static byte[] B(string s) => Encoding.UTF8.GetBytes(s);
 
-    static string CommitWithTree(Shell sh, byte[] entries)
+    private static string CommitWithTree(Shell sh, byte[] entries)
     {
         var tree = Put(sh, "tree", entries);
         return Put(sh, "commit", B($"tree {tree}\nauthor A <a@b> 1 +0000\ncommitter A <a@b> 1 +0000\n\nx\n"));
     }
 
     [Fact]
-    public async Task DiffsOfHugeFilesAndCommitsStayBounded()
+    public async Task DiffsOfHugeFilesAndCommitsStayBoundedAsync()
     {
         // a line was three strings: git show of a 30 MB file of short lines took 2.75 GB, and a commit naming that blob at 200
         // paths grew without end
-        var sh = await Repo();
+        var sh = await RepoAsync();
         sh.Fs.WriteAllText("/tmp/w/big", string.Concat(Enumerable.Repeat("a\n", 1_100_000)));
         var r = await sh.RunAsync("git add big; git commit -qm big; git show > /dev/null; echo $?");
         Assert.Equal("128\n", r.Stdout);
@@ -66,11 +77,11 @@ public class GitTests
     }
 
     [Fact]
-    public async Task ConfigContinuationsAndManyPackedBranchesHonourTheTimeLimit()
+    public async Task ConfigContinuationsAndManyPackedBranchesHonourTheTimeLimitAsync()
     {
         // joining continued lines was quadratic (59 s from a 350 KB config), and branch -vv parsed packed-refs once per
         // branch (98 s for 5,000): neither checked the call's time limit
-        var sh = await Repo(new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(20) });
+        var sh = await RepoAsync(new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(20) });
         sh.Fs.AppendAllText("/tmp/w/.git/config", "[core]\n" + string.Concat(Enumerable.Repeat("a = b\\\n", 50_000)) + "a = c\n");
         var (r, took) = await TestHost.Timed(() => sh.RunAsync("git config core.a"));
         Assert.True(took < TimeSpan.FromSeconds(5), $"took {took}");
@@ -84,10 +95,10 @@ public class GitTests
     }
 
     [Fact]
-    public async Task FsckBoundsTheLinksItKeeps()
+    public async Task FsckBoundsTheLinksItKeepsAsync()
     {
         // fsck kept every tree entry as a new string until the end: 8 trees of 800,000 entries (a 15 MB repo) took 2.1 GB
-        var sh = await Repo();
+        var sh = await RepoAsync();
         var blob = new byte[20];
         foreach (var prefix in new[] { "a", "b" })
         {
@@ -100,7 +111,7 @@ public class GitTests
     }
 
     [Fact]
-    public async Task ACommitWithoutAnIdentityFailsLikeRealGit()
+    public async Task ACommitWithoutAnIdentityFailsLikeRealGitAsync()
     {
         var r = await new Shell().RunAsync("cd /tmp && git init -q r && cd r && git commit -q --allow-empty -m x");
         Assert.Equal(128, r.ExitCode);
@@ -109,7 +120,7 @@ public class GitTests
     }
 
     [Fact]
-    public async Task TheHostCanPresetAnIdentityThroughTheEnvironmentOrGitconfig()
+    public async Task TheHostCanPresetAnIdentityThroughTheEnvironmentOrGitconfigAsync()
     {
         var sh = new Shell();
         sh.Environment["GIT_AUTHOR_NAME"] = sh.Environment["GIT_COMMITTER_NAME"] = "Host Set";
@@ -123,7 +134,7 @@ public class GitTests
     }
 
     [Fact]
-    public async Task TwoDeterministicShellsMakeTheSameCommitIds()
+    public async Task TwoDeterministicShellsMakeTheSameCommitIdsAsync()
     {
         async Task<string> Run()
         {
@@ -139,9 +150,9 @@ public class GitTests
     }
 
     [Fact]
-    public async Task AnObjectWhoseContentsDoNotMatchItsNameIsCorrupt()
+    public async Task AnObjectWhoseContentsDoNotMatchItsNameIsCorruptAsync()
     {
-        var sh = await Repo();
+        var sh = await RepoAsync();
         var head = (await sh.RunAsync("git rev-parse HEAD")).Stdout.Trim();
         var path = $"/tmp/w/.git/objects/{head[..2]}/{head[2..]}";
         sh.Fs.WriteAllBytes(path, Zlib(B("commit 5\0hello")));
@@ -153,9 +164,9 @@ public class GitTests
     }
 
     [Fact]
-    public async Task AnOversizedObjectStopsAtTheStringLimit()
+    public async Task AnOversizedObjectStopsAtTheStringLimitAsync()
     {
-        var sh = await Repo(new ShellOptions { MaxStringBytes = 1 << 20 });
+        var sh = await RepoAsync(new ShellOptions { MaxStringBytes = 1 << 20 });
         var sha = Put(sh, "blob", new byte[4 << 20]);  // inflates past the limit: never held whole
         var r = await sh.RunAsync($"git cat-file -s {sha}");
         Assert.Equal(128, r.ExitCode);
@@ -163,9 +174,9 @@ public class GitTests
     }
 
     [Fact]
-    public async Task AGarbageIndexIsReportedNotTrusted()
+    public async Task AGarbageIndexIsReportedNotTrustedAsync()
     {
-        var sh = await Repo();
+        var sh = await RepoAsync();
         sh.Fs.WriteAllBytes("/tmp/w/.git/index", [.. B("DIRC\0\0\0\u0002\0\0\0\u0005"), .. Enumerable.Repeat((byte)0xff, 40)]);
         var r = await sh.RunAsync("git status");
         Assert.Equal(128, r.ExitCode);
@@ -173,9 +184,9 @@ public class GitTests
     }
 
     [Fact]
-    public async Task OddRevisionsAndPatternsFailCleanly()
+    public async Task OddRevisionsAndPatternsFailCleanlyAsync()
     {
-        var sh = await Repo();
+        var sh = await RepoAsync();
         var r = await sh.RunAsync("git rev-parse $'HEAD\\n'");
         Assert.Equal(128, r.ExitCode);
         Assert.StartsWith("fatal: ambiguous argument", r.Stderr);
@@ -184,9 +195,9 @@ public class GitTests
     }
 
     [Fact]
-    public async Task GitNeverFollowsASymbolicLinkInsideDotGit()
+    public async Task GitNeverFollowsASymbolicLinkInsideDotGitAsync()
     {
-        var sh = await Repo();
+        var sh = await RepoAsync();
         await sh.RunAsync("mkdir -p /tmp/elsewhere/heads && echo 0123 > /tmp/elsewhere/heads/x && rm -rf .git/refs && ln -s /tmp/elsewhere .git/refs");
         var r = await sh.RunAsync("git branch evil");
         Assert.Equal(128, r.ExitCode);
@@ -195,9 +206,9 @@ public class GitTests
     }
 
     [Fact]
-    public async Task TreeEntriesThatLeaveTheWorkTreeAreRefused()
+    public async Task TreeEntriesThatLeaveTheWorkTreeAreRefusedAsync()
     {
-        var sh = await Repo();
+        var sh = await RepoAsync();
         var blob = Put(sh, "blob", B("owned\n"));
         foreach (var name in new[] { "..", ".git", "a/b" })
         {
@@ -210,9 +221,9 @@ public class GitTests
     }
 
     [Fact]
-    public async Task CheckoutReplacesASymbolicLinkDirectoryInsteadOfWritingThroughIt()
+    public async Task CheckoutReplacesASymbolicLinkDirectoryInsteadOfWritingThroughItAsync()
     {
-        var sh = await Repo();
+        var sh = await RepoAsync();
         await sh.RunAsync("mkdir d && echo x > d/f && git add d && git commit -qm d && rm -rf d && mkdir /tmp/outside && ln -s /tmp/outside d");
         Assert.Equal(" D d/f\n?? d\n", (await sh.RunAsync("git status -s")).Stdout);
         await sh.RunAsync("rm d && ln -s /tmp/outside d && git checkout -- d/f");
@@ -222,12 +233,16 @@ public class GitTests
     }
 
     [Fact]
-    public async Task DeeplyNestedTreesEndWithAnError()
+    public async Task DeeplyNestedTreesEndWithAnErrorAsync()
     {
-        var sh = await Repo();
+        var sh = await RepoAsync();
         var blob = Put(sh, "blob", B("x\n"));
         var tree = Put(sh, "tree", [.. B("100644 f\0"), .. Convert.FromHexString(blob)]);
-        for (int i = 0; i < 300; i++) tree = Put(sh, "tree", [.. B("40000 d\0"), .. Convert.FromHexString(tree)]);
+        for (int i = 0; i < 300; i++)
+        {
+            tree = Put(sh, "tree", [.. B("40000 d\0"), .. Convert.FromHexString(tree)]);
+        }
+
         var c = Put(sh, "commit", B($"tree {tree}\nauthor A <a@b> 1 +0000\ncommitter A <a@b> 1 +0000\n\nx\n"));
         var r = await sh.RunAsync($"git show --stat {c}");
         Assert.Equal(128, r.ExitCode);
@@ -235,9 +250,9 @@ public class GitTests
     }
 
     [Fact]
-    public async Task ALongHistoryWalkRespectsTheCallTimeLimit()
+    public async Task ALongHistoryWalkRespectsTheCallTimeLimitAsync()
     {
-        var sh = await Repo(new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(1) });
+        var sh = await RepoAsync(new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(1) });
         var r = await sh.RunAsync("for i in $(seq 400); do git commit -q --allow-empty -m $i; done");
         Assert.Contains(r.ExitCode, new[] { 0, 124 });
         r = await sh.RunAsync("git log --oneline | wc -l");
@@ -248,21 +263,24 @@ public class GitTests
     {
         var data = new TheoryData<string>();
         foreach (var c in JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "git", "packs.json"))).RootElement.EnumerateArray())
+        {
             data.Add(c.GetProperty("name").GetString()!);
+        }
+
         return data;
     }
 
     /// <summary>tests/git/packs.json (made by tests/git/make_packs.py), shared with the other ports.</summary>
     [Theory]
     [MemberData(nameof(PackCases))]
-    public async Task PackfilesGoodAndHostile(string name)
+    public async Task PackfilesGoodAndHostileAsync(string name)
     {
         var c = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "git", "packs.json"))).RootElement
             .EnumerateArray().First(x => x.GetProperty("name").GetString() == name);
         bool bound = c.TryGetProperty("cacheBound", out var cb) && cb.GetBoolean();
         // the cache case builds twenty 32 MB objects, slow under load
         double limit = c.TryGetProperty("timeLimit", out var tl) ? tl.GetDouble() : bound ? 60 : 10;
-        var sh = await Repo(new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(limit) });
+        var sh = await RepoAsync(new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(limit) });
         sh.Fs.CreateDirectory("/tmp/w/.git/objects/pack", true);
         foreach (var f in c.GetProperty("files").EnumerateObject())
         {
@@ -273,7 +291,7 @@ public class GitTests
         }
         GitObjectCache.Peak = 0;
         long baseline = GC.GetTotalMemory(true), peak = 0;
-        using var sampler = bound ? new Timer(_ => { var m = GC.GetTotalMemory(true); if (m > Interlocked.Read(ref peak)) Interlocked.Exchange(ref peak, m); }, null, 0, 50) : null;  // live memory: a forced collection per sample
+        using var sampler = bound ? new Timer(_ => { var m = GC.GetTotalMemory(true); if (m > Interlocked.Read(ref peak)) { Interlocked.Exchange(ref peak, m); } }, null, 0, 50) : null;  // live memory: a forced collection per sample
         var watch = System.Diagnostics.Stopwatch.StartNew();
         var r = await sh.RunAsync(c.GetProperty("script").GetString()!);
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(bound ? 30 : (c.TryGetProperty("timeLimit", out _) ? limit : 2) + 3));
@@ -284,7 +302,11 @@ public class GitTests
             Assert.InRange(GitObjectCache.Peak, 1, GitPack.CacheBytes);
             Assert.True(Interlocked.Read(ref peak) - baseline < 400L << 20, $"{(Interlocked.Read(ref peak) - baseline) >> 20} MB");
         }
-        if (c.TryGetProperty("stdout", out var stdout)) Assert.Equal(stdout.GetString(), r.Stdout);
+        if (c.TryGetProperty("stdout", out var stdout))
+        {
+            Assert.Equal(stdout.GetString(), r.Stdout);
+        }
+
         if (c.TryGetProperty("stderr", out var stderr))
         {
             Assert.Contains(stderr.GetString()!, r.Stderr);
@@ -293,9 +315,9 @@ public class GitTests
     }
 
     [Fact]
-    public async Task PackedRefsNamesThatLeaveRefsAreIgnored()
+    public async Task PackedRefsNamesThatLeaveRefsAreIgnoredAsync()
     {
-        var sh = await Repo();
+        var sh = await RepoAsync();
         await sh.RunAsync("s=$(git rev-parse HEAD); printf '%s refs/heads/../../outside\\n%s refs/remotes/../x\\n%s refs/remotes/o/cr\\r\\n"
             + "%s refs/tags/.hidden\\n%s refs/heads/ok\\n' $s $s $s $s $s > .git/packed-refs");
         var r = await sh.RunAsync("git branch -a; git log --oneline --decorate -1; git tag");
@@ -306,9 +328,9 @@ public class GitTests
     }
 
     [Fact]
-    public async Task UpstreamErrorsAndAmbiguousCheckout()
+    public async Task UpstreamErrorsAndAmbiguousCheckoutAsync()
     {
-        var sh = await Repo();
+        var sh = await RepoAsync();
         var r = await sh.RunAsync("git rev-parse @{u}; git rev-parse nosuch@{u}; git checkout -q --detach; git rev-parse HEAD@{upstream}");
         Assert.Equal("fatal: no upstream configured for branch 'master'\nfatal: no such branch: 'nosuch'\nfatal: HEAD does not point to a branch\n", r.Stderr);
         await sh.RunAsync("git checkout -q master; for r in origin up; do git config remote.$r.fetch \"+refs/heads/*:refs/remotes/$r/*\"; mkdir -p .git/refs/remotes/$r;"
@@ -323,7 +345,7 @@ public class GitTests
     }
 
     /// <summary>A pack of whole (undeltified) objects with its v2 index, as git would write it.</summary>
-    static (byte[] Pack, byte[] Idx) BuildPack(List<(string Kind, byte[] Data)> objects)
+    private static (byte[] Pack, byte[] Idx) BuildPack(List<(string Kind, byte[] Data)> objects)
     {
         var types = new Dictionary<string, int> { ["commit"] = 1, ["tree"] = 2, ["blob"] = 3, ["tag"] = 4 };
         var pack = new List<byte>(Encoding.ASCII.GetBytes("PACK"));
@@ -342,19 +364,35 @@ public class GitTests
         pack.AddRange(SHA1.HashData(pack.ToArray()));
         entries.Sort((x, y) => string.CompareOrdinal(x.Name, y.Name));
         var idx = new List<byte> { 0xff, (byte)'t', (byte)'O', (byte)'c', 0, 0, 0, 2 };
-        for (int f = 0; f < 256; f++) idx.AddRange(BitConverter.GetBytes(entries.Count(e => Convert.ToInt32(e.Name[..2], 16) <= f)).Reverse());
-        foreach (var e in entries) idx.AddRange(Convert.FromHexString(e.Name));
-        foreach (var e in entries) idx.AddRange([0, 0, 0, 0]);
-        foreach (var e in entries) idx.AddRange(BitConverter.GetBytes(e.Offset).Reverse());
+        for (int f = 0; f < 256; f++)
+        {
+            idx.AddRange(BitConverter.GetBytes(entries.Count(e => Convert.ToInt32(e.Name[..2], 16) <= f)).Reverse());
+        }
+
+        foreach (var e in entries)
+        {
+            idx.AddRange(Convert.FromHexString(e.Name));
+        }
+
+        foreach (var e in entries)
+        {
+            idx.AddRange([0, 0, 0, 0]);
+        }
+
+        foreach (var e in entries)
+        {
+            idx.AddRange(BitConverter.GetBytes(e.Offset).Reverse());
+        }
+
         idx.AddRange(pack.Skip(pack.Count - 20));
         idx.AddRange(SHA1.HashData(idx.ToArray()));
         return (pack.ToArray(), idx.ToArray());
     }
 
     [Fact]
-    public async Task PackedRepositoriesTakeNewLooseObjects()
+    public async Task PackedRepositoriesTakeNewLooseObjectsAsync()
     {
-        var sh = await Repo();
+        var sh = await RepoAsync();
         await sh.RunAsync("echo b > g && git add g && git commit -qm two");
         // pack everything the way git gc would leave it: objects only in a pack
         var objects = new List<(string, byte[])>();
@@ -381,9 +419,9 @@ public class GitTests
     }
 
     [Fact]
-    public async Task A5000ObjectPackReadsQuickly()
+    public async Task A5000ObjectPackReadsQuicklyAsync()
     {
-        var sh = await Repo();
+        var sh = await RepoAsync();
         var objects = new List<(string, byte[])>();
         var text = new StringBuilder();
         for (int n = 0; n < 5000; n++)
@@ -404,9 +442,9 @@ public class GitTests
     }
 
     [Fact]
-    public async Task GraphRefusesHistoryItCannotDraw()
+    public async Task GraphRefusesHistoryItCannotDrawAsync()
     {
-        var sh = await Repo();
+        var sh = await RepoAsync();
         var r = await sh.RunAsync("git checkout -qb side && git commit -q --allow-empty -m s && git checkout -q master && "
             + "git commit -q --allow-empty -m m && git merge -q side -m merged && git log --graph --oneline");
         Assert.Equal(128, r.ExitCode);
@@ -416,11 +454,15 @@ public class GitTests
         Assert.Equal(2, (await sh.RunAsync("git log --graph --oneline side")).Stdout.Split("* ").Length - 1);
     }
 
-    static void WriteIndexWithPath(Shell sh, string blob, string path)
+    private static void WriteIndexWithPath(Shell sh, string blob, string path)
     {
         static byte[] U32(uint v) => [(byte)(v >> 24), (byte)(v >> 16), (byte)(v >> 8), (byte)v];
         var entry = new List<byte>();
-        foreach (var v in new uint[] { 0, 0, 0, 0, 0, 0, 0x81A4, 0, 0, 2 }) entry.AddRange(U32(v));
+        foreach (var v in new uint[] { 0, 0, 0, 0, 0, 0, 0x81A4, 0, 0, 2 })
+        {
+            entry.AddRange(U32(v));
+        }
+
         entry.AddRange(Convert.FromHexString(blob));
         entry.AddRange([0x0F, 0xFF]);
         entry.AddRange(B(path));
@@ -430,9 +472,9 @@ public class GitTests
     }
 
     [Fact]
-    public async Task APathTooDeepInTheIndexIsRefusedQuickly()
+    public async Task APathTooDeepInTheIndexIsRefusedQuicklyAsync()
     {
-        var sh = await Repo(new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(1) });
+        var sh = await RepoAsync(new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(1) });
         var blob = (await sh.RunAsync("git rev-parse HEAD:f")).Stdout.Trim();
         foreach (var depth in new[] { 5_000, 30_000 })
         {
@@ -446,9 +488,9 @@ public class GitTests
     }
 
     [Fact]
-    public async Task ASymbolicHeadCannotLeadOutsideDotGit()
+    public async Task ASymbolicHeadCannotLeadOutsideDotGitAsync()
     {
-        var sh = await Repo();
+        var sh = await RepoAsync();
         sh.Fs.WriteAllText("/tmp/w/.git/HEAD", "ref: refs/heads/../../../../victim/newref\n");
         Assert.Equal(128, (await sh.RunAsync("git commit -q --allow-empty -m x")).ExitCode);
         Assert.False(sh.Fs.Exists("/tmp/victim"));
@@ -457,9 +499,9 @@ public class GitTests
     }
 
     [Fact]
-    public async Task AgentPatternsStopAtTheTimeLimit()
+    public async Task AgentPatternsStopAtTheTimeLimitAsync()
     {
-        var sh = await Repo(new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(1) });
+        var sh = await RepoAsync(new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(1) });
         var star = string.Concat(Enumerable.Repeat("*a", 30)) + "b";
         sh.Fs.WriteAllText("/tmp/w/.gitignore", star + "\n");
         sh.Fs.WriteAllText("/tmp/w/" + new string('a', 200), "x");
@@ -473,9 +515,9 @@ public class GitTests
     }
 
     [Fact]
-    public async Task EditorSettingsAndIdentityCleanup()
+    public async Task EditorSettingsAndIdentityCleanupAsync()
     {
-        var sh = await Repo();
+        var sh = await RepoAsync();
         var r = await sh.RunAsync("EDITOR=vim git commit --allow-empty");
         Assert.Equal(1, r.ExitCode);
         Assert.Contains("no editor can run", r.Stderr);
@@ -486,9 +528,9 @@ public class GitTests
     }
 
     [Fact]
-    public async Task ApplyRefusesPathsOutsideTheWorkTree()
+    public async Task ApplyRefusesPathsOutsideTheWorkTreeAsync()
     {
-        var sh = await Repo();
+        var sh = await RepoAsync();
         foreach (var name in new[] { "../escape", ".git/config", "/etc/passwd" })
         {
             sh.Fs.WriteAllBytes("/tmp/p.diff", Encoding.UTF8.GetBytes($"--- a/{name}\n+++ b/{name}\n@@ -0,0 +1 @@\n+x\n".Replace("a//", "a/").Replace("b//", "b/")));
@@ -500,22 +542,25 @@ public class GitTests
     }
 
     [Fact]
-    public async Task BisectRunWithSkipsStillFindsTheCommit()
+    public async Task BisectRunWithSkipsStillFindsTheCommitAsync()
     {
-        var sh = await Repo();
+        var sh = await RepoAsync();
         var r = await sh.RunAsync("cd /tmp/w && for i in 2 3 4 5 6; do echo $i > f; git commit -qam c$i; done; git bisect start HEAD HEAD~5 >/dev/null; "
             + "git bisect run sh -c 'n=$(cat f); [ $n = 3 ] && exit 125; [ $n -lt 5 ]' | tail -1; git log -1 --format=%s");
         Assert.Equal("bisect found first bad commit\nc5\n", r.Stdout);
     }
 
     [Fact]
-    public async Task TarTransformCannotLeaveTheTargetDirectory()
+    public async Task TarTransformCannotLeaveTheTargetDirectoryAsync()
     {
         var buf = new MemoryStream();
         using (var t = new System.Formats.Tar.TarWriter(buf, System.Formats.Tar.TarEntryFormat.Gnu, leaveOpen: true))
         {
             foreach (var (name, data) in new[] { ("pkg-1.0/ok.txt", "fine\n"), ("pkg-../pkg-../pkg-../esc1", "pwned\n") })
+            {
                 t.WriteEntry(new System.Formats.Tar.GnuTarEntry(System.Formats.Tar.TarEntryType.RegularFile, name) { DataStream = new MemoryStream(Encoding.UTF8.GetBytes(data)) });
+            }
+
             t.WriteEntry(new System.Formats.Tar.GnuTarEntry(System.Formats.Tar.TarEntryType.HardLink, "pkg-1.0/hl") { LinkName = "pkg-../pkg-../pkg-../victim" });
         }
         var sh = new Shell();

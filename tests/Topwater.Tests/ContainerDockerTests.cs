@@ -1,5 +1,10 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
+using System;
+using System.Collections.Generic;
 using System.Diagnostics;
-using System.Text;
+using System.Linq;
+using System.Threading.Tasks;
 using Topwater.Containers;
 using Xunit.Abstractions;
 
@@ -8,19 +13,25 @@ namespace Topwater.Tests;
 /// <summary>A test that needs a working docker; skipped (not failed) where there is none, so CI without docker stays green.</summary>
 public sealed class DockerFactAttribute : FactAttribute
 {
-    static readonly Lazy<bool> Available = new(() => Docker.IsAvailableAsync().GetAwaiter().GetResult());
-    public DockerFactAttribute() { if (!Available.Value) Skip = "docker isn't available"; }
+    private static readonly Lazy<bool> s_available = new(() => Docker.IsAvailableAsync().GetAwaiter().GetResult());
+    public DockerFactAttribute()
+    {
+        if (!s_available.Value)
+        {
+            this.Skip = "docker isn't available";
+        }
+    }
 }
 
 /// <summary>Topwater to a real container and back, with real docker. Every image and container made here is removed.</summary>
 public class ContainerDockerTests(ITestOutputHelper output)
 {
-    static readonly byte[] BinaryBytes = [0, 1, 2, 0x7f, 0x80, 0xfe, 0xff, (byte)'\n', 0xc3];
+    private static readonly byte[] s_binaryBytes = [0, 1, 2, 0x7f, 0x80, 0xfe, 0xff, (byte)'\n', 0xc3];
 
-    static async Task<Shell> Machine()
+    private static async Task<Shell> MachineAsync()
     {
         var sh = new Shell();
-        sh.Fs.WriteAllBytes("/home/agent/blob.bin", BinaryBytes);
+        sh.Fs.WriteAllBytes("/home/agent/blob.bin", s_binaryBytes);
         sh.Fs.CreateDirectory("/data", parents: true);
         sh.Fs.WriteAllText("/data/report.txt", "héllo wörld\n");
         sh.Fs.SetOwner("/data", "bob", recursive: true);
@@ -40,12 +51,16 @@ public class ContainerDockerTests(ITestOutputHelper output)
         return sh;
     }
 
-    static Task<string> Docker(params string[] args) => DockerWithInput(null, args);
+    private static Task<string> Docker(params string[] args) => DockerWithInputAsync(null, args);
 
-    static async Task<string> DockerWithInput(string? stdin, params string[] args)
+    private static async Task<string> DockerWithInputAsync(string? stdin, params string[] args)
     {
         var psi = new ProcessStartInfo("docker") { RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = stdin != null };
-        foreach (var a in args) psi.ArgumentList.Add(a);
+        foreach (var a in args)
+        {
+            psi.ArgumentList.Add(a);
+        }
+
         using var p = Process.Start(psi)!;
         if (stdin != null) { await p.StandardInput.WriteAsync(stdin); p.StandardInput.Close(); }
         var stdout = p.StandardOutput.ReadToEndAsync();
@@ -55,20 +70,20 @@ public class ContainerDockerTests(ITestOutputHelper output)
         return await stdout;
     }
 
-    static async Task Quietly(params string[] args)
+    private static async Task QuietlyAsync(params string[] args)
     {
         try { await Docker(args); } catch (Exception) { }
     }
 
-    static string Tag() => "topwater-test-" + Guid.NewGuid().ToString("N")[..12];
+    private static string Tag() => "topwater-test-" + Guid.NewGuid().ToString("N")[..12];
 
     [DockerFact]
-    public async Task ASnapshotRunsInARealContainer()
+    public async Task ASnapshotRunsInARealContainerAsync()
     {
         var tag = Tag();
         try
         {
-            var context = await (await Machine()).Snapshot().BuildImageAsync(tag);
+            var context = await (await MachineAsync()).Snapshot().BuildImageAsync(tag);
             Assert.Contains(context.Report.NotCarried, i => i.What.StartsWith("hostname"));
             Assert.Contains("/home/agent/proj/a.txt", context.Report.Carried);
 
@@ -104,7 +119,7 @@ public class ContainerDockerTests(ITestOutputHelper output)
                 """, files);
 
             // the session comes back in an interactive bash (commands typed on stdin, as at a terminal): functions, aliases, variables, options, history
-            var session = await DockerWithInput("""
+            var session = await DockerWithInputAsync("""
                 greet you; alias ll; declare -p plain n arr map; shopt nullglob; bash -c 'greet child'
                 history | grep -c 'ali[a]s ll='
 
@@ -122,17 +137,17 @@ public class ContainerDockerTests(ITestOutputHelper output)
 
                 """, session);
         }
-        finally { await Quietly("rmi", "-f", tag); }
+        finally { await QuietlyAsync("rmi", "-f", tag); }
     }
 
     [DockerFact]
-    public async Task ChangesInARealContainerComeBack()
+    public async Task ChangesInARealContainerComeBackAsync()
     {
         var tag = Tag();
         var name = tag + "-c";
         try
         {
-            await (await Machine()).Snapshot().BuildImageAsync(tag);
+            await (await MachineAsync()).Snapshot().BuildImageAsync(tag);
             // real programs in the real container: python3 if the image has it, else perl (always in ubuntu)
             await Docker("run", "--name", name, tag, "bash", "-c", """
                 echo changed >> a.txt; echo new > new.txt
@@ -172,20 +187,20 @@ public class ContainerDockerTests(ITestOutputHelper output)
                 9
 
                 """, r.Stdout);
-            Assert.Equal(BinaryBytes, sh.Fs.ReadAllBytes("/home/agent/blob.bin"));
+            Assert.Equal(s_binaryBytes, sh.Fs.ReadAllBytes("/home/agent/blob.bin"));
         }
         finally
         {
-            await Quietly("rm", "-f", name);
-            await Quietly("rmi", "-f", tag);
+            await QuietlyAsync("rm", "-f", name);
+            await QuietlyAsync("rmi", "-f", tag);
         }
     }
 
     [DockerFact]
-    public async Task TopwaterToContainerToTopwaterComparesEqual()
+    public async Task TopwaterToContainerToTopwaterComparesEqualAsync()
     {
         var tag = Tag();
-        var original = await Machine();
+        var original = await MachineAsync();
         var snapshot = original.Snapshot();
         try
         {
@@ -214,15 +229,15 @@ public class ContainerDockerTests(ITestOutputHelper output)
             Assert.Equal(original.Cwd, back.Cwd);
             Assert.Equal(original.Options.User, back.Options.User);
 
-            const string probe = """
+            const string Probe = """
                 echo "EXP=$EXP"; declare -p plain n arr map; declare -f greet; alias; shopt nullglob; bash -c 'greet child'
                 """;
-            Assert.Equal((await original.RunAsync(probe)).ToToolOutput(), (await back.RunAsync(probe)).ToToolOutput());
+            Assert.Equal((await original.RunAsync(Probe)).ToToolOutput(), (await back.RunAsync(Probe)).ToToolOutput());
         }
-        finally { await Quietly("rmi", "-f", tag); }
+        finally { await QuietlyAsync("rmi", "-f", tag); }
     }
 
-    static List<string> Files(Shell sh, IEnumerable<string> paths) =>
+    private static List<string> Files(Shell sh, IEnumerable<string> paths) =>
         paths.Select(p =>
         {
             var st = sh.Fs.Stat(p);

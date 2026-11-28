@@ -1,5 +1,10 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
 // Brace expansion and globbing. See docs/architecture.md.
+using System;
+using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using Topwater.Parsing;
@@ -11,24 +16,37 @@ namespace Topwater;
 /// <summary>Brace expansion: a{b,c}d, {1..10}, {01..05}, {a..e}, {0..10..2}; a brace may span an expansion: {$x,y}.</summary>
 internal static class Brace
 {
-    const int MaxItems = 10_000;
-    const char Placeholder = '';
+    private const int MaxItems = 10_000;
+    private const char Placeholder = '';
 
     public static IEnumerable<Word> Expand(Word w)
     {
-        if (!w.Parts.Any(p => p is LiteralPart { Quoted: false } l && l.Text.Contains('{'))) return [w];
+        if (!w.Parts.Any(p => p is LiteralPart { Quoted: false } l && l.Text.Contains('{')))
+        {
+            return [w];
+        }
         // everything but unquoted text becomes one placeholder character, so braces work on plain text
         var text = new StringBuilder();
         var opaque = new List<WordPart>();
         foreach (var p in w.Parts)
-            if (p is LiteralPart { Quoted: false } l) text.Append(l.Text);
+        {
+            if (p is LiteralPart { Quoted: false } l)
+            {
+                text.Append(l.Text);
+            }
             else { text.Append((char)(Placeholder + opaque.Count)); opaque.Add(p); }
-        if (opaque.Count > 0x1000) return [w];
+        }
+
+        if (opaque.Count > 0x1000)
+        {
+            return [w];
+        }
+
         var results = ExpandText(text.ToString());
         return results.Count == 1 && results[0] == text.ToString() ? [w] : results.Select(t => Rebuild(t, opaque));
     }
 
-    static Word Rebuild(string text, List<WordPart> opaque)
+    private static Word Rebuild(string text, List<WordPart> opaque)
     {
         var parts = new List<WordPart>();
         var lit = new StringBuilder();
@@ -38,75 +56,117 @@ internal static class Brace
             if (lit.Length > 0) { parts.Add(new LiteralPart(lit.ToString(), false)); lit.Clear(); }
             parts.Add(opaque[c - Placeholder]);
         }
-        if (lit.Length > 0 || parts.Count == 0) parts.Add(new LiteralPart(lit.ToString(), false));
+        if (lit.Length > 0 || parts.Count == 0)
+        {
+            parts.Add(new LiteralPart(lit.ToString(), false));
+        }
+
         return new Word(parts);
     }
 
-    static List<string> ExpandText(string text)
+    private static List<string> ExpandText(string text)
     {
         for (int open = text.IndexOf('{'); open >= 0; open = text.IndexOf('{', open + 1))
         {
             int close = FindClose(text, open);
-            if (close < 0) continue;
+            if (close < 0)
+            {
+                continue;
+            }
+
             var alts = Alternatives(text[(open + 1)..close]);
-            if (alts == null) continue;
+            if (alts == null)
+            {
+                continue;
+            }
+
             var results = new List<string>();
             foreach (var alt in alts)
             {
                 results.AddRange(ExpandText(text[..open] + alt + text[(close + 1)..]));
-                if (results.Count > MaxItems) throw new ShellException(CommandSpec.Diagnostics.BraceTooMany);
+                if (results.Count > MaxItems)
+                {
+                    throw new ShellException(CommandSpec.Diagnostics.BraceTooMany);
+                }
             }
             return results;
         }
         return [text];
     }
 
-    static int FindClose(string s, int open)
+    private static int FindClose(string s, int open)
     {
         int depth = 0;
         for (int i = open; i < s.Length; i++)
         {
-            if (s[i] == '{') depth++;
-            else if (s[i] == '}' && --depth == 0) return i;
+            if (s[i] == '{')
+            {
+                depth++;
+            }
+            else if (s[i] == '}' && --depth == 0)
+            {
+                return i;
+            }
         }
         return -1;
     }
 
-    static readonly Regex NumberRange = new(@"^(-?\d+)\.\.(-?\d+)(?:\.\.(-?\d+))?$");
-    static readonly Regex LetterRange = new(@"^([a-zA-Z])\.\.([a-zA-Z])(?:\.\.(-?\d+))?$");
+    private static readonly Regex s_numberRange = new(@"^(-?\d+)\.\.(-?\d+)(?:\.\.(-?\d+))?$");
+    private static readonly Regex s_letterRange = new(@"^([a-zA-Z])\.\.([a-zA-Z])(?:\.\.(-?\d+))?$");
 
-    static List<string>? Alternatives(string inner)
+    private static List<string>? Alternatives(string inner)
     {
-        var m = NumberRange.Match(inner);
+        var m = s_numberRange.Match(inner);
         if (m.Success)
         {
             long a = long.Parse(m.Groups[1].Value), b = long.Parse(m.Groups[2].Value);
             long step = m.Groups[3].Success ? Math.Abs(long.Parse(m.Groups[3].Value)) : 1;
-            if (step == 0) step = 1;
+            if (step == 0)
+            {
+                step = 1;
+            }
+
             bool pad = m.Groups[1].Value.TrimStart('-').StartsWith('0') && m.Groups[1].Value.Length > 1
                        || m.Groups[2].Value.TrimStart('-').StartsWith('0') && m.Groups[2].Value.Length > 1;
             int width = Math.Max(m.Groups[1].Value.Length, m.Groups[2].Value.Length);
-            if (Math.Abs(b - a) / step > MaxItems) throw new ShellException(CommandSpec.Diagnostics.BraceTooMany);
+            if (Math.Abs(b - a) / step > MaxItems)
+            {
+                throw new ShellException(CommandSpec.Diagnostics.BraceTooMany);
+            }
+
             var list = new List<string>();
             for (long v = a; a <= b ? v <= b : v >= b; v += a <= b ? step : -step)
+            {
                 list.Add(pad ? v.ToString(CultureInfo.InvariantCulture).PadLeft(width, '0') : v.ToString(CultureInfo.InvariantCulture));
+            }
+
             return list;
         }
-        m = LetterRange.Match(inner);
+        m = s_letterRange.Match(inner);
         if (m.Success)
         {
             char a = m.Groups[1].Value[0], b = m.Groups[2].Value[0];
             int step = m.Groups[3].Success ? Math.Max(1, Math.Abs(int.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture))) : 1;
             var list = new List<string>();
-            for (int c = a; a <= b ? c <= b : c >= b; c += a <= b ? step : -step) list.Add(((char)c).ToString());
+            for (int c = a; a <= b ? c <= b : c >= b; c += a <= b ? step : -step)
+            {
+                list.Add(((char)c).ToString());
+            }
+
             return list;
         }
         var parts = new List<string>();
         int depth = 0, start = 0;
         for (int i = 0; i < inner.Length; i++)
         {
-            if (inner[i] == '{') depth++;
-            else if (inner[i] == '}') depth--;
+            if (inner[i] == '{')
+            {
+                depth++;
+            }
+            else if (inner[i] == '}')
+            {
+                depth--;
+            }
             else if (inner[i] == ',' && depth == 0) { parts.Add(inner[start..i]); start = i + 1; }
         }
         parts.Add(inner[start..]);
@@ -123,30 +183,41 @@ internal static class Glob
     public static string Escape(string s)
     {
         var sb = new StringBuilder();
-        foreach (var c in s) { if (c is '*' or '?' or '[' or ']' or '\\' or '(' or ')' or '|' or '@' or '!' or '+') sb.Append('\\'); sb.Append(c); }
+        foreach (var c in s) { if (c is '*' or '?' or '[' or ']' or '\\' or '(' or ')' or '|' or '@' or '!' or '+') { sb.Append('\\'); } sb.Append(c); }
         return sb.ToString();
     }
 
-    static bool HasUnescapedWildcard(string seg)
+    private static bool HasUnescapedWildcard(string seg)
     {
         for (int i = 0; i < seg.Length; i++)
         {
             if (seg[i] == '\\') { i++; continue; }
-            if (seg[i] is '*' or '?' or '[' || seg[i] is '@' or '+' or '!' && i + 1 < seg.Length && seg[i + 1] == '(') return true;
+            if (seg[i] is '*' or '?' or '[' || seg[i] is '@' or '+' or '!' && i + 1 < seg.Length && seg[i + 1] == '(')
+            {
+                return true;
+            }
         }
         return false;
     }
 
-    static string Unescape(string seg) => Regex.Replace(seg, @"\\(.)", "$1");
+    private static string Unescape(string seg) => Regex.Replace(seg, @"\\(.)", "$1");
 
-    static readonly System.Collections.Concurrent.ConcurrentDictionary<(string, RegexOptions), Regex> Cache = new();
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(string, RegexOptions), Regex> s_cache = new();
 
     /// <summary>A compiled-once regex: patterns repeat (a case in a loop), so building one per match would dominate.</summary>
     public static Regex Cached(string pattern, RegexOptions options, TimeSpan? timeout = null)
     {
-        if (Cache.TryGetValue((pattern, options), out var re)) return re;
-        if (Cache.Count >= 1024) Cache.Clear();
-        return Cache[(pattern, options)] = new Regex(pattern, options, timeout ?? Shell.RegexTimeout);
+        if (s_cache.TryGetValue((pattern, options), out var re))
+        {
+            return re;
+        }
+
+        if (s_cache.Count >= 1024)
+        {
+            s_cache.Clear();
+        }
+
+        return s_cache[(pattern, options)] = new Regex(pattern, options, timeout ?? Shell.RegexTimeout);
     }
 
     /// <param name="slashes">True for case/[[ ]]/${x%pat} matching, where * also matches '/'.</param>
@@ -162,13 +233,17 @@ internal static class Glob
     }
 
     /// <summary>Translates pattern from i, stopping at an unescaped | or ) when inside an extglob group.</summary>
-    static void Body(string p, ref int i, StringBuilder sb, bool slashes, bool inGroup)
+    private static void Body(string p, ref int i, StringBuilder sb, bool slashes, bool inGroup)
     {
         string any = slashes ? "." : "[^/]";
         for (; i < p.Length; i++)
         {
             char c = p[i];
-            if (inGroup && c is '|' or ')') return;
+            if (inGroup && c is '|' or ')')
+            {
+                return;
+            }
+
             if (c is '@' or '!' or '*' or '+' or '?' && i + 1 < p.Length && p[i + 1] == '(' && GroupEnd(p, i + 1) >= 0)
             {
                 // extglob: @(a|b) one of, *(..) any number, +(..) at least one, ?(..) optional, !(..) anything else
@@ -179,7 +254,11 @@ internal static class Glob
                     var alt = new StringBuilder();
                     Body(p, ref i, alt, slashes, inGroup: true);
                     alternatives.Add(alt.ToString());
-                    if (i >= p.Length || p[i] == ')') break;
+                    if (i >= p.Length || p[i] == ')')
+                    {
+                        break;
+                    }
+
                     i++; // past '|'
                 }
                 var group = "(?:" + string.Join('|', alternatives) + ")";
@@ -202,40 +281,61 @@ internal static class Glob
     }
 
     /// <summary>The ')' closing the extglob group that opens at i, or -1.</summary>
-    static int GroupEnd(string p, int i)
+    private static int GroupEnd(string p, int i)
     {
         int depth = 0;
         for (; i < p.Length; i++)
         {
             if (p[i] == '\\') { i++; continue; }
-            if (p[i] == '(') depth++;
-            else if (p[i] == ')' && --depth == 0) return i;
+            if (p[i] == '(')
+            {
+                depth++;
+            }
+            else if (p[i] == ')' && --depth == 0)
+            {
+                return i;
+            }
         }
         return -1;
     }
 
     /// <summary>The ']' closing the bracket expression that opens at i (allowing []...] and [[:class:]]), or -1.</summary>
-    static int BracketEnd(string p, int i)
+    private static int BracketEnd(string p, int i)
     {
         int k = i + 1;
-        if (k < p.Length && p[k] is '!' or '^') k++;
-        if (k < p.Length && p[k] == ']') k++;
+        if (k < p.Length && p[k] is '!' or '^')
+        {
+            k++;
+        }
+
+        if (k < p.Length && p[k] == ']')
+        {
+            k++;
+        }
+
         for (; k < p.Length; k++)
         {
             if (p[k] == '[' && k + 1 < p.Length && p[k + 1] is ':' or '.' or '=')
             {
                 int e = p.IndexOf(p[k + 1] + "]", k + 2, StringComparison.Ordinal);
-                if (e < 0) return -1;
+                if (e < 0)
+                {
+                    return -1;
+                }
+
                 k = e + 1;
                 continue;
             }
             if (p[k] == '\\') { k++; continue; }
-            if (p[k] == ']') return k;
+            if (p[k] == ']')
+            {
+                return k;
+            }
         }
         return -1;
     }
 
-    static string Bracket(string inner)
+    private static string Bracket(string inner)
     {
         var sb = new StringBuilder("[");
         int k = 0;
@@ -249,8 +349,16 @@ internal static class Glob
                 k = e + 1;
                 continue;
             }
-            if (c == '\\' && k + 1 < inner.Length) c = inner[++k];
-            if (c is '\\' or '[' or ']' or '^') sb.Append('\\');
+            if (c == '\\' && k + 1 < inner.Length)
+            {
+                c = inner[++k];
+            }
+
+            if (c is '\\' or '[' or ']' or '^')
+            {
+                sb.Append('\\');
+            }
+
             sb.Append(c);
         }
         return sb.Append(']').ToString();
@@ -275,18 +383,38 @@ internal static class Glob
                 {
                     var (abs, display) = queue.Dequeue();
                     bool isBase = current.Contains((abs, display));
-                    if (!last) next.Add((abs, display));
-                    else if (display.Length > 0 && isBase) next.Add((abs, Join(display, ""))); // bash lists the base itself as "dir/"
+                    if (!last)
+                    {
+                        next.Add((abs, display));
+                    }
+                    else if (display.Length > 0 && isBase)
+                    {
+                        next.Add((abs, Join(display, ""))); // bash lists the base itself as "dir/"
+                    }
+
                     if (shell.Fs.IsDirectory(abs) && shell.Fs.CanRead(abs))
                     {
                         foreach (var name in shell.Fs.List(abs))
                         {
                             var child = VirtualFileSystem.Normalize(abs, name);
-                            if (!dotglob && name.StartsWith('.')) continue;
-                            if (shell.Fs.IsDirectory(child, follow: false)) queue.Enqueue((child, Join(display, name))); // like bash, ** does not follow links
-                            else if (last) next.Add((child, Join(display, name)));
+                            if (!dotglob && name.StartsWith('.'))
+                            {
+                                continue;
+                            }
+
+                            if (shell.Fs.IsDirectory(child, follow: false))
+                            {
+                                queue.Enqueue((child, Join(display, name))); // like bash, ** does not follow links
+                            }
+                            else if (last)
+                            {
+                                next.Add((child, Join(display, name)));
+                            }
                         }
-                        if (last && !isBase) next.Add((abs, display));
+                        if (last && !isBase)
+                        {
+                            next.Add((abs, display));
+                        }
                     }
                 }
                 current = next;
@@ -294,29 +422,43 @@ internal static class Glob
             }
             foreach (var (abs, display) in current)
             {
-                if (!shell.Fs.IsDirectory(abs) || !shell.Fs.CanRead(abs)) continue;
+                if (!shell.Fs.IsDirectory(abs) || !shell.Fs.CanRead(abs))
+                {
+                    continue;
+                }
+
                 if (seg is "." or "..") { next.Add((VirtualFileSystem.Normalize(abs, seg), Join(display, seg))); continue; }
                 if (HasUnescapedWildcard(seg))
                 {
                     var re = ToRegex(seg, shell.Shopts.Contains("nocaseglob"));
                     foreach (var name in shell.Fs.List(abs))
+                    {
                         if (re.IsMatch(name) && (!name.StartsWith('.') || seg.StartsWith('.') || dotglob))
+                        {
                             next.Add((VirtualFileSystem.Normalize(abs, name), Join(display, name)));
+                        }
+                    }
                 }
                 else
                 {
                     var name = Unescape(seg);
                     var child = VirtualFileSystem.Normalize(abs, name);
-                    if (shell.Fs.Exists(child, follow: false)) next.Add((child, Join(display, name)));
+                    if (shell.Fs.Exists(child, follow: false))
+                    {
+                        next.Add((child, Join(display, name)));
+                    }
                 }
             }
             current = next;
         }
         if (pattern.EndsWith('/')) // `echo */` lists directories only
+        {
             return current.Where(c => c.Display.Length > 0 && shell.Fs.IsDirectory(c.Abs))
                 .Select(c => c.Display == "/" ? "/" : c.Display + "/").Order(StringComparer.Ordinal).ToList();
+        }
+
         return current.Select(c => c.Display).Where(d => d.Length > 0).Order(StringComparer.Ordinal).ToList();
     }
 
-    static string Join(string display, string name) => display switch { "" => name, "/" => "/" + name, _ => display + "/" + name };
+    private static string Join(string display, string name) => display switch { "" => name, "/" => "/" + name, _ => display + "/" + name };
 }

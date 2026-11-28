@@ -1,4 +1,6 @@
-using Topwater;
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
+using System.Threading.Tasks;
 
 namespace Topwater.Tests;
 
@@ -6,7 +8,7 @@ namespace Topwater.Tests;
 public class ShellLanguageTests
 {
     [Fact]
-    public async Task HostVariablesAreExportedAndShellVariablesAreNot()
+    public async Task HostVariablesAreExportedAndShellVariablesAreNotAsync()
     {
         var sh = new Shell();
         sh.Environment["API_URL"] = "https://example.test";
@@ -23,14 +25,14 @@ public class ShellLanguageTests
     [InlineData("echo {1..10000}{1..10000} >/dev/null; echo survived")]
     [InlineData("while :; do wait; done; echo survived")]
     [InlineData("f() { f; }; trap 'echo r >/dev/null' RETURN; f; echo survived")]
-    public async Task RunawayConstructsEnd(string cmd)
+    public async Task RunawayConstructsEndAsync(string cmd)
     {
         var r = await new Shell().RunAsync(cmd);
         Assert.DoesNotContain("internal error", r.Stderr);
     }
 
     [Fact]
-    public async Task ExecRedirectionLastsForTheCallAndScriptsKeepTheirOwn()
+    public async Task ExecRedirectionLastsForTheCallAndScriptsKeepTheirOwnAsync()
     {
         var sh = new Shell();
         var r = await sh.RunAsync("exec 2>&1; ls /nope; printf 'exec >inner.log\\necho hidden\\n' > s.sh; bash s.sh; echo shown; cat inner.log");
@@ -41,7 +43,7 @@ public class ShellLanguageTests
     }
 
     [Fact]
-    public async Task OptionsResetBetweenCallsButVariablesPersist()
+    public async Task OptionsResetBetweenCallsButVariablesPersistAsync()
     {
         var sh = new Shell();
         await sh.RunAsync("set -euxf -o noclobber; declare -i n=2; readonly R=1; shopt -s nocasematch");

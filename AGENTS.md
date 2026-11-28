@@ -48,6 +48,29 @@ The three ports keep a mirrored layout: the same files, sections and command ord
 [docs/architecture.md](docs/architecture.md). Keep it when you add or move code; `tools/check_layout.py` enforces it
 against `tools/layout.json`.
 
+## C# style
+
+The C# code follows the conventions of Microsoft's .NET agent libraries (Semantic Kernel, Agent Framework). The rules
+live in the root [`.editorconfig`](.editorconfig); `dotnet format` applies them, the src/ projects report them as
+build warnings, and CI fails when `dotnet format --verify-no-changes` would change anything. Run `dotnet format
+Topwater.sln` before every commit. New code must already match; don't add suppressions to get around a rule.
+
+- Every `.cs` file starts with `// Copyright (c) Grant Miller. Licensed under the MIT License.` and a blank line.
+  Topwater is not a Microsoft product: never put Microsoft's name in a header, package metadata or doc as the owner.
+- One file-scoped `namespace` per file. Usings go above it, `System.*` first, and are written out: `ImplicitUsings`
+  is off.
+- Braces on their own lines (Allman), and a braced block for every `if`, `else`, `for`, `foreach`, `while` and
+  `using` body, even a one-liner.
+- Every member says its accessibility (`private`, `internal`, ...); interface members excepted.
+- Instance members are reached through `this.` (`this._count`, `this.Run()`).
+- Names: private fields `_camelCase`, private static fields `s_camelCase`, constants (fields and locals)
+  `PascalCase`, methods marked `async` end in `Async`. A public name never changes just to satisfy a rule: package
+  validation guards the public API.
+- `int`, `string`, `object` rather than `Int32`, `String`, `Object`.
+- Every public type and member has an XML doc comment.
+- Library code (everything in src/ but the CLI) awaits with `.ConfigureAwait(false)`.
+- Classes nobody derives from are `sealed`.
+
 ## Tests
 
 | Port | Command |
@@ -57,6 +80,7 @@ against `tools/layout.json`.
 | TypeScript | `cd typescript && npm ci && npx vitest run && npm run typecheck` |
 | Spec | `python3 tools/spec-gen/gen.py --check && python3 tools/spec-gen/test_gen.py` |
 | Layout | `python3 tools/check_layout.py` |
+| C# style | `dotnet format Topwater.sln --verify-no-changes` |
 
 A few tests measure real time and can fail on a heavily loaded machine; rerun them alone before believing them.
 

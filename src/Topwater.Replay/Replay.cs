@@ -1,10 +1,16 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
+using System;
+using System.IO;
 using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
 
 namespace Topwater.Replay;
 
 /// <summary>Thrown by <see cref="Replay.AssertMatches"/>; the message is the replay report.</summary>
 public sealed class ReplayMismatchException(ReplayReport report, string message) : Exception(message)
 {
+    /// <summary>The replay report the message was made from.</summary>
     public ReplayReport Report { get; } = report;
 }
 
@@ -24,20 +30,27 @@ public static class Replay
     public static Task AssertMatches(string path, Action<Shell>? configure = null, ReplayOptions? options = null, [CallerFilePath] string callerFile = "") =>
         OffContext.Run(() => AssertMatchesCoreAsync(path, configure, options, callerFile));
 
-    static async Task AssertMatchesCoreAsync(string path, Action<Shell>? configure, ReplayOptions? options, string callerFile)
+    private static async Task AssertMatchesCoreAsync(string path, Action<Shell>? configure, ReplayOptions? options, string callerFile)
     {
-        if (!Path.IsPathRooted(path) && callerFile.Length > 0) path = Path.Combine(Path.GetDirectoryName(callerFile)!, path);
+        if (!Path.IsPathRooted(path) && callerFile.Length > 0)
+        {
+            path = Path.Combine(Path.GetDirectoryName(callerFile)!, path);
+        }
+
         var recording = Recording.Load(path);
         if (Environment.GetEnvironmentVariable(RerecordVariable) is "1" or "true")
         {
-            await using var target = new ShellTarget(recording.CreateShell(configure));
+            var target = new ShellTarget(recording.CreateShell(configure));
+            await using var targetDisposal = target.ConfigureAwait(false);
             // written back as a .topwater file, whatever the old one was (Load tells them apart by content)
-            (await recording.RerecordAsync(target)).Save(path);
+            (await recording.RerecordAsync(target).ConfigureAwait(false)).Save(path);
             return;
         }
         options ??= new ReplayOptions { Normalize = recording.IsDeterministic ? null : ReplayNormalizers.Volatile };
-        var report = await recording.ReplayAsync(options, configure);
+        var report = await recording.ReplayAsync(options, configure).ConfigureAwait(false);
         if (!report.Matches)
+        {
             throw new ReplayMismatchException(report, $"{Path.GetFileName(path)}: {report}\nIf the change is intended, run the test again with {RerecordVariable}=1 to update the recording.");
+        }
     }
 }

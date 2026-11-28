@@ -1,14 +1,20 @@
-using System.Diagnostics;
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Topwater.Tests;
 
 /// <summary>Resource limits (decision 007): every exhaustion recipe ends in bounded time with its message, and the shell stays usable.</summary>
 public class LimitTests
 {
-    static Shell Quick(double seconds = 1) => new(new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(seconds) });
+    private static Shell Quick(double seconds = 1) => new(new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(seconds) });
 
     /// <summary>Runs a call that must hit the time limit; checks exit 124, the trailer, the bound, and that the next call works.</summary>
-    static async Task<ShellResult> HitsTimeLimit(Shell sh, string cmd, double seconds = 1)
+    private static async Task<ShellResult> HitsTimeLimitAsync(Shell sh, string cmd, double seconds = 1)
     {
         var (r, took) = await TestHost.Timed(() => sh.RunAsync(cmd));
         Assert.True(took < TimeSpan.FromSeconds(seconds + 8), $"took {took}");
@@ -19,30 +25,30 @@ public class LimitTests
     }
 
     [Fact]
-    public async Task SleepForeverStopsAtTheCallLimitAndKeepsEarlierOutput()
+    public async Task SleepForeverStopsAtTheCallLimitAndKeepsEarlierOutputAsync()
     {
         var sh = Quick();
-        var r = await HitsTimeLimit(sh, "x=kept; echo before; sleep 99999 2>/dev/null");
+        var r = await HitsTimeLimitAsync(sh, "x=kept; echo before; sleep 99999 2>/dev/null");
         Assert.StartsWith("before\n", r.ToToolOutput());
         Assert.Equal("kept\n", (await sh.RunAsync("echo $x")).Stdout);
     }
 
     [Fact]
-    public async Task ConfiguredDurationIsPrinted() => await HitsTimeLimit(Quick(1.5), "sleep 60", 1.5);
+    public async Task ConfiguredDurationIsPrintedAsync() => await HitsTimeLimitAsync(Quick(1.5), "sleep 60", 1.5);
 
     [Fact]
-    public async Task ShellLoopOfAwkRunsStopsAtTheCallLimit() =>
-        await HitsTimeLimit(Quick(), "while :; do awk 'BEGIN { while (1) x++ }' 2>/dev/null; done");
+    public async Task ShellLoopOfAwkRunsStopsAtTheCallLimitAsync() =>
+        await HitsTimeLimitAsync(Quick(), "while :; do awk 'BEGIN { while (1) x++ }' 2>/dev/null; done");
 
     [Fact]
-    public async Task SlowRegexOverManyLinesStopsAtTheCallLimit() =>
-        await HitsTimeLimit(Quick(), "x=$(printf 'a%.0s' {1..22})b; for i in {1..5000}; do echo $x; done > s.txt; grep -cE '(a|aa)+$' s.txt 2>/dev/null");
+    public async Task SlowRegexOverManyLinesStopsAtTheCallLimitAsync() =>
+        await HitsTimeLimitAsync(Quick(), "x=$(printf 'a%.0s' {1..22})b; for i in {1..5000}; do echo $x; done > s.txt; grep -cE '(a|aa)+$' s.txt 2>/dev/null");
 
     [Theory]
     [InlineData("awk 'BEGIN { while (1) x++ }'")]
     [InlineData("sed ':a; s/^/x/; ba' <<< x")] // the pattern space grows, so each step is slower than the last
     [InlineData("jq -n 'last(range(1e12))'")]
-    public async Task TimeoutInterruptsABuiltInLoop(string loop)
+    public async Task TimeoutInterruptsABuiltInLoopAsync(string loop)
     {
         var sh = new Shell();
         var (r, took) = await TestHost.Timed(() => sh.RunAsync($"timeout 0.1 {loop}; echo $?"));
@@ -51,7 +57,7 @@ public class LimitTests
     }
 
     [Fact]
-    public async Task LoopLimitNamesWhichLimitTripped()
+    public async Task LoopLimitNamesWhichLimitTrippedAsync()
     {
         var sh = new Shell(new ShellOptions { MaxLoopIterations = 10 });
         var one = await sh.RunAsync("while :; do :; done 2>/dev/null");
@@ -63,11 +69,11 @@ public class LimitTests
 
     // ---------- filesystem ----------
 
-    static Shell SmallDisk() => new(new ShellOptions { MaxFileSystemBytes = 1L << 20, MaxLoopIterations = 5_000 });
-    const string Kilobyte = "x=$(printf '%01023d' 0); ";
+    private static Shell SmallDisk() => new(new ShellOptions { MaxFileSystemBytes = 1L << 20, MaxLoopIterations = 5_000 });
+    private const string Kilobyte = "x=$(printf '%01023d' 0); ";
 
     [Fact]
-    public async Task AppendLoopStopsAtTheCapAndRmFreesSpace()
+    public async Task AppendLoopStopsAtTheCapAndRmFreesSpaceAsync()
     {
         var sh = SmallDisk();
         var r = await sh.RunAsync(Kilobyte + "for i in {1..2000}; do echo $x >> f.txt; done; echo done");
@@ -82,7 +88,7 @@ public class LimitTests
     }
 
     [Fact]
-    public async Task UnboundedAppendLoopEndsAtTheLoopLimit()
+    public async Task UnboundedAppendLoopEndsAtTheLoopLimitAsync()
     {
         var r = await SmallDisk().RunAsync(Kilobyte + "while :; do echo $x >> f.txt; done");
         Assert.Contains("No space left on device", r.Stderr);
@@ -90,7 +96,7 @@ public class LimitTests
     }
 
     [Fact]
-    public async Task CpRecursiveStopsAtTheCap()
+    public async Task CpRecursiveStopsAtTheCapAsync()
     {
         var sh = SmallDisk();
         var r = await sh.RunAsync(Kilobyte + "mkdir d; for i in {1..400}; do echo $x > d/$i; done; cp -r d d2; echo $?; cp -r d d3");
@@ -101,7 +107,7 @@ public class LimitTests
     }
 
     [Fact]
-    public async Task TarExtractStopsAtTheCap()
+    public async Task TarExtractStopsAtTheCapAsync()
     {
         var sh = SmallDisk();
         var r = await sh.RunAsync(Kilobyte + "mkdir d; for i in {1..600}; do echo $x > d/$i; done; tar czf d.tgz d; rm -r d; mkdir a b; tar xzf d.tgz -C a; echo $?; tar xzf d.tgz -C b");
@@ -112,7 +118,7 @@ public class LimitTests
     }
 
     [Fact]
-    public async Task HostWritesAreCountedButNeverRefused()
+    public async Task HostWritesAreCountedButNeverRefusedAsync()
     {
         var sh = SmallDisk();
         sh.Fs.WriteAllText("/data.txt", new string('x', 2 << 20));
@@ -125,10 +131,10 @@ public class LimitTests
 
     // ---------- strings ----------
 
-    static Shell SmallStrings() => new(new ShellOptions { MaxStringBytes = 1L << 20 });
+    private static Shell SmallStrings() => new(new ShellOptions { MaxStringBytes = 1L << 20 });
 
     /// <summary>Runs a call that must hit the string limit: exit 1, the message on stderr and in the trailer, then a working shell.</summary>
-    static async Task<ShellResult> HitsStringLimit(Shell sh, string cmd, string message)
+    private static async Task<ShellResult> HitsStringLimitAsync(Shell sh, string cmd, string message)
     {
         var (r, took) = await TestHost.Timed(() => sh.RunAsync(cmd));
         Assert.True(took < TimeSpan.FromSeconds(20), $"took {took}");
@@ -142,8 +148,8 @@ public class LimitTests
     }
 
     [Fact]
-    public async Task BashStringDoublingStopsAtTheDefaultLimit() =>
-        await HitsStringLimit(new Shell(), "x=a; while :; do x=$x$x; done 2>/dev/null", "variables in total too large (limit 32 MB)");
+    public async Task BashStringDoublingStopsAtTheDefaultLimitAsync() =>
+        await HitsStringLimitAsync(new Shell(), "x=a; while :; do x=$x$x; done 2>/dev/null", "variables in total too large (limit 32 MB)");
 
     [Theory]
     [InlineData("awk 'BEGIN { x = \"a\"; while (1) x = x x }' 2>/dev/null", "awk: string too large (limit 1 MB)")]
@@ -162,26 +168,30 @@ public class LimitTests
     // aliases and traps live as long as the session, as variables do, and were not counted at all
     [InlineData("v=$(printf '%010000d' 0); v=$v$v$v$v$v$v$v$v$v$v; v=$v$v$v; for i in 1 2 3 4; do alias a$i=$v; done", "variables in total too large (limit 1 MB)")]
     [InlineData("v=$(printf '%010000d' 0); v=$v$v$v$v$v$v$v$v$v$v; v=$v$v$v; trap \"$v\" USR1 USR2 HUP INT", "variables in total too large (limit 1 MB)")]
-    public async Task StringRecipesStopAtTheConfiguredLimit(string cmd, string message) => await HitsStringLimit(SmallStrings(), cmd, message);
+    public async Task StringRecipesStopAtTheConfiguredLimitAsync(string cmd, string message) => await HitsStringLimitAsync(SmallStrings(), cmd, message);
 
     [Fact]
-    public async Task HistoryKeepsTheNewestLinesWithinTheStringLimit()
+    public async Task HistoryKeepsTheNewestLinesWithinTheStringLimitAsync()
     {
         // every call's line was kept for good: calls of 300 KB each grew it without bound
         var sh = SmallStrings();
         var line = "#" + new string('x', 300_000);
-        for (int i = 0; i < 10; i++) await sh.RunAsync(line + i);
+        for (int i = 0; i < 10; i++)
+        {
+            await sh.RunAsync(line + i);
+        }
+
         Assert.InRange(sh.History.Sum(h => (long)h.Length), 1, 1L << 20);
         Assert.Equal(line + 9, sh.History[^1]);
         Assert.Equal("ok\n", (await sh.RunAsync("echo ok")).Stdout);
     }
 
     [Fact]
-    public async Task HugePrintfWidthIsBounded() =>
+    public async Task HugePrintfWidthIsBoundedAsync() =>
         Assert.Equal("10000\n", (await SmallStrings().RunAsync("printf '%0999999999d' 1 | wc -c")).Stdout);
 
     [Fact]
-    public async Task RedirectsAreBoundedByTheDiskNotTheStringLimit()
+    public async Task RedirectsAreBoundedByTheDiskNotTheStringLimitAsync()
     {
         var sh = SmallStrings();
         var r = await sh.RunAsync("awk 'BEGIN { for (i = 0; i < 3000; i++) printf \"%01000d\\n\", 0 }' > f; cat f f > g; wc -c < g");
@@ -190,7 +200,7 @@ public class LimitTests
     }
 
     [Fact]
-    public async Task VariablesCanBeRewrittenNearTheLimit()
+    public async Task VariablesCanBeRewrittenNearTheLimitAsync()
     {
         // x is 600 KB: x=${x}y holds 1.2 MB for a moment but only 600 KB after, so it must not count both
         var sh = SmallStrings();
@@ -200,7 +210,7 @@ public class LimitTests
     }
 
     [Fact]
-    public async Task TrailerSurvivesTheOutputCaps()
+    public async Task TrailerSurvivesTheOutputCapsAsync()
     {
         var r = await Quick().RunAsync("seq 1 20000; seq 1 3000 >&2; sleep 99");
         var text = r.ToToolOutput();
@@ -209,7 +219,7 @@ public class LimitTests
     }
 
     [Fact]
-    public async Task JqDefRecursionIsBounded()
+    public async Task JqDefRecursionIsBoundedAsync()
     {
         // a def that never stops recursing ends in an error, not a hang or a crash; 100 levels deep still works
         var r = await new Shell().RunAsync("jq -n 'def f: f; f'; echo $?; jq -n 'def r: if . < 99 then .+1 | r else . end; 0 | r'");
@@ -220,13 +230,13 @@ public class LimitTests
     // Board 041: inputs that used to run for minutes or grow without bound now stop inside a short call limit.
 
     [Fact]
-    public async Task GitApplyHunkSearchIsLinear()
+    public async Task GitApplyHunkSearchIsLinearAsync()
     {
         var sh = Quick(2);
         sh.Fs.CreateDirectory("/tmp/w", true);
         sh.Fs.WriteAllBytes("/tmp/w/big", System.Text.Encoding.ASCII.GetBytes(string.Concat(Enumerable.Repeat("x\n", 30000))));
-        const int n = 30000;
-        var patch = $"--- a/big\n+++ b/big\n@@ -1,{n + 1} +1,{n + 1} @@\n" + string.Concat(Enumerable.Repeat(" x\n", n)) + "-absent\n+y\n";
+        const int N = 30000;
+        var patch = $"--- a/big\n+++ b/big\n@@ -1,{N + 1} +1,{N + 1} @@\n" + string.Concat(Enumerable.Repeat(" x\n", N)) + "-absent\n+y\n";
         sh.Fs.WriteAllBytes("/tmp/w/p", System.Text.Encoding.ASCII.GetBytes(patch));
         var watch = System.Diagnostics.Stopwatch.StartNew();
         var r = await sh.RunAsync("cd /tmp/w && git apply p; echo $?");
@@ -241,7 +251,7 @@ public class LimitTests
     [InlineData("tar -cf t.tar --transform='s/(a|aa)+b/x/x' $n", 36)]
     [InlineData("tar -cf t.tar --exclude='*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*b' $n", 32)]
     [InlineData("find . -name '*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*b'", 32)]
-    public async Task TarAndFindPatternsHonourTheTimeLimit(string cmd, int n)
+    public async Task TarAndFindPatternsHonourTheTimeLimitAsync(string cmd, int n)
     {
         var sh = Quick(1);
         var watch = System.Diagnostics.Stopwatch.StartNew();
@@ -250,7 +260,7 @@ public class LimitTests
     }
 
     [Fact]
-    public async Task JqDepthLimitIsTheSameForEveryKindOfFunction()
+    public async Task JqDepthLimitIsTheSameForEveryKindOfFunctionAsync()
     {
         var sh = new Shell();
         var kinds = new Dictionary<string, string>
@@ -268,7 +278,7 @@ public class LimitTests
     }
 
     [Fact]
-    public async Task DirectoriesStopAtTheLongestPathLinuxAllows()
+    public async Task DirectoriesStopAtTheLongestPathLinuxAllowsAsync()
     {
         // rm -r, cp -r, Clone and the change tracker walk a tree by recursion: a tree nested by mv beyond any path the agent
         // could type crashed the host with a stack overflow
@@ -303,7 +313,7 @@ public class LimitTests
     [InlineData("", 0, "", "jq -n 'reduce range(50000) as $i (null; [.]) | tojson'")]
     [InlineData("", 0, "", "jq -n 'reduce range(50000) as $i (null; [.]) | . == .'")]
     [InlineData("", 0, "", "jq -n -c 'reduce range(50000) as $i (null; [.])'")]
-    public async Task DeepNestingEndsTheCallInsteadOfTheHost(string token, int n, string end, string cmd)
+    public async Task DeepNestingEndsTheCallInsteadOfTheHostAsync(string token, int n, string end, string cmd)
     {
         var sh = new Shell();
         sh.Fs.WriteAllText("/home/agent/p", string.Concat(Enumerable.Repeat(token, n)) + end);
@@ -318,7 +328,7 @@ public class LimitTests
     [InlineData("eval \"[[ $(printf '! %.0s' $(seq 50000)) a ]]\"; echo $?", "0\n")]
     [InlineData("find /tmp $(printf -- '-false -o %.0s' $(seq 50000)) -true -prune", "/tmp\n")]
     [InlineData("find /tmp -maxdepth 0 $(printf -- '! %.0s' $(seq 50001)) -false", "/tmp\n")]
-    public async Task LongChainsAreNotNesting(string cmd, string expected)
+    public async Task LongChainsAreNotNestingAsync(string cmd, string expected)
     {
         var (r, took) = await TestHost.Timed(() => new Shell().RunAsync(cmd));
         Assert.Equal(expected, r.Stdout);
@@ -379,7 +389,11 @@ public class LimitTests
         thread.Start();
         thread.Join();
         Assert.Null(failed);
-        if (r!.ExitCode != 0) Assert.Matches("maximum nesting level exceeded|recursion too deep|not supported|too many steps", r.Stderr);
+        if (r!.ExitCode != 0)
+        {
+            Assert.Matches("maximum nesting level exceeded|recursion too deep|not supported|too many steps", r.Stderr);
+        }
+
         Assert.Equal("ok\n", after!.Stdout);
     }
 
@@ -388,7 +402,7 @@ public class LimitTests
     [InlineData("jq -n 'null | setpath([range(30000) | 0]; 1) | length'")]
     [InlineData("jq -n 'reduce range(10000) as $i (null; [.]) | [paths] | length'")]
     [InlineData("jq -n 'reduce range(10000) as $i (null; [.]) | [..] | length'")]
-    public async Task JqHelpersOnLongPathsStayBounded(string cmd)
+    public async Task JqHelpersOnLongPathsStayBoundedAsync(string cmd)
     {
         var (r, took) = await TestHost.Timed(() => new Shell().RunAsync(cmd));
         Assert.True(took < TimeSpan.FromSeconds(60), $"took {took}");
@@ -397,7 +411,7 @@ public class LimitTests
     }
 
     [Fact]
-    public async Task EmptyFilesAndDirectoriesCountAgainstTheDisk()
+    public async Task EmptyFilesAndDirectoriesCountAgainstTheDiskAsync()
     {
         // they hold no bytes, but each costs the host memory: 600,000 took 350 MB in one call, and calls add up
         var sh = new Shell(new ShellOptions { MaxFileSystemBytes = 16L << 20 }); // 16,384 names
@@ -419,7 +433,7 @@ public class AloneCollection { }
 public class HeapTests
 {
     [Fact]
-    public async Task JoinOnOneRepeatedKeyStreamsItsOutput()
+    public async Task JoinOnOneRepeatedKeyStreamsItsOutputAsync()
     {
         var sh = new Shell(new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(1) });
         sh.Fs.CreateDirectory("/tmp/w", true);
@@ -444,7 +458,7 @@ public class HeapTests
     }
 
     [Fact]
-    public async Task LongRunsOfQuantifiersStayFast()
+    public async Task LongRunsOfQuantifiersStayFastAsync()
     {
         var sh = new Shell();
         // a 1 MB run of * on one atom (alone: it allocates a lot, and a busy heap made it 20 times slower): one quantifier, built in one pass

@@ -1,5 +1,11 @@
 // Copyright (c) Grant Miller. Licensed under the MIT License.
 
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Agents.AI;
 using Microsoft.Agents.AI.Tools.Shell;
 using Microsoft.Extensions.AI;
@@ -42,7 +48,7 @@ public class AgentsTests
     }
 
     [Fact]
-    public async Task AgentRunsTheFrameworkShellToolInTopwater()
+    public async Task AgentRunsTheFrameworkShellToolInTopwaterAsync()
     {
         var shell = new Shell();
         shell.Fs.WriteAllText("/home/agent/notes.txt", "one\ntwo\n");
@@ -59,7 +65,7 @@ public class AgentsTests
     }
 
     [Fact]
-    public async Task TheIntegrationsExample()
+    public async Task TheIntegrationsExampleAsync()
     {
         IChatClient chatClient = new ScriptedModel("run_shell", "wc -l < notes.txt");
 
@@ -80,7 +86,7 @@ public class AgentsTests
     }
 
     [Fact]
-    public async Task ApprovalGoesThroughTheFrameworksToolApprovalAgent()
+    public async Task ApprovalGoesThroughTheFrameworksToolApprovalAgentAsync()
     {
         var shell = new Shell();
         await using var executor = new TopwaterShellExecutor(shell);
@@ -97,7 +103,7 @@ public class AgentsTests
     }
 
     [Fact]
-    public async Task ARejectedCallNeverRuns()
+    public async Task ARejectedCallNeverRunsAsync()
     {
         var shell = new Shell();
         await using var executor = new TopwaterShellExecutor(shell);
@@ -112,7 +118,7 @@ public class AgentsTests
     }
 
     [Fact]
-    public async Task YesEndsWithinTheCallLimitAsAResult()
+    public async Task YesEndsWithinTheCallLimitAsAResultAsync()
     {
         // Topwater has no `yes`; the agent's own, with no loop limit, so the time or the output limit has to stop it
         var shell = new Shell(new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(3), MaxLoopIterations = int.MaxValue });
@@ -130,7 +136,7 @@ public class AgentsTests
     }
 
     [Fact]
-    public async Task ATimeoutIsExit124AndTimedOut()
+    public async Task ATimeoutIsExit124AndTimedOutAsync()
     {
         var shell = new Shell(new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(1) });
         await using var executor = new TopwaterShellExecutor(shell);
@@ -152,7 +158,7 @@ public class AgentsTests
     [InlineData("(", ")")]
     [InlineData("$(", ")")]
     [InlineData("{ ", "; }")]
-    public async Task DeeplyNestedCommandsEndTheCallNotTheHost(string open, string close)
+    public async Task DeeplyNestedCommandsEndTheCallNotTheHostAsync(string open, string close)
     {
         var shell = new Shell(new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(10) });
         await using var executor = new TopwaterShellExecutor(shell);
@@ -167,7 +173,7 @@ public class AgentsTests
     }
 
     [Fact]
-    public async Task DeeplyNestedInputFromTheFileStoreEndsTheCall()
+    public async Task DeeplyNestedInputFromTheFileStoreEndsTheCallAsync()
     {
         var shell = new Shell();
         var store = new TopwaterFileStore(shell);
@@ -182,7 +188,7 @@ public class AgentsTests
     }
 
     [Fact]
-    public async Task ExecutorValidatesItsArguments()
+    public async Task ExecutorValidatesItsArgumentsAsync()
     {
         Assert.Throws<ArgumentNullException>(() => new TopwaterShellExecutor(null!));
         Assert.Throws<ArgumentOutOfRangeException>(() => new TopwaterShellExecutor(new Shell(), 0));
@@ -194,7 +200,7 @@ public class AgentsTests
     }
 
     [Fact]
-    public async Task ParallelToolCallsRunOneAtATime()
+    public async Task ParallelToolCallsRunOneAtATimeAsync()
     {
         var shell = new Shell();
         await using var executor = new TopwaterShellExecutor(shell);
@@ -208,7 +214,7 @@ public class AgentsTests
     }
 
     [Fact]
-    public async Task FileStoreSharesTheShellsFiles()
+    public async Task FileStoreSharesTheShellsFilesAsync()
     {
         var shell = new Shell();
         await using var executor = new TopwaterShellExecutor(shell);
@@ -237,14 +243,14 @@ public class AgentsTests
     [InlineData("notes/../../x")]
     [InlineData("C:/x")]
     [InlineData("")]
-    public async Task FileStoreRefusesPathsOutsideItsRoot(string path)
+    public async Task FileStoreRefusesPathsOutsideItsRootAsync(string path)
     {
         var store = new TopwaterFileStore(new Shell());
         await Assert.ThrowsAsync<ArgumentException>(() => store.WriteAsync(path, "x"));
     }
 
     [Fact]
-    public async Task FileStoreDoesNotFollowLinksOutOfItsRoot()
+    public async Task FileStoreDoesNotFollowLinksOutOfItsRootAsync()
     {
         var shell = new Shell();
         await using var executor = new TopwaterShellExecutor(shell);
@@ -258,7 +264,7 @@ public class AgentsTests
     }
 
     [Fact]
-    public async Task FileStoreWritesAsTheAgentWithinTheShellsLimits()
+    public async Task FileStoreWritesAsTheAgentWithinTheShellsLimitsAsync()
     {
         var shell = new Shell(new ShellOptions { MaxFileSystemBytes = 1 << 20 });
         var store = new TopwaterFileStore(shell, "/");
@@ -269,7 +275,7 @@ public class AgentsTests
     }
 
     [Fact]
-    public async Task FileStoreRefusesMountedFolders()
+    public async Task FileStoreRefusesMountedFoldersAsync()
     {
         var shell = new Shell();
         await shell.MountAsync("/mnt/docs", new MemorySource(new Dictionary<string, object?> { ["a.md"] = "hi" }), MountMode.Staged);
@@ -286,7 +292,7 @@ public class AgentsTests
 public class AgentsNoHostProcessTests
 {
     /// <summary>The direct children of this process, read from /proc, while <paramref name="run"/> goes on.</summary>
-    private static async Task<(T Result, HashSet<string> Children)> WatchChildren<T>(Func<Task<T>> run)
+    private static async Task<(T Result, HashSet<string> Children)> WatchChildrenAsync<T>(Func<Task<T>> run)
     {
         var seen = new HashSet<string>();
         using var done = new CancellationTokenSource();
@@ -316,7 +322,7 @@ public class AgentsNoHostProcessTests
     }
 
     [Fact]
-    public async Task AFrameworkAgentStartsNoHostProcess()
+    public async Task AFrameworkAgentStartsNoHostProcessAsync()
     {
         if (!OperatingSystem.IsLinux())
         {
@@ -329,7 +335,7 @@ public class AgentsNoHostProcessTests
         var model = new AgentsTests.ScriptedModel("run_shell", $"sleep 0.5; touch {hostMarker}; bash -c 'echo $$' > /dev/null; uname -n");
         AIAgent agent = model.AsAIAgent(tools: [executor.AsAIFunction(requireApproval: false)]);
 
-        var (response, children) = await WatchChildren(() => agent.RunAsync("Go."));
+        var (response, children) = await WatchChildrenAsync(() => agent.RunAsync("Go."));
 
         Assert.Equal("The tool said: topwater\n\nexit_code: 0", response.Text);
         Assert.Empty(children);
@@ -338,7 +344,7 @@ public class AgentsNoHostProcessTests
 
         // the watch does see a process: the framework's own LocalShellExecutor starts one for the same kind of command
         await using var local = new LocalShellExecutor(new LocalShellExecutorOptions { Mode = ShellMode.Stateless });
-        var (_, localChildren) = await WatchChildren(() => local.RunAsync("sleep 0.5"));
+        var (_, localChildren) = await WatchChildrenAsync(() => local.RunAsync("sleep 0.5"));
         Assert.NotEmpty(localChildren);
     }
 }

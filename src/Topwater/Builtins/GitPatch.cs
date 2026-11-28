@@ -1,6 +1,12 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 using static Topwater.GitCore;
 using FileMap = System.Collections.Generic.Dictionary<string, (string Mode, string Sha)>;
 
@@ -12,7 +18,7 @@ internal static partial class Git
 
     /// <summary>One file's part of a unified diff. Old/New are paths (null: /dev/null); hunks are
     /// (old start, old count, new start, new count, [(sign, line)]), lines as Latin-1 strings (one char per byte).</summary>
-    sealed class FilePatch
+    private sealed class FilePatch
     {
         public string? Old, New, OldMode, NewMode;
         public int Similarity = 100;
@@ -20,19 +26,23 @@ internal static partial class Git
         public List<(int Os, int Oc, int Ns, int Nc, List<(char Sign, string Text)> Lines)> Hunks = [];
 
         public (int Ins, int Dels) Counts() =>
-            (Hunks.Sum(h => h.Lines.Count(l => l.Sign == '+')), Hunks.Sum(h => h.Lines.Count(l => l.Sign == '-')));
+            (this.Hunks.Sum(h => h.Lines.Count(l => l.Sign == '+')), this.Hunks.Sum(h => h.Lines.Count(l => l.Sign == '-')));
 
         public void Reverse()
         {
-            (Old, New, OldMode, NewMode) = (New, Old, NewMode, OldMode);
-            Hunks = Hunks.Select(h => (h.Ns, h.Nc, h.Os, h.Oc, h.Lines.Select(l => (l.Sign switch { '+' => '-', '-' => '+', var s => s }, l.Text)).ToList())).ToList();
+            (this.Old, this.New, this.OldMode, this.NewMode) = (this.New, this.Old, this.NewMode, this.OldMode);
+            this.Hunks = this.Hunks.Select(h => (h.Ns, h.Nc, h.Os, h.Oc, h.Lines.Select(l => (l.Sign switch { '+' => '-', '-' => '+', var s => s }, l.Text)).ToList())).ToList();
         }
     }
 
     /// <summary>A name as git quotes it ("a\tb", octal escapes for other bytes) back to the name.</summary>
-    static string CUnquote(string s)
+    private static string CUnquote(string s)
     {
-        if (!(s.Length >= 2 && s[0] == '"' && s[^1] == '"')) return s;
+        if (!(s.Length >= 2 && s[0] == '"' && s[^1] == '"'))
+        {
+            return s;
+        }
+
         var output = new List<byte>();
         var body = s[1..^1];
         for (int i = 0; i < body.Length;)
@@ -49,7 +59,13 @@ internal static partial class Git
                 }
                 output.AddRange(n switch
                 {
-                    'a' => [7], 'b' => [8], 't' => [9], 'n' => [10], 'v' => [11], 'f' => [12], 'r' => [13],
+                    'a' => [7],
+                    'b' => [8],
+                    't' => [9],
+                    'n' => [10],
+                    'v' => [11],
+                    'f' => [12],
+                    'r' => [13],
                     _ => ByteText.Encode(n.ToString()),
                 });
                 i += 2;
@@ -64,16 +80,24 @@ internal static partial class Git
 
     /// <summary>The file patches in a unified diff (git's extended headers or plain diff -u). Text around them, such as a
     /// mail's message or signature, is skipped. A hunk cut short or with a stray line is a corrupt patch.</summary>
-    static List<FilePatch> ParsePatch(byte[] data, int strip)
+    private static List<FilePatch> ParsePatch(byte[] data, int strip)
     {
         var lines = SplitLines(data);
         int n = lines.Count;
         string TextAt(int k) => Text(lines[k]).TrimEnd('\n');
         static string? Name(string raw, int cut)
         {
-            if (!raw.StartsWith('"')) raw = raw.Split('\t', 2)[0];
+            if (!raw.StartsWith('"'))
+            {
+                raw = raw.Split('\t', 2)[0];
+            }
+
             raw = CUnquote(raw.TrimEnd());
-            if (raw == "/dev/null") return null;
+            if (raw == "/dev/null")
+            {
+                return null;
+            }
+
             var parts = raw.Split('/');
             return parts.Length > cut ? string.Join("/", parts[cut..]) : raw;
         }
@@ -89,29 +113,66 @@ internal static partial class Git
                 fp = new FilePatch();
                 var rest = t[11..];
                 var m = Regex.Match(rest, @"\A(""(?:[^""\\]|\\.)*""|\S+) (""(?:[^""\\]|\\.)*""|\S+)\z");
-                if (!m.Success) m = Regex.Match(rest, @"\A(a/.*) (b/.*)\z");
-                if (m.Success) (fp.Old, fp.New) = (Name(m.Groups[1].Value, strip), Name(m.Groups[2].Value, strip));
+                if (!m.Success)
+                {
+                    m = Regex.Match(rest, @"\A(a/.*) (b/.*)\z");
+                }
+
+                if (m.Success)
+                {
+                    (fp.Old, fp.New) = (Name(m.Groups[1].Value, strip), Name(m.Groups[2].Value, strip));
+                }
+
                 i++;
                 while (i < n && !(TextAt(i) is var x && (x.StartsWith("diff --git ", StringComparison.Ordinal) || x.StartsWith("--- ", StringComparison.Ordinal) || x.StartsWith("@@ ", StringComparison.Ordinal))))
                 {
                     var h = TextAt(i);
-                    if (h.StartsWith("new file mode ", StringComparison.Ordinal)) (fp.Old, fp.NewMode) = (null, h[14..]);
-                    else if (h.StartsWith("deleted file mode ", StringComparison.Ordinal)) (fp.New, fp.OldMode) = (null, h[18..]);
-                    else if (h.StartsWith("old mode ", StringComparison.Ordinal)) fp.OldMode = h[9..];
-                    else if (h.StartsWith("new mode ", StringComparison.Ordinal)) fp.NewMode = h[9..];
+                    if (h.StartsWith("new file mode ", StringComparison.Ordinal))
+                    {
+                        (fp.Old, fp.NewMode) = (null, h[14..]);
+                    }
+                    else if (h.StartsWith("deleted file mode ", StringComparison.Ordinal))
+                    {
+                        (fp.New, fp.OldMode) = (null, h[18..]);
+                    }
+                    else if (h.StartsWith("old mode ", StringComparison.Ordinal))
+                    {
+                        fp.OldMode = h[9..];
+                    }
+                    else if (h.StartsWith("new mode ", StringComparison.Ordinal))
+                    {
+                        fp.NewMode = h[9..];
+                    }
                     else if (h.StartsWith("rename from ", StringComparison.Ordinal) || h.StartsWith("copy from ", StringComparison.Ordinal))
+                    {
                         (fp.Old, fp.Renamed) = (CUnquote(h.Split(' ', 3)[2]), h.StartsWith("rename", StringComparison.Ordinal));
+                    }
                     else if (h.StartsWith("rename to ", StringComparison.Ordinal) || h.StartsWith("copy to ", StringComparison.Ordinal))
+                    {
                         fp.New = CUnquote(h.Split(' ', 3)[2]);
+                    }
                     else if (h.StartsWith("similarity index ", StringComparison.Ordinal))
+                    {
                         fp.Similarity = h[17..].TrimEnd('%') is { Length: > 0 } sv && sv.All(char.IsAsciiDigit) && int.TryParse(sv, out var sim) ? sim : 0;
-                    else if (h.StartsWith("Binary files ", StringComparison.Ordinal) || h.StartsWith("GIT binary patch", StringComparison.Ordinal)) fp.Binary = true;
-                    else if (!h.StartsWith("index ", StringComparison.Ordinal) && !h.StartsWith("dissimilarity index ", StringComparison.Ordinal)) break;
+                    }
+                    else if (h.StartsWith("Binary files ", StringComparison.Ordinal) || h.StartsWith("GIT binary patch", StringComparison.Ordinal))
+                    {
+                        fp.Binary = true;
+                    }
+                    else if (!h.StartsWith("index ", StringComparison.Ordinal) && !h.StartsWith("dissimilarity index ", StringComparison.Ordinal))
+                    {
+                        break;
+                    }
+
                     i++;
                 }
                 if (i < n && TextAt(i).StartsWith("--- ", StringComparison.Ordinal))
                 {
-                    if (i + 1 >= n || !TextAt(i + 1).StartsWith("+++ ", StringComparison.Ordinal)) throw Corrupt(i + 1);
+                    if (i + 1 >= n || !TextAt(i + 1).StartsWith("+++ ", StringComparison.Ordinal))
+                    {
+                        throw Corrupt(i + 1);
+                    }
+
                     string? old = Name(TextAt(i)[4..], strip), @new = Name(TextAt(i + 1)[4..], strip);
                     fp.Old = old == null || !fp.Renamed ? old : fp.Old;
                     fp.New = @new == null || !fp.Renamed ? @new : fp.New;
@@ -134,7 +195,11 @@ internal static partial class Git
             while (i < n && TextAt(i).StartsWith("@@ ", StringComparison.Ordinal))
             {
                 var m = Regex.Match(TextAt(i), @"\A@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@");
-                if (!m.Success) throw Corrupt(i);
+                if (!m.Success)
+                {
+                    throw Corrupt(i);
+                }
+
                 static int Num(Group gr) => gr.Success ? int.Parse(gr.Value) : 1;
                 int os = int.Parse(m.Groups[1].Value), oc = Num(m.Groups[2]), ns = int.Parse(m.Groups[3].Value), nc = Num(m.Groups[4]);
                 i++;
@@ -142,7 +207,11 @@ internal static partial class Git
                 int ro = oc, rn = nc;
                 while (ro > 0 || rn > 0)
                 {
-                    if (i >= n) throw Corrupt(i);
+                    if (i >= n)
+                    {
+                        throw Corrupt(i);
+                    }
+
                     var line = lines[i];
                     char sign = line is "\n" or "\r\n" ? '\0' : line[0];
                     if (sign == '\\' && body.Count > 0)
@@ -151,11 +220,28 @@ internal static partial class Git
                         i++;
                         continue;
                     }
-                    if (sign is '\0' or ' ') (ro, rn) = (ro - 1, rn - 1);
-                    else if (sign == '-') ro--;
-                    else if (sign == '+') rn--;
-                    else throw Corrupt(i);
-                    if (ro < 0 || rn < 0) throw Corrupt(i);
+                    if (sign is '\0' or ' ')
+                    {
+                        (ro, rn) = (ro - 1, rn - 1);
+                    }
+                    else if (sign == '-')
+                    {
+                        ro--;
+                    }
+                    else if (sign == '+')
+                    {
+                        rn--;
+                    }
+                    else
+                    {
+                        throw Corrupt(i);
+                    }
+
+                    if (ro < 0 || rn < 0)
+                    {
+                        throw Corrupt(i);
+                    }
+
                     body.Add((sign == '\0' ? ' ' : sign, sign != '\0' ? line[1..] : line));
                     i++;
                 }
@@ -171,26 +257,50 @@ internal static partial class Git
         return output;
     }
 
-    sealed class ApplyFailed : Exception;
+    private sealed class ApplyFailed : Exception;
 
     /// <summary>Every index at or after pos where pre occurs in lines, in linear time (Knuth-Morris-Pratt over the lines), so
     /// a file of identical lines cannot make the search quadratic.</summary>
-    static List<int> FindLines(List<string> lines, List<string> pre, int pos, Action check)
+    private static List<int> FindLines(List<string> lines, List<string> pre, int pos, Action check)
     {
-        if (pre.Count == 0) return Enumerable.Range(pos, Math.Max(0, lines.Count + 1 - pos)).ToList();
+        if (pre.Count == 0)
+        {
+            return Enumerable.Range(pos, Math.Max(0, lines.Count + 1 - pos)).ToList();
+        }
+
         var fail = new int[pre.Count];
         for (int i = 1, k = 0; i < pre.Count; i++)
         {
-            while (k > 0 && pre[i] != pre[k]) k = fail[k - 1];
-            if (pre[i] == pre[k]) k++;
+            while (k > 0 && pre[i] != pre[k])
+            {
+                k = fail[k - 1];
+            }
+
+            if (pre[i] == pre[k])
+            {
+                k++;
+            }
+
             fail[i] = k;
         }
         var hits = new List<int>();
         for (int i = pos, k = 0; i < lines.Count; i++)
         {
-            if (i % 4096 == 0) check();
-            while (k > 0 && lines[i] != pre[k]) k = fail[k - 1];
-            if (lines[i] == pre[k]) k++;
+            if (i % 4096 == 0)
+            {
+                check();
+            }
+
+            while (k > 0 && lines[i] != pre[k])
+            {
+                k = fail[k - 1];
+            }
+
+            if (lines[i] == pre[k])
+            {
+                k++;
+            }
+
             if (k == pre.Count)
             {
                 hits.Add(i - k + 1);
@@ -202,7 +312,7 @@ internal static partial class Git
 
     /// <summary>data with fp's hunks applied. Each hunk's lines must match exactly, though it may sit at an offset from the line
     /// the patch names (nearest first); there is no fuzz.</summary>
-    static byte[] ApplyHunks(Cmd g, byte[] data, FilePatch fp, string path, bool verbose)
+    private static byte[] ApplyHunks(Cmd g, byte[] data, FilePatch fp, string path, bool verbose)
     {
         var lines = SplitLines(data);
         var output = new List<string>();
@@ -216,17 +326,30 @@ internal static partial class Git
             int start = (oc > 0 ? os - 1 : os) + offset;
             int? found = null;
             foreach (var p in FindLines(lines, pre, pos, g.Check))  // the nearest, and after the named line on a tie
-                if (found is not { } f || Math.Abs(p - start) < Math.Abs(f - start) || (Math.Abs(p - start) == Math.Abs(f - start) && p >= start)) found = p;
+            {
+                if (found is not { } f || Math.Abs(p - start) < Math.Abs(f - start) || (Math.Abs(p - start) == Math.Abs(f - start) && p >= start))
+                {
+                    found = p;
+                }
+            }
+
             if (found is not { } at)
             {
-                if (verbose) g.Err(SubMsg("apply", "searching", ("lines", Text(string.Concat(pre)))) + "\n");
+                if (verbose)
+                {
+                    g.Err(SubMsg("apply", "searching", ("lines", Text(string.Concat(pre)))) + "\n");
+                }
+
                 g.Err(SubMsg("apply", "patchFailed", ("path", path), ("line", os.ToString())) + "\n");
                 throw new ApplyFailed();
             }
             int moved = at - (oc > 0 ? os - 1 : os);
             if (moved != 0 && verbose)
+            {
                 g.Err(SubMsg("apply", "hunkOffset", ("number", (k + 1).ToString()), ("line", (at + 1).ToString()),
                     ("offset", $"{moved} line{(Math.Abs(moved) != 1 ? "s" : "")}")) + "\n");
+            }
+
             output.AddRange(lines.GetRange(pos, at - pos));
             output.AddRange(post);
             (pos, offset) = (at + pre.Count, moved);
@@ -237,20 +360,36 @@ internal static partial class Git
 
     /// <summary>Checks every file patch against the work tree and/or the index, then writes them all, or nothing when one fails
     /// (printing why). index and worktree: git apply --index; index only: --cached.</summary>
-    static bool ApplyPatches(Cmd g, Repo? repo, string top, List<FilePatch> patches, bool index, bool worktree, bool verbose, bool check)
+    private static bool ApplyPatches(Cmd g, Repo? repo, string top, List<FilePatch> patches, bool index, bool worktree, bool verbose, bool check)
     {
         var fs = g.Ctx.Fs;
         var entries = repo != null && index ? repo.Index().Where(e => e.Stage == 0).ToDictionary(e => e.Path, StringComparer.Ordinal) : new Dictionary<string, Entry>(StringComparer.Ordinal);
         var state = new Dictionary<string, (string Mode, byte[] Data)?>(StringComparer.Ordinal);  // path -> (mode, data) after the patches so far; null: removed
         (string Mode, byte[] Data)? Current(string p)
         {
-            if (state.TryGetValue(p, out var s)) return s;
+            if (state.TryGetValue(p, out var s))
+            {
+                return s;
+            }
+
             if (worktree)
             {
                 var full = top.TrimEnd('/') + "/" + p;
-                if (repo != null) return repo.WtStat(p);
-                if (fs.IsSymlink(full)) return ("120000", ByteText.Encode(fs.ReadLink(full)));
-                if (fs.IsFile(full)) return ((fs.Stat(full).Mode & 0x40) != 0 ? "100755" : "100644", fs.ReadAllBytes(full));
+                if (repo != null)
+                {
+                    return repo.WtStat(p);
+                }
+
+                if (fs.IsSymlink(full))
+                {
+                    return ("120000", ByteText.Encode(fs.ReadLink(full)));
+                }
+
+                if (fs.IsFile(full))
+                {
+                    return ((fs.Stat(full).Mode & 0x40) != 0 ? "100755" : "100644", fs.ReadAllBytes(full));
+                }
+
                 return null;
             }
             return entries.TryGetValue(p, out var e) ? (e.Mode, repo!.Typed(e.Sha, "blob")) : null;
@@ -262,7 +401,10 @@ internal static partial class Git
             for (int k = 1; k <= parts.Length; k++)
             {
                 var above = string.Join("/", parts[..k]);
-                if ((state.TryGetValue(above, out var sv) && sv != null) || (worktree && fs.IsSymlink(top.TrimEnd('/') + "/" + above))) return true;
+                if ((state.TryGetValue(above, out var sv) && sv != null) || (worktree && fs.IsSymlink(top.TrimEnd('/') + "/" + above)))
+                {
+                    return true;
+                }
             }
             return false;
         }
@@ -271,12 +413,19 @@ internal static partial class Git
         {
             var path = fp.New ?? fp.Old ?? "";
             foreach (var p in new[] { fp.Old, fp.New })
+            {
                 if (p != null)
                 {
                     try { CheckPath(p); }  // both sides: a rename must not reach outside the work tree either
                     catch (GitException) { throw SubFatal("apply", "invalidPath", ("path", p)); }
                 }
-            if (verbose) g.Err(SubMsg("apply", "checking", ("path", path)) + "\n");
+            }
+
+            if (verbose)
+            {
+                g.Err(SubMsg("apply", "checking", ("path", path)) + "\n");
+            }
+
             if (fp.Binary)
             {
                 g.Err(SubMsg("apply", "binary", ("path", path)) + "\n");
@@ -336,18 +485,35 @@ internal static partial class Git
                 ok = false;
                 continue;
             }
-            if (fp.Old != null && fp.Old != fp.New) state[fp.Old] = null;
+            if (fp.Old != null && fp.Old != fp.New)
+            {
+                state[fp.Old] = null;
+            }
+
             if (fp.New != null)
             {
                 var mode = fp.NewMode ?? oldMode ?? "100644";
                 if (mode != "120000")  // any executable bit makes an executable file, as git reads modes
+                {
                     mode = mode.Length > 0 && mode.All(ch => ch is >= '0' and <= '7') && (Convert.ToInt64(mode.Length > 20 ? mode[^20..] : mode, 8) & 0x49) != 0 ? "100755" : "100644";
+                }
+
                 state[fp.New] = (mode, newData);
             }
         }
-        if (!ok || check) return ok;
+        if (!ok || check)
+        {
+            return ok;
+        }
+
         foreach (var fp in patches)
-            if (verbose) g.Err(SubMsg("apply", "appliedCleanly", ("path", fp.New ?? fp.Old ?? "")) + "\n");
+        {
+            if (verbose)
+            {
+                g.Err(SubMsg("apply", "appliedCleanly", ("path", fp.New ?? fp.Old ?? "")) + "\n");
+            }
+        }
+
         foreach (var (p, v) in state)
         {
             g.Check();
@@ -356,14 +522,27 @@ internal static partial class Git
                 var full = top.TrimEnd('/') + "/" + p;
                 if (v is not { } put)
                 {
-                    if (repo != null) repo.WtRemove(p);
-                    else if (fs.Exists(full, false)) fs.Delete(full);
+                    if (repo != null)
+                    {
+                        repo.WtRemove(p);
+                    }
+                    else if (fs.Exists(full, false))
+                    {
+                        fs.Delete(full);
+                    }
                 }
                 else
                 {
                     fs.CreateDirectory(VirtualFileSystem.GetParent(full), parents: true);
-                    if (fs.IsSymlink(full) || (put.Mode == "120000" && fs.Exists(full, false))) fs.Delete(full);  // a link is replaced, never written through
-                    if (put.Mode == "120000") fs.CreateSymlink(full, ByteText.Decode(put.Data));
+                    if (fs.IsSymlink(full) || (put.Mode == "120000" && fs.Exists(full, false)))
+                    {
+                        fs.Delete(full);  // a link is replaced, never written through
+                    }
+
+                    if (put.Mode == "120000")
+                    {
+                        fs.CreateSymlink(full, ByteText.Decode(put.Data));
+                    }
                     else
                     {
                         fs.WriteAllBytes(full, put.Data);
@@ -373,7 +552,10 @@ internal static partial class Git
             }
             if (index)
             {
-                if (v is not { } put) entries.Remove(p);
+                if (v is not { } put)
+                {
+                    entries.Remove(p);
+                }
                 else
                 {
                     var sha = repo!.Put("blob", put.Data);
@@ -381,19 +563,26 @@ internal static partial class Git
                 }
             }
         }
-        if (index) repo!.SaveIndex(entries.Values.OrderBy(e => e.Path, ByBytes));
+        if (index)
+        {
+            repo!.SaveIndex(entries.Values.OrderBy(e => e.Path, ByBytes));
+        }
+
         return true;
     }
 
-    static void ApplyStat(Cmd g, List<FilePatch> patches, bool numstat, bool stat, bool summary)
+    private static void ApplyStat(Cmd g, List<FilePatch> patches, bool numstat, bool stat, bool summary)
     {
         static string Label(FilePatch fp) => fp.Old != null && fp.New != null && fp.Old != fp.New ? $"{fp.Old} => {fp.New}" : CQuote(fp.New ?? fp.Old ?? "");
         if (numstat)
+        {
             foreach (var fp in patches)
             {
                 var (a, d) = fp.Counts();
                 g.Out((fp.Binary ? "-\t-\t" : $"{a}\t{d}\t") + Label(fp) + "\n");
             }
+        }
+
         if (stat)
         {
             var names = patches.Select(Label).ToList();
@@ -404,30 +593,53 @@ internal static partial class Git
             {
                 var (a, d) = patches[k].Counts();
                 int total = a + d;
-                if (topChange > room) (a, d) = ((a * room + topChange - 1) / topChange, (d * room + topChange - 1) / topChange);  // rounded up: a change never vanishes
+                if (topChange > room)
+                {
+                    (a, d) = ((a * room + topChange - 1) / topChange, (d * room + topChange - 1) / topChange);  // rounded up: a change never vanishes
+                }
+
                 g.Out($" {names[k].PadRight(width)} |{total,5} {new string('+', a)}{new string('-', d)}\n");
             }
             int ins = patches.Sum(fp => fp.Counts().Ins), dels = patches.Sum(fp => fp.Counts().Dels), files = patches.Count;
             g.Out($" {files} file{(files != 1 ? "s" : "")} changed, {ins} insertion{(ins != 1 ? "s" : "")}(+), {dels} deletion{(dels != 1 ? "s" : "")}(-)\n");
         }
         if (summary)
+        {
             foreach (var fp in patches)
             {
-                if (fp.Old == null) g.Out($" create mode {fp.NewMode ?? "100644"} {CQuote(fp.New!)}\n");
-                else if (fp.New == null) g.Out($" delete mode {fp.OldMode ?? "100644"} {CQuote(fp.Old)}\n");
+                if (fp.Old == null)
+                {
+                    g.Out($" create mode {fp.NewMode ?? "100644"} {CQuote(fp.New!)}\n");
+                }
+                else if (fp.New == null)
+                {
+                    g.Out($" delete mode {fp.OldMode ?? "100644"} {CQuote(fp.Old)}\n");
+                }
                 else
                 {
-                    if (fp.Old != fp.New) g.Out($" rename {RenameLabel(fp.Old, fp.New)} ({fp.Similarity}%)\n");
-                    if (fp.OldMode != null && fp.NewMode != null && fp.OldMode != fp.NewMode) g.Out($" mode change {fp.OldMode} => {fp.NewMode} {CQuote(fp.New)}\n");
+                    if (fp.Old != fp.New)
+                    {
+                        g.Out($" rename {RenameLabel(fp.Old, fp.New)} ({fp.Similarity}%)\n");
+                    }
+
+                    if (fp.OldMode != null && fp.NewMode != null && fp.OldMode != fp.NewMode)
+                    {
+                        g.Out($" mode change {fp.OldMode} => {fp.NewMode} {CQuote(fp.New)}\n");
+                    }
                 }
             }
+        }
     }
 
-    static int GitApply(Cmd g, List<string> args)
+    private static int GitApply(Cmd g, List<string> args)
     {
         var o = Parse("apply", args);
         var repo = g.FindRepo();
-        if (repo == null && (o.Has("\x05") || o.Has("\x06"))) repo = g.Repo();  // the index needs a repository: fails with git's message
+        if (repo == null && (o.Has("\x05") || o.Has("\x06")))
+        {
+            repo = g.Repo();  // the index needs a repository: fails with git's message
+        }
+
         var top = repo != null ? repo.Top : g.Cwd;
         var pv = o.Val("p") ?? "";
         int strip = pv.Length > 0 && pv.All(char.IsAsciiDigit) && int.TryParse(pv, out var sp) ? sp : 1;
@@ -435,27 +647,48 @@ internal static partial class Git
         foreach (var f in o.Args.Count > 0 ? o.Args : ["-"])
         {
             byte[] data;
-            if (f == "-") data = ByteText.Encode(g.Ctx.StdinText);
+            if (f == "-")
+            {
+                data = ByteText.Encode(g.Ctx.StdinText);
+            }
             else
             {
                 var path = VirtualFileSystem.Normalize(g.Cwd, f);
                 if (!g.Ctx.Fs.IsFile(path))
+                {
                     throw new GitException(SubMsg("apply", "cannotOpen", ("file", f), ("errno", g.Ctx.Fs.IsDirectory(path) ? "Is a directory" : "No such file or directory")), 128);
+                }
+
                 data = g.Ctx.Fs.ReadAllBytes(path);
             }
             patches.AddRange(ParsePatch(data, strip));
         }
-        if (patches.Count == 0) throw SubFatal("apply", "noPatches");
+        if (patches.Count == 0)
+        {
+            throw SubFatal("apply", "noPatches");
+        }
+
         if (repo != null && g.Cwd != repo.Top)
         {
             // from a subdirectory, files outside it are left alone, as git does
             var here = g.Cwd[(repo.Top.TrimEnd('/').Length + 1)..] + "/";
             patches = patches.Where(fp => (fp.New ?? fp.Old ?? "").StartsWith(here, StringComparison.Ordinal)).ToList();
         }
-        if (o.Has("R")) foreach (var fp in patches) fp.Reverse();
+        if (o.Has("R"))
+        {
+            foreach (var fp in patches)
+            {
+                fp.Reverse();
+            }
+        }
+
         bool informative = o.Has("\x01") || o.Has("\x02") || o.Has("\x03");
         ApplyStat(g, patches, o.Has("\x02"), o.Has("\x01"), o.Has("\x03"));
-        if (informative && !o.Has("\x07")) return 0;  // --stat and friends only describe the patch, even with --check
+        if (informative && !o.Has("\x07"))
+        {
+            return 0;  // --stat and friends only describe the patch, even with --check
+        }
+
         bool cached = o.Has("\x06");
         return ApplyPatches(g, repo, top, patches, index: cached || o.Has("\x05"), worktree: !cached, verbose: o.Has("v"), check: o.Has("\x04")) ? 0 : 1;
     }
@@ -464,20 +697,27 @@ internal static partial class Git
 
     /// <summary>RFC 2047 encoded words (=?UTF-8?q?J=C3=BCrgen?=, =?UTF-8?b?...?=) in a mail header, as git format-patch writes
     /// non-ASCII names and subjects; the space between two encoded words goes.</summary>
-    static string DecodeWords(string value)
+    private static string DecodeWords(string value)
     {
-        const string word = @"=\?([^?\s]+)\?([QqBb])\?([^?\s]*)\?=";
+        const string Word = @"=\?([^?\s]+)\?([QqBb])\?([^?\s]*)\?=";
         static string One(Match m)
         {
             string charset = m.Groups[1].Value.ToLowerInvariant(), kind = m.Groups[2].Value.ToLowerInvariant(), text = m.Groups[3].Value;
             try
             {
                 byte[] raw;
-                if (kind == "b") raw = Convert.FromBase64String(text + new string('=', (4 - text.Length % 4) % 4));
+                if (kind == "b")
+                {
+                    raw = Convert.FromBase64String(text + new string('=', (4 - text.Length % 4) % 4));
+                }
                 else
                 {
                     var q = text.Replace('_', ' ');
-                    if (q.Any(c => c > 0xff)) return m.Value;
+                    if (q.Any(c => c > 0xff))
+                    {
+                        return m.Value;
+                    }
+
                     raw = Encoding.Latin1.GetBytes(Regex.Replace(q, "=([0-9A-Fa-f]{2})", h => ((char)Convert.ToByte(h.Groups[1].Value, 16)).ToString()));
                 }
                 return charset switch
@@ -489,12 +729,12 @@ internal static partial class Git
             }
             catch (FormatException) { return m.Value; }
         }
-        value = Regex.Replace(value, $@"({word})\s+(?={word})", "$1");
-        return Regex.Replace(value, word, One);
+        value = Regex.Replace(value, $@"({Word})\s+(?={Word})", "$1");
+        return Regex.Replace(value, Word, One);
     }
 
     /// <summary>(name, email, date, subject, body, patch) from one message as git format-patch writes it.</summary>
-    static (string Name, string Email, string? Date, string Subject, string Body, byte[] Patch) ParseMail(string text)
+    private static (string Name, string Email, string? Date, string Subject, string Body, byte[] Patch) ParseMail(string text)
     {
         int cut = text.IndexOf("\n\n", StringComparison.Ordinal);
         string head = cut >= 0 ? text[..cut] : text, rest = cut >= 0 ? text[(cut + 2)..] : "";
@@ -502,7 +742,10 @@ internal static partial class Git
         string? last = null;
         foreach (var line in head.Split('\n'))
         {
-            if (line.Length > 0 && line[0] is ' ' or '\t' && last != null) headers[last] += " " + line.Trim();
+            if (line.Length > 0 && line[0] is ' ' or '\t' && last != null)
+            {
+                headers[last] += " " + line.Trim();
+            }
             else if (line.Contains(':') && !line.StartsWith("From ", StringComparison.Ordinal))
             {
                 int colon = line.IndexOf(':');
@@ -511,7 +754,13 @@ internal static partial class Git
             }
         }
         foreach (var k in new[] { "from", "subject" })
-            if (headers.TryGetValue(k, out var hv)) headers[k] = DecodeWords(hv);
+        {
+            if (headers.TryGetValue(k, out var hv))
+            {
+                headers[k] = DecodeWords(hv);
+            }
+        }
+
         var from = headers.GetValueOrDefault("from", "");
         var m = Regex.Match(from, @"\A\s*(.*?)\s*<([^<>]*)>\s*\z", RegexOptions.Singleline);
         var (name, email) = m.Success ? (m.Groups[1].Value.Replace("\"", ""), m.Groups[2].Value) : (from, from);
@@ -537,29 +786,41 @@ internal static partial class Git
         return (name, email, headers.GetValueOrDefault("date"), subject, body, ByteText.Encode(patch));
     }
 
-    static readonly Regex MboxFrom = new(@"\AFrom \S+ \w{3} \w{3} [ \d]\d \d\d:\d\d:\d\d \d{4}");
+    private static readonly Regex s_mboxFrom = new(@"\AFrom \S+ \w{3} \w{3} [ \d]\d \d\d:\d\d:\d\d \d{4}");
 
     /// <summary>The messages in a mailbox: each starts at a line beginning 'From '; a file without one is a single message.</summary>
-    static List<string> SplitMbox(string text)
+    private static List<string> SplitMbox(string text)
     {
-        if (!text.StartsWith("From ", StringComparison.Ordinal)) return Regex.IsMatch(text, "^(From|Subject):", RegexOptions.Multiline) ? [text] : [];
+        if (!text.StartsWith("From ", StringComparison.Ordinal))
+        {
+            return Regex.IsMatch(text, "^(From|Subject):", RegexOptions.Multiline) ? [text] : [];
+        }
+
         var output = new List<string>();
         List<string>? cur = null;
         foreach (var line in text.Split('\n'))
         {
-            if (line.StartsWith("From ", StringComparison.Ordinal) && MboxFrom.IsMatch(line))
+            if (line.StartsWith("From ", StringComparison.Ordinal) && s_mboxFrom.IsMatch(line))
             {
-                if (cur != null) output.Add(string.Join("\n", cur));
+                if (cur != null)
+                {
+                    output.Add(string.Join("\n", cur));
+                }
+
                 cur = [];
                 continue;
             }
             cur?.Add(line);
         }
-        if (cur != null) output.Add(string.Join("\n", cur));
+        if (cur != null)
+        {
+            output.Add(string.Join("\n", cur));
+        }
+
         return output;
     }
 
-    static int GitAm(Cmd g, List<string> args)
+    private static int GitAm(Cmd g, List<string> args)
     {
         string? show = null;
         var rest = new List<string>();
@@ -570,18 +831,25 @@ internal static partial class Git
                 int eq = a.IndexOf('=');
                 show = eq >= 0 && eq + 1 < a.Length ? a[(eq + 1)..] : "raw";
             }
-            else rest.Add(a);
+            else
+            {
+                rest.Add(a);
+            }
         }
         var o = Parse("am", rest);
         var repo = g.Repo();
-        const string st = "rebase-apply";
-        bool busy = repo.GExists($"{st}/next");
-        string Mail(int k) => ByteText.Decode(repo.GRead($"{st}/{k:D4}") ?? []);
-        int Number() => int.TryParse((repo.GText($"{st}/next") ?? "1").Trim(), out var v) ? v : 1;
-        void Finish() => repo.Fs.Delete(repo.GPath(st), recursive: true);
+        const string St = "rebase-apply";
+        bool busy = repo.GExists($"{St}/next");
+        string Mail(int k) => ByteText.Decode(repo.GRead($"{St}/{k:D4}") ?? []);
+        int Number() => int.TryParse((repo.GText($"{St}/next") ?? "1").Trim(), out var v) ? v : 1;
+        void Finish() => repo.Fs.Delete(repo.GPath(St), recursive: true);
         if (o.Has("\x03") || o.Has("\x02") || o.Has("\x01") || show != null)
         {
-            if (!busy) throw SubFatal("am", "notInProgress");
+            if (!busy)
+            {
+                throw SubFatal("am", "notInProgress");
+            }
+
             if (show != null)
             {
                 var text = Mail(Number());
@@ -592,12 +860,17 @@ internal static partial class Git
             if (o.Has("\x03"))
             {
                 var orig = (repo.GText("ORIG_HEAD") ?? "").Trim() is { Length: > 0 } oh ? oh : head;
-                if ((repo.GText($"{st}/abort-safety") ?? "").Trim() != (head ?? ""))
+                if ((repo.GText($"{St}/abort-safety") ?? "").Trim() != (head ?? ""))
+                {
                     g.Err(SubMsg("am", "movedHead") + "\n");  // HEAD moved since the failure: only the session is dropped
+                }
                 else
                 {
                     SwitchTrees(g, repo, head, orig, force: true);
-                    if (orig != null && orig != head) repo.UpdateRef("HEAD", orig, "am --abort");
+                    if (orig != null && orig != head)
+                    {
+                        repo.UpdateRef("HEAD", orig, "am --abort");
+                    }
                 }
                 Finish();
                 return 0;
@@ -605,7 +878,7 @@ internal static partial class Git
             if (o.Has("\x02"))
             {
                 SwitchTrees(g, repo, head, head, force: true);
-                repo.GWrite($"{st}/next", $"{Number() + 1}\n");
+                repo.GWrite($"{St}/next", $"{Number() + 1}\n");
             }
             else
             {
@@ -617,40 +890,70 @@ internal static partial class Git
                     g.Out(SubMsg("am", "noChanges") + "\n" + SubMsg("am", "resolveHint") + "\n");
                     return 128;
                 }
-                if (!o.Has("q")) g.Out(SubMsg("am", "applying", ("subject", subject)) + "\n");
+                if (!o.Has("q"))
+                {
+                    g.Out(SubMsg("am", "applying", ("subject", subject)) + "\n");
+                }
+
                 AmCommit(g, repo, tree, name, email, date, subject, body);
-                repo.GWrite($"{st}/next", $"{Number() + 1}\n");
+                repo.GWrite($"{St}/next", $"{Number() + 1}\n");
             }
         }
         else
         {
-            if (busy) throw SubFatal("am", "inProgress");
+            if (busy)
+            {
+                throw SubFatal("am", "inProgress");
+            }
+
             var texts = new List<string>();
             foreach (var f in o.Args.Count > 0 ? o.Args : ["-"])
             {
                 if (f == "-") { texts.Add(g.Ctx.StdinText); continue; }
                 var path = VirtualFileSystem.Normalize(g.Cwd, f);
-                if (!g.Ctx.Fs.IsFile(path)) throw SubFatal("am", "cannotOpen", ("file", f), ("errno", "No such file or directory"));
+                if (!g.Ctx.Fs.IsFile(path))
+                {
+                    throw SubFatal("am", "cannotOpen", ("file", f), ("errno", "No such file or directory"));
+                }
+
                 texts.Add(ByteText.Decode(g.Ctx.Fs.ReadAllBytes(path)));
             }
             var mails = texts.SelectMany(SplitMbox).ToList();
-            if (mails.Count == 0) throw new GitException(SubMsg("am", "notPatch"), 128);
+            if (mails.Count == 0)
+            {
+                throw new GitException(SubMsg("am", "notPatch"), 128);
+            }
+
             var head = repo.Head();
-            for (int k = 1; k <= mails.Count; k++) repo.GWrite($"{st}/{k:D4}", mails[k - 1]);
-            repo.GWrite($"{st}/last", $"{mails.Count}\n");
-            repo.GWrite($"{st}/next", "1\n");
-            repo.GWrite($"{st}/abort-safety", (head ?? "") + "\n");
-            if (head != null) repo.GWrite("ORIG_HEAD", head + "\n");
+            for (int k = 1; k <= mails.Count; k++)
+            {
+                repo.GWrite($"{St}/{k:D4}", mails[k - 1]);
+            }
+
+            repo.GWrite($"{St}/last", $"{mails.Count}\n");
+            repo.GWrite($"{St}/next", "1\n");
+            repo.GWrite($"{St}/abort-safety", (head ?? "") + "\n");
+            if (head != null)
+            {
+                repo.GWrite("ORIG_HEAD", head + "\n");
+            }
+
             var staged = DiffFiles(TreeFiles(repo, head), IndexFiles(repo.Index()));
             if (staged.Count > 0)  // like git, the session is already set up and stays behind
+            {
                 throw SubFatal("am", "dirtyIndex", ("paths", string.Join(", ", staged.Select(c => c.Path))));
+            }
         }
-        int lastMail = int.TryParse((repo.GText($"{st}/last") ?? "0").Trim(), out var lv) ? lv : 0;
+        int lastMail = int.TryParse((repo.GText($"{St}/last") ?? "0").Trim(), out var lv) ? lv : 0;
         while (Number() <= lastMail)
         {
             int k = Number();
             var (name, email, date, subject, body, patch) = ParseMail(Mail(k));
-            if (!o.Has("q")) g.Out(SubMsg("am", "applying", ("subject", subject)) + "\n");
+            if (!o.Has("q"))
+            {
+                g.Out(SubMsg("am", "applying", ("subject", subject)) + "\n");
+            }
+
             List<FilePatch>? patches;
             try { patches = ParsePatch(patch, 1); }
             catch (GitException e)
@@ -660,26 +963,26 @@ internal static partial class Git
             }
             if (patches is { Count: 0 })
             {
-                repo.GWrite($"{st}/abort-safety", (repo.Head() ?? "") + "\n");
+                repo.GWrite($"{St}/abort-safety", (repo.Head() ?? "") + "\n");
                 g.Out(SubMsg("am", "emptyPatch") + "\n" + SubMsg("am", "resolveHint") + "\n");
                 return 128;
             }
             if (patches == null || !ApplyPatches(g, repo, repo.Top, patches, index: true, worktree: true, verbose: false, check: false))
             {
                 g.Err(SubMsg("am", "showHint") + "\n");
-                repo.GWrite($"{st}/abort-safety", (repo.Head() ?? "") + "\n");
+                repo.GWrite($"{St}/abort-safety", (repo.Head() ?? "") + "\n");
                 g.Out(SubMsg("am", "patchFailedAt", ("number", k.ToString("D4")), ("subject", subject)) + "\n" + SubMsg("am", "resolveHint") + "\n");
                 return 128;
             }
             var tree = repo.WriteTree(IndexFiles(repo.Index()));
             AmCommit(g, repo, tree, name, email, date, subject, body);
-            repo.GWrite($"{st}/next", $"{k + 1}\n");
+            repo.GWrite($"{St}/next", $"{k + 1}\n");
         }
         Finish();
         return 0;
     }
 
-    static void AmCommit(Cmd g, Repo repo, string tree, string name, string email, string? date, string subject, string body)
+    private static void AmCommit(Cmd g, Repo repo, string tree, string name, string email, string? date, string subject, string body)
     {
         var head = repo.Head();
         var author = g.Ident("author", name: name, email: email, date: date);
@@ -692,7 +995,7 @@ internal static partial class Git
 
     // ---------- format-patch ----------
 
-    static int GitFormatPatch(Cmd g, List<string> args)
+    private static int GitFormatPatch(Cmd g, List<string> args)
     {
         var o = Parse("format-patch", NumericShorthand(args));
         var repo = g.Repo();
@@ -708,13 +1011,27 @@ internal static partial class Git
                 exclude.Add(CommitOf(repo, left.Length > 0 ? left : "HEAD"));
                 include.Add(CommitOf(repo, right.Length > 0 ? right : "HEAD"));
             }
-            else if (limit != null) include.Add(CommitOf(repo, a));
-            else exclude.Add(CommitOf(repo, a));  // <since>: the commits after it, up to HEAD
+            else if (limit != null)
+            {
+                include.Add(CommitOf(repo, a));
+            }
+            else
+            {
+                exclude.Add(CommitOf(repo, a));  // <since>: the commits after it, up to HEAD
+            }
         }
-        if (include.Count == 0) include = [repo.Head() ?? throw Fatal("badDefaultRevision")];
+        if (include.Count == 0)
+        {
+            include = [repo.Head() ?? throw Fatal("badDefaultRevision")];
+        }
+
         var excluded = exclude.Count > 0 ? Ancestors(repo, exclude) : [];
         var order = WalkOrder(repo, include).Where(c => !excluded.Contains(c) && repo.Commit(c).Parents.Count < 2).ToList();
-        if (limit is { } l) order = order.Take(l).ToList();
+        if (limit is { } l)
+        {
+            order = order.Take(l).ToList();
+        }
+
         order.Reverse();
         int total = order.Count;
         var outDir = o.Val("o");
@@ -729,7 +1046,11 @@ internal static partial class Git
             var who = ParseIdent(c.Author);
             var lines = c.Message.TrimEnd('\n').Split('\n');
             int subjectEnd = Array.FindIndex(lines, x => x.Trim().Length == 0);
-            if (subjectEnd < 0) subjectEnd = lines.Length;
+            if (subjectEnd < 0)
+            {
+                subjectEnd = lines.Length;
+            }
+
             var subject = string.Join(" ", lines[..subjectEnd].Select(x => x.Trim()));
             var body = string.Join("\n", lines[subjectEnd..]).Trim('\n');
             FileMap a = TreeFiles(repo, c.Parents.Count > 0 ? c.Parents[0] : null), b = repo.Flatten(c.Tree);
@@ -759,12 +1080,12 @@ internal static partial class Git
 
     // ---------- bisect ----------
 
-    static List<string> BisectMarks(Repo repo, string kind) =>
+    private static List<string> BisectMarks(Repo repo, string kind) =>
         repo.Refs("refs/bisect/").Where(r => r.Name.StartsWith($"refs/bisect/{kind}-", StringComparison.Ordinal)).Select(r => r.Sha).ToList();
 
-    static void BisectLog(Repo repo, string text) => repo.GWrite("BISECT_LOG", [.. repo.GRead("BISECT_LOG") ?? [], .. ByteText.Encode(text)]);
+    private static void BisectLog(Repo repo, string text) => repo.GWrite("BISECT_LOG", [.. repo.GRead("BISECT_LOG") ?? [], .. ByteText.Encode(text)]);
 
-    static void BisectMark(Repo repo, string kind, string sha)
+    private static void BisectMark(Repo repo, string kind, string sha)
     {
         var c = repo.Commit(sha);
         repo.UpdateRef(kind == "bad" ? "refs/bisect/bad" : $"refs/bisect/{kind}-{sha}", sha);
@@ -772,15 +1093,19 @@ internal static partial class Git
     }
 
     /// <summary>About how many more steps n candidates take: log2, rounded down when n is close to a power of two.</summary>
-    static int BisectSteps(int n)
+    private static int BisectSteps(int n)
     {
-        if (n < 3) return 0;
+        if (n < 3)
+        {
+            return 0;
+        }
+
         int p = BitOperations.Log2((uint)n);
         return (1 << p) < 3 * (n - (1 << p)) ? p : p - 1;
     }
 
     /// <summary>Checks out the next commit to test, or reports the first bad one. Returns "wait", "next", "found" or "skipped".</summary>
-    static string BisectNext(Cmd g, Repo repo)
+    private static string BisectNext(Cmd g, Repo repo)
     {
         var bad = repo.ReadRef("refs/bisect/bad");
         var goods = BisectMarks(repo, "good");
@@ -794,7 +1119,11 @@ internal static partial class Git
         }
         var candidates = Ancestors(repo, [bad]);
         candidates.ExceptWith(Ancestors(repo, goods));
-        if (candidates.Count == 0) throw new GitException(SubMsg("bisect", "bothGoodAndBad", ("commit", bad)), 1);
+        if (candidates.Count == 0)
+        {
+            throw new GitException(SubMsg("bisect", "bothGoodAndBad", ("commit", bad)), 1);
+        }
+
         var skipped = BisectMarks(repo, "skip").ToHashSet(StringComparer.Ordinal);
         var order = WalkOrder(repo, [bad], candidates);
         order.Reverse();  // oldest first: of equally good splits, the older one is tested
@@ -809,7 +1138,9 @@ internal static partial class Git
             foreach (var c in order)  // oldest first, so a parent's count is known
             {
                 if (linear && inside[c].All(weight.ContainsKey))  // itself plus what its one parent reaches: linear time
+                {
                     weight[c] = 1 + (inside[c].Count > 0 ? weight[inside[c][0]] : 0);
+                }
                 else
                 {
                     // shortcut: with merges, counts reachable candidates per commit (quadratic); fine for the histories a machine holds
@@ -821,9 +1152,16 @@ internal static partial class Git
             }
             foreach (var c in order)
             {
-                if (skipped.Contains(c) || c == bad) continue;
+                if (skipped.Contains(c) || c == bad)
+                {
+                    continue;
+                }
+
                 int w = weight[c];
-                if (Math.Min(w, total - w) > bestScore) (best, bestScore, reach) = (c, Math.Min(w, total - w), w);
+                if (Math.Min(w, total - w) > bestScore)
+                {
+                    (best, bestScore, reach) = (c, Math.Min(w, total - w), w);
+                }
             }
         }
         if (best == null)
@@ -848,18 +1186,33 @@ internal static partial class Git
         return "next";
     }
 
-    static void BisectClear(Repo repo)
+    private static void BisectClear(Repo repo)
     {
-        foreach (var (name, _) in repo.Refs("refs/bisect/")) repo.DeleteRef(name);
-        foreach (var f in new[] { "BISECT_START", "BISECT_LOG" }) repo.GRemove(f);
+        foreach (var (name, _) in repo.Refs("refs/bisect/"))
+        {
+            repo.DeleteRef(name);
+        }
+
+        foreach (var f in new[] { "BISECT_START", "BISECT_LOG" })
+        {
+            repo.GRemove(f);
+        }
     }
 
-    static async Task<int> GitBisect(Cmd g, List<string> args)
+    private static async Task<int> GitBisectAsync(Cmd g, List<string> args)
     {
         var repo = g.Repo();
-        if (args.Count == 0) throw new GitException(SubMsg("bisect", "needCommand") + "\n\n" + SubSpec("bisect").Help.TrimEnd('\n'), 129);
+        if (args.Count == 0)
+        {
+            throw new GitException(SubMsg("bisect", "needCommand") + "\n\n" + SubSpec("bisect").Help.TrimEnd('\n'), 129);
+        }
+
         var (action, rest) = (args[0], args[1..]);
-        if (action.StartsWith('-')) Parse("bisect", [action]);  // bisect has no options: the usual unknown-option error
+        if (action.StartsWith('-'))
+        {
+            Parse("bisect", [action]);  // bisect has no options: the usual unknown-option error
+        }
+
         bool busy = repo.GExists("BISECT_START");
         string CommitArg(string rev)
         {
@@ -872,8 +1225,16 @@ internal static partial class Git
             BisectClear(repo);  // marks left without a session (bisect reset run from bisect run) go too
             repo.GWrite("BISECT_START", (repo.Branch() ?? repo.Head() ?? "") + "\n");
             BisectLog(repo, "git bisect start" + string.Concat(rest.Where(r => r != "--").Select(r => $" '{r}'")) + "\n");
-            if (revs.Count > 0) BisectMark(repo, "bad", revs[0]);
-            foreach (var r in revs.Skip(1)) BisectMark(repo, "good", r);
+            if (revs.Count > 0)
+            {
+                BisectMark(repo, "bad", revs[0]);
+            }
+
+            foreach (var r in revs.Skip(1))
+            {
+                BisectMark(repo, "good", r);
+            }
+
             BisectNext(g, repo);
             return 0;
         }
@@ -886,7 +1247,11 @@ internal static partial class Git
             }
             var kind = action switch { "old" => "good", "new" => "bad", _ => action };
             var shas = rest.Select(CommitArg).ToList();
-            foreach (var sha in shas.Count > 0 ? shas : [CommitArg("HEAD")]) BisectMark(repo, kind, sha);
+            foreach (var sha in shas.Count > 0 ? shas : [CommitArg("HEAD")])
+            {
+                BisectMark(repo, kind, sha);
+            }
+
             return BisectNext(g, repo) == "skipped" ? 2 : 0;
         }
         if (action == "reset")
@@ -898,14 +1263,25 @@ internal static partial class Git
             }
             var start = (repo.GText("BISECT_START") ?? "").Trim();
             var target = rest.Count > 0 ? rest[0] : start;
-            if (repo.ReadRef("refs/heads/" + target) is { } branchSha) MoveHead(g, repo, "refs/heads/" + target, branchSha, target, force: false, quiet: false);
-            else if (target.Length > 0) MoveHead(g, repo, null, CommitArg(target), target, force: false, quiet: false);
+            if (repo.ReadRef("refs/heads/" + target) is { } branchSha)
+            {
+                MoveHead(g, repo, "refs/heads/" + target, branchSha, target, force: false, quiet: false);
+            }
+            else if (target.Length > 0)
+            {
+                MoveHead(g, repo, null, CommitArg(target), target, force: false, quiet: false);
+            }
+
             BisectClear(repo);
             return 0;
         }
         if (action == "log")
         {
-            if (!busy) throw new GitException(SubMsg("bisect", "logNotBisecting"), 1);
+            if (!busy)
+            {
+                throw new GitException(SubMsg("bisect", "logNotBisecting"), 1);
+            }
+
             g.Out(ByteText.Decode(repo.GRead("BISECT_LOG") ?? []));
             return 0;
         }
@@ -916,7 +1292,11 @@ internal static partial class Git
                 g.Err(SubMsg("bisect", "needStart") + "\n");
                 return 1;
             }
-            if (rest.Count == 0) throw new GitException(SubMsg("bisect", "needCommand"), 1);
+            if (rest.Count == 0)
+            {
+                throw new GitException(SubMsg("bisect", "needCommand"), 1);
+            }
+
             if (repo.ReadRef("refs/bisect/bad") == null || BisectMarks(repo, "good").Count == 0)
             {
                 BisectNext(g, repo);
@@ -926,14 +1306,22 @@ internal static partial class Git
             while (true)
             {
                 g.Out(SubMsg("bisect", "running", ("command", shown)) + "\n");
-                int code = await g.Ctx.Shell.InvokeAsync(rest, g.Ctx.Io, g.Ctx.CancellationToken);
-                if (!g.Ctx.Fs.IsDirectory(g.Cwd)) g.Cwd = g.Ctx.Shell.Cwd;
+                int code = await g.Ctx.Shell.InvokeAsync(rest, g.Ctx.Io, g.Ctx.CancellationToken).ConfigureAwait(false);
+                if (!g.Ctx.Fs.IsDirectory(g.Cwd))
+                {
+                    g.Cwd = g.Ctx.Shell.Cwd;
+                }
+
                 if (code < 0 || code >= 128)
                 {
                     g.Err(SubMsg("bisect", "runFailed", ("code", code.ToString()), ("command", shown)) + "\n");
                     return 127;
                 }
-                if (!repo.GExists("BISECT_START")) return 1;  // the command ended the session (git bisect reset): nothing left to mark
+                if (!repo.GExists("BISECT_START"))
+                {
+                    return 1;  // the command ended the session (git bisect reset): nothing left to mark
+                }
+
                 BisectMark(repo, code == 125 ? "skip" : code == 0 ? "good" : "bad", repo.Head()!);
                 var result = BisectNext(g, repo);
                 if (result == "found")
@@ -946,7 +1334,10 @@ internal static partial class Git
                     g.Err(SubMsg("bisect", "runCannotContinue") + "\n");
                     return 2;
                 }
-                if (result == "wait") return 1;
+                if (result == "wait")
+                {
+                    return 1;
+                }
             }
         }
         g.Err(SubMsg("bisect", "notAvailable", ("action", action)) + "\n");

@@ -15,8 +15,11 @@
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageReleaseNotes>https://github.com/gr-ant/Topwater/releases/tag/v$(VersionPrefix)$(VersionSuffix.Insert(0, '-').TrimEnd('-'))</PackageReleaseNotes>
 
+    <!-- every public type and member has an XML doc comment (CS1591 is on) -->
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
-    <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
+    <NoWarn>$(NoWarn);CS1573</NoWarn>
+    <!-- the .editorconfig style rules are build warnings here; `dotnet format` fixes most (AGENTS.md, "C# style") -->
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
 
     <!-- symbols go to nuget.org's symbol server; sources are linked to the GitHub commit -->
     <IncludeSymbols>true</IncludeSymbols>

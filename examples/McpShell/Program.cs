@@ -1,9 +1,13 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
 // A terminal on the simulated machine, optionally with one MCP server mounted as a command.
 //
 //   dotnet run --project examples/McpShell
 //   dotnet run --project examples/McpShell -- NAME COMMAND [ARGS...]     (COMMAND starts a stdio MCP server)
 //
 // Then type what an agent would: `help`, `NAME --help`, `NAME some-tool --arg value | jq .`.
+using System;
+using System.Linq;
 using Topwater;
 using Topwater.Mcp;
 
@@ -23,9 +27,24 @@ if (args.Length >= 2)
 
 while (true)
 {
-    if (!Console.IsInputRedirected) Console.Write("agent@topwater:~$ ");
-    if (Console.ReadLine() is not { } line) break;
-    if (line.Trim().Length > 0) Console.Write(await BashTool.ExecuteAsync(shell, line));
+    if (!Console.IsInputRedirected)
+    {
+        Console.Write("agent@topwater:~$ ");
+    }
+
+    if (Console.ReadLine() is not { } line)
+    {
+        break;
+    }
+
+    if (line.Trim().Length > 0)
+    {
+        Console.Write(await BashTool.ExecuteAsync(shell, line));
+    }
 }
-if (mount is not null) await mount.DisposeAsync();
+if (mount is not null)
+{
+    await mount.DisposeAsync();
+}
+
 return 0;

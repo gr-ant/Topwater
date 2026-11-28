@@ -1,17 +1,25 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using System.Net;
+using System.Net.Http;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
-using Topwater;
+using System.Threading;
+using System.Threading.Tasks;
 using Topwater.AI;
 
 namespace Topwater.Tests;
 
 /// <summary>Answers like tests/web/server.py: the routes in tests/web/routes.json, and /echo with the request it got.</summary>
-sealed class FixtureHandler : HttpMessageHandler
+internal sealed class FixtureHandler : HttpMessageHandler
 {
-    static readonly JsonElement Routes = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "web", "routes.json"))).RootElement.GetProperty("routes");
-    static readonly string[] Echoed = ["content-type", "accept", "authorization", "user-agent", "x-test"];
+    private static readonly JsonElement s_routes = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "web", "routes.json"))).RootElement.GetProperty("routes");
+    private static readonly string[] s_echoed = ["content-type", "accept", "authorization", "user-agent", "x-test"];
 
     public List<HttpRequestMessage> Requests { get; } = [];
     public List<Dictionary<string, string>> Seen { get; } = [];
@@ -19,20 +27,31 @@ sealed class FixtureHandler : HttpMessageHandler
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
-        Requests.Add(request);
+        this.Requests.Add(request);
         var headers = request.Headers.NonValidated.Concat(request.Content?.Headers.NonValidated ?? default)
             .ToDictionary(h => h.Key.ToLowerInvariant(), h => string.Join(", ", h.Value));
-        if (request.Headers.Host is { } host) headers["host"] = host;
-        Seen.Add(headers);
-        if (Override != null) return await Override(request, ct);
+        if (request.Headers.Host is { } host)
+        {
+            headers["host"] = host;
+        }
+
+        this.Seen.Add(headers);
+        if (this.Override != null)
+        {
+            return await this.Override(request, ct);
+        }
+
         var body = request.Content == null ? [] : await request.Content.ReadAsByteArrayAsync(ct);
         var target = request.RequestUri!.PathAndQuery;
         int status; string reason; byte[] data; List<(string, string)> hs;
-        if (!Routes.TryGetProperty(target.Split('?')[0], out var r)) (status, reason, hs, data) = (404, "Not Found", [("Content-Type", "text/plain")], "no route\n"u8.ToArray());
+        if (!s_routes.TryGetProperty(target.Split('?')[0], out var r))
+        {
+            (status, reason, hs, data) = (404, "Not Found", [("Content-Type", "text/plain")], "no route\n"u8.ToArray());
+        }
         else if (r.TryGetProperty("echo", out _))
         {
             var lines = new List<string> { $"{request.Method.Method} {target}" };
-            lines.AddRange(Echoed.Where(headers.ContainsKey).Select(h => $"{h}: {headers[h]}"));
+            lines.AddRange(s_echoed.Where(headers.ContainsKey).Select(h => $"{h}: {headers[h]}"));
             (status, reason, hs, data) = (200, "OK", [("Content-Type", "text/plain")], [.. Encoding.UTF8.GetBytes(string.Join("\n", lines) + "\n\n"), .. body]);
         }
         else
@@ -43,7 +62,13 @@ sealed class FixtureHandler : HttpMessageHandler
         }
         var response = new HttpResponseMessage((HttpStatusCode)status) { ReasonPhrase = reason, Content = new ByteArrayContent(request.Method == HttpMethod.Head ? [] : data) };
         foreach (var (k, v) in hs.Append(("Content-Length", data.Length.ToString())))
-            if (!response.Headers.TryAddWithoutValidation(k, v)) response.Content.Headers.TryAddWithoutValidation(k, v);
+        {
+            if (!response.Headers.TryAddWithoutValidation(k, v))
+            {
+                response.Content.Headers.TryAddWithoutValidation(k, v);
+            }
+        }
+
         return response;
     }
 }
@@ -54,11 +79,11 @@ sealed class FixtureHandler : HttpMessageHandler
 /// </summary>
 public class WebAccessTests
 {
-    static readonly string Dir = Path.Combine(AppContext.BaseDirectory, "web");
-    static readonly Dictionary<string, JsonElement> Cases = File.ReadLines(Path.Combine(Dir, "cases.jsonl")).Where(l => l.Trim() != "")
+    private static readonly string s_dir = Path.Combine(AppContext.BaseDirectory, "web");
+    private static readonly Dictionary<string, JsonElement> s_cases = File.ReadLines(Path.Combine(s_dir, "cases.jsonl")).Where(l => l.Trim() != "")
         .Select(l => JsonDocument.Parse(l).RootElement).ToDictionary(c => c.GetProperty("id").GetString()!);
 
-    public static IEnumerable<object[]> Ids() => Cases.Keys.Select(id => new object[] { id });
+    public static IEnumerable<object[]> Ids() => s_cases.Keys.Select(id => new object[] { id });
 
     internal static WebPolicy FixturePolicy(HttpMessageHandler handler) => new()
     {
@@ -66,7 +91,7 @@ public class WebAccessTests
         ExplainBlocked = false, // the shared cases match real curl and wget, which only know that a name does not resolve
     };
 
-    static async Task<(Shell Shell, FixtureHandler Handler)> Make(Func<FixtureHandler, WebPolicy>? policy = null)
+    private static async Task<(Shell Shell, FixtureHandler Handler)> MakeAsync(Func<FixtureHandler, WebPolicy>? policy = null)
     {
         var handler = new FixtureHandler();
         var sh = new Shell().AllowWeb(policy?.Invoke(handler) ?? FixturePolicy(handler));
@@ -74,10 +99,10 @@ public class WebAccessTests
         return (sh, handler);
     }
 
-    static readonly JsonElement Routes = JsonDocument.Parse(File.ReadAllText(Path.Combine(Dir, "routes.json"))).RootElement.GetProperty("routes");
+    private static readonly JsonElement s_routes = JsonDocument.Parse(File.ReadAllText(Path.Combine(s_dir, "routes.json"))).RootElement.GetProperty("routes");
 
     /// <summary>Serves the "raw" routes on a loopback port, byte for byte as tests/web/server.py does, then closes.</summary>
-    static (TcpListener Listener, int Port) RawServer()
+    private static (TcpListener Listener, int Port) RawServer()
     {
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -94,7 +119,7 @@ public class WebAccessTests
                     var reader = new StreamReader(stream, Encoding.Latin1);
                     var target = (await reader.ReadLineAsync())!.Split(' ')[1];
                     while (!string.IsNullOrEmpty(await reader.ReadLineAsync())) { }
-                    var route = Routes.GetProperty(target);
+                    var route = s_routes.GetProperty(target);
                     await stream.WriteAsync(Encoding.Latin1.GetBytes(route.GetProperty("raw").GetString()!));
                     if (route.TryGetProperty("reset", out _)) // a reset (RST) instead of a close
                     {
@@ -111,7 +136,7 @@ public class WebAccessTests
     }
 
     /// <summary>The real connection path to <see cref="RawServer"/>: the wire cases are malformed responses a fake handler cannot send.</summary>
-    static async Task<Shell> WireShell(int port, Dictionary<string, Func<string>>? credentials = null)
+    private static async Task<Shell> WireShellAsync(int port, Dictionary<string, Func<string>>? credentials = null)
     {
         var sh = new Shell().AllowWeb(new WebPolicy
         {
@@ -124,25 +149,33 @@ public class WebAccessTests
 
     [Theory]
     [MemberData(nameof(Ids))]
-    public async Task Case(string id)
+    public async Task CaseAsync(string id)
     {
-        var c = Cases[id];
+        var c = s_cases[id];
         var script = c.GetProperty("script").GetString()!;
         ShellResult r;
         if (c.TryGetProperty("wire", out var wire) && wire.GetBoolean())
         {
             var (listener, port) = RawServer();
-            try { r = await (await WireShell(port)).RunAsync(script.Replace("http://api.test/", $"http://api.test:{port}/")); }
+            try { r = await (await WireShellAsync(port)).RunAsync(script.Replace("http://api.test/", $"http://api.test:{port}/")); }
             finally { listener.Stop(); }
         }
-        else r = await (await Make()).Shell.RunAsync(script);
+        else
+        {
+            r = await (await MakeAsync()).Shell.RunAsync(script);
+        }
+
         Assert.Equal(c.GetProperty("stdout").GetString(), r.Stdout);
-        if (c.GetProperty("stderr").ValueKind == JsonValueKind.String) Assert.Equal(c.GetProperty("stderr").GetString(), r.Stderr);
+        if (c.GetProperty("stderr").ValueKind == JsonValueKind.String)
+        {
+            Assert.Equal(c.GetProperty("stderr").GetString(), r.Stderr);
+        }
+
         Assert.Equal(c.GetProperty("exitCode").GetInt32(), r.ExitCode);
     }
 
     [Fact]
-    public async Task WithoutAPolicyThereIsNoNetwork()
+    public async Task WithoutAPolicyThereIsNoNetworkAsync()
     {
         var sh = new Shell();
         var r = await sh.RunAsync("curl -sS https://example.com/; echo $?; wget -q https://example.com/; echo $?");
@@ -151,9 +184,9 @@ public class WebAccessTests
     }
 
     [Fact]
-    public async Task BlockedHostsExplainThemselvesWhenAPolicyIsSet()
+    public async Task BlockedHostsExplainThemselvesWhenAPolicyIsSetAsync()
     {
-        var (sh, handler) = await Make(h => FixturePolicy(h));
+        var (sh, handler) = await MakeAsync(h => FixturePolicy(h));
         var explain = new Shell().AllowWeb(new WebPolicy { Domains = ["api.test"], Handler = new FixtureHandler() }); // explaining is the default
         var r = await explain.RunAsync("curl -sS https://evil.test/; curl -sS http://api.test/; curl -sS https://127.0.0.1/; curl -sS -X POST https://api.test/");
         Assert.Equal(
@@ -168,7 +201,7 @@ public class WebAccessTests
     }
 
     [Fact]
-    public async Task HttpsOnlyByDefault()
+    public async Task HttpsOnlyByDefaultAsync()
     {
         var sh = new Shell().AllowWeb(new WebPolicy { Domains = ["api.test"], Handler = new FixtureHandler(), ExplainBlocked = false });
         var r = await sh.RunAsync("curl -sS http://api.test/hello; echo $?; curl -s https://api.test/hello");
@@ -188,9 +221,9 @@ public class WebAccessTests
     [InlineData("http://api.test.evil.test/", 6)]
     [InlineData("http://evil.test/#@api.test/", 6)]
     [InlineData("http://api.test:80@evil.test/", 6)]
-    public async Task InternalAddressesAndLookalikesAreRefused(string url, int code)
+    public async Task InternalAddressesAndLookalikesAreRefusedAsync(string url, int code)
     {
-        var (sh, handler) = await Make();
+        var (sh, handler) = await MakeAsync();
         var r = await sh.RunAsync($"curl -s '{url}'; echo $?");
         Assert.Equal($"{code}\n", r.Stdout);
         Assert.Empty(handler.Requests);
@@ -203,8 +236,16 @@ public class WebAccessTests
             "::", "::1", "::ffff:10.0.0.1", "::7f00:1", "64:ff9b::a9fe:a9fe", "2002:7f00:1::", "fc00::1", "fe80::1", "fec0::1", "ff02::1", "2001::1", "2001:db8::1"];
         blocked = [.. blocked, "168.63.129.16", "192.88.99.1", "::ffff:0:a00:1", "100::1", "2001:20::1", "2001:2f::1", "3fff::1", "5f00::1"];
         string[] open = ["8.8.8.8", "1.1.1.1", "172.32.0.1", "100.128.0.1", "2606:4700::1111", "2002:808:808::"];
-        foreach (var a in blocked) Assert.True(WebAddresses.IsBlocked(IPAddress.Parse(a).GetAddressBytes()), a);
-        foreach (var a in open) Assert.False(WebAddresses.IsBlocked(IPAddress.Parse(a).GetAddressBytes()), a);
+        foreach (var a in blocked)
+        {
+            Assert.True(WebAddresses.IsBlocked(IPAddress.Parse(a).GetAddressBytes()), a);
+        }
+
+        foreach (var a in open)
+        {
+            Assert.False(WebAddresses.IsBlocked(IPAddress.Parse(a).GetAddressBytes()), a);
+        }
+
         Assert.Equal([127, 0, 0, 1], WebAddresses.ParseIPv4("2130706433"));
         Assert.Equal([127, 0, 0, 1], WebAddresses.ParseIPv4("0177.0.0.01"));
         Assert.Equal([127, 0, 0, 1], WebAddresses.ParseIPv4("0x7f.1"));
@@ -214,20 +255,20 @@ public class WebAccessTests
     }
 
     [Fact]
-    public async Task TheCredentialIsTheHostsAndNeverShown()
+    public async Task TheCredentialIsTheHostsAndNeverShownAsync()
     {
-        const string token = "s3cr3t-T0KEN-value";
-        var (sh, handler) = await Make(h => FixturePolicy(h));
+        const string Token = "s3cr3t-T0KEN-value";
+        var (sh, handler) = await MakeAsync(h => FixturePolicy(h));
         sh.AllowWeb(new WebPolicy
         {
             Domains = ["api.test", "other.test"], AllowHttp = true, Handler = handler,
-            Credentials = new Dictionary<string, Func<string>> { ["api.test"] = () => "Bearer " + token },
+            Credentials = new Dictionary<string, Func<string>> { ["api.test"] = () => "Bearer " + Token },
         });
         var r = await sh.RunAsync("curl -s -H 'Authorization: Bearer mine' -H 'Host: other.test' -u me:pw http://api.test/echo; curl -sv http://api.test/echo -o /dev/null");
         Assert.Contains("authorization: [REDACTED]\n", r.Stdout);
-        Assert.DoesNotContain(token, r.Stdout + r.Stderr);
+        Assert.DoesNotContain(Token, r.Stdout + r.Stderr);
         Assert.DoesNotContain("Authorization", r.Stderr);
-        Assert.All(handler.Seen, h => Assert.Equal("Bearer " + token, h["authorization"]));
+        Assert.All(handler.Seen, h => Assert.Equal("Bearer " + Token, h["authorization"]));
         Assert.All(handler.Seen, h => Assert.Equal("api.test", h.GetValueOrDefault("host", "api.test")));
 
         // a redirect to another allowed host gets neither the credential nor the agent's own Authorization
@@ -237,14 +278,14 @@ public class WebAccessTests
             : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("ok\n") });
         r = await sh.RunAsync("curl -sL -H 'Authorization: Bearer mine' http://api.test/go");
         Assert.Equal("ok\n", r.Stdout);
-        Assert.Equal("Bearer " + token, handler.Seen[0]["authorization"]);
+        Assert.Equal("Bearer " + Token, handler.Seen[0]["authorization"]);
         Assert.False(handler.Seen[1].ContainsKey("authorization"));
     }
 
     [Fact]
-    public async Task ResponsesAreCutAtTheCap()
+    public async Task ResponsesAreCutAtTheCapAsync()
     {
-        var (sh, _) = await Make(h => FixturePolicy(h));
+        var (sh, _) = await MakeAsync(h => FixturePolicy(h));
         sh.AllowWeb(new WebPolicy { Domains = ["api.test"], AllowHttp = true, MaxResponseBytes = 4, Handler = new FixtureHandler() });
         var r = await sh.RunAsync("curl -sS http://api.test/hello; echo \" $?\"; wget -q -O - http://api.test/hello; echo \" $?\"");
         Assert.Equal("hell 63\nhell 1\n", r.Stdout);
@@ -252,16 +293,20 @@ public class WebAccessTests
         // a gzip bomb stops at the cap too
         var handler = new FixtureHandler();
         var bomb = new MemoryStream();
-        using (var z = new System.IO.Compression.GZipStream(bomb, System.IO.Compression.CompressionLevel.Optimal)) z.Write(new byte[1_000_000]);
+        using (var z = new System.IO.Compression.GZipStream(bomb, System.IO.Compression.CompressionLevel.Optimal))
+        {
+            z.Write(new byte[1_000_000]);
+        }
+
         handler.Override = (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
-            { Content = new ByteArrayContent(bomb.ToArray()) { Headers = { { "Content-Encoding", "gzip" } } } });
+        { Content = new ByteArrayContent(bomb.ToArray()) { Headers = { { "Content-Encoding", "gzip" } } } });
         sh.AllowWeb(new WebPolicy { Domains = ["api.test"], AllowHttp = true, MaxResponseBytes = 10_000, Handler = handler });
         r = await sh.RunAsync("curl -s --compressed http://api.test/gzip | wc -c; echo ${PIPESTATUS[0]}");
         Assert.Equal("0\n63\n", r.Stdout);
     }
 
     [Fact]
-    public async Task RequestsAreCountedPerCallAndPerShell()
+    public async Task RequestsAreCountedPerCallAndPerShellAsync()
     {
         var handler = new FixtureHandler();
         var sh = new Shell().AllowWeb(new WebPolicy { Domains = ["api.test"], AllowHttp = true, MaxRequestsPerCall = 3, MaxRequests = 5, MaxRedirects = 50, Handler = handler });
@@ -275,9 +320,9 @@ public class WebAccessTests
     }
 
     [Fact]
-    public async Task RedirectsStopAtThePolicyLimit()
+    public async Task RedirectsStopAtThePolicyLimitAsync()
     {
-        var (sh, _) = await Make();
+        var (sh, _) = await MakeAsync();
         var r = await sh.RunAsync("curl -sSL http://api.test/loop");
         Assert.Equal("curl: (47) Maximum (10) redirects followed\n", r.Stderr);
         r = await sh.RunAsync("wget -O - http://api.test/loop; echo $?");
@@ -286,9 +331,9 @@ public class WebAccessTests
     }
 
     [Fact]
-    public async Task SlowAnswersTimeOut()
+    public async Task SlowAnswersTimeOutAsync()
     {
-        var (sh, handler) = await Make(h => FixturePolicy(h));
+        var (sh, handler) = await MakeAsync(h => FixturePolicy(h));
         handler.Override = async (_, ct) => { await Task.Delay(10_000, ct); return new HttpResponseMessage(); };
         var (r, took) = await TestHost.Timed(() => sh.RunAsync("curl -sS -m 0.2 http://api.test/hello; echo $?; wget -q -T 0.2 http://api.test/hello; echo $?"));
         Assert.Equal("28\n4\n", r.Stdout);
@@ -297,9 +342,9 @@ public class WebAccessTests
     }
 
     [Fact]
-    public async Task HugeHeadersAreRefused()
+    public async Task HugeHeadersAreRefusedAsync()
     {
-        var (sh, handler) = await Make();
+        var (sh, handler) = await MakeAsync();
         handler.Override = (_, _) =>
         {
             var m = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("x") };
@@ -311,34 +356,34 @@ public class WebAccessTests
     }
 
     [Fact]
-    public async Task HeaderInjectionIsRefused()
+    public async Task HeaderInjectionIsRefusedAsync()
     {
-        var (sh, handler) = await Make();
+        var (sh, handler) = await MakeAsync();
         var r = await sh.RunAsync("curl -sS -H $'X-Test: a\\r\\nX-Evil: b' http://api.test/echo; echo $?");
         Assert.Equal("43\n", r.Stdout);
         Assert.Empty(handler.Requests);
     }
 
     [Fact]
-    public async Task ForksDoNotInheritWebAccess()
+    public async Task ForksDoNotInheritWebAccessAsync()
     {
-        var (sh, _) = await Make();
+        var (sh, _) = await MakeAsync();
         var r = await sh.Fork().RunAsync("curl -s http://api.test/hello; echo $?");
         Assert.Equal("6\n", r.Stdout);
     }
 
-    const string CutSecret = "Bearer s3cr3t-T0KEN-value", CutToken = "s3cr3t-T0KEN-value";
+    private const string CutSecret = "Bearer s3cr3t-T0KEN-value", CutToken = "s3cr3t-T0KEN-value";
 
     /// <summary>Whether any 8 characters of the credential's token show.</summary>
-    static bool Leaks(string text) => Enumerable.Range(0, CutToken.Length - 7).Any(i => text.Contains(CutToken.Substring(i, 8), StringComparison.Ordinal));
+    private static bool Leaks(string text) => Enumerable.Range(0, CutToken.Length - 7).Any(i => text.Contains(CutToken.Substring(i, 8), StringComparison.Ordinal));
 
     [Fact]
-    public async Task ACutBodyFromAHostWithACredentialKeepsNothing()
+    public async Task ACutBodyFromAHostWithACredentialKeepsNothingAsync()
     {
         var (listener, port) = RawServer();
         try
         {
-            var sh = await WireShell(port, new(StringComparer.OrdinalIgnoreCase) { [$"api.test:{port}"] = () => CutSecret });
+            var sh = await WireShellAsync(port, new(StringComparer.OrdinalIgnoreCase) { [$"api.test:{port}"] = () => CutSecret });
             var recorder = sh.StartRecording();
             var r = await sh.RunAsync($"curl -sS --compressed http://api.test:{port}/secret-gzip-cut; echo rc=$?; curl -sS http://api.test:{port}/secret-cut; echo rc=$?; curl -sS http://api.test:{port}/reset-body; echo rc=$?");
             recorder.Stop();
@@ -352,7 +397,7 @@ public class WebAccessTests
     }
 
     [Fact]
-    public async Task ACompressedBodyCutAtTheCapNeverShowsTheCredential()
+    public async Task ACompressedBodyCutAtTheCapNeverShowsTheCredentialAsync()
     {
         var body = Encoding.ASCII.GetBytes(new string('x', 1000) + "Authorization: " + CutSecret + "\n" + new string('y', 200));
         var data = StoredGzip(body, 40);
@@ -369,7 +414,7 @@ public class WebAccessTests
     }
 
     /// <summary>gzip of stored deflate blocks of <paramref name="size"/> bytes: a cut in it decodes to almost the same prefix.</summary>
-    static byte[] StoredGzip(byte[] data, int size)
+    private static byte[] StoredGzip(byte[] data, int size)
     {
         var o = new MemoryStream();
         o.Write([0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff]);
@@ -385,7 +430,7 @@ public class WebAccessTests
         return o.ToArray();
     }
 
-    sealed class RawHandler(byte[] gzip) : HttpMessageHandler
+    private sealed class RawHandler(byte[] gzip) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -396,12 +441,12 @@ public class WebAccessTests
     }
 
     [Fact]
-    public async Task ABodyCutShortReplaysAsItCame()
+    public async Task ABodyCutShortReplaysAsItCameAsync()
     {
         var (listener, port) = RawServer();
         try
         {
-            var sh = await WireShell(port);
+            var sh = await WireShellAsync(port);
             var recorder = sh.StartRecording();
             var first = await sh.RunAsync($"curl -sS http://api.test:{port}/short-length; curl -sS http://api.test:{port}/empty; wget -q -O- http://api.test:{port}/chunked-short; echo $?");
             recorder.Stop();
@@ -419,9 +464,9 @@ public class WebAccessTests
     }
 
     [Fact]
-    public async Task RecordingsReplayWithoutTheNetwork()
+    public async Task RecordingsReplayWithoutTheNetworkAsync()
     {
-        var (sh, handler) = await Make();
+        var (sh, handler) = await MakeAsync();
         var recorder = sh.StartRecording();
         await sh.RunAsync("curl -s http://api.test/json");
         await sh.RunAsync("curl -sL http://api.test/redirect -o page; wget -q http://api.test/gzip; curl -sS http://nope.test/");
@@ -449,7 +494,7 @@ public class WebAccessTests
     }
 
     [Fact]
-    public async Task RetriesOnAVirtualClockStopAtTheCallsTimeLimit()
+    public async Task RetriesOnAVirtualClockStopAtTheCallsTimeLimitAsync()
     {
         // the waits move the virtual clock and take no real time, so only the call's limit ends the tries
         var sh = new Shell(new ShellOptions { StartTime = new DateTimeOffset(2026, 11, 25, 9, 0, 0, TimeSpan.Zero), MaxCallDuration = TimeSpan.FromSeconds(0.5) });
@@ -459,7 +504,7 @@ public class WebAccessTests
     }
 
     [Fact]
-    public async Task WriteOutTimesOnAVirtualClockReplay()
+    public async Task WriteOutTimesOnAVirtualClockReplayAsync()
     {
         var sh = new Shell(new ShellOptions { StartTime = new DateTimeOffset(2026, 11, 25, 9, 0, 0, TimeSpan.Zero), RandomSeed = 3 }).AllowWeb(FixturePolicy(new FixtureHandler()));
         var recorder = sh.StartRecording();
@@ -479,14 +524,18 @@ public class WebAccessTests
     ];
 
     [Fact]
-    public async Task ARecordingFromThisPortReplays()
+    public async Task ARecordingFromThisPortReplaysAsync()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "recordings", "web-from-csharp.topwater");
         if (Environment.GetEnvironmentVariable("TOPWATER_WRITE_FIXTURES") != null)
         {
             var sh = new Shell(new ShellOptions { StartTime = new DateTimeOffset(2026, 11, 25, 9, 0, 0, TimeSpan.Zero), RandomSeed = 3 }).AllowWeb(FixturePolicy(new FixtureHandler()));
             var recorder = sh.StartRecording(new RecordingOptions { Metadata = { ["source"] = "csharp port", ["task"] = "web fixture" } });
-            foreach (var c in WebScenario) await sh.RunAsync(c);
+            foreach (var c in WebScenario)
+            {
+                await sh.RunAsync(c);
+            }
+
             recorder.Stop();
             recorder.Save(path);
         }
@@ -497,20 +546,20 @@ public class WebAccessTests
     }
 
     [Fact]
-    public async Task ARecordingKeepsNoCredential()
+    public async Task ARecordingKeepsNoCredentialAsync()
     {
-        const string token = "s3cr3t-T0KEN-value";
+        const string Token = "s3cr3t-T0KEN-value";
         var handler = new FixtureHandler();
         var sh = new Shell().AllowWeb(new WebPolicy
         {
-            Domains = ["api.test"], AllowHttp = true, Handler = handler, Credentials = new Dictionary<string, Func<string>> { ["api.test"] = () => "Bearer " + token },
+            Domains = ["api.test"], AllowHttp = true, Handler = handler, Credentials = new Dictionary<string, Func<string>> { ["api.test"] = () => "Bearer " + Token },
         });
         var recorder = sh.StartRecording();
         await sh.RunAsync("curl -s http://api.test/echo");
         recorder.Stop();
         var file = new MemoryStream();
         recorder.Save(file);
-        Assert.DoesNotContain(token, Encoding.Latin1.GetString(file.ToArray()));
+        Assert.DoesNotContain(Token, Encoding.Latin1.GetString(file.ToArray()));
         file.Position = 0;
         var report = await Recording.Load(file).ReplayAsync();
         Assert.True(report.Matches, report.ToString());
@@ -518,25 +567,37 @@ public class WebAccessTests
 
     // ---------- board 030 ----------
 
-    const string Secret = "SUPERSECRETTOKEN123";
+    private const string Secret = "SUPERSECRETTOKEN123";
 
     /// <summary>A host with a credential whose /echo shows the Authorization header it got, gzipped when asked, and honours Range.</summary>
-    static (Shell Shell, FixtureHandler Handler) CredentialHost(Func<FixtureHandler, WebPolicy>? policy = null)
+    private static (Shell Shell, FixtureHandler Handler) CredentialHost(Func<FixtureHandler, WebPolicy>? policy = null)
     {
         var handler = new FixtureHandler();
         handler.Override = (req, _) =>
         {
             var text = Encoding.UTF8.GetBytes($"Authorization: {req.Headers.Authorization}\n");
-            if (req.Headers.Range?.Ranges.FirstOrDefault() is { From: { } from, To: { } to }) text = text[(int)from..(int)Math.Min(to + 1, text.Length)];
+            if (req.Headers.Range?.Ranges.FirstOrDefault() is { From: { } from, To: { } to })
+            {
+                text = text[(int)from..(int)Math.Min(to + 1, text.Length)];
+            }
+
             var gzip = req.Headers.AcceptEncoding.Any(e => e.Value == "gzip");
             if (gzip)
             {
                 var ms = new MemoryStream();
-                using (var z = new System.IO.Compression.GZipStream(ms, System.IO.Compression.CompressionLevel.Optimal)) z.Write(text);
+                using (var z = new System.IO.Compression.GZipStream(ms, System.IO.Compression.CompressionLevel.Optimal))
+                {
+                    z.Write(text);
+                }
+
                 text = ms.ToArray();
             }
             var m = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(text) };
-            if (gzip) m.Content.Headers.ContentEncoding.Add("gzip");
+            if (gzip)
+            {
+                m.Content.Headers.ContentEncoding.Add("gzip");
+            }
+
             return Task.FromResult(m);
         };
         var sh = new Shell().AllowWeb(policy?.Invoke(handler) ?? new WebPolicy
@@ -552,7 +613,7 @@ public class WebAccessTests
     [InlineData("curl -sS -H 'Accept-Encoding: gzip' -o p.gz https://cred.test/echo; zcat p.gz")]
     [InlineData("wget -q -O - --header 'Accept-Encoding: gzip' https://cred.test/echo | gunzip")]
     [InlineData("a=$(curl -s -H 'Range: bytes=0-20' https://cred.test/echo); b=$(curl -s -H 'Range: bytes=21-60' https://cred.test/echo); echo \"$a$b\"")]
-    public async Task TheCredentialDoesNotLeakThroughEncodingsOrRanges(string script)
+    public async Task TheCredentialDoesNotLeakThroughEncodingsOrRangesAsync(string script)
     {
         var (sh, handler) = CredentialHost();
         var r = await sh.RunAsync(script);
@@ -562,7 +623,7 @@ public class WebAccessTests
     }
 
     [Fact]
-    public async Task ACompressedResponseIsRecordedDecodedAndScrubbed()
+    public async Task ACompressedResponseIsRecordedDecodedAndScrubbedAsync()
     {
         var (sh, _) = CredentialHost();
         var recorder = sh.StartRecording();
@@ -578,12 +639,15 @@ public class WebAccessTests
             using var reader = new StreamReader(e.Open(), Encoding.Latin1);
             var text = reader.ReadToEnd();
             Assert.DoesNotContain(Secret, text);
-            if (text.Length > 1 && text[0] == '\x1f' && text[1] == '\x8b') Assert.Fail($"{e.FullName} holds a gzip body");
+            if (text.Length > 1 && text[0] == '\x1f' && text[1] == '\x8b')
+            {
+                Assert.Fail($"{e.FullName} holds a gzip body");
+            }
         }
     }
 
     [Fact]
-    public async Task AnUnknownEncodingFromACredentialedHostFails()
+    public async Task AnUnknownEncodingFromACredentialedHostFailsAsync()
     {
         var (sh, handler) = CredentialHost();
         handler.Override = (_, _) =>
@@ -598,13 +662,17 @@ public class WebAccessTests
     }
 
     [Fact]
-    public async Task RegisterApiDecodesBeforeItScrubs()
+    public async Task RegisterApiDecodesBeforeItScrubsAsync()
     {
         var handler = new FixtureHandler();
         handler.Override = (req, _) =>
         {
             var ms = new MemoryStream();
-            using (var z = new System.IO.Compression.GZipStream(ms, System.IO.Compression.CompressionLevel.Optimal)) z.Write(Encoding.UTF8.GetBytes($"token={req.Headers.Authorization}\n"));
+            using (var z = new System.IO.Compression.GZipStream(ms, System.IO.Compression.CompressionLevel.Optimal))
+            {
+                z.Write(Encoding.UTF8.GetBytes($"token={req.Headers.Authorization}\n"));
+            }
+
             var m = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(ms.ToArray()) };
             m.Content.Headers.ContentEncoding.Add("gzip");
             return Task.FromResult(m);
@@ -615,7 +683,7 @@ public class WebAccessTests
     }
 
     [Fact]
-    public async Task ABlockedHostNamesTheAllowedSites()
+    public async Task ABlockedHostNamesTheAllowedSitesAsync()
     {
         var sh = new Shell().AllowWeb(new WebPolicy { Domains = [.. Enumerable.Range(1, 12).Select(i => $"s{i}.test")], Handler = new FixtureHandler() });
         var r = await sh.RunAsync("curl -sS https://evil.test/; wget -q https://evil.test/; echo $?");
@@ -628,7 +696,7 @@ public class WebAccessTests
     }
 
     [Fact]
-    public async Task AListedHostAllowsOnlyItsDefaultPortUnlessAPortIsListed()
+    public async Task AListedHostAllowsOnlyItsDefaultPortUnlessAPortIsListedAsync()
     {
         var handler = new FixtureHandler();
         var sh = new Shell().AllowWeb(new WebPolicy { Domains = ["api.test", "other.test:8443"], AllowHttp = true, Handler = handler });
@@ -644,7 +712,7 @@ public class WebAccessTests
     }
 
     [Fact]
-    public async Task ACredentialGoesOnlyToItsPort()
+    public async Task ACredentialGoesOnlyToItsPortAsync()
     {
         var handler = new FixtureHandler();
         var sh = new Shell().AllowWeb(new WebPolicy
@@ -659,7 +727,7 @@ public class WebAccessTests
     }
 
     [Fact]
-    public async Task TheAgentsAuthorizationStaysWithItsOrigin()
+    public async Task TheAgentsAuthorizationStaysWithItsOriginAsync()
     {
         var handler = new FixtureHandler();
         handler.Override = (req, _) => Task.FromResult(req.RequestUri!.Port == 443
@@ -674,7 +742,7 @@ public class WebAccessTests
     }
 
     [Fact]
-    public async Task AReplayNeverGoesLiveEvenWhenConfigureAllowsTheWeb()
+    public async Task AReplayNeverGoesLiveEvenWhenConfigureAllowsTheWebAsync()
     {
         var sh = new Shell();
         var recorder = sh.StartRecording();
@@ -688,7 +756,7 @@ public class WebAccessTests
     }
 
     [Fact]
-    public async Task AWildcardNeverMatchesAnAddress()
+    public async Task AWildcardNeverMatchesAnAddressAsync()
     {
         var handler = new FixtureHandler();
         var r = await new Shell().AllowWeb(new WebPolicy { Domains = ["*.2.3.4"], Handler = handler }).RunAsync("curl -s https://1.2.3.4/; echo $?");
@@ -734,7 +802,7 @@ public class WebAccessTests
 public class WebPinningTests
 {
     [Fact]
-    public async Task NamesResolveOnceAndConnectToTheCheckedAddress()
+    public async Task NamesResolveOnceAndConnectToTheCheckedAddressAsync()
     {
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -746,7 +814,13 @@ public class WebPinningTests
             var stream = client.GetStream();
             var reader = new StreamReader(stream);
             for (string? line; !string.IsNullOrEmpty(line = await reader.ReadLineAsync());)
-                if (line.StartsWith("Host:", StringComparison.OrdinalIgnoreCase)) host = line[5..].Trim();
+            {
+                if (line.StartsWith("Host:", StringComparison.OrdinalIgnoreCase))
+                {
+                    host = line[5..].Trim();
+                }
+            }
+
             await stream.WriteAsync("HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nok\n"u8.ToArray());
         });
         int lookups = 0;

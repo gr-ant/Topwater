@@ -1,4 +1,6 @@
-using Topwater;
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
+using System.Threading.Tasks;
 
 namespace Topwater.Tests;
 
@@ -8,7 +10,7 @@ namespace Topwater.Tests;
 /// </summary>
 public static class BashCompat
 {
-    public static async Task Check(string script, string stdout, int exitCode, bool quiet)
+    public static async Task CheckAsync(string script, string stdout, int exitCode, bool quiet)
     {
         var sh = new Shell();
         await sh.RunAsync("mkdir -p /tmp/w && cd /tmp/w");

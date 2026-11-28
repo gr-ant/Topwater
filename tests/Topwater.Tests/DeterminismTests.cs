@@ -1,19 +1,25 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
+using System;
+using System.IO;
+using System.Threading.Tasks;
+
 namespace Topwater.Tests;
 
 /// <summary>ShellOptions.StartTime and RandomSeed: a run repeats exactly, including across snapshots.</summary>
 public class DeterminismTests
 {
-    static readonly DateTimeOffset Start = new(2026, 1, 2, 3, 4, 5, TimeSpan.Zero);
-    static Shell Make(int seed = 7) => new(new ShellOptions { StartTime = Start, RandomSeed = seed });
+    private static readonly DateTimeOffset s_start = new(2026, 1, 2, 3, 4, 5, TimeSpan.Zero);
+    private static Shell Make(int seed = 7) => new(new ShellOptions { StartTime = s_start, RandomSeed = seed });
 
-    const string Volatile = """
+    private const string Volatile = """
         date; date +%s.%N; echo $RANDOM $RANDOM $EPOCHSECONDS; mktemp; mktemp -d; touch f; ls -l f /usr/bin/ls
         sleep 90; echo $SECONDS; uptime; jq -n now; printf '%(%F %T)T\n' -1; find . -maxdepth 1 -name f -mmin -2
         time sleep 2
         """;
 
     [Fact]
-    public async Task Same_options_give_the_same_output()
+    public async Task Same_options_give_the_same_outputAsync()
     {
         var a = await Make().RunAsync(Volatile);
         var b = await Make().RunAsync(Volatile);
@@ -29,7 +35,7 @@ public class DeterminismTests
     }
 
     [Fact]
-    public async Task Archive_times_do_not_depend_on_the_host_time_zone()
+    public async Task Archive_times_do_not_depend_on_the_host_time_zoneAsync()
     {
         var sh = Make();
         var r = await sh.RunAsync("echo x > f; tar czf a.tgz f; tar tzvf a.tgz; zip -q z.zip f; unzip -l z.zip | grep ' f$'; mkdir out; tar xzf a.tgz -C out; unzip -q z.zip -d out2; date -r out/f +%T; date -r out2/f +%T");
@@ -39,7 +45,7 @@ public class DeterminismTests
     }
 
     [Fact]
-    public async Task Different_seeds_differ()
+    public async Task Different_seeds_differAsync()
     {
         var a = await Make(1).RunAsync("echo $RANDOM $RANDOM; mktemp");
         var b = await Make(2).RunAsync("echo $RANDOM $RANDOM; mktemp");
@@ -47,7 +53,7 @@ public class DeterminismTests
     }
 
     [Fact]
-    public async Task Sleep_moves_the_clock_without_waiting()
+    public async Task Sleep_moves_the_clock_without_waitingAsync()
     {
         var sh = Make();
         var (r, took) = await TestHost.Timed(() => sh.RunAsync("sleep 3600; date -u +%H:%M:%S; sleep 1d; date +%F"));
@@ -56,7 +62,7 @@ public class DeterminismTests
     }
 
     [Fact]
-    public async Task Timeout_fires_in_virtual_time()
+    public async Task Timeout_fires_in_virtual_timeAsync()
     {
         var sh = Make();
         var r = await sh.RunAsync("timeout 5 sleep 10; echo $?; date +%T; timeout 10 sleep 1; echo $?; date +%T; timeout 3 timeout 8 sleep 20; echo $?; date +%T");
@@ -64,17 +70,17 @@ public class DeterminismTests
     }
 
     [Fact]
-    public async Task Files_get_virtual_times()
+    public async Task Files_get_virtual_timesAsync()
     {
         var sh = Make();
         await sh.RunAsync("echo a > a; sleep 60; echo b > b");
-        Assert.Equal(Start.UtcDateTime, sh.Fs.Stat("/home/agent/a").Modified);
-        Assert.Equal(Start.UtcDateTime.AddMinutes(1), sh.Fs.Stat("/home/agent/b").Modified);
+        Assert.Equal(s_start.UtcDateTime, sh.Fs.Stat("/home/agent/a").Modified);
+        Assert.Equal(s_start.UtcDateTime.AddMinutes(1), sh.Fs.Stat("/home/agent/b").Modified);
         Assert.Equal("b\na\n", (await sh.RunAsync("ls -t")).Stdout);
     }
 
     [Fact]
-    public async Task Assigning_RANDOM_reseeds()
+    public async Task Assigning_RANDOM_reseedsAsync()
     {
         var sh = new Shell();
         var r = await sh.RunAsync("RANDOM=5; a=\"$RANDOM $RANDOM\"; RANDOM=5; b=\"$RANDOM $RANDOM\"; [ \"$a\" = \"$b\" ] && echo same");
@@ -82,30 +88,30 @@ public class DeterminismTests
     }
 
     [Fact]
-    public async Task Snapshots_carry_the_clock_and_random_state()
+    public async Task Snapshots_carry_the_clock_and_random_stateAsync()
     {
         var sh = Make();
         await sh.RunAsync("echo $RANDOM; sleep 30");
         var snap = sh.Snapshot();
-        Assert.Equal(Start.UtcDateTime.AddSeconds(30), snap.Created);
-        const string next = "echo $RANDOM $RANDOM; date +%T; mktemp";
-        var first = await sh.RunAsync(next);
+        Assert.Equal(s_start.UtcDateTime.AddSeconds(30), snap.Created);
+        const string Next = "echo $RANDOM $RANDOM; date +%T; mktemp";
+        var first = await sh.RunAsync(Next);
 
         sh.Restore(snap);
         var fork = sh.Fork();
-        Assert.Equal(first.Stdout, (await sh.RunAsync(next)).Stdout);
-        Assert.Equal(first.Stdout, (await fork.RunAsync(next)).Stdout);
+        Assert.Equal(first.Stdout, (await sh.RunAsync(Next)).Stdout);
+        Assert.Equal(first.Stdout, (await fork.RunAsync(Next)).Stdout);
 
         var saved = new MemoryStream();
         snap.Save(saved);
         saved.Position = 0;
         var loaded = Make(seed: 99); // the snapshot's state wins over the seed it was created with
         loaded.Restore(ShellSnapshot.Load(saved));
-        Assert.Equal(first.Stdout, (await loaded.RunAsync(next)).Stdout);
+        Assert.Equal(first.Stdout, (await loaded.RunAsync(Next)).Stdout);
     }
 
     [Fact]
-    public async Task Off_by_default()
+    public async Task Off_by_defaultAsync()
     {
         var sh = new Shell();
         var r = await sh.RunAsync("date +%Y");

@@ -1,14 +1,17 @@
-using Topwater;
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
+using System;
+using System.Threading.Tasks;
 
 namespace Topwater.Tests;
 
 /// <summary>Permission holes from the filesystem review; each expectation is what real Linux and coreutils do for a non-root user.</summary>
 public class PermissionTests
 {
-    static int Oct(string s) => Convert.ToInt32(s, 8);
+    private static int Oct(string s) => Convert.ToInt32(s, 8);
 
     /// <summary>The app puts a readable file in root's private home and a root-owned tree with one secret in /srv.</summary>
-    static Shell Setup()
+    private static Shell Setup()
     {
         var sh = new Shell();
         sh.Fs.WriteAllText("/root/notes.txt", "private\n");
@@ -36,7 +39,7 @@ public class PermissionTests
     [InlineData("to-markdown /root/notes.txt", "to-markdown: /root/notes.txt: Permission denied\n")]
     [InlineData("echo x > /root/notes.txt", "bash: line 1: /root/notes.txt: Permission denied\n")]
     [InlineData("rm /root/notes.txt", "rm: cannot remove '/root/notes.txt': Permission denied\n")]
-    public async Task UnsearchableDirectoryHidesItsEntries(string cmd, string err)
+    public async Task UnsearchableDirectoryHidesItsEntriesAsync(string cmd, string err)
     {
         var sh = Setup();
         var r = await sh.RunAsync(cmd);
@@ -45,7 +48,7 @@ public class PermissionTests
     }
 
     [Fact]
-    public async Task TestsInsideUnsearchableDirectoryAreFalse()
+    public async Task TestsInsideUnsearchableDirectoryAreFalseAsync()
     {
         var sh = Setup();
         Assert.Equal("1 1 1 1 1\n", (await sh.RunAsync("[ -e /root/notes.txt ]; a=$?; [ -r /root/notes.txt ]; b=$?; [[ -f /root/notes.txt ]]; c=$?; test -w /root/notes.txt; d=$?; [ -s /root/notes.txt ]; echo $a $b $c $d $?")).Stdout);
@@ -53,7 +56,7 @@ public class PermissionTests
     }
 
     [Fact] // a directory that is readable but not searchable lists names, but nothing behind them
-    public async Task ReadOnlyDirectoryListsButDoesNotOpen()
+    public async Task ReadOnlyDirectoryListsButDoesNotOpenAsync()
     {
         var sh = Setup();
         sh.Fs.Chmod("/srv/app", Oct("744"));
@@ -63,7 +66,7 @@ public class PermissionTests
     }
 
     [Fact] // hole 2
-    public async Task CopyRecursiveSkipsUnreadableChildren()
+    public async Task CopyRecursiveSkipsUnreadableChildrenAsync()
     {
         var sh = Setup();
         var r = await sh.RunAsync("cp -r /srv/app ~/x");
@@ -77,7 +80,7 @@ public class PermissionTests
     }
 
     [Fact] // cp over a file the agent may write but does not own keeps the file (and its owner), like writing into it
-    public async Task CopyOntoExistingFileKeepsOwner()
+    public async Task CopyOntoExistingFileKeepsOwnerAsync()
     {
         var sh = Setup();
         sh.Fs.WriteAllText("/tmp/shared", "old");
@@ -87,7 +90,7 @@ public class PermissionTests
     }
 
     [Fact] // hole 3: in a sticky directory only the entry's owner (or the directory's) may delete or rename it
-    public async Task StickyTmp()
+    public async Task StickyTmpAsync()
     {
         var sh = Setup();
         sh.Fs.WriteAllText("/tmp/rootfile", "x");
@@ -111,7 +114,7 @@ public class PermissionTests
     }
 
     [Fact] // item 4: directory write permission governs creating, removing and renaming entries
-    public async Task DirectoryWritePermission()
+    public async Task DirectoryWritePermissionAsync()
     {
         var sh = Setup();
         await sh.RunAsync("mkdir -p ro/sub; echo b > ro/b; echo c > ro/sub/c; chmod 555 ro/sub; chmod 555 ro");
@@ -138,7 +141,7 @@ public class PermissionTests
     }
 
     [Fact] // a file the agent can't write but whose directory it owns: `>` is denied, unlink-and-recreate is allowed
-    public async Task ReplaceUnwritableFileInOwnDirectory()
+    public async Task ReplaceUnwritableFileInOwnDirectoryAsync()
     {
         var sh = Setup();
         sh.Fs.WriteAllText("/home/agent/cfg", "app");
@@ -149,7 +152,7 @@ public class PermissionTests
     }
 
     [Fact] // chmod/chown on files the agent doesn't own
-    public async Task ChmodChownNeedOwnership()
+    public async Task ChmodChownNeedOwnershipAsync()
     {
         var sh = Setup();
         var r = await sh.RunAsync("chmod 666 /srv/app/secret; chown agent /srv/app/secret");
@@ -158,7 +161,7 @@ public class PermissionTests
     }
 
     [Fact] // hole 5: while the agent's command awaits, the app's own calls are not restricted
-    public async Task AppIsUnrestrictedWhileAgentCommandAwaits()
+    public async Task AppIsUnrestrictedWhileAgentCommandAwaitsAsync()
     {
         var sh = Setup();
         var run = sh.RunAsync("sleep 0.3");

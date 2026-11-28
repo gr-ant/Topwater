@@ -1,4 +1,10 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
+using System;
+using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -23,14 +29,14 @@ internal static class GitCore
     public const string EmptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
     public static readonly Regex Hex = new(@"^[0-9a-f]{4,40}\z");
     public static readonly Regex Sha = new(@"^[0-9a-f]{40}\z");
-    static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
+    private static readonly CultureInfo s_inv = CultureInfo.InvariantCulture;
 
     public static string Msg(string key, params (string, string)[] values) => CommandSpec.Message("git", key, values);
     public static GitException Fatal(string key, params (string, string)[] values) => new(Msg(key, values), 128);
 
     public static string Sha1Hex(byte[] data) => Hex40(SHA1.HashData(data));
 
-    static string Hex40(ReadOnlySpan<byte> b) => Convert.ToHexString(b).ToLowerInvariant();
+    private static string Hex40(ReadOnlySpan<byte> b) => Convert.ToHexString(b).ToLowerInvariant();
 
     public static string ObjectId(string kind, byte[] data) => Sha1Hex(Header(kind, data));
 
@@ -43,27 +49,34 @@ internal static class GitCore
     /// <summary>Code point order (Python's default string order).</summary>
     public static readonly Comparer<string> Ordinal = Comparer<string>.Create(CodePoints);
 
-    static int CodePoints(string a, string b)
+    private static int CodePoints(string a, string b)
     {
         int i = 0, j = 0;
         while (i < a.Length && j < b.Length)
         {
             int x = Point(a, ref i), y = Point(b, ref j);
-            if (x != y) return x.CompareTo(y);
+            if (x != y)
+            {
+                return x.CompareTo(y);
+            }
         }
         return (a.Length - i).CompareTo(b.Length - j);
     }
 
-    static int Point(string s, ref int i)
+    private static int Point(string s, ref int i)
     {
         char c = s[i++];
-        if (char.IsHighSurrogate(c) && i < s.Length && char.IsLowSurrogate(s[i])) return char.ConvertToUtf32(c, s[i++]);
+        if (char.IsHighSurrogate(c) && i < s.Length && char.IsLowSurrogate(s[i]))
+        {
+            return char.ConvertToUtf32(c, s[i++]);
+        }
+
         return c;
     }
 
     // ---------- identity and dates ----------
 
-    static readonly string[] Months = "jan feb mar apr may jun jul aug sep oct nov dec".Split(' ');
+    private static readonly string[] s_months = "jan feb mar apr may jun jul aug sep oct nov dec".Split(' ');
 
     /// <summary>GIT_AUTHOR_DATE / --date: '@1700000000 +0100', '1700000000 +0100', ISO 8601 or RFC 2822 -> (epoch, '+hhmm').
     /// Null when the text is not a date.</summary>
@@ -73,12 +86,20 @@ internal static class GitCore
         try
         {
             var m = Regex.Match(s, @"^@?([0-9]+)(?:\s+([+-][0-9]{4}))?\z");
-            if (m.Success) return long.TryParse(m.Groups[1].Value, out var e) ? (e, m.Groups[2].Success ? m.Groups[2].Value : "+0000") : null;
+            if (m.Success)
+            {
+                return long.TryParse(m.Groups[1].Value, out var e) ? (e, m.Groups[2].Success ? m.Groups[2].Value : "+0000") : null;
+            }
+
             m = Regex.Match(s, @"^(?:\w{3},\s*)?([0-9]{1,2})\s+(\w{3})\s+([0-9]{4})\s+([0-9]{1,2}):([0-9]{2})(?::([0-9]{2}))?\s*([+-][0-9]{4})?\z");
             if (m.Success)
             {
-                int mon = Array.IndexOf(Months, m.Groups[2].Value.ToLowerInvariant());
-                if (mon < 0) return null;
+                int mon = Array.IndexOf(s_months, m.Groups[2].Value.ToLowerInvariant());
+                if (mon < 0)
+                {
+                    return null;
+                }
+
                 var d = new DateTime(I(m, 3), mon + 1, I(m, 1), I(m, 4), I(m, 5), m.Groups[6].Success ? I(m, 6) : 0);
                 return WithZone(d, m.Groups[7].Success ? m.Groups[7].Value : "+0000");
             }
@@ -91,23 +112,31 @@ internal static class GitCore
             }
         }
         catch (ArgumentOutOfRangeException) { return null; }
-        if (s == "now") return (Epoch(now), "+0000");
+        if (s == "now")
+        {
+            return (Epoch(now), "+0000");
+        }
+
         return null;
     }
 
-    static int I(Match m, int g) => int.Parse(m.Groups[g].Value, Inv);
+    private static int I(Match m, int g) => int.Parse(m.Groups[g].Value, s_inv);
 
     public static long Epoch(DateTime utc) => (long)Math.Floor((DateTime.SpecifyKind(utc, DateTimeKind.Utc) - DateTime.UnixEpoch).TotalSeconds);
 
-    static (long, string) WithZone(DateTime local, string zone)
+    private static (long, string) WithZone(DateTime local, string zone)
     {
-        int off = (int.Parse(zone[1..3], Inv) * 60 + int.Parse(zone[3..5], Inv)) * (zone[0] == '-' ? -1 : 1);
+        int off = (int.Parse(zone[1..3], s_inv) * 60 + int.Parse(zone[3..5], s_inv)) * (zone[0] == '-' ? -1 : 1);
         return (Epoch(local - TimeSpan.FromMinutes(off)), zone);
     }
 
     public static TimeSpan ZoneDelta(string zone)
     {
-        if (zone.Length < 5 || !int.TryParse(zone[1..3], NumberStyles.None, Inv, out var h) || !int.TryParse(zone[3..5], NumberStyles.None, Inv, out var mm)) return TimeSpan.Zero;
+        if (zone.Length < 5 || !int.TryParse(zone[1..3], NumberStyles.None, s_inv, out var h) || !int.TryParse(zone[3..5], NumberStyles.None, s_inv, out var mm))
+        {
+            return TimeSpan.Zero;
+        }
+
         return TimeSpan.FromMinutes((h * 60 + mm) * (zone[0] == '-' ? -1 : 1));
     }
 
@@ -116,32 +145,54 @@ internal static class GitCore
     public static string FormatDate(long epoch, string zone, string style, DateTime now)
     {
         if (style is not ("default" or "" or "short" or "iso" or "iso8601" or "iso-strict" or "iso8601-strict" or "rfc" or "rfc2822" or "raw" or "unix" or "relative"))
+        {
             throw new GitException(Msg("badDateFormat", ("format", style)));
-        if (style == "raw") return $"{epoch} {zone}";
-        if (style == "unix") return epoch.ToString(Inv);
-        if (style == "relative") return RelativeDate(epoch, now);
+        }
+
+        if (style == "raw")
+        {
+            return $"{epoch} {zone}";
+        }
+
+        if (style == "unix")
+        {
+            return epoch.ToString(s_inv);
+        }
+
+        if (style == "relative")
+        {
+            return RelativeDate(epoch, now);
+        }
+
         var t = LocalTime(epoch, zone);
         return style switch
         {
-            "default" or "" => t.ToString("ddd MMM", Inv) + " " + t.Day + " " + t.ToString("HH:mm:ss yyyy", Inv) + " " + zone,
-            "short" => t.ToString("yyyy-MM-dd", Inv),
-            "iso" or "iso8601" => t.ToString("yyyy-MM-dd HH:mm:ss", Inv) + " " + zone,
-            "iso-strict" or "iso8601-strict" => t.ToString("yyyy-MM-ddTHH:mm:ss", Inv) + zone[..Math.Min(3, zone.Length)] + ":" + zone[Math.Min(3, zone.Length)..],
-            _ => t.ToString("ddd", Inv) + ", " + t.Day + " " + t.ToString("MMM yyyy HH:mm:ss", Inv) + " " + zone,
+            "default" or "" => t.ToString("ddd MMM", s_inv) + " " + t.Day + " " + t.ToString("HH:mm:ss yyyy", s_inv) + " " + zone,
+            "short" => t.ToString("yyyy-MM-dd", s_inv),
+            "iso" or "iso8601" => t.ToString("yyyy-MM-dd HH:mm:ss", s_inv) + " " + zone,
+            "iso-strict" or "iso8601-strict" => t.ToString("yyyy-MM-ddTHH:mm:ss", s_inv) + zone[..Math.Min(3, zone.Length)] + ":" + zone[Math.Min(3, zone.Length)..],
+            _ => t.ToString("ddd", s_inv) + ", " + t.Day + " " + t.ToString("MMM yyyy HH:mm:ss", s_inv) + " " + zone,
         };
     }
 
     public static string RelativeDate(long epoch, DateTime now)
     {
         long diff = Epoch(now) - epoch;
-        if (diff < 0) return "in the future";
+        if (diff < 0)
+        {
+            return "in the future";
+        }
+
         foreach (var (limit, unit, size) in new (long, string, long)[] { (90, "second", 1), (90 * 60, "minute", 60), (36 * 3600, "hour", 3600),
                      (14 * 86400, "day", 86400), (70 * 86400, "week", 7 * 86400), (365 * 86400, "month", 30 * 86400) })
+        {
             if (diff < limit)
             {
                 long n = (diff + size / 2) / size;
                 return $"{n} {unit}{(n != 1 ? "s" : "")} ago";
             }
+        }
+
         long years = diff / (365 * 86400);
         return $"{years} year{(years != 1 ? "s" : "")} ago";
     }
@@ -150,7 +201,11 @@ internal static class GitCore
     public static (string Name, string Email, long Epoch, string Zone) ParseIdent(string line)
     {
         var m = Regex.Match(line, @"^(.*?) ?<([^<>]*)> ?([0-9]+)? ?([+-][0-9]{4})?\z");
-        if (!m.Success) return (line, "", 0, "+0000");
+        if (!m.Success)
+        {
+            return (line, "", 0, "+0000");
+        }
+
         return (m.Groups[1].Value, m.Groups[2].Value, m.Groups[3].Success && long.TryParse(m.Groups[3].Value, out var e) ? e : 0, m.Groups[4].Success ? m.Groups[4].Value : "+0000");
     }
 
@@ -165,10 +220,18 @@ internal static class GitCore
         {
             int sp = Array.IndexOf(data, (byte)' ', i);
             int nul = sp >= 0 ? Array.IndexOf(data, (byte)0, sp + 1) : -1;
-            if (sp < 0 || nul < 0 || nul + 21 > data.Length) throw new GitException(Msg("corruptObject", ("object", where)));
+            if (sp < 0 || nul < 0 || nul + 21 > data.Length)
+            {
+                throw new GitException(Msg("corruptObject", ("object", where)));
+            }
+
             var mode = Encoding.ASCII.GetString(data, i, sp - i);
             var name = ByteText.Decode(data[(sp + 1)..nul]);
-            if (!Regex.IsMatch(mode, @"^[0-7]{5,6}\z")) throw new GitException(Msg("corruptObject", ("object", where)));
+            if (!Regex.IsMatch(mode, @"^[0-7]{5,6}\z"))
+            {
+                throw new GitException(Msg("corruptObject", ("object", where)));
+            }
+
             CheckComponent(name);
             output.Add((mode == "40000" ? "040000" : mode, name, Hex40(data.AsSpan(nul + 1, 20))));
             i = nul + 21;
@@ -179,14 +242,23 @@ internal static class GitCore
     public static void CheckComponent(string name)
     {
         if (name is "" or "." or ".." || name.Contains('/') || name.Contains('\0') || name.ToLowerInvariant() == ".git")
+        {
             throw new GitException(Msg("invalidPath", ("path", name)));
+        }
     }
 
     public static void CheckPath(string path)
     {
         var parts = path.Split('/');
-        if (parts.Length > MaxDepth) throw new GitException(Msg("pathTooDeep", ("path", (path.Length > 200 ? path[..200] : path) + "..."), ("limit", MaxDepth.ToString(Inv))));
-        foreach (var part in parts) CheckComponent(part);
+        if (parts.Length > MaxDepth)
+        {
+            throw new GitException(Msg("pathTooDeep", ("path", (path.Length > 200 ? path[..200] : path) + "..."), ("limit", MaxDepth.ToString(s_inv))));
+        }
+
+        foreach (var part in parts)
+        {
+            CheckComponent(part);
+        }
     }
 
     /// <summary>[(mode, name, sha)] -> tree object, in git's order (a directory sorts as if its name ended in '/').</summary>
@@ -212,36 +284,64 @@ internal static class GitCore
         public string Path = path, Sha = sha, Mode = mode;
         public int Stage = stage;
         public long Mtime = mtime, Size = size;
-        public (string, string) Id => (Mode, Sha);
+        public (string, string) Id => (this.Mode, this.Sha);
     }
 
-    static uint U32(byte[] d, int i) => (uint)(d[i] << 24 | d[i + 1] << 16 | d[i + 2] << 8 | d[i + 3]);
+    private static uint U32(byte[] d, int i) => (uint)(d[i] << 24 | d[i + 1] << 16 | d[i + 2] << 8 | d[i + 3]);
 
-    static GitException BadIndex(string why, params (string, string)[] values) => new(Msg("badIndex", ("why", Msg(why, values))));
+    private static GitException BadIndex(string why, params (string, string)[] values) => new(Msg("badIndex", ("why", Msg(why, values))));
 
     public static List<Entry> ReadIndex(byte[] data, int limit)
     {
-        if (data.Length < 32 || data[0] != 'D' || data[1] != 'I' || data[2] != 'R' || data[3] != 'C') throw BadIndex("indexBadSignature");
+        if (data.Length < 32 || data[0] != 'D' || data[1] != 'I' || data[2] != 'R' || data[3] != 'C')
+        {
+            throw BadIndex("indexBadSignature");
+        }
+
         uint version = U32(data, 4), count = U32(data, 8);
-        if (version is not (2 or 3)) throw BadIndex("indexBadVersion", ("version", version.ToString(Inv)));
-        if (Sha1Hex(data[..^20]) != Hex40(data.AsSpan(data.Length - 20, 20))) throw BadIndex("indexBadChecksum");
-        if (count > limit) throw BadIndex("indexTooMany");
+        if (version is not (2 or 3))
+        {
+            throw BadIndex("indexBadVersion", ("version", version.ToString(s_inv)));
+        }
+
+        if (Sha1Hex(data[..^20]) != Hex40(data.AsSpan(data.Length - 20, 20)))
+        {
+            throw BadIndex("indexBadChecksum");
+        }
+
+        if (count > limit)
+        {
+            throw BadIndex("indexTooMany");
+        }
+
         var output = new List<Entry>();
         int i = 12, end = data.Length - 20;
         for (uint n = 0; n < count; n++)
         {
-            if (i + 62 > end) throw BadIndex("indexTruncated");
+            if (i + 62 > end)
+            {
+                throw BadIndex("indexTruncated");
+            }
+
             uint mtime = U32(data, i + 8), mode = U32(data, i + 24), size = U32(data, i + 36);
             var sha = Hex40(data.AsSpan(i + 40, 20));
             int flags = data[i + 60] << 8 | data[i + 61];
             int start = i + 62;
             if ((flags & 0x4000) != 0)
             {
-                if (version < 3) throw BadIndex("indexExtendedFlag");
+                if (version < 3)
+                {
+                    throw BadIndex("indexExtendedFlag");
+                }
+
                 start += 2;
             }
             int nul = start <= end ? Array.IndexOf(data, (byte)0, start, end - start) : -1;
-            if (nul < 0) throw BadIndex("indexTruncated");
+            if (nul < 0)
+            {
+                throw BadIndex("indexTruncated");
+            }
+
             var path = ByteText.Decode(data[start..nul]);
             CheckPath(path);
             output.Add(new Entry(path, sha, Convert.ToString(mode, 8).PadLeft(6, '0'), (flags >> 12) & 3, mtime, size));
@@ -249,13 +349,17 @@ internal static class GitCore
         }
         while (i + 8 <= end)  // extensions: optional ones (A-Z first) are skipped, others are not understood
         {
-            if (data[i] is < 65 or > 90) throw BadIndex("indexBadExtension", ("name", Encoding.Latin1.GetString(data, i, 4)));
+            if (data[i] is < 65 or > 90)
+            {
+                throw BadIndex("indexBadExtension", ("name", Encoding.Latin1.GetString(data, i, 4)));
+            }
+
             i = (int)Math.Min(int.MaxValue, i + 8L + U32(data, i + 4));
         }
         return output;
     }
 
-    static void Put32(MemoryStream ms, long v) { var x = (uint)v; ms.Write([(byte)(x >> 24), (byte)(x >> 16), (byte)(x >> 8), (byte)x]); }
+    private static void Put32(MemoryStream ms, long v) { var x = (uint)v; ms.Write([(byte)(x >> 24), (byte)(x >> 16), (byte)(x >> 8), (byte)x]); }
 
     public static byte[] WriteIndex(IEnumerable<Entry> entries)
     {
@@ -268,13 +372,20 @@ internal static class GitCore
         foreach (var (name, e) in list)
         {
             long start = ms.Length;
-            foreach (var v in new long[] { e.Mtime, 0, e.Mtime, 0, 0, 0, Convert.ToInt32(e.Mode, 8), 0, 0, e.Size & 0xFFFFFFFF }) Put32(ms, v);
+            foreach (var v in new long[] { e.Mtime, 0, e.Mtime, 0, 0, 0, Convert.ToInt32(e.Mode, 8), 0, 0, e.Size & 0xFFFFFFFF })
+            {
+                Put32(ms, v);
+            }
+
             ms.Write(Convert.FromHexString(e.Sha));
             int flags = (e.Stage << 12) | Math.Min(name.Length, 0xFFF);
             ms.Write([(byte)(flags >> 8), (byte)flags]);
             ms.Write(name);
             long pad = 8 - (ms.Length - start) % 8;
-            for (long k = 0; k < pad; k++) ms.WriteByte(0);
+            for (long k = 0; k < pad; k++)
+            {
+                ms.WriteByte(0);
+            }
         }
         var body = ms.ToArray();
         return [.. body, .. SHA1.HashData(body)];
@@ -282,7 +393,7 @@ internal static class GitCore
 
     // ---------- config ----------
 
-    static readonly Regex SectionRx = new(@"^\[\s*([A-Za-z0-9.-]+)(?:\s+""((?:[^""\\]|\\.)*)"")?\s*\]");
+    private static readonly Regex s_sectionRx = new(@"^\[\s*([A-Za-z0-9.-]+)(?:\s+""((?:[^""\\]|\\.)*)"")?\s*\]");
 
     /// <summary>git config files: [section], [section "sub"], key = value; names are matched case-insensitively (not subsections).</summary>
     public sealed class Config
@@ -291,54 +402,86 @@ internal static class GitCore
 
         public Config(string text = "")
         {
-            Lines = [.. text.Split('\n')];
-            if (Lines.Count > 0 && Lines[^1] == "") Lines.RemoveAt(Lines.Count - 1);
+            this.Lines = [.. text.Split('\n')];
+            if (this.Lines.Count > 0 && this.Lines[^1] == "")
+            {
+                this.Lines.RemoveAt(this.Lines.Count - 1);
+            }
         }
 
         /// <summary>(name, value, line index) in file order; name is section[.sub].key with section and key lowercased.</summary>
-        List<(string Name, string Value, int At)>? _items; // read once: Get is called per branch, ref and remote
+        private List<(string Name, string Value, int At)>? _items; // read once: Get is called per branch, ref and remote
 
         /// <summary>A logical line (continued with \\) longer than this is refused: joining is quadratic in its pieces.</summary>
-        const int MaxLogicalLine = 16 * 1024;
+        private const int MaxLogicalLine = 16 * 1024;
 
-        public List<(string Name, string Value, int At)> Items() => _items ??= ReadItems();
+        public List<(string Name, string Value, int At)> Items() => this._items ??= this.ReadItems();
 
-        List<(string Name, string Value, int At)> ReadItems()
+        private List<(string Name, string Value, int At)> ReadItems()
         {
             var output = new List<(string, string, int)>();
             string? section = null;
             int i = 0;
-            while (i < Lines.Count)
+            while (i < this.Lines.Count)
             {
-                string line = Lines[i];
+                string line = this.Lines[i];
                 int at = i;
-                while (line.TrimEnd().EndsWith('\\') && i + 1 < Lines.Count && !InComment(line))
+                while (line.TrimEnd().EndsWith('\\') && i + 1 < this.Lines.Count && !InComment(line))
                 {
                     i++;
-                    line = line.TrimEnd()[..^1] + Lines[i];
-                    if (line.Length > MaxLogicalLine) throw new GitException(Msg("badConfig", ("line", (at + 1).ToString(Inv))));
+                    line = line.TrimEnd()[..^1] + this.Lines[i];
+                    if (line.Length > MaxLogicalLine)
+                    {
+                        throw new GitException(Msg("badConfig", ("line", (at + 1).ToString(s_inv))));
+                    }
                 }
                 i++;
                 var s = line.Trim();
-                if (s.Length == 0 || s[0] is '#' or ';') continue;
+                if (s.Length == 0 || s[0] is '#' or ';')
+                {
+                    continue;
+                }
+
                 if (s.StartsWith('['))
                 {
-                    var m = SectionRx.Match(s);
-                    if (!m.Success) throw new GitException(Msg("badConfig", ("line", (at + 1).ToString(Inv))));
+                    var m = s_sectionRx.Match(s);
+                    if (!m.Success)
+                    {
+                        throw new GitException(Msg("badConfig", ("line", (at + 1).ToString(s_inv))));
+                    }
+
                     var name = m.Groups[1].Value;
-                    if (m.Groups[2].Success) section = name.ToLowerInvariant() + "." + Regex.Replace(m.Groups[2].Value, @"\\(.)", "$1");
+                    if (m.Groups[2].Success)
+                    {
+                        section = name.ToLowerInvariant() + "." + Regex.Replace(m.Groups[2].Value, @"\\(.)", "$1");
+                    }
                     else if (name.Contains('.'))
                     {
                         int dot = name.IndexOf('.');
                         section = name[..dot].ToLowerInvariant() + "." + name[(dot + 1)..];
                     }
-                    else section = name.ToLowerInvariant();
+                    else
+                    {
+                        section = name.ToLowerInvariant();
+                    }
+
                     s = s[(m.Index + m.Length)..].Trim();
-                    if (s.Length == 0 || s[0] is '#' or ';') continue;
+                    if (s.Length == 0 || s[0] is '#' or ';')
+                    {
+                        continue;
+                    }
                 }
-                if (section == null) throw new GitException(Msg("badConfig", ("line", (at + 1).ToString(Inv))));
+                if (section == null)
+                {
+                    throw new GitException(Msg("badConfig", ("line", (at + 1).ToString(s_inv))));
+                }
+
                 var k = Regex.Match(s, @"^([A-Za-z][A-Za-z0-9-]*)\s*(=\s*(.*))?$");
-                if (!k.Success) throw new GitException(Msg("badConfig", ("line", (at + 1).ToString(Inv))));
+                if (!k.Success)
+                {
+                    throw new GitException(Msg("badConfig", ("line", (at + 1).ToString(s_inv))));
+                }
+
                 output.Add(($"{section}.{k.Groups[1].Value.ToLowerInvariant()}", k.Groups[2].Success ? Value(k.Groups[3].Value) : "true", at));
             }
             return output;
@@ -347,98 +490,136 @@ internal static class GitCore
         public string? Get(string name)
         {
             string? val = null;
-            foreach (var (n, v, _) in Items()) if (n == name) val = v;
+            foreach (var (n, v, _) in this.Items())
+            {
+                if (n == name)
+                {
+                    val = v;
+                }
+            }
+
             return val;
         }
 
         /// <summary>Sets (or with null removes) name; true when something changed.</summary>
         public bool Set(string name, string? value)
         {
-            _items = null;
-            try { return SetLine(name, value); }
-            finally { _items = null; }
+            this._items = null;
+            try { return this.SetLine(name, value); }
+            finally { this._items = null; }
         }
 
-        bool SetLine(string name, string? value)
+        private bool SetLine(string name, string? value)
         {
             int dot = name.LastIndexOf('.');
             string section = dot >= 0 ? name[..dot] : "", key = name[(dot + 1)..];
-            var found = Items().Where(x => x.Name == name).Select(x => x.At).ToList();
+            var found = this.Items().Where(x => x.Name == name).Select(x => x.At).ToList();
             if (value == null)
             {
-                for (int k = found.Count - 1; k >= 0; k--) Lines.RemoveAt(found[k]);
-                DropEmptySections();
+                for (int k = found.Count - 1; k >= 0; k--)
+                {
+                    this.Lines.RemoveAt(found[k]);
+                }
+
+                this.DropEmptySections();
                 return found.Count > 0;
             }
             var line = $"\t{key} = {Quote(value)}";
-            if (found.Count > 0) { Lines[found[^1]] = line; return true; }
+            if (found.Count > 0) { this.Lines[found[^1]] = line; return true; }
             int? last = null;
             string? cur = null;
-            for (int i = 0; i < Lines.Count; i++)
+            for (int i = 0; i < this.Lines.Count; i++)
             {
-                var s = Lines[i].Trim();
+                var s = this.Lines[i].Trim();
                 if (s.StartsWith('['))
                 {
                     cur = SectionOf(s);
-                    if (cur == section) last = i;
+                    if (cur == section)
+                    {
+                        last = i;
+                    }
                 }
-                else if (cur == section && s.Length > 0) last = i;
+                else if (cur == section && s.Length > 0)
+                {
+                    last = i;
+                }
             }
-            if (last is { } l) Lines.Insert(l + 1, line);
+            if (last is { } l)
+            {
+                this.Lines.Insert(l + 1, line);
+            }
             else
             {
                 int d = section.IndexOf('.');
-                Lines.Add(d >= 0 ? $"[{section[..d]} \"{section[(d + 1)..]}\"]" : $"[{section}]");
-                Lines.Add(line);
+                this.Lines.Add(d >= 0 ? $"[{section[..d]} \"{section[(d + 1)..]}\"]" : $"[{section}]");
+                this.Lines.Add(line);
             }
             return true;
         }
 
         /// <summary>A section header left with nothing under it goes too (as git does after removing its last key).</summary>
-        void DropEmptySections()
+        private void DropEmptySections()
         {
             var keep = new List<string>();
             int i = 0;
-            while (i < Lines.Count)
+            while (i < this.Lines.Count)
             {
-                var s = Lines[i].Trim();
+                var s = this.Lines[i].Trim();
                 if (s.StartsWith('[') && s.EndsWith(']'))
                 {
                     int j = i + 1;
-                    while (j < Lines.Count && Lines[j].Trim().Length == 0) j++;
-                    if (j >= Lines.Count || Lines[j].Trim().StartsWith('[')) { i = j; continue; }
+                    while (j < this.Lines.Count && this.Lines[j].Trim().Length == 0)
+                    {
+                        j++;
+                    }
+
+                    if (j >= this.Lines.Count || this.Lines[j].Trim().StartsWith('[')) { i = j; continue; }
                 }
-                keep.Add(Lines[i]);
+                keep.Add(this.Lines[i]);
                 i++;
             }
-            Lines = keep;
+            this.Lines = keep;
         }
 
-        public string Text() => Lines.Count > 0 ? string.Join("\n", Lines) + "\n" : "";
+        public string Text() => this.Lines.Count > 0 ? string.Join("\n", this.Lines) + "\n" : "";
     }
 
-    static string? SectionOf(string s)
+    private static string? SectionOf(string s)
     {
-        var m = SectionRx.Match(s);
-        if (!m.Success) return null;
-        if (m.Groups[2].Success) return m.Groups[1].Value.ToLowerInvariant() + "." + m.Groups[2].Value;
+        var m = s_sectionRx.Match(s);
+        if (!m.Success)
+        {
+            return null;
+        }
+
+        if (m.Groups[2].Success)
+        {
+            return m.Groups[1].Value.ToLowerInvariant() + "." + m.Groups[2].Value;
+        }
+
         var name = m.Groups[1].Value;
         int dot = name.IndexOf('.');
         return dot < 0 ? name.ToLowerInvariant() : name[..dot].ToLowerInvariant() + (dot + 1 < name.Length ? "." + name[(dot + 1)..] : "");
     }
 
-    static bool InComment(string line)
+    private static bool InComment(string line)
     {
         bool q = false;
         foreach (var c in line)
         {
-            if (c == '"') q = !q;
-            else if (c is '#' or ';' && !q) return true;
+            if (c == '"')
+            {
+                q = !q;
+            }
+            else if (c is '#' or ';' && !q)
+            {
+                return true;
+            }
         }
         return false;
     }
 
-    static string Value(string raw)
+    private static string Value(string raw)
     {
         var sb = new StringBuilder();
         bool q = false;
@@ -446,19 +627,28 @@ internal static class GitCore
         for (int i = 0; i < raw.Length; i++)
         {
             char c = raw[i];
-            if (c == '"') q = !q;
+            if (c == '"')
+            {
+                q = !q;
+            }
             else if (c == '\\' && i + 1 < raw.Length)
             {
                 i++;
                 sb.Append(raw[i] switch { 'n' => '\n', 't' => '\t', 'b' => '\b', var x => x });
             }
-            else if (c is '#' or ';' && !q) break;
-            else sb.Append(c);
+            else if (c is '#' or ';' && !q)
+            {
+                break;
+            }
+            else
+            {
+                sb.Append(c);
+            }
         }
         return q ? sb.ToString() : sb.ToString().Trim();
     }
 
-    static string Quote(string v)
+    private static string Quote(string v)
     {
         var e = v.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n").Replace("\t", "\\t");
         return v != v.Trim() || v.Contains('#') || v.Contains(';') ? $"\"{e}\"" : e;
@@ -475,7 +665,11 @@ internal static class GitCore
     public static bool ValidKey(string name)
     {
         int dot = name.LastIndexOf('.');
-        if (dot <= 0) return false;
+        if (dot <= 0)
+        {
+            return false;
+        }
+
         return Regex.IsMatch(name[(dot + 1)..], @"^[A-Za-z][A-Za-z0-9-]*\z") && Regex.IsMatch(name[..dot], @"^[A-Za-z0-9-]+(\..+)?\z");
     }
 
@@ -508,18 +702,40 @@ internal static class GitCore
                 }
                 sb.Append(fullPath ? "[^/]*" : ".*");
             }
-            else if (c == '?') sb.Append(fullPath ? "[^/]" : ".");
+            else if (c == '?')
+            {
+                sb.Append(fullPath ? "[^/]" : ".");
+            }
             else if (c == '[')
             {
                 int j = i + 1;
-                if (j < n && pattern[j] is '!' or '^') j++;
-                if (j < n && pattern[j] == ']') j++;
-                while (j < n && pattern[j] != ']') j++;
-                if (j >= n) sb.Append("\\[");
+                if (j < n && pattern[j] is '!' or '^')
+                {
+                    j++;
+                }
+
+                if (j < n && pattern[j] == ']')
+                {
+                    j++;
+                }
+
+                while (j < n && pattern[j] != ']')
+                {
+                    j++;
+                }
+
+                if (j >= n)
+                {
+                    sb.Append("\\[");
+                }
                 else
                 {
                     var body = pattern[(i + 1)..j];
-                    if (body.Length > 0 && body[0] is '!' or '^') body = "^" + body[1..];
+                    if (body.Length > 0 && body[0] is '!' or '^')
+                    {
+                        body = "^" + body[1..];
+                    }
+
                     sb.Append('[').Append(body.Replace("\\", "\\\\")).Append(']');
                     i = j;
                 }
@@ -529,7 +745,11 @@ internal static class GitCore
                 i++;
                 sb.Append(Regex.Escape(pattern[i].ToString()));
             }
-            else sb.Append(Regex.Escape(c.ToString()));
+            else
+            {
+                sb.Append(Regex.Escape(c.ToString()));
+            }
+
             i++;
         }
         return sb.ToString();
@@ -545,39 +765,68 @@ internal static class GitCore
     /// <summary>One ignore file's patterns, relative to its directory (base, "" for the top).</summary>
     public sealed class IgnoreRules
     {
-        readonly string _base;
-        readonly List<(Regex Rx, bool Neg, bool DirOnly, bool Anchored)> _rules = [];
+        private readonly string _base;
+        private readonly List<(Regex Rx, bool Neg, bool DirOnly, bool Anchored)> _rules = [];
 
         public IgnoreRules(string text, string @base)
         {
-            _base = @base;
+            this._base = @base;
             foreach (var raw in text.Split('\n').Take(10_000))
             {
                 var line = raw.TrimEnd('\r');
-                if (line.Length == 0 || line.StartsWith('#')) continue;
-                while (line.EndsWith(' ') && !line.EndsWith("\\ ")) line = line[..^1];
+                if (line.Length == 0 || line.StartsWith('#'))
+                {
+                    continue;
+                }
+
+                while (line.EndsWith(' ') && !line.EndsWith("\\ "))
+                {
+                    line = line[..^1];
+                }
+
                 bool neg = line.StartsWith('!');
-                if (neg) line = line[1..];
-                else if (line.StartsWith("\\!") || line.StartsWith("\\#")) line = line[1..];
-                if (line.Length == 0) continue;
+                if (neg)
+                {
+                    line = line[1..];
+                }
+                else if (line.StartsWith("\\!") || line.StartsWith("\\#"))
+                {
+                    line = line[1..];
+                }
+
+                if (line.Length == 0)
+                {
+                    continue;
+                }
+
                 bool dirOnly = line.EndsWith('/');
                 line = line.TrimEnd('/');
                 bool anchored = line.Contains('/');
                 line = line.TrimStart('/');
-                if (GlobFull(line, true) is { } rx) _rules.Add((rx, neg, dirOnly, anchored));
+                if (GlobFull(line, true) is { } rx)
+                {
+                    this._rules.Add((rx, neg, dirOnly, anchored));
+                }
             }
         }
 
         /// <summary>Null when no pattern speaks about path (relative to the top), else whether it is ignored.</summary>
         public bool? Match(string path, bool isDir)
         {
-            var rel = _base.Length > 0 ? (path.Length > _base.Length + 1 ? path[(_base.Length + 1)..] : "") : path;
+            var rel = this._base.Length > 0 ? (path.Length > this._base.Length + 1 ? path[(this._base.Length + 1)..] : "") : path;
             var name = rel[(rel.LastIndexOf('/') + 1)..];
-            for (int i = _rules.Count - 1; i >= 0; i--)
+            for (int i = this._rules.Count - 1; i >= 0; i--)
             {
-                var (rx, neg, dirOnly, anchored) = _rules[i];
-                if (dirOnly && !isDir) continue;
-                if (rx.IsMatch(anchored ? rel : name)) return !neg;
+                var (rx, neg, dirOnly, anchored) = this._rules[i];
+                if (dirOnly && !isDir)
+                {
+                    continue;
+                }
+
+                if (rx.IsMatch(anchored ? rel : name))
+                {
+                    return !neg;
+                }
             }
             return null;
         }
@@ -593,11 +842,23 @@ internal static class GitCore
     {
         var text = Encoding.Latin1.GetString(data);
         int count = text.AsSpan().Count('\n');
-        if (count > MaxLines) throw new GitException(Msg("tooLarge", ("what", $"a file of more than {MaxLines} lines")));
+        if (count > MaxLines)
+        {
+            throw new GitException(Msg("tooLarge", ("what", $"a file of more than {MaxLines} lines")));
+        }
+
         var output = new List<string>(count + 1);
         int start = 0;
-        for (int nl; (nl = text.IndexOf('\n', start)) >= 0; start = nl + 1) output.Add(text.Substring(start, nl + 1 - start));
-        if (start < text.Length) output.Add(text[start..]);
+        for (int nl; (nl = text.IndexOf('\n', start)) >= 0; start = nl + 1)
+        {
+            output.Add(text.Substring(start, nl + 1 - start));
+        }
+
+        if (start < text.Length)
+        {
+            output.Add(text[start..]);
+        }
+
         return output;
     }
 
@@ -606,9 +867,17 @@ internal static class GitCore
     public static List<(int S1, int E1, int S2, int E2)> Myers(IReadOnlyList<string> a, IReadOnlyList<string> b, Action? check = null)
     {
         int pre = 0;
-        while (pre < a.Count && pre < b.Count && a[pre] == b[pre]) pre++;
+        while (pre < a.Count && pre < b.Count && a[pre] == b[pre])
+        {
+            pre++;
+        }
+
         int suf = 0;
-        while (suf < a.Count - pre && suf < b.Count - pre && a[a.Count - 1 - suf] == b[b.Count - 1 - suf]) suf++;
+        while (suf < a.Count - pre && suf < b.Count - pre && a[a.Count - 1 - suf] == b[b.Count - 1 - suf])
+        {
+            suf++;
+        }
+
         int n = a.Count - pre - suf, m = b.Count - pre - suf;
         string A(int x) => a[pre + x];
         string B(int y) => b[pre + y];
@@ -616,8 +885,15 @@ internal static class GitCore
         var added = new bool[b.Count];
         if (n == 0 || m == 0)
         {
-            for (int i = 0; i < n; i++) removed[pre + i] = true;
-            for (int j = 0; j < m; j++) added[pre + j] = true;
+            for (int i = 0; i < n; i++)
+            {
+                removed[pre + i] = true;
+            }
+
+            for (int j = 0; j < m; j++)
+            {
+                added[pre + j] = true;
+            }
         }
         else
         {
@@ -639,15 +915,33 @@ internal static class GitCore
                     v[off + k] = x;
                     if (x >= n && y >= m) { done = true; break; }
                 }
-                if (done) break;
+                if (done)
+                {
+                    break;
+                }
+
                 steps += d + 1;
-                if (steps > DiffBudget) break;
-                if (check != null && d % 64 == 0) check();
+                if (steps > DiffBudget)
+                {
+                    break;
+                }
+
+                if (check != null && d % 64 == 0)
+                {
+                    check();
+                }
             }
             if (!done)
             {
-                for (int i = 0; i < n; i++) removed[pre + i] = true;
-                for (int j = 0; j < m; j++) added[pre + j] = true;
+                for (int i = 0; i < n; i++)
+                {
+                    removed[pre + i] = true;
+                }
+
+                for (int j = 0; j < m; j++)
+                {
+                    added[pre + j] = true;
+                }
             }
             else
             {
@@ -658,8 +952,15 @@ internal static class GitCore
                     int k = x - y;
                     int pk = k == -d || (k != d && vv[k - 1 + d + 1] < vv[k + 1 + d + 1]) ? k + 1 : k - 1;
                     int px = vv[pk + d + 1], py = px - pk;
-                    if (pk == k + 1) added[pre + py] = true;  // a step down: B[py] inserted
-                    else removed[pre + px] = true;  // a step right: A[px] removed
+                    if (pk == k + 1)
+                    {
+                        added[pre + py] = true;  // a step down: B[py] inserted
+                    }
+                    else
+                    {
+                        removed[pre + px] = true;  // a step right: A[px] removed
+                    }
+
                     (x, y) = (px, py);
                 }
             }
@@ -670,27 +971,34 @@ internal static class GitCore
     }
 
     /// <summary>Moves each run of changed lines down while the line after it equals its first line (git's compaction).</summary>
-    static void Slide(IReadOnlyList<string> lines, bool[] changed)
+    private static void Slide(IReadOnlyList<string> lines, bool[] changed)
     {
         int i = 0, n = lines.Count;
         while (i < n)
         {
             if (!changed[i]) { i++; continue; }
             int j = i;
-            while (j < n && changed[j]) j++;
+            while (j < n && changed[j])
+            {
+                j++;
+            }
+
             while (j < n && !changed[j] && lines[i] == lines[j])
             {
                 changed[i] = false;
                 changed[j] = true;
                 i++;
                 j++;
-                while (j < n && changed[j]) j++;
+                while (j < n && changed[j])
+                {
+                    j++;
+                }
             }
             i = j;
         }
     }
 
-    static List<(int, int, int, int)> Regions(bool[] removed, bool[] added)
+    private static List<(int, int, int, int)> Regions(bool[] removed, bool[] added)
     {
         var output = new List<(int, int, int, int)>();
         int i = 0, j = 0, n = removed.Length, m = added.Length;
@@ -698,8 +1006,16 @@ internal static class GitCore
         {
             if (i < n && j < m && !removed[i] && !added[j]) { i++; j++; continue; }
             int si = i, sj = j;
-            while (i < n && removed[i]) i++;
-            while (j < m && added[j]) j++;
+            while (i < n && removed[i])
+            {
+                i++;
+            }
+
+            while (j < m && added[j])
+            {
+                j++;
+            }
+
             if (si == i && sj == j) { i = Math.Min(i + 1, n); j = Math.Min(j + 1, m); continue; }  // unequal lengths left over: should not happen
             output.Add((si, i, sj, j));
         }
@@ -715,7 +1031,11 @@ internal static class GitCore
         while (g < regions.Count)
         {
             int h = g;
-            while (h + 1 < regions.Count && regions[h + 1].S1 - regions[h].E1 <= 2 * context) h++;
+            while (h + 1 < regions.Count && regions[h + 1].S1 - regions[h].E1 <= 2 * context)
+            {
+                h++;
+            }
+
             int a1 = Math.Max(0, regions[g].S1 - context), a2 = Math.Min(a.Count, regions[h].E1 + context);
             int b1 = Math.Max(0, regions[g].S2 - context), b2 = Math.Min(b.Count, regions[h].E2 + context);
             var func = "";
@@ -738,12 +1058,28 @@ internal static class GitCore
             for (int k = g; k <= h; k++)
             {
                 var (s1, e1, s2, e2) = regions[k];
-                while (i < s1) Line(output, " ", a[i++]);
-                for (int x = s1; x < e1; x++) Line(output, "-", a[x]);
-                for (int y = s2; y < e2; y++) Line(output, "+", b[y]);
+                while (i < s1)
+                {
+                    Line(output, " ", a[i++]);
+                }
+
+                for (int x = s1; x < e1; x++)
+                {
+                    Line(output, "-", a[x]);
+                }
+
+                for (int y = s2; y < e2; y++)
+                {
+                    Line(output, "+", b[y]);
+                }
+
                 i = e1;
             }
-            while (i < a2) Line(output, " ", a[i++]);
+            while (i < a2)
+            {
+                Line(output, " ", a[i++]);
+            }
+
             g = h + 1;
         }
         return output;
@@ -752,10 +1088,13 @@ internal static class GitCore
     /// <summary>A Latin-1 line (bytes) as shell text (UTF-8, odd bytes escaped).</summary>
     public static string Text(string latin1) => ByteText.Decode(Encoding.Latin1.GetBytes(latin1));
 
-    static void Line(List<string> output, string sign, string line)
+    private static void Line(List<string> output, string sign, string line)
     {
         var text = Text(line);
-        if (text.EndsWith('\n')) output.Add(sign + text[..^1]);
+        if (text.EndsWith('\n'))
+        {
+            output.Add(sign + text[..^1]);
+        }
         else
         {
             output.Add(sign + text);
@@ -812,14 +1151,25 @@ internal static class GitCore
             {
                 var va = SideText(o, a, group.Where(r => r.Side == 0), s, e);
                 var vb = SideText(o, b, group.Where(r => r.Side == 1), s, e);
-                if (va.SequenceEqual(vb)) output.AddRange(va);
+                if (va.SequenceEqual(vb))
+                {
+                    output.AddRange(va);
+                }
                 else
                 {
                     // trim lines both sides agree on at the edges
                     int k = 0;
-                    while (k < va.Count && k < vb.Count && va[k] == vb[k]) k++;
+                    while (k < va.Count && k < vb.Count && va[k] == vb[k])
+                    {
+                        k++;
+                    }
+
                     int t = 0;
-                    while (t < va.Count - k && t < vb.Count - k && va[^(1 + t)] == vb[^(1 + t)]) t++;
+                    while (t < va.Count - k && t < vb.Count - k && va[^(1 + t)] == vb[^(1 + t)])
+                    {
+                        t++;
+                    }
+
                     output.AddRange(va.GetRange(0, k));
                     conflict = true;
                     output.Add(Latin1Of($"<<<<<<< {ourLabel}\n"));
@@ -838,17 +1188,21 @@ internal static class GitCore
     }
 
     /// <summary>Python's l[s:e]: empty when e &lt;= s.</summary>
-    static List<string> Sl(List<string> l, int s, int e) => e > s ? l.GetRange(s, Math.Min(e, l.Count) - s) : [];
+    private static List<string> Sl(List<string> l, int s, int e) => e > s ? l.GetRange(s, Math.Min(e, l.Count) - s) : [];
 
-    static string Latin1Of(string text) => Encoding.Latin1.GetString(ByteText.Encode(text));
+    private static string Latin1Of(string text) => Encoding.Latin1.GetString(ByteText.Encode(text));
 
-    static List<string> Terminated(List<string> lines)
+    private static List<string> Terminated(List<string> lines)
     {
-        if (lines.Count > 0 && !lines[^1].EndsWith('\n')) lines[^1] += "\n";
+        if (lines.Count > 0 && !lines[^1].EndsWith('\n'))
+        {
+            lines[^1] += "\n";
+        }
+
         return lines;
     }
 
-    static List<string> SideText(List<string> o, List<string> side, IEnumerable<(int S1, int E1, int S2, int E2, int Side)> regs, int s, int e)
+    private static List<string> SideText(List<string> o, List<string> side, IEnumerable<(int S1, int E1, int S2, int E2, int Side)> regs, int s, int e)
     {
         var output = new List<string>();
         int p = s;
@@ -868,14 +1222,30 @@ internal static class GitCore
     public static string CQuote(string path)
     {
         var raw = ByteText.Encode(path);
-        if (!raw.Any(c => c < 0x20 || c >= 0x7F || c is 0x22 or 0x5C)) return path;
+        if (!raw.Any(c => c < 0x20 || c >= 0x7F || c is 0x22 or 0x5C))
+        {
+            return path;
+        }
+
         var sb = new StringBuilder("\"");
         foreach (var c in raw)
         {
-            if (c is 0x22 or 0x5C) sb.Append('\\').Append((char)c);
-            else if (c is >= 7 and <= 13) sb.Append('\\').Append("abtnvfr"[c - 7]);
-            else if (c < 0x20 || c >= 0x7F) sb.Append('\\').Append(Convert.ToString(c, 8).PadLeft(3, '0'));
-            else sb.Append((char)c);
+            if (c is 0x22 or 0x5C)
+            {
+                sb.Append('\\').Append((char)c);
+            }
+            else if (c is >= 7 and <= 13)
+            {
+                sb.Append('\\').Append("abtnvfr"[c - 7]);
+            }
+            else if (c < 0x20 || c >= 0x7F)
+            {
+                sb.Append('\\').Append(Convert.ToString(c, 8).PadLeft(3, '0'));
+            }
+            else
+            {
+                sb.Append((char)c);
+            }
         }
         return sb.Append('"').ToString();
     }

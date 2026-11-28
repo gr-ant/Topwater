@@ -1,3 +1,5 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
 // Drive a real website from the shell: Chromium loads the page, Topwater mounts it at /web as files, and a bash script (or a
 // model through OpenRouter) reads it with cat and acts on it with echo. Every request the page makes goes through the web
 // policy below, which allows one public demo site and nothing else.
@@ -8,12 +10,16 @@
 //   dotnet run -c Release --project examples/BrowserMount -- --bench             # time four Wikipedia articles, page by page
 //
 // The first run downloads Chromium into your Playwright cache (~/.cache/ms-playwright).
+using System;
+using System.IO;
+using System.Threading.Tasks;
 using Topwater;
 using Topwater.Browser;
 
 string? prompt = null, scriptFile = null;
 bool bench = false;
 for (int i = 0; i < args.Length; i++)
+{
     switch (args[i])
     {
         case "--prompt" when i + 1 < args.Length: prompt = args[++i]; break;
@@ -21,10 +27,14 @@ for (int i = 0; i < args.Length; i++)
         case "--bench": bench = true; break;
         default: Console.Error.WriteLine("usage: BrowserMount [--prompt TEXT | --script FILE | --bench]"); return 2;
     }
+}
 
 if (Microsoft.Playwright.Program.Main(["install", "chromium"]) != 0) { Console.Error.WriteLine("could not install Chromium"); return 1; }
 
-if (bench) return await Bench();
+if (bench)
+{
+    return await Bench();
+}
 
 // quotes.toscrape.com is a sandbox made for scraping practice; its login accepts any name and password
 var policy = new WebPolicy { Domains = ["quotes.toscrape.com"], AllowHttp = true, Methods = ["GET", "POST"], MaxRequestsPerCall = 100 };

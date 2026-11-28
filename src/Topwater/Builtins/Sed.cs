@@ -1,27 +1,34 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
 // sed: the stream editor (the command is registered with the text commands). See docs/architecture.md.
+using System;
+using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 
 namespace Topwater;
 
 internal static class Sed
 {
-    abstract record Addr;
-    sealed record LineAddr(int Line) : Addr;
-    sealed record LastAddr : Addr;
-    sealed record RegexAddr(Regex Re) : Addr;
-    sealed record StepAddr(int First, int Step) : Addr;
-    sealed record ZeroAddr : Addr;          // 0,/re/: the range may end on the first line
-    sealed record PlusAddr(int Count) : Addr; // addr,+N
-    sealed record MultAddr(int Count) : Addr; // addr,~N
+    private abstract record Addr;
+    private sealed record LineAddr(int Line) : Addr;
+    private sealed record LastAddr : Addr;
+    private sealed record RegexAddr(Regex Re) : Addr;
+    private sealed record StepAddr(int First, int Step) : Addr;
+    private sealed record ZeroAddr : Addr;          // 0,/re/: the range may end on the first line
+    private sealed record PlusAddr(int Count) : Addr; // addr,+N
+    private sealed record MultAddr(int Count) : Addr; // addr,~N
 
-    abstract record ReplPart;
-    sealed record LitPart(string Text) : ReplPart;
-    sealed record GroupPart(int Group) : ReplPart;
-    sealed record CasePart(char Op) : ReplPart;
+    private abstract record ReplPart;
+    private sealed record LitPart(string Text) : ReplPart;
+    private sealed record GroupPart(int Group) : ReplPart;
+    private sealed record CasePart(char Op) : ReplPart;
 
-    sealed class Cmd
+    private sealed class Cmd
     {
         public Addr? A1, A2;
         public bool Negate, InRange;
@@ -38,7 +45,7 @@ internal static class Sed
     }
 
     // the help text (spec/commands/sed.json) is also printed after a usage error
-    static string Usage => CommandSpec.Of("sed").Help!;
+    private static string Usage => CommandSpec.Of("sed").Help!;
 
     public static int Run(CommandContext ctx)
     {
@@ -75,7 +82,11 @@ internal static class Sed
                     case "separate": separate = true; break;
                     case "in-place": inPlace = true; suffix = value ?? ""; break;
                     case "expression" or "file":
-                        if (value == null && i >= args.Count) return Bad(CommandSpec.Format(CommandSpec.Getopt.MissingLongArgument, ("option", name)));
+                        if (value == null && i >= args.Count)
+                        {
+                            return Bad(CommandSpec.Format(CommandSpec.Getopt.MissingLongArgument, ("option", name)));
+                        }
+
                         AddScript(name[0], value ?? args[i++]);
                         break;
                     case "posix" or "debug" or "sandbox" or "follow-symlinks" or "unbuffered": break;
@@ -88,40 +99,68 @@ internal static class Sed
             for (int k = 1; k < arg.Length; k++)
             {
                 char f = arg[k];
-                if (f == 'n') quiet = true;
-                else if (f is 'E' or 'r') extended = true;
-                else if (f == 's') separate = true;
+                if (f == 'n')
+                {
+                    quiet = true;
+                }
+                else if (f is 'E' or 'r')
+                {
+                    extended = true;
+                }
+                else if (f == 's')
+                {
+                    separate = true;
+                }
                 else if (f == 'u') { }
                 else if (f == 'i') { inPlace = true; suffix = arg[(k + 1)..]; break; } // like GNU, -i takes the rest of the word as a backup suffix
                 else if (f is 'e' or 'f')
                 {
                     var value = arg[(k + 1)..];
-                    if (value.Length == 0 && i >= args.Count) return Bad(CommandSpec.Format(CommandSpec.Getopt.MissingShortArgument, ("option", f.ToString())));
+                    if (value.Length == 0 && i >= args.Count)
+                    {
+                        return Bad(CommandSpec.Format(CommandSpec.Getopt.MissingShortArgument, ("option", f.ToString())));
+                    }
+
                     AddScript(f, value.Length > 0 ? value : args[i++]);
                     break;
                 }
-                else return Bad(CommandSpec.Format(CommandSpec.Getopt.InvalidOption, ("option", f.ToString())));
+                else
+                {
+                    return Bad(CommandSpec.Format(CommandSpec.Getopt.InvalidOption, ("option", f.ToString())));
+                }
             }
         }
         if (scripts.Count == 0)
         {
-            if (files.Count == 0) return Bad("");
+            if (files.Count == 0)
+            {
+                return Bad("");
+            }
+
             AddScript('e', files[0]);
             files.RemoveAt(0);
         }
-        if (scripts[0].Text.StartsWith("#n")) quiet = true; // "#n" opening the script means -n
+        if (scripts[0].Text.StartsWith("#n"))
+        {
+            quiet = true; // "#n" opening the script means -n
+        }
+
         var cmds = Parse(scripts, extended);
         bool stdinRead = false;
         string? ReadFile(string f)
         {
-            if (f == "/dev/stdin") { if (stdinRead) return ""; stdinRead = true; return ctx.StdinText; } // stdin is read once
+            if (f == "/dev/stdin") { if (stdinRead) { return ""; } stdinRead = true; return ctx.StdinText; } // stdin is read once
             try { var path = ctx.ResolvePath(f); return ctx.Fs.IsFile(path) ? ctx.Fs.ReadAllText(path) : null; }
             catch (ShellException) { return null; }
         }
 
         if (inPlace)
         {
-            if (files.Count == 0) throw new ShellException(CommandSpec.Message("sed", "noInputFiles"), 1);
+            if (files.Count == 0)
+            {
+                throw new ShellException(CommandSpec.Message("sed", "noInputFiles"), 1);
+            }
+
             int code = 0;
             foreach (var f in files)
             {
@@ -133,10 +172,20 @@ internal static class Sed
                 var output = new StringWriter();
                 var quitCode = Execute(cmds, original, output, quiet, ctx.CancellationToken, ctx.Shell.Options.MaxStringBytes, ReadFile);
                 if (suffix.Length > 0)
+                {
                     ctx.Fs.WriteAllText(ctx.ResolvePath(suffix.Contains('*') ? suffix.Replace("*", f[(f.LastIndexOf('/') + 1)..]) : f + suffix), original);
-                if (ctx.Fs.IsSymlink(path)) ctx.Fs.Delete(path); // like GNU sed -i, the edited text replaces the link; its target stays as it was
+                }
+
+                if (ctx.Fs.IsSymlink(path))
+                {
+                    ctx.Fs.Delete(path); // like GNU sed -i, the edited text replaces the link; its target stays as it was
+                }
+
                 ctx.Fs.WriteAllText(path, output.ToString());
-                if (quitCode is { } q) return q;
+                if (quitCode is { } q)
+                {
+                    return q;
+                }
             }
             return code;
         }
@@ -145,23 +194,35 @@ internal static class Sed
         if (separate)
         {
             foreach (var t in texts)
-                if (Execute(cmds, t, ctx.Stdout, quiet, ctx.CancellationToken, ctx.Shell.Options.MaxStringBytes, ReadFile) is { } q) return q;
+            {
+                if (Execute(cmds, t, ctx.Stdout, quiet, ctx.CancellationToken, ctx.Shell.Options.MaxStringBytes, ReadFile) is { } q)
+                {
+                    return q;
+                }
+            }
         }
         else
         {
             var joined = string.Concat(texts.Select((t, k) => t.EndsWith('\n') || k == texts.Count - 1 ? t : t + "\n"));
-            if (Execute(cmds, joined, ctx.Stdout, quiet, ctx.CancellationToken, ctx.Shell.Options.MaxStringBytes, ReadFile) is { } q) return q;
+            if (Execute(cmds, joined, ctx.Stdout, quiet, ctx.CancellationToken, ctx.Shell.Options.MaxStringBytes, ReadFile) is { } q)
+            {
+                return q;
+            }
         }
         return files.Any(f => f != "-" && ctx.Fs.IsDirectory(ctx.ResolvePath(f))) ? 4 : error ? 2 : 0; // 4: a read error (a directory)
     }
 
     /// <summary>Parses a sed script into a flat command list; { } blocks and b/t/T labels become jump targets.</summary>
     /// <param name="parts">Each -e expression and -f file, with where GNU says an error is ("-e expression #2", "file x.sed").</param>
-    static List<Cmd> Parse(List<(string Text, string Where)> parts, bool extended)
+    private static List<Cmd> Parse(List<(string Text, string Where)> parts, bool extended)
     {
         var script = string.Join("\n", parts.Select(p => p.Text));
         var starts = new int[parts.Count];
-        for (int k = 1; k < parts.Count; k++) starts[k] = starts[k - 1] + parts[k - 1].Text.Length + 1;
+        for (int k = 1; k < parts.Count; k++)
+        {
+            starts[k] = starts[k - 1] + parts[k - 1].Text.Length + 1;
+        }
+
         var cmds = new List<Cmd>();
         var labels = new Dictionary<string, int>();
         var blocks = new Stack<(int Cmd, int At)>();
@@ -172,7 +233,14 @@ internal static class Sed
         ShellException Fail(string message, int pos, bool charZero = false)
         {
             int k = 0;
-            for (int s = 1; s < starts.Length; s++) if (starts[s] < pos) k = s;
+            for (int s = 1; s < starts.Length; s++)
+            {
+                if (starts[s] < pos)
+                {
+                    k = s;
+                }
+            }
+
             pos = Math.Min(pos, starts[k] + parts[k].Text.Length);
             var where = parts[k].Where;
             var at = where.StartsWith("file ", StringComparison.Ordinal)
@@ -181,7 +249,7 @@ internal static class Sed
             return new ShellException($"{where}{at}: {message}");
         }
 
-        void SkipBlanks() { while (i < n && script[i] is ' ' or '\t') i++; }
+        void SkipBlanks() { while (i < n && script[i] is ' ' or '\t') { i++; } }
 
         // what: "regex" (of s), "addr" (an address regex), "replacement" or "y"; a regex's [brackets] may hold the delimiter
         string ReadDelimited(char delim, string what)
@@ -194,20 +262,42 @@ internal static class Sed
                 char ch = script[i];
                 if (ch == '\\' && i + 1 < n)
                 {
-                    if (script[i + 1] == delim) sb.Append(delim);
-                    else if (script[i + 1] == 'n' && regex) sb.Append(@"\n");
+                    if (script[i + 1] == delim)
+                    {
+                        sb.Append(delim);
+                    }
+                    else if (script[i + 1] == 'n' && regex)
+                    {
+                        sb.Append(@"\n");
+                    }
                     else if (inBracket) { sb.Append(ch); i++; continue; } // a backslash is literal in brackets
-                    else sb.Append(script, i, 2);
+                    else
+                    {
+                        sb.Append(script, i, 2);
+                    }
+
                     i += 2;
                     continue;
                 }
-                if (ch == '\n') break; // a newline in the replacement needs a backslash before it
+                if (ch == '\n')
+                {
+                    break; // a newline in the replacement needs a backslash before it
+                }
+
                 if (regex && !inBracket && ch == '[')
                 {
                     sb.Append(ch);
                     i++;
-                    if (i < n && script[i] == '^') sb.Append(script[i++]);
-                    if (i < n && script[i] == ']') sb.Append(script[i++]);
+                    if (i < n && script[i] == '^')
+                    {
+                        sb.Append(script[i++]);
+                    }
+
+                    if (i < n && script[i] == ']')
+                    {
+                        sb.Append(script[i++]);
+                    }
+
                     inBracket = true;
                     continue;
                 }
@@ -218,21 +308,35 @@ internal static class Sed
                     i = close + 2;
                     continue;
                 }
-                if (ch == ']') inBracket = false;
+                if (ch == ']')
+                {
+                    inBracket = false;
+                }
+
                 sb.Append(ch);
                 i++;
             }
             if (i >= n || script[i] != delim)
+            {
                 throw Fail(what switch { "addr" => CommandSpec.Message("sed", "unterminatedAddress"), "y" => CommandSpec.Message("sed", "unterminatedY"), _ => CommandSpec.Message("sed", "unterminatedS") }, i);
+            }
+
             i++;
             return sb.ToString();
         }
 
         Regex CompileRegex(string text, RegexOptions options, int errorAt)
         {
-            if (text.Length == 0) return lastRe ?? throw Fail(CommandSpec.Message("sed", "noPreviousRegex"), errorAt);
+            if (text.Length == 0)
+            {
+                return lastRe ?? throw Fail(CommandSpec.Message("sed", "noPreviousRegex"), errorAt);
+            }
+
             if (Builtins.PosixRegexError(text, extended, grep: false) is { } error)
+            {
                 throw error == Builtins.ClassSyntax ? new ShellException(error, 4) : Fail(error, errorAt);
+            }
+
             try { return lastRe = new Regex(Builtins.PosixToNet(text, extended), options, Shell.RegexTimeout); }
             catch (ArgumentException e) { throw Fail(CommandSpec.Message("sed", "invalidRegex", ("detail", e.Message)), errorAt); }
         }
@@ -240,13 +344,21 @@ internal static class Sed
         int ReadNumber()
         {
             int start = i;
-            while (i < n && char.IsAsciiDigit(script[i])) i++;
+            while (i < n && char.IsAsciiDigit(script[i]))
+            {
+                i++;
+            }
+
             return int.Parse(script[start..i], CultureInfo.InvariantCulture);
         }
 
         Addr? ReadAddr(bool second)
         {
-            if (i >= n) return null;
+            if (i >= n)
+            {
+                return null;
+            }
+
             char ch = script[i];
             if (second && ch is '+' or '~' && i + 1 < n && char.IsAsciiDigit(script[i + 1]))
             {
@@ -271,7 +383,11 @@ internal static class Sed
                 i += ch == '/' ? 1 : 2;
                 var text = ReadDelimited(delim, "addr");
                 var options = RegexOptions.None;
-                while (i < n && script[i] is 'I' or 'M') options |= script[i++] == 'I' ? RegexOptions.IgnoreCase : RegexOptions.Multiline;
+                while (i < n && script[i] is 'I' or 'M')
+                {
+                    options |= script[i++] == 'I' ? RegexOptions.IgnoreCase : RegexOptions.Multiline;
+                }
+
                 SkipBlanks();
                 return new RegexAddr(CompileRegex(text, options, i));
             }
@@ -283,7 +399,11 @@ internal static class Sed
         {
             SkipBlanks();
             int start = i;
-            while (i < n && script[i] is not (';' or '\n' or '}') && !(blanks && script[i] is ' ' or '\t')) i++;
+            while (i < n && script[i] is not (';' or '\n' or '}') && !(blanks && script[i] is ' ' or '\t'))
+            {
+                i++;
+            }
+
             return blanks ? script[start..i] : script[start..i].Trim();
         }
 
@@ -291,12 +411,22 @@ internal static class Sed
         string ReadText()
         {
             SkipBlanks();
-            if (i >= n) throw Fail(CommandSpec.Message("sed", "expectedBackslash"), i);
+            if (i >= n)
+            {
+                throw Fail(CommandSpec.Message("sed", "expectedBackslash"), i);
+            }
+
             if (script[i] == '\\')
             {
                 i++;
-                if (i < n && script[i] == '\n') i++;
-                else SkipBlanks();
+                if (i < n && script[i] == '\n')
+                {
+                    i++;
+                }
+                else
+                {
+                    SkipBlanks();
+                }
             }
             var sb = new StringBuilder();
             while (i < n && script[i] != '\n')
@@ -309,9 +439,17 @@ internal static class Sed
 
         while (true)
         {
-            while (i < n && (char.IsWhiteSpace(script[i]) || script[i] == ';')) i++;
-            if (i >= n) break;
-            if (script[i] == '#') { while (i < n && script[i] != '\n') i++; continue; }
+            while (i < n && (char.IsWhiteSpace(script[i]) || script[i] == ';'))
+            {
+                i++;
+            }
+
+            if (i >= n)
+            {
+                break;
+            }
+
+            if (script[i] == '#') { while (i < n && script[i] != '\n') { i++; } continue; }
             var c = new Cmd { A1 = ReadAddr(false) };
             if (c.A1 != null && i < n && script[i] == ',')
             {
@@ -319,27 +457,50 @@ internal static class Sed
                 SkipBlanks();
                 c.A2 = ReadAddr(true) ?? throw Fail(CommandSpec.Message("sed", "unexpectedComma"), Math.Min(i + 1, n));
             }
-            if (c.A1 is ZeroAddr && c.A2 is not RegexAddr) throw Fail(CommandSpec.Message("sed", "lineZero"), Math.Min(i + 1, n));
+            if (c.A1 is ZeroAddr && c.A2 is not RegexAddr)
+            {
+                throw Fail(CommandSpec.Message("sed", "lineZero"), Math.Min(i + 1, n));
+            }
+
             SkipBlanks();
             if (i < n && script[i] == '!')
             {
                 c.Negate = true;
                 i++;
                 SkipBlanks();
-                if (i < n && script[i] == '!') throw Fail(CommandSpec.Message("sed", "multipleBang"), i + 1);
+                if (i < n && script[i] == '!')
+                {
+                    throw Fail(CommandSpec.Message("sed", "multipleBang"), i + 1);
+                }
             }
-            if (i >= n) throw Fail(CommandSpec.Message("sed", "missingCommand"), i);
+            if (i >= n)
+            {
+                throw Fail(CommandSpec.Message("sed", "missingCommand"), i);
+            }
+
             char op = c.Op = script[i++];
             switch (op)
             {
                 case '{': blocks.Push((cmds.Count, i)); break;
                 case '}':
-                    if (blocks.Count == 0) throw Fail(CommandSpec.Message("sed", "unexpectedBrace"), i);
-                    if (c.A1 != null) throw Fail(CommandSpec.Message("sed", "braceAddresses"), i);
+                    if (blocks.Count == 0)
+                    {
+                        throw Fail(CommandSpec.Message("sed", "unexpectedBrace"), i);
+                    }
+
+                    if (c.A1 != null)
+                    {
+                        throw Fail(CommandSpec.Message("sed", "braceAddresses"), i);
+                    }
+
                     cmds[blocks.Pop().Cmd].Target = cmds.Count + 1;
                     break;
                 case 's':
-                    if (i >= n) throw Fail(CommandSpec.Message("sed", "unterminatedS"), i);
+                    if (i >= n)
+                    {
+                        throw Fail(CommandSpec.Message("sed", "unterminatedS"), i);
+                    }
+
                     char delim = script[i++];
                     var find = ReadDelimited(delim, "regex");
                     c.Repl = ParseReplacement(ReadDelimited(delim, "replacement"));
@@ -351,12 +512,24 @@ internal static class Sed
                         if (char.IsAsciiDigit(f))
                         {
                             c.Nth = ReadNumber();
-                            if (numbered) throw Fail(CommandSpec.Message("sed", "multipleNumbers"), i);
-                            if (c.Nth == 0) throw Fail(CommandSpec.Message("sed", "zeroNumber"), i);
+                            if (numbered)
+                            {
+                                throw Fail(CommandSpec.Message("sed", "multipleNumbers"), i);
+                            }
+
+                            if (c.Nth == 0)
+                            {
+                                throw Fail(CommandSpec.Message("sed", "zeroNumber"), i);
+                            }
+
                             numbered = true;
                             continue;
                         }
-                        if (!"gpiImMew".Contains(f)) break;
+                        if (!"gpiImMew".Contains(f))
+                        {
+                            break;
+                        }
+
                         i++;
                         switch (f)
                         {
@@ -372,26 +545,49 @@ internal static class Sed
                         }
                     }
                     SkipBlanks();
-                    if (i < n && script[i] is not (';' or '\n' or '}' or '#')) throw Fail(CommandSpec.Message("sed", "unknownSOption"), i + 1);
+                    if (i < n && script[i] is not (';' or '\n' or '}' or '#'))
+                    {
+                        throw Fail(CommandSpec.Message("sed", "unknownSOption"), i + 1);
+                    }
                     // GNU compiles the regex once it has read the character that ends the command
                     int compiledAt = i < n && script[i] is ';' or '\n' ? i + 1 : i;
                     c.Re = CompileRegex(find, options, compiledAt);
                     var maxRef = c.Repl.OfType<GroupPart>().Select(g => g.Group).DefaultIfEmpty(0).Max();
-                    if (maxRef > c.Re.GetGroupNumbers().Length - 1) throw Fail(CommandSpec.Message("sed", "invalidReference", ("number", maxRef.ToString())), compiledAt);
+                    if (maxRef > c.Re.GetGroupNumbers().Length - 1)
+                    {
+                        throw Fail(CommandSpec.Message("sed", "invalidReference", ("number", maxRef.ToString())), compiledAt);
+                    }
+
                     break;
                 case 'y':
                     char yd = i < n ? script[i] : '\0';
                     i++;
                     var src = Builtins.Unescape(ReadDelimited(yd, "y"));
                     var dst = Builtins.Unescape(ReadDelimited(yd, "y"));
-                    if (src.Length != dst.Length) throw Fail(CommandSpec.Message("sed", "yLengths"), i);
-                    for (int k = 0; k < src.Length; k++) c.Table[src[k]] = dst[k];
+                    if (src.Length != dst.Length)
+                    {
+                        throw Fail(CommandSpec.Message("sed", "yLengths"), i);
+                    }
+
+                    for (int k = 0; k < src.Length; k++)
+                    {
+                        c.Table[src[k]] = dst[k];
+                    }
+
                     break;
                 case 'a' or 'i' or 'c': c.Text = ReadText(); break;
                 case ':':
-                    if (c.A1 != null) throw Fail(CommandSpec.Message("sed", "colonAddresses"), i);
+                    if (c.A1 != null)
+                    {
+                        throw Fail(CommandSpec.Message("sed", "colonAddresses"), i);
+                    }
+
                     var label = ReadLabel();
-                    if (label.Length == 0) throw Fail(CommandSpec.Message("sed", "colonLabel"), i);
+                    if (label.Length == 0)
+                    {
+                        throw Fail(CommandSpec.Message("sed", "colonLabel"), i);
+                    }
+
                     labels[label] = cmds.Count;
                     break;
                 case 'b' or 't' or 'T': c.Label = ReadLabel(); break;
@@ -399,9 +595,17 @@ internal static class Sed
                     // the file name is the rest of the line, as in GNU sed
                     SkipBlanks();
                     int nameStart = i;
-                    while (i < n && script[i] != '\n') i++;
+                    while (i < n && script[i] != '\n')
+                    {
+                        i++;
+                    }
+
                     c.Text = script[nameStart..i];
-                    if (c.Text.Length == 0) throw Fail(CommandSpec.Message("sed", "missingFilename"), i);
+                    if (c.Text.Length == 0)
+                    {
+                        throw Fail(CommandSpec.Message("sed", "missingFilename"), i);
+                    }
+
                     break;
                 case 'v': ReadLabel(); break; // "requires GNU sed VERSION": always met
                 case 'q' or 'Q':
@@ -410,25 +614,44 @@ internal static class Sed
                     break;
                 default:
                     int at = i;
-                    if (op is 'w' or 'W' && ReadLabel(blanks: false).Length == 0) throw Fail(CommandSpec.Message("sed", "missingFilename"), i);
-                    if (!"=dDgGhHnNpPxz".Contains(op)) throw Fail(CommandSpec.Message("sed", "unknownCommand", ("op", op.ToString())), at);
+                    if (op is 'w' or 'W' && ReadLabel(blanks: false).Length == 0)
+                    {
+                        throw Fail(CommandSpec.Message("sed", "missingFilename"), i);
+                    }
+
+                    if (!"=dDgGhHnNpPxz".Contains(op))
+                    {
+                        throw Fail(CommandSpec.Message("sed", "unknownCommand", ("op", op.ToString())), at);
+                    }
+
                     break;
             }
             cmds.Add(c);
             SkipBlanks();
-            if (op is not ('{' or ':' or 'b' or 't' or 'T' or 'r' or 'R') && i < n && script[i] is not (';' or '\n' or '}' or '#')) throw Fail(CommandSpec.Message("sed", "extraCharacters"), i + 1);
+            if (op is not ('{' or ':' or 'b' or 't' or 'T' or 'r' or 'R') && i < n && script[i] is not (';' or '\n' or '}' or '#'))
+            {
+                throw Fail(CommandSpec.Message("sed", "extraCharacters"), i + 1);
+            }
         }
-        if (blocks.Count > 0) throw Fail(CommandSpec.Message("sed", "unmatchedBrace"), blocks.Peek().At, charZero: true);
+        if (blocks.Count > 0)
+        {
+            throw Fail(CommandSpec.Message("sed", "unmatchedBrace"), blocks.Peek().At, charZero: true);
+        }
+
         foreach (var c in cmds.Where(c => c.Op is 'b' or 't' or 'T'))
         {
-            if (c.Label.Length > 0 && !labels.ContainsKey(c.Label)) throw new ShellException(CommandSpec.Message("sed", "missingLabel", ("label", c.Label)), 4);
+            if (c.Label.Length > 0 && !labels.ContainsKey(c.Label))
+            {
+                throw new ShellException(CommandSpec.Message("sed", "missingLabel", ("label", c.Label)), 4);
+            }
+
             c.Target = c.Label.Length > 0 ? labels[c.Label] : cmds.Count;
         }
         return cmds;
     }
 
     /// <summary>A sed replacement: literals, groups (&amp; is 0), and \U \L \u \l \E case markers.</summary>
-    static List<ReplPart> ParseReplacement(string r)
+    private static List<ReplPart> ParseReplacement(string r)
     {
         var parts = new List<ReplPart>();
         for (int i = 0; i < r.Length; i++)
@@ -437,17 +660,29 @@ internal static class Sed
             if (c == '\\' && i + 1 < r.Length)
             {
                 char nx = r[++i];
-                if (char.IsAsciiDigit(nx)) parts.Add(new GroupPart(nx - '0'));
-                else if ("ULulE".Contains(nx)) parts.Add(new CasePart(nx));
-                else parts.Add(new LitPart(nx switch { 'n' => "\n", 't' => "\t", 'r' => "\r", _ => nx.ToString() }));
+                if (char.IsAsciiDigit(nx))
+                {
+                    parts.Add(new GroupPart(nx - '0'));
+                }
+                else if ("ULulE".Contains(nx))
+                {
+                    parts.Add(new CasePart(nx));
+                }
+                else
+                {
+                    parts.Add(new LitPart(nx switch { 'n' => "\n", 't' => "\t", 'r' => "\r", _ => nx.ToString() }));
+                }
             }
-            else parts.Add(c == '&' ? new GroupPart(0) : new LitPart(c.ToString()));
+            else
+            {
+                parts.Add(c == '&' ? new GroupPart(0) : new LitPart(c.ToString()));
+            }
         }
         return parts;
     }
 
     /// <summary>Appends the replacement for m to sb, stopping at the string limit before it grows further.</summary>
-    static void Expand(List<ReplPart> parts, Match m, StringBuilder sb, long maxString)
+    private static void Expand(List<ReplPart> parts, Match m, StringBuilder sb, long maxString)
     {
         char? mode = null, one = null;
         foreach (var p in parts)
@@ -455,43 +690,70 @@ internal static class Sed
             if (p is CasePart cp)
             {
                 if (cp.Op is 'U' or 'L' or 'E') { mode = cp.Op == 'E' ? null : cp.Op; one = null; }
-                else one = cp.Op;
+                else
+                {
+                    one = cp.Op;
+                }
+
                 continue;
             }
             var text = p is GroupPart g ? (g.Group < m.Groups.Count ? m.Groups[g.Group].Value : "") : ((LitPart)p).Text;
-            if (mode != null) text = mode == 'U' ? text.ToUpperInvariant() : text.ToLowerInvariant();
+            if (mode != null)
+            {
+                text = mode == 'U' ? text.ToUpperInvariant() : text.ToLowerInvariant();
+            }
+
             if (one != null && text.Length > 0)
             {
                 text = (one == 'u' ? char.ToUpperInvariant(text[0]) : char.ToLowerInvariant(text[0])) + text[1..];
                 one = null;
             }
-            if (sb.Length + (long)text.Length > maxString) throw Shell.TooLarge("sed: pattern space", maxString, "process the input in smaller pieces");
+            if (sb.Length + (long)text.Length > maxString)
+            {
+                throw Shell.TooLarge("sed: pattern space", maxString, "process the input in smaller pieces");
+            }
+
             sb.Append(text);
         }
     }
 
-    static (string Text, bool Changed) Substitute(Cmd c, string ps, long maxString)
+    private static (string Text, bool Changed) Substitute(Cmd c, string ps, long maxString)
     {
         var sb = new StringBuilder();
         int pos = 0, count = 0, prevEnd = -1;
         bool done = false;
         for (var m = c.Re!.Match(ps); m.Success; m = m.NextMatch())
         {
-            if (m.Length == 0 && m.Index == prevEnd) continue; // no empty match right after the previous match (GNU: "abc" s/b*/X/g -> XaXcX)
+            if (m.Length == 0 && m.Index == prevEnd)
+            {
+                continue; // no empty match right after the previous match (GNU: "abc" s/b*/X/g -> XaXcX)
+            }
+
             prevEnd = m.Index + m.Length;
-            if (++count < c.Nth) continue;
+            if (++count < c.Nth)
+            {
+                continue;
+            }
+
             sb.Append(ps, pos, m.Index - pos);
             Expand(c.Repl, m, sb, maxString);
             pos = m.Index + m.Length;
             done = true;
-            if (!c.Global) break;
+            if (!c.Global)
+            {
+                break;
+            }
         }
-        if (!done) return (ps, false);
+        if (!done)
+        {
+            return (ps, false);
+        }
+
         sb.Append(ps, pos, ps.Length - pos);
         return (sb.ToString(), true);
     }
 
-    static bool Matches(Cmd c, string ps, int n, bool last)
+    private static bool Matches(Cmd c, string ps, int n, bool last)
     {
         bool Hit(Addr a) => a switch
         {
@@ -503,8 +765,14 @@ internal static class Sed
             _ => false,
         };
         bool result;
-        if (c.A1 == null) result = true;
-        else if (c.A2 == null) result = Hit(c.A1);
+        if (c.A1 == null)
+        {
+            result = true;
+        }
+        else if (c.A2 == null)
+        {
+            result = Hit(c.A1);
+        }
         else if (c.InRange)
         {
             bool ended = c.A2 switch
@@ -519,8 +787,12 @@ internal static class Sed
         }
         else if (Hit(c.A1))
         {
-            if (c.A1 is ZeroAddr) c.InRange = !Hit(c.A2);
+            if (c.A1 is ZeroAddr)
+            {
+                c.InRange = !Hit(c.A2);
+            }
             else
+            {
                 switch (c.A2)
                 {
                     case LineAddr l: c.InRange = l.Line > n; break;
@@ -529,20 +801,30 @@ internal static class Sed
                     case LastAddr: c.InRange = !last; break;
                     default: c.InRange = true; break;
                 }
+            }
+
             result = true;
         }
-        else result = false;
+        else
+        {
+            result = false;
+        }
+
         return result != c.Negate;
     }
 
     /// <summary>Runs a parsed script over text. Returns the q/Q exit code if the script quit, else null.</summary>
     /// <param name="readFile">a file's text for r and R, or null when it can't be read (sed then adds nothing)</param>
-    static int? Execute(List<Cmd> cmds, string text, TextWriter output, bool quiet, CancellationToken ct, long maxString, Func<string, string?> readFile)
+    private static int? Execute(List<Cmd> cmds, string text, TextWriter output, bool quiet, CancellationToken ct, long maxString, Func<string, string?> readFile)
     {
         var rLines = new Dictionary<string, Queue<string>>(); // R: each file's lines not yet used
         var lines = Builtins.SplitLines(text);
         bool trailing = text.EndsWith('\n');
-        foreach (var c in cmds) c.InRange = false;
+        foreach (var c in cmds)
+        {
+            c.InRange = false;
+        }
+
         var hold = "";
         int idx = 0, n = 0;
         bool pendingNewline = false;
@@ -552,8 +834,14 @@ internal static class Sed
             if (pendingNewline) { output.Write('\n'); pendingNewline = false; }
             output.Write(s);
             // the last input line had no newline: don't invent one (unless more output follows)
-            if (fromInput && idx >= lines.Count && !trailing) pendingNewline = true;
-            else output.Write('\n');
+            if (fromInput && idx >= lines.Count && !trailing)
+            {
+                pendingNewline = true;
+            }
+            else
+            {
+                output.Write('\n');
+            }
         }
 
         int? exitCode = null;
@@ -564,7 +852,11 @@ internal static class Sed
         {
             if (reread)
             {
-                if (idx >= lines.Count) break;
+                if (idx >= lines.Count)
+                {
+                    break;
+                }
+
                 ps = lines[idx++];
                 n++;
             }
@@ -573,14 +865,29 @@ internal static class Sed
             bool tflag = false, autoprint = !quiet;
             for (int pc = 0; pc < cmds.Count;)
             {
-                if (++steps > 10_000_000) throw new ShellException(CommandSpec.Message("sed", "tooManySteps"));
-                if ((steps & 1023) == 0) ct.ThrowIfCancellationRequested(); // the call's time limit, or `timeout`
+                if (++steps > 10_000_000)
+                {
+                    throw new ShellException(CommandSpec.Message("sed", "tooManySteps"));
+                }
+
+                if ((steps & 1023) == 0)
+                {
+                    ct.ThrowIfCancellationRequested(); // the call's time limit, or `timeout`
+                }
+
                 if (ps.Length > maxString || hold.Length > maxString)
+                {
                     throw Shell.TooLarge("sed: pattern space", maxString, "process the input in smaller pieces");
+                }
+
                 var c = cmds[pc++];
                 if (!Matches(c, ps, n, idx >= lines.Count))
                 {
-                    if (c.Op == '{') pc = c.Target;
+                    if (c.Op == '{')
+                    {
+                        pc = c.Target;
+                    }
+
                     continue;
                 }
                 bool stop = false;
@@ -588,7 +895,13 @@ internal static class Sed
                 {
                     case 's':
                         (ps, var changed) = Substitute(c, ps, maxString);
-                        if (changed) { tflag = true; if (c.Print) Write(ps, true); }
+                        if (changed)
+                        {
+                            tflag = true; if (c.Print)
+                            {
+                                Write(ps, true);
+                            }
+                        }
                         break;
                     case 'p': Write(ps, true); break;
                     case 'P': Write(ps.Split('\n', 2)[0], true); break;
@@ -600,7 +913,11 @@ internal static class Sed
                         break;
                     case 'n':
                         if (idx >= lines.Count) { stop = true; break; } // no next line: GNU sed ends here, printing the pattern space
-                        if (!quiet) Write(ps, true);
+                        if (!quiet)
+                        {
+                            Write(ps, true);
+                        }
+
                         WriteAppends(appends);
                         ps = lines[idx++];
                         n++;
@@ -619,26 +936,54 @@ internal static class Sed
                     case 'y': ps = string.Concat(ps.Select(ch => c.Table.TryGetValue(ch, out var r) ? r : ch)); break;
                     case '=': Write(n.ToString(CultureInfo.InvariantCulture)); break;
                     case 'a': appends.Add((c.Text, false)); break;
-                    case 'r': if (readFile(c.Text) is { Length: > 0 } content) appends.Add((content, true)); break;
+                    case 'r': if (readFile(c.Text) is { Length: > 0 } content) { appends.Add((content, true)); } break;
                     case 'R':
-                        if (!rLines.TryGetValue(c.Text, out var queue)) rLines[c.Text] = queue = new(readFile(c.Text) is { } all ? Builtins.SplitLines(all) : []);
-                        if (queue.TryDequeue(out var line)) appends.Add((line, false));
+                        if (!rLines.TryGetValue(c.Text, out var queue))
+                        {
+                            rLines[c.Text] = queue = new(readFile(c.Text) is { } all ? Builtins.SplitLines(all) : []);
+                        }
+
+                        if (queue.TryDequeue(out var line))
+                        {
+                            appends.Add((line, false));
+                        }
+
                         break;
                     case 'i': Write(c.Text); break;
                     case 'c':
-                        if (c.A2 == null || !c.InRange || c.Negate) Write(c.Text);
+                        if (c.A2 == null || !c.InRange || c.Negate)
+                        {
+                            Write(c.Text);
+                        }
+
                         autoprint = false;
                         stop = true;
                         break;
                     case 'b': pc = c.Target; break;
                     case 't': if (tflag) { tflag = false; pc = c.Target; } break;
-                    case 'T': if (!tflag) pc = c.Target; else tflag = false; break;
+                    case 'T':
+                        if (!tflag)
+                        {
+                            pc = c.Target;
+                        }
+                        else
+                        {
+                            tflag = false;
+                        }
+                        break;
                     case 'q': exitCode = c.Code; stop = true; break;
                     case 'Q': exitCode = c.Code; autoprint = false; stop = true; break;
                 }
-                if (stop) break;
+                if (stop)
+                {
+                    break;
+                }
             }
-            if (autoprint) Write(ps, true);
+            if (autoprint)
+            {
+                Write(ps, true);
+            }
+
             WriteAppends(appends);
         }
         return exitCode;

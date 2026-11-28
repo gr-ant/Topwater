@@ -1,7 +1,14 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 
 namespace Topwater.Parsing;
 
+/// <summary>A command line that does not parse.</summary>
+/// <param name="message">The syntax error, as bash words it.</param>
 public sealed class ParseException(string message) : Exception(message)
 {
     /// <summary>The line the error is on (0: not known yet), and for an unexpected token the source line bash echoes.</summary>
@@ -39,9 +46,9 @@ internal sealed record Assignment(string Name, Word Value)
 internal sealed record Word(IReadOnlyList<WordPart> Parts)
 {
     public static Word Lit(string text) => new([new LiteralPart(text, false)]);
-    public bool Is(string text) => Parts is [LiteralPart { Quoted: false } l] && l.Text == text;
-    public string? UnquotedLiteral => Parts is [LiteralPart { Quoted: false } l] ? l.Text : null;
-    public override string ToString() => string.Concat(Parts.Select(p => p switch
+    public bool Is(string text) => this.Parts is [LiteralPart { Quoted: false } l] && l.Text == text;
+    public string? UnquotedLiteral => this.Parts is [LiteralPart { Quoted: false } l] ? l.Text : null;
+    public override string ToString() => string.Concat(this.Parts.Select(p => p switch
     {
         LiteralPart l => l.Text,
         VariablePart v => "${" + v.Name + "}",
@@ -115,30 +122,37 @@ internal sealed record Token(TokenKind Kind, string Op = "", Word? Word = null, 
     public int EndLine { get; init; }
     public int Start { get; init; }
     public int End { get; init; }
-    public override string ToString() => Kind switch
+    public override string ToString() => this.Kind switch
     {
-        TokenKind.Word => Word!.ToString(),
-        TokenKind.Op => Op == "\n" ? "newline" : Op,
+        TokenKind.Word => this.Word!.ToString(),
+        TokenKind.Op => this.Op == "\n" ? "newline" : this.Op,
         TokenKind.Arith => "((",
-        _ => Redirect!.Op,
+        _ => this.Redirect!.Op,
     };
 }
 
 /// <summary>Clean-room lexer for a practical subset of POSIX sh / bash syntax.</summary>
 internal sealed class Lexer(string s, int firstLine = 1)
 {
-    int _i;
-    readonly List<HereDoc> _pending = [];
+    private int _i;
+    private readonly List<HereDoc> _pending = [];
 
-    char Peek(int o = 0) => _i + o < s.Length ? s[_i + o] : '\0';
+    private char Peek(int o = 0) => this._i + o < s.Length ? s[this._i + o] : '\0';
 
-    int _linePos, _line = firstLine;
+    private int _linePos, _line = firstLine;
 
     /// <summary>The 1-based line of position pos; positions only move forward, so this counts incrementally.</summary>
-    int LineAt(int pos)
+    private int LineAt(int pos)
     {
-        for (; _linePos < pos && _linePos < s.Length; _linePos++) if (s[_linePos] == '\n') _line++;
-        return _line;
+        for (; this._linePos < pos && this._linePos < s.Length; this._linePos++)
+        {
+            if (s[this._linePos] == '\n')
+            {
+                this._line++;
+            }
+        }
+
+        return this._line;
     }
 
     public List<Token> Lex()
@@ -146,91 +160,117 @@ internal sealed class Lexer(string s, int firstLine = 1)
         var tokens = new List<Token>();
         while (true)
         {
-            while (Peek() is ' ' or '\t' or '\r') _i++;
-            if (Peek() == '\\' && Peek(1) == '\n') { _i += 2; continue; }
-            if (_i >= s.Length) break;
-            int count = tokens.Count, start = _i;
-            try { LexOne(tokens); }
-            catch (ParseException e) when (e.Line == 0) { e.Line = LineAt(start); throw; }
-            if (tokens.Count > count) tokens[count] = tokens[count] with { Line = LineAt(start), EndLine = LineAt(_i), Start = start, End = _i };
+            while (this.Peek() is ' ' or '\t' or '\r')
+            {
+                this._i++;
+            }
+
+            if (this.Peek() == '\\' && this.Peek(1) == '\n') { this._i += 2; continue; }
+            if (this._i >= s.Length)
+            {
+                break;
+            }
+
+            int count = tokens.Count, start = this._i;
+            try { this.LexOne(tokens); }
+            catch (ParseException e) when (e.Line == 0) { e.Line = this.LineAt(start); throw; }
+            if (tokens.Count > count)
+            {
+                tokens[count] = tokens[count] with { Line = this.LineAt(start), EndLine = this.LineAt(this._i), Start = start, End = this._i };
+            }
         }
-        ReadHereDocBodies(); // heredoc on the last line with no trailing newline: body is empty
+        this.ReadHereDocBodies(); // heredoc on the last line with no trailing newline: body is empty
         return tokens;
     }
 
     /// <summary>True where a word can be an assignment: at the start of a command or after another assignment.</summary>
-    static bool CommandPosition(List<Token> tokens) =>
+    private static bool CommandPosition(List<Token> tokens) =>
         tokens.Count == 0 || tokens[^1].Kind is TokenKind.Op or TokenKind.Arith
         || tokens[^1].Word is { } w && (Parser.TryAssignment(w) != null || w.UnquotedLiteral is "then" or "do" or "else" or "elif" or "if" or "while" or "until" or "{" or "!" or "time");
 
-    void LexOne(List<Token> tokens)
+    private void LexOne(List<Token> tokens)
     {
         {
-            char c = s[_i];
-            if (c == '#') { while (_i < s.Length && s[_i] != '\n') _i++; return; }
-            if (c == '\n') { _i++; tokens.Add(new(TokenKind.Op, "\n")); ReadHereDocBodies(); return; }
+            char c = s[this._i];
+            if (c == '#') { while (this._i < s.Length && s[this._i] != '\n') { this._i++; } return; }
+            if (c == '\n') { this._i++; tokens.Add(new(TokenKind.Op, "\n")); this.ReadHereDocBodies(); return; }
             if (char.IsDigit(c))
             {
-                int j = _i;
-                while (j < s.Length && char.IsDigit(s[j])) j++;
-                if (j < s.Length && s[j] is '>' or '<') { int fd = int.Parse(s[_i..j]); _i = j; tokens.Add(LexRedirect(fd)); return; }
+                int j = this._i;
+                while (j < s.Length && char.IsDigit(s[j]))
+                {
+                    j++;
+                }
+
+                if (j < s.Length && s[j] is '>' or '<') { int fd = int.Parse(s[this._i..j]); this._i = j; tokens.Add(this.LexRedirect(fd)); return; }
             }
-            if (c == '{' && s.IndexOf('}', _i) is var brace and > 0 && brace + 1 < s.Length && s[brace + 1] is '>' or '<'
-                && Parser.IsName(s[(_i + 1)..brace]))
+            if (c == '{' && s.IndexOf('}', this._i) is var brace and > 0 && brace + 1 < s.Length && s[brace + 1] is '>' or '<'
+                && Parser.IsName(s[(this._i + 1)..brace]))
             {
-                var name = s[(_i + 1)..brace];
-                _i = brace + 1;
-                var t = LexRedirect(10);
+                var name = s[(this._i + 1)..brace];
+                this._i = brace + 1;
+                var t = this.LexRedirect(10);
                 tokens.Add(t with { Redirect = t.Redirect! with { FdVariable = name } });
                 return;
             }
-            if (c == '&' && Peek(1) == '>')
+            if (c == '&' && this.Peek(1) == '>')
             {
-                _i += 2;
-                bool append = Peek() == '>';
-                if (append) _i++;
+                this._i += 2;
+                bool append = this.Peek() == '>';
+                if (append)
+                {
+                    this._i++;
+                }
+
                 tokens.Add(new(TokenKind.Redirect, Redirect: new(1, append ? "&>>" : "&>", null, null)));
                 return;
             }
             if (tokens.Count > 0 && tokens[^1] is { Kind: TokenKind.Word } prev && prev.Word!.Is("=~"))
             {
-                tokens.Add(new(TokenKind.Word, Word: LexWord(regex: true)));
+                tokens.Add(new(TokenKind.Word, Word: this.LexWord(regex: true)));
                 return;
             }
-            if (c == '<' && Peek(1) == '(') { tokens.Add(new(TokenKind.Word, Word: LexWord())); return; }
-            if (c == '>' && Peek(1) == '(') throw new ParseException(CommandSpec.Diagnostics.ProcessSubstitution);
-            if (c is '>' or '<') { tokens.Add(LexRedirect(c == '>' ? 1 : 0)); return; }
-            if (c == '(' && Peek(1) == '(' && FindArithClose(_i + 2) is var close and >= 0)
+            if (c == '<' && this.Peek(1) == '(') { tokens.Add(new(TokenKind.Word, Word: this.LexWord())); return; }
+            if (c == '>' && this.Peek(1) == '(')
             {
-                tokens.Add(new(TokenKind.Arith, s[(_i + 2)..close]));
-                _i = close + 2;
+                throw new ParseException(CommandSpec.Diagnostics.ProcessSubstitution);
+            }
+
+            if (c is '>' or '<') { tokens.Add(this.LexRedirect(c == '>' ? 1 : 0)); return; }
+            if (c == '(' && this.Peek(1) == '(' && this.FindArithClose(this._i + 2) is var close and >= 0)
+            {
+                tokens.Add(new(TokenKind.Arith, s[(this._i + 2)..close]));
+                this._i = close + 2;
                 return;
             }
-            if (c == ';' && Peek(1) == '&' || c == ';' && Peek(1) == ';' && Peek(2) == '&') // case fall-through terminators
+            if (c == ';' && this.Peek(1) == '&' || c == ';' && this.Peek(1) == ';' && this.Peek(2) == '&') // case fall-through terminators
             {
-                var op = Peek(1) == '&' ? ";&" : ";;&";
-                _i += op.Length;
+                var op = this.Peek(1) == '&' ? ";&" : ";;&";
+                this._i += op.Length;
                 tokens.Add(new(TokenKind.Op, op));
                 return;
             }
-            if ((c == '&' && Peek(1) == '&') || (c == '|' && Peek(1) == '|') || (c == ';' && Peek(1) == ';'))
+            if ((c == '&' && this.Peek(1) == '&') || (c == '|' && this.Peek(1) == '|') || (c == ';' && this.Peek(1) == ';'))
             {
-                _i += 2;
+                this._i += 2;
                 tokens.Add(new(TokenKind.Op, new string(c, 2)));
                 return;
             }
-            if (c is '|' or '&' or ';' or '(' or ')') { _i++; tokens.Add(new(TokenKind.Op, c.ToString())); return; }
-            tokens.Add(new(TokenKind.Word, Word: LexWord(subscript: CommandPosition(tokens))));
+            if (c is '|' or '&' or ';' or '(' or ')') { this._i++; tokens.Add(new(TokenKind.Op, c.ToString())); return; }
+            tokens.Add(new(TokenKind.Word, Word: this.LexWord(subscript: CommandPosition(tokens))));
         }
     }
 
     /// <summary>Index of the "))" closing an arithmetic expression whose body starts at k, or -1.</summary>
-    int FindArithClose(int k)
+    private int FindArithClose(int k)
     {
         int depth = 0;
         for (; k < s.Length; k++)
         {
-            if (s[k] == '(') depth++;
+            if (s[k] == '(')
+            {
+                depth++;
+            }
             else if (s[k] == ')')
             {
                 if (depth > 0) { depth--; continue; }
@@ -240,77 +280,137 @@ internal sealed class Lexer(string s, int firstLine = 1)
         return -1;
     }
 
-    Token LexRedirect(int fd)
+    private Token LexRedirect(int fd)
     {
         string op;
-        if (s[_i] == '<')
+        if (s[this._i] == '<')
         {
-            if (string.CompareOrdinal(s, _i, "<<<", 0, 3) == 0) op = "<<<";
-            else if (string.CompareOrdinal(s, _i, "<<-", 0, 3) == 0) op = "<<-";
-            else if (Peek(1) == '<') op = "<<";
-            else if (Peek(1) == '&') op = "<&";
-            else op = "<";
+            if (string.CompareOrdinal(s, this._i, "<<<", 0, 3) == 0)
+            {
+                op = "<<<";
+            }
+            else if (string.CompareOrdinal(s, this._i, "<<-", 0, 3) == 0)
+            {
+                op = "<<-";
+            }
+            else if (this.Peek(1) == '<')
+            {
+                op = "<<";
+            }
+            else if (this.Peek(1) == '&')
+            {
+                op = "<&";
+            }
+            else
+            {
+                op = "<";
+            }
         }
-        else if (Peek(1) == '>') op = ">>";
-        else if (Peek(1) == '&') op = ">&";
-        else if (Peek(1) == '|') op = ">|";
-        else op = ">";
-        _i += op.Length;
+        else if (this.Peek(1) == '>')
+        {
+            op = ">>";
+        }
+        else if (this.Peek(1) == '&')
+        {
+            op = ">&";
+        }
+        else if (this.Peek(1) == '|')
+        {
+            op = ">|";
+        }
+        else
+        {
+            op = ">";
+        }
+
+        this._i += op.Length;
 
         if (op is "<<" or "<<-")
         {
-            while (Peek() is ' ' or '\t') _i++;
-            if (_i >= s.Length || "\n;|&<>()".Contains(s[_i])) throw new ParseException(CommandSpec.Format(CommandSpec.Diagnostics.UnexpectedToken, ("token", "newline")));
-            var w = LexWord();
+            while (this.Peek() is ' ' or '\t')
+            {
+                this._i++;
+            }
+
+            if (this._i >= s.Length || "\n;|&<>()".Contains(s[this._i]))
+            {
+                throw new ParseException(CommandSpec.Format(CommandSpec.Diagnostics.UnexpectedToken, ("token", "newline")));
+            }
+
+            var w = this.LexWord();
             var doc = new HereDoc(string.Concat(w.Parts.OfType<LiteralPart>().Select(p => p.Text)), !w.Parts.Any(p => p.Quoted), op == "<<-");
-            _pending.Add(doc);
+            this._pending.Add(doc);
             return new(TokenKind.Redirect, Redirect: new(fd, "<<", null, doc));
         }
         return new(TokenKind.Redirect, Redirect: new(fd, op, null, null));
     }
 
-    void ReadHereDocBodies()
+    private void ReadHereDocBodies()
     {
-        foreach (var doc in _pending)
+        foreach (var doc in this._pending)
         {
             var body = new StringBuilder();
-            while (_i < s.Length)
+            while (this._i < s.Length)
             {
-                int end = s.IndexOf('\n', _i);
-                string line = end < 0 ? s[_i..] : s[_i..end];
-                _i = end < 0 ? s.Length : end + 1;
-                if (doc.StripTabs) line = line.TrimStart('\t');
-                if (line.TrimEnd('\r') == doc.Delimiter) break;
+                int end = s.IndexOf('\n', this._i);
+                string line = end < 0 ? s[this._i..] : s[this._i..end];
+                this._i = end < 0 ? s.Length : end + 1;
+                if (doc.StripTabs)
+                {
+                    line = line.TrimStart('\t');
+                }
+
+                if (line.TrimEnd('\r') == doc.Delimiter)
+                {
+                    break;
+                }
+
                 body.Append(line).Append('\n');
             }
             doc.Body = doc.Expand
                 ? new Word(new Lexer(body.ToString()).LexQuoted(terminator: null))
                 : new Word([new LiteralPart(body.ToString(), true)]);
         }
-        _pending.Clear();
+        this._pending.Clear();
     }
 
     /// <summary>
     /// At the start of an assignment word name[sub]=, the index of the subscript's closing bracket (bash lets the
     /// subscript hold spaces there: a[i + 1]=x); otherwise -1.
     /// </summary>
-    int SubscriptEnd()
+    private int SubscriptEnd()
     {
-        int k = _i;
-        if (k >= s.Length || !(char.IsLetter(s[k]) || s[k] == '_')) return -1;
-        while (k < s.Length && (char.IsLetterOrDigit(s[k]) || s[k] == '_')) k++;
-        if (k >= s.Length || s[k] != '[') return -1;
+        int k = this._i;
+        if (k >= s.Length || !(char.IsLetter(s[k]) || s[k] == '_'))
+        {
+            return -1;
+        }
+
+        while (k < s.Length && (char.IsLetterOrDigit(s[k]) || s[k] == '_'))
+        {
+            k++;
+        }
+
+        if (k >= s.Length || s[k] != '[')
+        {
+            return -1;
+        }
+
         for (int depth = 0; k < s.Length; k++)
         {
             switch (s[k])
             {
                 case '\\': k++; break;
-                case '\'': k = s.IndexOf('\'', k + 1); if (k < 0) return -1; break;
-                case '"': for (k++; k < s.Length && s[k] != '"'; k++) if (s[k] == '\\') k++; break;
+                case '\'': k = s.IndexOf('\'', k + 1); if (k < 0) { return -1; } break;
+                case '"': for (k++; k < s.Length && s[k] != '"'; k++) { if (s[k] == '\\') { k++; } } break;
                 case '\n': return -1;
                 case '[': depth++; break;
                 case ']':
-                    if (--depth > 0) break;
+                    if (--depth > 0)
+                    {
+                        break;
+                    }
+
                     return k + 1 < s.Length && (s[k + 1] == '=' || s[k + 1] == '+' && k + 2 < s.Length && s[k + 2] == '=') ? k : -1;
             }
         }
@@ -319,22 +419,22 @@ internal sealed class Lexer(string s, int firstLine = 1)
 
     /// <param name="regex">Lexes the right side of [[ x =~ re ]], where ( ) | &lt; &gt; are part of the word.</param>
     /// <param name="subscript">The word is in command position, where name[a b]=v is one assignment word.</param>
-    Word LexWord(bool regex = false, bool subscript = false)
+    private Word LexWord(bool regex = false, bool subscript = false)
     {
         var parts = new List<WordPart>();
         var lit = new StringBuilder();
-        int depth = 0, subscriptEnd = subscript ? SubscriptEnd() : -1;
+        int depth = 0, subscriptEnd = subscript ? this.SubscriptEnd() : -1;
         void Flush() { if (lit.Length > 0) { parts.Add(new LiteralPart(lit.ToString(), false)); lit.Clear(); } }
 
-        while (_i < s.Length)
+        while (this._i < s.Length)
         {
-            char c = s[_i];
-            if (c == '<' && Peek(1) == '(')
+            char c = s[this._i];
+            if (c == '<' && this.Peek(1) == '(')
             {
                 Flush();
-                int close = FindClose(_i + 2);
-                parts.Add(new ProcSubPart(s[(_i + 2)..close]));
-                _i = close + 1;
+                int close = this.FindClose(this._i + 2);
+                parts.Add(new ProcSubPart(s[(this._i + 2)..close]));
+                this._i = close + 1;
                 continue;
             }
             // name=( ... ) and name+=( ... ): an array literal, kept as text until the assignment runs
@@ -342,60 +442,71 @@ internal sealed class Lexer(string s, int firstLine = 1)
                 && Parser.IsName(lit.ToString(0, lit.Length - 1).TrimEnd('+')))
             {
                 Flush();
-                int end = FindClose(_i + 1);
-                parts.Add(new ArrayLiteralPart(s[(_i + 1)..end]));
-                _i = end + 1;
+                int end = this.FindClose(this._i + 1);
+                parts.Add(new ArrayLiteralPart(s[(this._i + 1)..end]));
+                this._i = end + 1;
                 continue;
             }
             // extglob: @(a|b) !(x) *(x) +(x) ?(x) are one word; only `!(` at the start of a command is not
             if (c == '(' && !regex && lit.Length > 0 && lit[^1] is '@' or '!' or '*' or '+' or '?' && !(subscript && parts.Count == 0 && lit.ToString() == "!"))
             {
-                int end = FindClose(_i + 1);
-                lit.Append(s, _i, end + 1 - _i);
-                _i = end + 1;
+                int end = this.FindClose(this._i + 1);
+                lit.Append(s, this._i, end + 1 - this._i);
+                this._i = end + 1;
                 continue;
             }
             if (regex && c is '(' or ')')
             {
                 depth += c == '(' ? 1 : -1;
-                if (depth < 0) break;
+                if (depth < 0)
+                {
+                    break;
+                }
             }
             if (c is ' ' or '\t' or '\r' or '\n' or '|' or '&' or ';' or '(' or ')' or '<' or '>'
                 && !(regex && (c is '(' or ')' or '|' or '<' or '>' || (depth > 0 && c is ' ' or '\t')))
-                && !(_i < subscriptEnd && c is ' ' or '\t')) break;
+                && !(this._i < subscriptEnd && c is ' ' or '\t'))
+            {
+                break;
+            }
+
             switch (c)
             {
                 case '\\':
-                    if (_i + 1 >= s.Length) { lit.Append('\\'); _i++; break; }
-                    if (s[_i + 1] == '\n') { _i += 2; break; }
-                    Flush(); parts.Add(new LiteralPart(s[_i + 1].ToString(), true) { Verbatim = true }); _i += 2;
+                    if (this._i + 1 >= s.Length) { lit.Append('\\'); this._i++; break; }
+                    if (s[this._i + 1] == '\n') { this._i += 2; break; }
+                    Flush(); parts.Add(new LiteralPart(s[this._i + 1].ToString(), true) { Verbatim = true }); this._i += 2;
                     break;
                 case '\'':
                     Flush();
-                    int j = s.IndexOf('\'', _i + 1);
-                    if (j < 0) throw new ParseException(CommandSpec.Diagnostics.EofSingleQuote);
-                    parts.Add(new LiteralPart(s[(_i + 1)..j], true) { Verbatim = true });
-                    _i = j + 1;
+                    int j = s.IndexOf('\'', this._i + 1);
+                    if (j < 0)
+                    {
+                        throw new ParseException(CommandSpec.Diagnostics.EofSingleQuote);
+                    }
+
+                    parts.Add(new LiteralPart(s[(this._i + 1)..j], true) { Verbatim = true });
+                    this._i = j + 1;
                     break;
                 case '"':
-                    Flush(); _i++;
-                    parts.AddRange(LexQuoted('"'));
+                    Flush(); this._i++;
+                    parts.AddRange(this.LexQuoted('"'));
                     break;
-                case '$' when Peek(1) == '\'':
-                    Flush(); parts.Add(new LiteralPart(LexAnsiC(), true) { Verbatim = true });
+                case '$' when this.Peek(1) == '\'':
+                    Flush(); parts.Add(new LiteralPart(this.LexAnsiC(), true) { Verbatim = true });
                     break;
-                case '$' when Peek(1) == '"': // $"..." (locale translation) is just "..."
-                    Flush(); _i += 2;
-                    parts.AddRange(LexQuoted('"'));
+                case '$' when this.Peek(1) == '"': // $"..." (locale translation) is just "..."
+                    Flush(); this._i += 2;
+                    parts.AddRange(this.LexQuoted('"'));
                     break;
                 case '$':
-                    Flush(); parts.Add(LexDollar(false));
+                    Flush(); parts.Add(this.LexDollar(false));
                     break;
                 case '`':
-                    Flush(); parts.Add(LexBacktick(false));
+                    Flush(); parts.Add(this.LexBacktick(false));
                     break;
                 default:
-                    lit.Append(c); _i++;
+                    lit.Append(c); this._i++;
                     break;
             }
         }
@@ -404,9 +515,9 @@ internal sealed class Lexer(string s, int firstLine = 1)
     }
 
     /// <summary>$'...': backslash escapes are decoded (\n, \t, \x41, \u00e9, \0NN, \', ...).</summary>
-    string LexAnsiC()
+    private string LexAnsiC()
     {
-        int i = _i + 2;
+        int i = this._i + 2;
         var sb = new StringBuilder();
         static bool IsOct(char ch) => ch is >= '0' and <= '7';
         while (i < s.Length && s[i] != '\'')
@@ -428,21 +539,37 @@ internal sealed class Lexer(string s, int firstLine = 1)
                 case '\\' or '\'' or '"' or '?': sb.Append(n); break;
                 case >= '0' and <= '7':
                     int j = i - 1;
-                    while (j < s.Length && j < i + 2 && IsOct(s[j])) j++;
+                    while (j < s.Length && j < i + 2 && IsOct(s[j]))
+                    {
+                        j++;
+                    }
+
                     int b = Convert.ToInt32(s[(i - 1)..j], 8) & 0xFF;
                     sb.Append(b < 0x80 ? (char)b : (char)(0xDC00 + b)); // a raw byte (ByteText), as \xHH
                     i = j;
-                    if (sb[^1] == '\0') SkipToQuote(ref i, sb);
+                    if (sb[^1] == '\0')
+                    {
+                        SkipToQuote(ref i, sb);
+                    }
+
                     break;
                 case 'x' or 'u' or 'U':
                     int limit = n == 'x' ? 2 : n == 'u' ? 4 : 8, k = i;
-                    while (k < s.Length && k < i + limit && Uri.IsHexDigit(s[k])) k++;
+                    while (k < s.Length && k < i + limit && Uri.IsHexDigit(s[k]))
+                    {
+                        k++;
+                    }
+
                     if (k == i) { sb.Append('\\').Append(n); break; }
                     long code = Convert.ToInt64(s[i..k], 16);
                     sb.Append(n == 'x' && code >= 0x80 ? ((char)(0xDC00 + code)).ToString() // \xHH is a byte, not a character (ByteText)
                         : code <= 0x10FFFF && code is < 0xD800 or > 0xDFFF ? char.ConvertFromUtf32((int)code) : "\uFFFD");
                     i = k;
-                    if (code == 0) SkipToQuote(ref i, sb);
+                    if (code == 0)
+                    {
+                        SkipToQuote(ref i, sb);
+                    }
+
                     break;
                 case 'c' when i < s.Length:
                     sb.Append((char)(char.ToUpperInvariant(s[i]) ^ 0x40));
@@ -451,15 +578,22 @@ internal sealed class Lexer(string s, int firstLine = 1)
                 default: sb.Append('\\').Append(n); break;
             }
         }
-        if (i >= s.Length) throw new ParseException(CommandSpec.Diagnostics.EofSingleQuote);
-        _i = i + 1;
+        if (i >= s.Length)
+        {
+            throw new ParseException(CommandSpec.Diagnostics.EofSingleQuote);
+        }
+
+        this._i = i + 1;
         return ByteText.Rejoin(sb.ToString());
 
         // bash strings cannot hold a NUL: $'a\0b' is just "a"
         void SkipToQuote(ref int at, StringBuilder text)
         {
             text.Length--;
-            while (at < s.Length && s[at] != '\'') at += s[at] == '\\' ? 2 : 1;
+            while (at < s.Length && s[at] != '\'')
+            {
+                at += s[at] == '\\' ? 2 : 1;
+            }
         }
     }
 
@@ -470,25 +604,37 @@ internal sealed class Lexer(string s, int firstLine = 1)
         var sb = new StringBuilder();
         void Flush() { if (sb.Length > 0) { parts.Add(new LiteralPart(sb.ToString(), true)); sb.Clear(); } }
 
-        while (_i < s.Length && s[_i] != terminator)
+        while (this._i < s.Length && s[this._i] != terminator)
         {
-            char c = s[_i];
-            if (c == '\\' && _i + 1 < s.Length && (s[_i + 1] is '$' or '`' or '\\' or '\n' || s[_i + 1] == terminator))
+            char c = s[this._i];
+            if (c == '\\' && this._i + 1 < s.Length && (s[this._i + 1] is '$' or '`' or '\\' or '\n' || s[this._i + 1] == terminator))
             {
-                if (s[_i + 1] != '\n') sb.Append(s[_i + 1]);
-                _i += 2;
+                if (s[this._i + 1] != '\n')
+                {
+                    sb.Append(s[this._i + 1]);
+                }
+
+                this._i += 2;
             }
-            else if (c == '$') { Flush(); parts.Add(LexDollar(true)); }
-            else if (c == '`') { Flush(); parts.Add(LexBacktick(true)); }
-            else { sb.Append(c); _i++; }
+            else if (c == '$') { Flush(); parts.Add(this.LexDollar(true)); }
+            else if (c == '`') { Flush(); parts.Add(this.LexBacktick(true)); }
+            else { sb.Append(c); this._i++; }
         }
         if (terminator != null)
         {
-            if (_i >= s.Length) throw new ParseException(CommandSpec.Format(CommandSpec.Diagnostics.EofMatching, ("terminator", terminator.Value.ToString())));
-            _i++;
+            if (this._i >= s.Length)
+            {
+                throw new ParseException(CommandSpec.Format(CommandSpec.Diagnostics.EofMatching, ("terminator", terminator.Value.ToString())));
+            }
+
+            this._i++;
         }
         Flush();
-        if (parts.Count == 0) parts.Add(new LiteralPart("", true)); // "" is still an argument
+        if (parts.Count == 0)
+        {
+            parts.Add(new LiteralPart("", true)); // "" is still an argument
+        }
+
         return parts;
     }
 
@@ -501,110 +647,150 @@ internal sealed class Lexer(string s, int firstLine = 1)
         var parts = new List<WordPart>();
         var sb = new StringBuilder();
         void Flush() { if (sb.Length > 0) { parts.Add(new LiteralPart(sb.ToString(), false)); sb.Clear(); } }
-        while (_i < s.Length)
+        while (this._i < s.Length)
         {
-            char c = s[_i];
-            if (c == '\\' && _i + 1 < s.Length)
+            char c = s[this._i];
+            if (c == '\\' && this._i + 1 < s.Length)
             {
-                char n = s[_i + 1];
-                if (n == '\n') { _i += 2; continue; }
+                char n = s[this._i + 1];
+                if (n == '\n') { this._i += 2; continue; }
                 // in double quotes only \$ \` \" \\ \} escape (and \& in a replacement); elsewhere any character does
-                if (inDouble && n is not ('$' or '`' or '"' or '\\' or '}' or '&')) { sb.Append(c); _i++; continue; }
-                Flush(); parts.Add(new LiteralPart(n.ToString(), true)); _i += 2;
+                if (inDouble && n is not ('$' or '`' or '"' or '\\' or '}' or '&')) { sb.Append(c); this._i++; continue; }
+                Flush(); parts.Add(new LiteralPart(n.ToString(), true)); this._i += 2;
             }
             else if (c == '\'' && !inDouble)
             {
                 Flush();
-                int j = s.IndexOf('\'', _i + 1);
-                if (j < 0) throw new ParseException(CommandSpec.Diagnostics.EofSingleQuote);
-                parts.Add(new LiteralPart(s[(_i + 1)..j], true));
-                _i = j + 1;
+                int j = s.IndexOf('\'', this._i + 1);
+                if (j < 0)
+                {
+                    throw new ParseException(CommandSpec.Diagnostics.EofSingleQuote);
+                }
+
+                parts.Add(new LiteralPart(s[(this._i + 1)..j], true));
+                this._i = j + 1;
             }
-            else if (c == '"') { Flush(); _i++; parts.AddRange(LexQuoted('"')); }
-            else if (c == '$' && Peek(1) == '\'') { Flush(); parts.Add(new LiteralPart(LexAnsiC(), true)); }
-            else if (c == '$') { Flush(); parts.Add(LexDollar(false)); }
-            else if (c == '`') { Flush(); parts.Add(LexBacktick(false)); }
-            else { sb.Append(c); _i++; }
+            else if (c == '"') { Flush(); this._i++; parts.AddRange(this.LexQuoted('"')); }
+            else if (c == '$' && this.Peek(1) == '\'') { Flush(); parts.Add(new LiteralPart(this.LexAnsiC(), true)); }
+            else if (c == '$') { Flush(); parts.Add(this.LexDollar(false)); }
+            else if (c == '`') { Flush(); parts.Add(this.LexBacktick(false)); }
+            else { sb.Append(c); this._i++; }
         }
         Flush();
-        if (parts.Count == 0) parts.Add(new LiteralPart("", false));
+        if (parts.Count == 0)
+        {
+            parts.Add(new LiteralPart("", false));
+        }
+
         return parts;
     }
 
-    WordPart LexDollar(bool quoted)
+    private WordPart LexDollar(bool quoted)
     {
-        char n = Peek(1);
+        char n = this.Peek(1);
         if (n == '(')
         {
-            if (Peek(2) == '(' && FindArithClose(_i + 3) is var ac and >= 0)
+            if (this.Peek(2) == '(' && this.FindArithClose(this._i + 3) is var ac and >= 0)
             {
-                var expr = s[(_i + 3)..ac];
-                _i = ac + 2;
+                var expr = s[(this._i + 3)..ac];
+                this._i = ac + 2;
                 return new ArithPart(expr, quoted);
             }
-            int close = FindClose(_i + 2);
-            var src = s[(_i + 2)..close];
-            _i = close + 1;
+            int close = this.FindClose(this._i + 2);
+            var src = s[(this._i + 2)..close];
+            this._i = close + 1;
             return new CommandSubPart(src, quoted);
         }
         if (n == '[') // $[expr]: the old spelling of $((expr))
         {
-            int depth = 0, k = _i + 1;
+            int depth = 0, k = this._i + 1;
             for (; k < s.Length; k++)
-                if (s[k] == '[') depth++;
-                else if (s[k] == ']' && --depth == 0) break;
-            if (k >= s.Length) throw new ParseException(CommandSpec.Diagnostics.EofBracket);
-            var expr = s[(_i + 2)..k];
-            _i = k + 1;
+            {
+                if (s[k] == '[')
+                {
+                    depth++;
+                }
+                else if (s[k] == ']' && --depth == 0)
+                {
+                    break;
+                }
+            }
+
+            if (k >= s.Length)
+            {
+                throw new ParseException(CommandSpec.Diagnostics.EofBracket);
+            }
+
+            var expr = s[(this._i + 2)..k];
+            this._i = k + 1;
             return new ArithPart(expr, quoted);
         }
         if (n == '{')
         {
-            int depth = 0, k = _i + 2;
+            int depth = 0, k = this._i + 2;
             for (; k < s.Length; k++)
             {
                 if (s[k] == '\\') { k++; continue; }
-                if (s[k] == '{') depth++;
-                else if (s[k] == '}') { if (depth == 0) break; depth--; }
+                if (s[k] == '{')
+                {
+                    depth++;
+                }
+                else if (s[k] == '}') { if (depth == 0) { break; } depth--; }
             }
-            if (k >= s.Length) throw new ParseException(CommandSpec.Diagnostics.EofBrace);
-            var name = s[(_i + 2)..k];
-            _i = k + 1;
+            if (k >= s.Length)
+            {
+                throw new ParseException(CommandSpec.Diagnostics.EofBrace);
+            }
+
+            var name = s[(this._i + 2)..k];
+            this._i = k + 1;
             return new VariablePart(name, quoted);
         }
         if (char.IsLetter(n) || n == '_')
         {
-            int j = _i + 1;
-            while (j < s.Length && (char.IsLetterOrDigit(s[j]) || s[j] == '_')) j++;
-            var name = s[(_i + 1)..j];
-            _i = j;
+            int j = this._i + 1;
+            while (j < s.Length && (char.IsLetterOrDigit(s[j]) || s[j] == '_'))
+            {
+                j++;
+            }
+
+            var name = s[(this._i + 1)..j];
+            this._i = j;
             return new VariablePart(name, quoted);
         }
         if (n is '?' or '$' or '#' or '!' or '@' or '*' or '-' || char.IsDigit(n))
         {
-            _i += 2;
+            this._i += 2;
             return new VariablePart(n.ToString(), quoted);
         }
-        _i++;
+        this._i++;
         return new LiteralPart("$", quoted);
     }
 
-    WordPart LexBacktick(bool quoted)
+    private WordPart LexBacktick(bool quoted)
     {
         var sb = new StringBuilder();
-        int j = _i + 1;
+        int j = this._i + 1;
         for (; j < s.Length && s[j] != '`'; j++)
         {
-            if (s[j] == '\\' && j + 1 < s.Length && s[j + 1] is '`' or '\\' or '$') j++;
+            if (s[j] == '\\' && j + 1 < s.Length && s[j + 1] is '`' or '\\' or '$')
+            {
+                j++;
+            }
+
             sb.Append(s[j]);
         }
-        if (j >= s.Length) throw new ParseException(CommandSpec.Diagnostics.EofBacktick);
-        _i = j + 1;
+        if (j >= s.Length)
+        {
+            throw new ParseException(CommandSpec.Diagnostics.EofBacktick);
+        }
+
+        this._i = j + 1;
         return new CommandSubPart(sb.ToString(), quoted);
     }
 
     /// <summary>Index of the ')' closing a $( whose body starts at <paramref name="k"/>.</summary>
-    int FindClose(int k)
+    private int FindClose(int k)
     {
         int depth = 1, from = k;
         // a case statement's patterns end in an unmatched ')': 0 = awaiting `in`, 1 = in patterns, 2 = in a body
@@ -615,11 +801,21 @@ internal sealed class Lexer(string s, int firstLine = 1)
         {
             if (char.IsLetter(s[k]))
             {
-                if (Keyword(k, "case")) cases.Push(0);
+                if (Keyword(k, "case"))
+                {
+                    cases.Push(0);
+                }
                 else if (cases.Count > 0 && cases.Peek() == 0 && Keyword(k, "in")) { cases.Pop(); cases.Push(1); }
-                else if (cases.Count > 0 && Keyword(k, "esac")) cases.Pop();
-                else { while (k + 1 < s.Length && char.IsLetterOrDigit(s[k + 1])) k++; continue; }
-                while (k + 1 < s.Length && char.IsLetter(s[k + 1])) k++;
+                else if (cases.Count > 0 && Keyword(k, "esac"))
+                {
+                    cases.Pop();
+                }
+                else { while (k + 1 < s.Length && char.IsLetterOrDigit(s[k + 1])) { k++; } continue; }
+                while (k + 1 < s.Length && char.IsLetter(s[k + 1]))
+                {
+                    k++;
+                }
+
                 continue;
             }
             if (cases.Count > 0 && cases.Peek() == 1 && s[k] is '(' or ')')
@@ -631,14 +827,21 @@ internal sealed class Lexer(string s, int firstLine = 1)
             switch (s[k])
             {
                 case '\\': k++; break;
-                case '\'': k = s.IndexOf('\'', k + 1); if (k < 0) k = s.Length; break;
+                case '\'': k = s.IndexOf('\'', k + 1); if (k < 0) { k = s.Length; } break;
                 case '"':
-                    for (k++; k < s.Length && s[k] != '"'; k++) if (s[k] == '\\') k++;
+                    for (k++; k < s.Length && s[k] != '"'; k++)
+                    {
+                        if (s[k] == '\\')
+                        {
+                            k++;
+                        }
+                    }
+
                     break;
                 case '(': depth++; break;
-                case ')': if (--depth == 0) return k; break;
+                case ')': if (--depth == 0) { return k; } break;
                 case '<' when k + 2 < s.Length && s[k + 1] == '<' && s[k + 2] != '<' && (k == 0 || s[k - 1] != '<'):
-                    k = SkipHereDoc(k + 2) - 1; // its body is text: quotes and parentheses in it mean nothing
+                    k = this.SkipHereDoc(k + 2) - 1; // its body is text: quotes and parentheses in it mean nothing
                     break;
             }
         }
@@ -646,22 +849,46 @@ internal sealed class Lexer(string s, int firstLine = 1)
     }
 
     /// <summary>From just after a `&lt;&lt;`, returns the index after the heredoc's closing delimiter line.</summary>
-    int SkipHereDoc(int k)
+    private int SkipHereDoc(int k)
     {
         bool stripTabs = k < s.Length && s[k] == '-';
-        if (stripTabs) k++;
-        while (k < s.Length && s[k] is ' ' or '\t') k++;
+        if (stripTabs)
+        {
+            k++;
+        }
+
+        while (k < s.Length && s[k] is ' ' or '\t')
+        {
+            k++;
+        }
+
         int start = k;
-        while (k < s.Length && !char.IsWhiteSpace(s[k]) && s[k] is not (')' or ';' or '|' or '&')) k++;
+        while (k < s.Length && !char.IsWhiteSpace(s[k]) && s[k] is not (')' or ';' or '|' or '&'))
+        {
+            k++;
+        }
+
         var delimiter = s[start..k].Replace("'", "").Replace("\"", "").Replace("\\", "");
         int line = s.IndexOf('\n', k);
-        if (delimiter.Length == 0 || line < 0) return k;
+        if (delimiter.Length == 0 || line < 0)
+        {
+            return k;
+        }
+
         for (int from = line + 1; from <= s.Length;)
         {
             int end = s.IndexOf('\n', from);
-            if (end < 0) end = s.Length;
+            if (end < 0)
+            {
+                end = s.Length;
+            }
+
             var text = s[from..end];
-            if ((stripTabs ? text.TrimStart('\t') : text) == delimiter) return end;
+            if ((stripTabs ? text.TrimStart('\t') : text) == delimiter)
+            {
+                return end;
+            }
+
             from = end + 1;
         }
         return s.Length;
@@ -670,14 +897,14 @@ internal sealed class Lexer(string s, int firstLine = 1)
 
 internal sealed class Parser
 {
-    static readonly HashSet<string> Reserved = ["then", "elif", "else", "fi", "do", "done", "esac", "in"];
-    static readonly HashSet<string> CondBinary = ["==", "=", "!=", "=~", "<", ">", "-eq", "-ne", "-lt", "-le", "-gt", "-ge", "-nt", "-ot", "-ef"];
+    private static readonly HashSet<string> s_reserved = ["then", "elif", "else", "fi", "do", "done", "esac", "in"];
+    private static readonly HashSet<string> s_condBinary = ["==", "=", "!=", "=~", "<", ">", "-eq", "-ne", "-lt", "-le", "-gt", "-ge", "-nt", "-ot", "-ef"];
 
-    readonly List<Token> _t;
-    readonly string _src;
-    int _p;
+    private readonly List<Token> _t;
+    private readonly string _src;
+    private int _p;
 
-    Parser(List<Token> tokens, string source) { _t = tokens; _src = source; }
+    private Parser(List<Token> tokens, string source) { this._t = tokens; this._src = source; }
 
     /// <param name="firstLine">The line number of the source's first line (eval and $(...) count on from the line they are on).</param>
     public static Script Parse(string source, int firstLine = 1)
@@ -686,13 +913,21 @@ internal sealed class Parser
         try
         {
             var script = p.ParseScript();
-            if (p._p < p._t.Count) throw p.Unexpected();
+            if (p._p < p._t.Count)
+            {
+                throw p.Unexpected();
+            }
+
             return script;
         }
         catch (ParseException e) when (e.Line == 0)
         {
             if (p.Cur is { } t) { e.Line = t.Line; e.SourceLine = source.Split('\n')[t.Line - firstLine]; }
-            else e.Line = firstLine + source.Count(c => c == '\n') + (source.EndsWith('\n') ? 0 : 1);
+            else
+            {
+                e.Line = firstLine + source.Count(c => c == '\n') + (source.EndsWith('\n') ? 0 : 1);
+            }
+
             throw;
         }
     }
@@ -701,292 +936,391 @@ internal sealed class Parser
     public static List<Word> ParseWords(string source) =>
         new Lexer(source).Lex().Where(t => t.Kind == TokenKind.Word).Select(t => t.Word!).ToList();
 
-    Token? Cur => _p < _t.Count ? _t[_p] : null;
-    Token? At(int o) => _p + o < _t.Count ? _t[_p + o] : null;
-    bool IsOp(string op) => Cur is { Kind: TokenKind.Op } t && t.Op == op;
-    bool IsWord(string w) => Cur is { Kind: TokenKind.Word } t && t.Word!.Is(w);
-    void SkipNewlines() { while (IsOp("\n")) _p++; }
-    void SkipSeparators() { while (IsOp("\n") || IsOp(";")) _p++; }
-    ParseException Unexpected() => new(CommandSpec.Format(CommandSpec.Diagnostics.UnexpectedToken, ("token", Cur?.ToString() ?? "newline")));
-
-    void Expect(string word)
+    private Token? Cur => this._p < this._t.Count ? this._t[this._p] : null;
+    private Token? At(int o) => this._p + o < this._t.Count ? this._t[this._p + o] : null;
+    private bool IsOp(string op) => this.Cur is { Kind: TokenKind.Op } t && t.Op == op;
+    private bool IsWord(string w) => this.Cur is { Kind: TokenKind.Word } t && t.Word!.Is(w);
+    private void SkipNewlines()
     {
-        if (!IsWord(word)) throw Cur == null ? new ParseException(CommandSpec.Diagnostics.UnexpectedEof) : Unexpected();
-        _p++;
+        while (this.IsOp("\n"))
+        {
+            this._p++;
+        }
+    }
+    private void SkipSeparators()
+    {
+        while (this.IsOp("\n") || this.IsOp(";"))
+        {
+            this._p++;
+        }
+    }
+    private ParseException Unexpected() => new(CommandSpec.Format(CommandSpec.Diagnostics.UnexpectedToken, ("token", this.Cur?.ToString() ?? "newline")));
+
+    private void Expect(string word)
+    {
+        if (!this.IsWord(word))
+        {
+            throw this.Cur == null ? new ParseException(CommandSpec.Diagnostics.UnexpectedEof) : this.Unexpected();
+        }
+
+        this._p++;
     }
 
-    bool AtTerminator(string[] terms) =>
-        Cur is { Kind: TokenKind.Word } w && w.Word!.UnquotedLiteral is { } lit && terms.Contains(lit)
-        || Cur is { Kind: TokenKind.Op } o && terms.Contains(o.Op);
+    private bool AtTerminator(string[] terms) =>
+        this.Cur is { Kind: TokenKind.Word } w && w.Word!.UnquotedLiteral is { } lit && terms.Contains(lit)
+        || this.Cur is { Kind: TokenKind.Op } o && terms.Contains(o.Op);
 
-    Script ParseScript(params string[] terms)
+    private Script ParseScript(params string[] terms)
     {
         var items = new List<AndOr>();
         while (true)
         {
-            while (IsOp("\n") || IsOp(";") || IsOp("&")) _p++;
-            if (Cur == null || AtTerminator(terms)) break;
-            var item = ParseAndOr();
-            items.Add(IsOp("&") ? item with { Background = true } : item);
-            if (Cur == null || IsOp("\n") || IsOp(";") || IsOp("&")) continue;
-            if (AtTerminator(terms)) break;
-            throw Unexpected();
+            while (this.IsOp("\n") || this.IsOp(";") || this.IsOp("&"))
+            {
+                this._p++;
+            }
+
+            if (this.Cur == null || this.AtTerminator(terms))
+            {
+                break;
+            }
+
+            var item = this.ParseAndOr();
+            items.Add(this.IsOp("&") ? item with { Background = true } : item);
+            if (this.Cur == null || this.IsOp("\n") || this.IsOp(";") || this.IsOp("&"))
+            {
+                continue;
+            }
+
+            if (this.AtTerminator(terms))
+            {
+                break;
+            }
+
+            throw this.Unexpected();
         }
         return new Script(items);
     }
 
-    AndOr ParseAndOr()
+    private AndOr ParseAndOr()
     {
-        var first = ParsePipeline();
+        var first = this.ParsePipeline();
         var rest = new List<(string, Pipeline)>();
-        while (IsOp("&&") || IsOp("||"))
+        while (this.IsOp("&&") || this.IsOp("||"))
         {
-            var op = Cur!.Op; _p++;
-            SkipNewlines();
-            rest.Add((op, ParsePipeline()));
+            var op = this.Cur!.Op; this._p++;
+            this.SkipNewlines();
+            rest.Add((op, this.ParsePipeline()));
         }
         return new AndOr(first, rest);
     }
 
-    Pipeline ParsePipeline()
+    private Pipeline ParsePipeline()
     {
         bool timed = false, posix = false;
-        if (IsWord("time"))
+        if (this.IsWord("time"))
         {
             timed = true;
-            _p++;
-            if (IsWord("-p")) { posix = true; _p++; }
-            if (Cur == null || Cur.Kind == TokenKind.Op && Cur.Op is "\n" or ";" or "&" or "&&" or "||" or ")")
+            this._p++;
+            if (this.IsWord("-p")) { posix = true; this._p++; }
+            if (this.Cur == null || this.Cur.Kind == TokenKind.Op && this.Cur.Op is "\n" or ";" or "&" or "&&" or "||" or ")")
+            {
                 return new Pipeline([], false) { Timed = true, PosixTime = posix }; // `time` alone just reports
+            }
         }
         bool negate = false;
-        if (IsWord("!")) { negate = true; _p++; }
-        var cmds = new List<Command> { ParseCommand() };
-        while (IsOp("|"))
+        if (this.IsWord("!")) { negate = true; this._p++; }
+        var cmds = new List<Command> { this.ParseCommand() };
+        while (this.IsOp("|"))
         {
-            _p++;
-            SkipNewlines();
-            cmds.Add(ParseCommand());
+            this._p++;
+            this.SkipNewlines();
+            cmds.Add(this.ParseCommand());
         }
         return new Pipeline(cmds, negate) { Timed = timed, PosixTime = posix };
     }
 
     // a compound command's line is where it starts, or where its redirections are
-    Command WithRedirects(Command c, int line)
+    private Command WithRedirects(Command c, int line)
     {
-        var r = ParseRedirects([]);
-        return c with { Redirects = r.Count == 0 ? c.Redirects : r, Line = r.Count == 0 ? line : _t[_p - 1].EndLine };
+        var r = this.ParseRedirects([]);
+        return c with { Redirects = r.Count == 0 ? c.Redirects : r, Line = r.Count == 0 ? line : this._t[this._p - 1].EndLine };
     }
 
-    Command ParseCommand()
+    private Command ParseCommand()
     {
         if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
-            throw new ParseException(CommandSpec.Diagnostics.NestedTooDeeply);
-        int start = Cur?.Line ?? 0;
-        if (Cur is { Kind: TokenKind.Arith } arith) { _p++; return WithRedirects(new ArithCommand(arith.Op), start); }
-        if (IsOp("(") || IsWord("{"))
         {
-            bool sub = IsOp("(");
-            _p++;
-            var body = ParseScript(sub ? ")" : "}");
-            if (sub ? !IsOp(")") : !IsWord("}")) throw Cur == null ? new ParseException(CommandSpec.Diagnostics.UnexpectedEof) : Unexpected();
-            _p++;
-            return WithRedirects(new GroupCommand(body, sub), start);
+            throw new ParseException(CommandSpec.Diagnostics.NestedTooDeeply);
         }
-        if (Cur is { Kind: TokenKind.Word } kwTok && kwTok.Word!.UnquotedLiteral is { } kw)
+
+        int start = this.Cur?.Line ?? 0;
+        if (this.Cur is { Kind: TokenKind.Arith } arith) { this._p++; return this.WithRedirects(new ArithCommand(arith.Op), start); }
+        if (this.IsOp("(") || this.IsWord("{"))
+        {
+            bool sub = this.IsOp("(");
+            this._p++;
+            var body = this.ParseScript(sub ? ")" : "}");
+            if (sub ? !this.IsOp(")") : !this.IsWord("}"))
+            {
+                throw this.Cur == null ? new ParseException(CommandSpec.Diagnostics.UnexpectedEof) : this.Unexpected();
+            }
+
+            this._p++;
+            return this.WithRedirects(new GroupCommand(body, sub), start);
+        }
+        if (this.Cur is { Kind: TokenKind.Word } kwTok && kwTok.Word!.UnquotedLiteral is { } kw)
         {
             switch (kw)
             {
-                case "if": return WithRedirects(ParseIf(), start);
-                case "while" or "until": return WithRedirects(ParseWhile(kw == "until"), start);
-                case "for": return WithRedirects(ParseFor(), start);
-                case "case": return WithRedirects(ParseCase(), start);
-                case "function": return ParseFunction(true);
-                case "[[": return WithRedirects(ParseCond(), start);
-                case "select": return WithRedirects(ParseFor(select: true), start);
+                case "if": return this.WithRedirects(this.ParseIf(), start);
+                case "while" or "until": return this.WithRedirects(this.ParseWhile(kw == "until"), start);
+                case "for": return this.WithRedirects(this.ParseFor(), start);
+                case "case": return this.WithRedirects(this.ParseCase(), start);
+                case "function": return this.ParseFunction(true);
+                case "[[": return this.WithRedirects(this.ParseCond(), start);
+                case "select": return this.WithRedirects(this.ParseFor(select: true), start);
                 case "coproc": throw new ParseException(CommandSpec.Diagnostics.Coproc);
             }
-            if (Reserved.Contains(kw) || kw == "}") throw Unexpected();
-            if (At(1) is { Kind: TokenKind.Op, Op: "(" } && At(2) is { Kind: TokenKind.Op, Op: ")" }) return ParseFunction(false);
+            if (s_reserved.Contains(kw) || kw == "}")
+            {
+                throw this.Unexpected();
+            }
+
+            if (this.At(1) is { Kind: TokenKind.Op, Op: "(" } && this.At(2) is { Kind: TokenKind.Op, Op: ")" })
+            {
+                return this.ParseFunction(false);
+            }
         }
 
-        int line = Cur?.Line ?? 0, first = _p;
+        int line = this.Cur?.Line ?? 0, first = this._p;
         var assignments = new List<Assignment>();
         var words = new List<Word>();
         var redirects = new List<Redirect>();
-        while (Cur != null)
+        while (this.Cur != null)
         {
-            if (Cur.Kind == TokenKind.Redirect) { ParseRedirects(redirects); continue; }
-            if (Cur.Kind != TokenKind.Word) break;
-            var w = Cur.Word!;
-            _p++;
+            if (this.Cur.Kind == TokenKind.Redirect) { this.ParseRedirects(redirects); continue; }
+            if (this.Cur.Kind != TokenKind.Word)
+            {
+                break;
+            }
+
+            var w = this.Cur.Word!;
+            this._p++;
             if (words.Count == 0 && TryAssignment(w) is { } a) { assignments.Add(a); continue; }
             words.Add(w);
         }
-        if (words.Count == 0 && assignments.Count == 0 && redirects.Count == 0) throw Unexpected();
+        if (words.Count == 0 && assignments.Count == 0 && redirects.Count == 0)
+        {
+            throw this.Unexpected();
+        }
         // bash reports a command that spans lines at the line where its second word ends
-        return new SimpleCommand(assignments, words) { Redirects = redirects, Line = _p > first ? Math.Max(line, _t[Math.Min(first + 1, _p - 1)].EndLine) : line };
+        return new SimpleCommand(assignments, words) { Redirects = redirects, Line = this._p > first ? Math.Max(line, this._t[Math.Min(first + 1, this._p - 1)].EndLine) : line };
     }
 
     /// <summary>A compound command's list, which bash requires to hold at least one command (`if; then` is an error).</summary>
-    Script ParseList(params string[] terms)
+    private Script ParseList(params string[] terms)
     {
-        var list = ParseScript(terms);
-        if (list.Items.Count == 0 && Cur != null) throw Unexpected();
+        var list = this.ParseScript(terms);
+        if (list.Items.Count == 0 && this.Cur != null)
+        {
+            throw this.Unexpected();
+        }
+
         return list;
     }
 
-    IfCommand ParseIf()
+    private IfCommand ParseIf()
     {
-        _p++; // if
+        this._p++; // if
         var branches = new List<(Script, Script)>();
-        var cond = ParseList("then");
-        Expect("then");
-        branches.Add((cond, ParseList("elif", "else", "fi")));
+        var cond = this.ParseList("then");
+        this.Expect("then");
+        branches.Add((cond, this.ParseList("elif", "else", "fi")));
         Script? elseBody = null;
         while (true)
         {
-            if (IsWord("elif"))
+            if (this.IsWord("elif"))
             {
-                _p++;
-                cond = ParseList("then");
-                Expect("then");
-                branches.Add((cond, ParseList("elif", "else", "fi")));
+                this._p++;
+                cond = this.ParseList("then");
+                this.Expect("then");
+                branches.Add((cond, this.ParseList("elif", "else", "fi")));
                 continue;
             }
-            if (IsWord("else")) { _p++; elseBody = ParseList("fi"); }
+            if (this.IsWord("else")) { this._p++; elseBody = this.ParseList("fi"); }
             break;
         }
-        Expect("fi");
+        this.Expect("fi");
         return new IfCommand(branches, elseBody);
     }
 
-    LoopCommand ParseWhile(bool until)
+    private LoopCommand ParseWhile(bool until)
     {
-        _p++;
-        var cond = ParseList("do");
-        Expect("do");
-        var body = ParseList("done");
-        Expect("done");
+        this._p++;
+        var cond = this.ParseList("do");
+        this.Expect("do");
+        var body = this.ParseList("done");
+        this.Expect("done");
         return new LoopCommand(cond, body, until);
     }
 
-    Command ParseFor(bool select = false)
+    private Command ParseFor(bool select = false)
     {
-        _p++; // for / select
-        if (!select && Cur is { Kind: TokenKind.Arith } arith)
+        this._p++; // for / select
+        if (!select && this.Cur is { Kind: TokenKind.Arith } arith)
         {
-            _p++;
+            this._p++;
             var parts = arith.Op.Split(';');
-            if (parts.Length != 3) throw new ParseException(CommandSpec.Diagnostics.ForArithmetic);
-            SkipSeparators();
-            Expect("do");
-            var b = ParseScript("done");
-            Expect("done");
+            if (parts.Length != 3)
+            {
+                throw new ParseException(CommandSpec.Diagnostics.ForArithmetic);
+            }
+
+            this.SkipSeparators();
+            this.Expect("do");
+            var b = this.ParseScript("done");
+            this.Expect("done");
             return new ArithForCommand(parts[0].Trim(), parts[1].Trim(), parts[2].Trim(), b);
         }
-        var name = Cur is { Kind: TokenKind.Word } nt && nt.Word!.UnquotedLiteral is { } n && IsName(n) ? n : throw Unexpected();
-        _p++;
-        SkipNewlines();
+        var name = this.Cur is { Kind: TokenKind.Word } nt && nt.Word!.UnquotedLiteral is { } n && IsName(n) ? n : throw this.Unexpected();
+        this._p++;
+        this.SkipNewlines();
         List<Word>? items = null;
-        if (IsWord("in"))
+        if (this.IsWord("in"))
         {
-            _p++;
+            this._p++;
             items = [];
-            while (Cur is { Kind: TokenKind.Word } w) { items.Add(w.Word!); _p++; }
+            while (this.Cur is { Kind: TokenKind.Word } w) { items.Add(w.Word!); this._p++; }
         }
-        SkipSeparators();
-        Expect("do");
-        var body = ParseScript("done");
-        Expect("done");
+        this.SkipSeparators();
+        this.Expect("do");
+        var body = this.ParseScript("done");
+        this.Expect("done");
         return new ForCommand(name, items, body) { Select = select };
     }
 
-    CaseCommand ParseCase()
+    private CaseCommand ParseCase()
     {
-        _p++; // case
-        var subject = Cur is { Kind: TokenKind.Word } w ? w.Word! : throw Unexpected();
-        _p++;
-        SkipNewlines();
-        Expect("in");
-        SkipNewlines();
+        this._p++; // case
+        var subject = this.Cur is { Kind: TokenKind.Word } w ? w.Word! : throw this.Unexpected();
+        this._p++;
+        this.SkipNewlines();
+        this.Expect("in");
+        this.SkipNewlines();
         var clauses = new List<(List<Word>, Script, string)>();
-        while (!IsWord("esac"))
+        while (!this.IsWord("esac"))
         {
-            if (Cur == null) throw new ParseException(CommandSpec.Diagnostics.EofEsac) { AtEof = true };
-            if (IsOp("(")) _p++;
+            if (this.Cur == null)
+            {
+                throw new ParseException(CommandSpec.Diagnostics.EofEsac) { AtEof = true };
+            }
+
+            if (this.IsOp("("))
+            {
+                this._p++;
+            }
+
             var patterns = new List<Word>();
             while (true)
             {
-                if (Cur is not { Kind: TokenKind.Word } pt) throw Unexpected();
+                if (this.Cur is not { Kind: TokenKind.Word } pt)
+                {
+                    throw this.Unexpected();
+                }
+
                 patterns.Add(pt.Word!);
-                _p++;
-                if (IsOp("|")) { _p++; continue; }
+                this._p++;
+                if (this.IsOp("|")) { this._p++; continue; }
                 break;
             }
-            if (!IsOp(")")) throw Unexpected();
-            _p++;
-            var body = ParseScript(";;", ";&", ";;&", "esac");
-            var terminator = Cur is { Kind: TokenKind.Op, Op: ";;" or ";&" or ";;&" } t ? t.Op : ";;";
-            if (Cur is { Kind: TokenKind.Op, Op: ";;" or ";&" or ";;&" }) _p++;
-            SkipNewlines();
+            if (!this.IsOp(")"))
+            {
+                throw this.Unexpected();
+            }
+
+            this._p++;
+            var body = this.ParseScript(";;", ";&", ";;&", "esac");
+            var terminator = this.Cur is { Kind: TokenKind.Op, Op: ";;" or ";&" or ";;&" } t ? t.Op : ";;";
+            if (this.Cur is { Kind: TokenKind.Op, Op: ";;" or ";&" or ";;&" })
+            {
+                this._p++;
+            }
+
+            this.SkipNewlines();
             clauses.Add((patterns, body, terminator));
         }
-        _p++; // esac
+        this._p++; // esac
         return new CaseCommand(subject, clauses);
     }
 
-    FunctionDef ParseFunction(bool keyword)
+    private FunctionDef ParseFunction(bool keyword)
     {
-        if (keyword) _p++;
-        var name = Cur is { Kind: TokenKind.Word } w && w.Word!.UnquotedLiteral is { } n ? n : throw Unexpected();
-        _p++;
-        if (IsOp("("))
+        if (keyword)
         {
-            _p++;
-            if (!IsOp(")")) throw Unexpected();
-            _p++;
+            this._p++;
         }
-        SkipNewlines();
-        if (Cur == null) throw new ParseException(CommandSpec.Diagnostics.UnexpectedEof);
-        int start = Cur.Start;
-        var body = ParseCommand();
-        return new FunctionDef(name, body) { Source = _src[start..Math.Max(start, _t[_p - 1].End)].TrimEnd() };
+
+        var name = this.Cur is { Kind: TokenKind.Word } w && w.Word!.UnquotedLiteral is { } n ? n : throw this.Unexpected();
+        this._p++;
+        if (this.IsOp("("))
+        {
+            this._p++;
+            if (!this.IsOp(")"))
+            {
+                throw this.Unexpected();
+            }
+
+            this._p++;
+        }
+        this.SkipNewlines();
+        if (this.Cur == null)
+        {
+            throw new ParseException(CommandSpec.Diagnostics.UnexpectedEof);
+        }
+
+        int start = this.Cur.Start;
+        var body = this.ParseCommand();
+        return new FunctionDef(name, body) { Source = this._src[start..Math.Max(start, this._t[this._p - 1].End)].TrimEnd() };
     }
 
-    CondCommand ParseCond()
+    private CondCommand ParseCond()
     {
-        _p++; // [[
+        this._p++; // [[
         var items = new List<Word>();
-        while (!IsWord("]]"))
+        while (!this.IsWord("]]"))
         {
-            switch (Cur)
+            switch (this.Cur)
             {
                 case null: throw new ParseException(CommandSpec.Diagnostics.EofDoubleBracket);
                 case { Kind: TokenKind.Word } w: items.Add(w.Word!); break;
                 case { Kind: TokenKind.Op, Op: "&&" or "||" or "(" or ")" } o: items.Add(Word.Lit(o.Op)); break;
                 case { Kind: TokenKind.Redirect, Redirect: { Op: "<" or ">", Here: null } r }: items.Add(Word.Lit(r.Op)); break;
-                default: throw Unexpected();
+                default: throw this.Unexpected();
             }
-            _p++;
+            this._p++;
         }
-        _p++; // ]]
+        this._p++; // ]]
         return new CondCommand(items);
     }
 
-    public static bool IsCondBinary(Word w) => w.UnquotedLiteral is { } s && CondBinary.Contains(s);
+    public static bool IsCondBinary(Word w) => w.UnquotedLiteral is { } s && s_condBinary.Contains(s);
 
-    List<Redirect> ParseRedirects(List<Redirect> into)
+    private List<Redirect> ParseRedirects(List<Redirect> into)
     {
-        while (Cur is { Kind: TokenKind.Redirect } t)
+        while (this.Cur is { Kind: TokenKind.Redirect } t)
         {
-            _p++;
+            this._p++;
             var r = t.Redirect!;
             if (r.Here == null)
             {
-                if (Cur is not { Kind: TokenKind.Word }) throw Unexpected();
-                r = r with { Target = Cur.Word };
-                _p++;
+                if (this.Cur is not { Kind: TokenKind.Word })
+                {
+                    throw this.Unexpected();
+                }
+
+                r = r with { Target = this.Cur.Word };
+                this._p++;
             }
             into.Add(r);
         }
@@ -1009,11 +1343,19 @@ internal sealed class Parser
             int plain = text.IndexOf("]=", StringComparison.Ordinal), plus = text.IndexOf("]+=", StringComparison.Ordinal);
             bool append = plus >= 0 && (plain < 0 || plus < plain);
             int at = append ? plus : plain;
-            if (at < 0) { if (text.Length > 0) index.Add(new LiteralPart(text, false)); continue; }
-            if (at > 0) index.Add(new LiteralPart(text[..at], false));
+            if (at < 0) { if (text.Length > 0) { index.Add(new LiteralPart(text, false)); } continue; }
+            if (at > 0)
+            {
+                index.Add(new LiteralPart(text[..at], false));
+            }
+
             var value = new List<WordPart>();
             var tail = text[(at + (append ? 3 : 2))..];
-            if (tail.Length > 0) value.Add(new LiteralPart(tail, false));
+            if (tail.Length > 0)
+            {
+                value.Add(new LiteralPart(tail, false));
+            }
+
             value.AddRange(w.Parts.Skip(i + 1));
             return (new Word(index), new Word(value), append);
         }
@@ -1022,20 +1364,46 @@ internal sealed class Parser
 
     internal static Assignment? TryAssignment(Word w)
     {
-        if (w.Parts is not [LiteralPart { Quoted: false } first, ..]) return null;
+        if (w.Parts is not [LiteralPart { Quoted: false } first, ..])
+        {
+            return null;
+        }
+
         int eq = first.Text.IndexOf('=');
         int open = first.Text.IndexOf('[');
         if (open > 0 && (eq < 0 || open < eq) && IsName(first.Text[..open]))
+        {
             return SplitSubscript(w, open + 1) is var (index, element, plus) ? new Assignment(first.Text[..open], element) { Index = index, Append = plus } : null;
-        if (eq <= 0) return null;
+        }
+
+        if (eq <= 0)
+        {
+            return null;
+        }
+
         var name = first.Text[..eq];
         bool append = name.EndsWith('+');
-        if (append) name = name[..^1];
-        if (!IsName(name)) return null;
+        if (append)
+        {
+            name = name[..^1];
+        }
+
+        if (!IsName(name))
+        {
+            return null;
+        }
+
         if (w.Parts is [_, ArrayLiteralPart literal] && eq == first.Text.Length - 1)
+        {
             return new Assignment(name, new Word([])) { Elements = literal.Source, Append = append };
+        }
+
         var rest = new List<WordPart>();
-        if (eq + 1 < first.Text.Length) rest.Add(new LiteralPart(first.Text[(eq + 1)..], false));
+        if (eq + 1 < first.Text.Length)
+        {
+            rest.Add(new LiteralPart(first.Text[(eq + 1)..], false));
+        }
+
         rest.AddRange(w.Parts.Skip(1));
         return new Assignment(name, new Word(rest)) { Append = append };
     }

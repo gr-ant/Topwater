@@ -1,11 +1,18 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
+using System;
 using System.ClientModel;
 using System.ClientModel.Primitives;
+using System.Collections.Generic;
+using System.Linq;
+using System.Net.Http;
 using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
 using Anthropic;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using OpenAI;
-using Topwater;
 using Topwater.AI;
 
 namespace Topwater.Tests;
@@ -17,13 +24,13 @@ namespace Topwater.Tests;
 public class AgentFrameworkTests
 {
     /// <summary>A model that asks for one bash call, then answers with what the tool returned.</summary>
-    sealed class FakeModel : IChatClient
+    private sealed class FakeModel : IChatClient
     {
         public List<string> ToolsOffered { get; } = [];
 
         public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
         {
-            ToolsOffered.AddRange(options?.Tools?.Select(t => t.Name) ?? []);
+            this.ToolsOffered.AddRange(options?.Tools?.Select(t => t.Name) ?? []);
             var result = messages.SelectMany(m => m.Contents).OfType<FunctionResultContent>().LastOrDefault();
             return Task.FromResult(result is null
                 ? new ChatResponse(new ChatMessage(ChatRole.Assistant, [new FunctionCallContent("call-1", "bash", new Dictionary<string, object?> { ["command"] = "wc -l < notes.txt" })]))
@@ -36,7 +43,7 @@ public class AgentFrameworkTests
     }
 
     [Fact]
-    public async Task MicrosoftAgentFramework()
+    public async Task MicrosoftAgentFrameworkAsync()
     {
         var model = new FakeModel();
         IChatClient chatClient = model;
@@ -56,25 +63,25 @@ public class AgentFrameworkTests
     }
 
     /// <summary>Answers each request with the next canned JSON body and keeps the request bodies.</summary>
-    sealed class FakeServer(params string[] responses) : HttpMessageHandler
+    private sealed class FakeServer(params string[] responses) : HttpMessageHandler
     {
-        readonly Queue<string> queue = new(responses);
+        private readonly Queue<string> _queue = new(responses);
         public List<JsonElement> Requests { get; } = [];
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            Requests.Add(JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken)).RootElement.Clone());
-            return new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(queue.Dequeue(), System.Text.Encoding.UTF8, "application/json") };
+            this.Requests.Add(JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken)).RootElement.Clone());
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(this._queue.Dequeue(), System.Text.Encoding.UTF8, "application/json") };
         }
     }
 
-    static async Task<string> Ask(IChatClient inner, Shell shell)
+    private static async Task<string> AskAsync(IChatClient inner, Shell shell)
     {
         IChatClient client = new ChatClientBuilder(inner).UseFunctionInvocation().Build();
         return (await client.GetResponseAsync("How many lines are in notes.txt?", new ChatOptions { Tools = [shell.AsAIFunction()] })).Text;
     }
 
-    static Shell NotesShell()
+    private static Shell NotesShell()
     {
         var shell = new Shell();
         shell.Fs.WriteAllText("/home/agent/notes.txt", "one\ntwo\n");
@@ -82,14 +89,14 @@ public class AgentFrameworkTests
     }
 
     [Fact]
-    public async Task OpenAIChatCompletions()
+    public async Task OpenAIChatCompletionsAsync()
     {
         var server = new FakeServer(
             """{"id":"c1","object":"chat.completion","created":0,"model":"m","choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"bash","arguments":"{\"command\":\"wc -l < notes.txt\"}"}}]}}]}""",
             """{"id":"c2","object":"chat.completion","created":0,"model":"m","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"Two lines."}}]}""");
         var openai = new OpenAIClient(new ApiKeyCredential("test"), new OpenAIClientOptions { Transport = new HttpClientPipelineTransport(new HttpClient(server)) });
 
-        Assert.Equal("Two lines.", await Ask(openai.GetChatClient("m").AsIChatClient(), NotesShell()));
+        Assert.Equal("Two lines.", await AskAsync(openai.GetChatClient("m").AsIChatClient(), NotesShell()));
 
         var tool = server.Requests[0].GetProperty("tools")[0].GetProperty("function");
         Assert.Equal("bash", tool.GetProperty("name").GetString());
@@ -101,14 +108,14 @@ public class AgentFrameworkTests
     }
 
     [Fact]
-    public async Task AnthropicMessages()
+    public async Task AnthropicMessagesAsync()
     {
         var server = new FakeServer(
             """{"id":"m1","type":"message","role":"assistant","model":"m","stop_reason":"tool_use","stop_sequence":null,"usage":{"input_tokens":1,"output_tokens":1},"content":[{"type":"tool_use","id":"toolu_1","name":"bash","input":{"command":"wc -l < notes.txt"}}]}""",
             """{"id":"m2","type":"message","role":"assistant","model":"m","stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":1,"output_tokens":1},"content":[{"type":"text","text":"Two lines."}]}""");
         var anthropic = new AnthropicClient { ApiKey = "test", HttpClient = new HttpClient(server) };
 
-        Assert.Equal("Two lines.", await Ask(anthropic.AsIChatClient("m"), NotesShell()));
+        Assert.Equal("Two lines.", await AskAsync(anthropic.AsIChatClient("m"), NotesShell()));
 
         var tool = server.Requests[0].GetProperty("tools")[0];
         Assert.Equal("bash", tool.GetProperty("name").GetString());

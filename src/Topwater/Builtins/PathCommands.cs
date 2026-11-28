@@ -1,31 +1,70 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
 // Directories and path names: cd, pwd, pushd, popd, dirs, basename, dirname, realpath, readlink, mktemp. See docs/architecture.md.
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
 
 namespace Topwater;
 
 internal static partial class Builtins
 {
-    static void RegisterPathCommands(Shell shell)
+    private static void RegisterPathCommands(Shell shell)
     {
         shell.Register("cd", ctx =>
         {
             var flags = ctx.Args.TakeWhile(x => x is "-L" or "-P" or "-e" or "-@").ToList();
             var args = ctx.Args.Skip(flags.Count).ToList();
-            if (args.Count > 0 && args[0] == "--") args.RemoveAt(0);
-            if (args.Count > 1) throw new ShellException(CommandSpec.Message("cd", "tooManyArguments"));
+            if (args.Count > 0 && args[0] == "--")
+            {
+                args.RemoveAt(0);
+            }
+
+            if (args.Count > 1)
+            {
+                throw new ShellException(CommandSpec.Message("cd", "tooManyArguments"));
+            }
+
             var target = args.Count == 0 ? ctx.Shell.Environment.GetValueOrDefault("HOME", "/")
                 : args[0] == "-" ? ctx.Shell.Environment.GetValueOrDefault("OLDPWD", ctx.Shell.Cwd) : args[0];
             // like bash: the new directory is the old one's logical path plus the operand, ".." removing a name (-L, the
             // default); if that isn't a directory, or with -P, the physical path, every symbolic link resolved
             bool physical = flags.LastOrDefault(f => f is "-L" or "-P") == "-P";
             var abs = VirtualFileSystem.Normalize(ctx.Shell.Cwd, target);
-            if (physical || !ctx.Fs.IsDirectory(abs)) abs = ctx.ResolvePath(target);
-            if (!ctx.Fs.Exists(abs)) throw new ShellException(CommandSpec.Message("cd", "failed", ("dir", target), ("errno", ctx.Fs.WhyMissing(abs))));
-            if (!ctx.Fs.IsDirectory(abs)) throw new ShellException(CommandSpec.Message("cd", "failed", ("dir", target), ("errno", "Not a directory")));
-            if (!ctx.Fs.CanExecute(abs)) throw new ShellException(CommandSpec.Message("cd", "failed", ("dir", target), ("errno", "Permission denied")));
-            if (physical) abs = ctx.Fs.RealPath(abs, out _) ?? abs;
+            if (physical || !ctx.Fs.IsDirectory(abs))
+            {
+                abs = ctx.ResolvePath(target);
+            }
+
+            if (!ctx.Fs.Exists(abs))
+            {
+                throw new ShellException(CommandSpec.Message("cd", "failed", ("dir", target), ("errno", ctx.Fs.WhyMissing(abs))));
+            }
+
+            if (!ctx.Fs.IsDirectory(abs))
+            {
+                throw new ShellException(CommandSpec.Message("cd", "failed", ("dir", target), ("errno", "Not a directory")));
+            }
+
+            if (!ctx.Fs.CanExecute(abs))
+            {
+                throw new ShellException(CommandSpec.Message("cd", "failed", ("dir", target), ("errno", "Permission denied")));
+            }
+
+            if (physical)
+            {
+                abs = ctx.Fs.RealPath(abs, out _) ?? abs;
+            }
+
             ctx.Shell.Environment["OLDPWD"] = ctx.Shell.Cwd;
             ctx.Shell.Cwd = abs;
-            if (args is ["-"]) ctx.Stdout.WriteLine(abs);
+            if (args is ["-"])
+            {
+                ctx.Stdout.WriteLine(abs);
+            }
+
             return 0;
         });
 
@@ -46,7 +85,11 @@ internal static partial class Builtins
         int ChangeDir(CommandContext ctx, string dir)
         {
             var abs = ctx.ResolvePath(dir);
-            if (!ctx.Fs.IsDirectory(abs)) throw new ShellException(CommandSpec.Message("pushd", "noDirectory", ("dir", dir)));
+            if (!ctx.Fs.IsDirectory(abs))
+            {
+                throw new ShellException(CommandSpec.Message("pushd", "noDirectory", ("dir", dir)));
+            }
+
             ctx.Shell.Environment["OLDPWD"] = ctx.Shell.Cwd;
             ctx.Shell.Cwd = abs;
             return 0;
@@ -58,7 +101,11 @@ internal static partial class Builtins
             var old = sh.Cwd;
             if (args.Count == 0)
             {
-                if (sh.DirStack.Count == 0) throw new ShellException(CommandSpec.Message("pushd", "noOtherDirectory"));
+                if (sh.DirStack.Count == 0)
+                {
+                    throw new ShellException(CommandSpec.Message("pushd", "noOtherDirectory"));
+                }
+
                 ChangeDir(ctx, sh.DirStack[0]);
                 sh.DirStack[0] = old;
             }
@@ -69,7 +116,11 @@ internal static partial class Builtins
         shell.Register("popd", ctx =>
         {
             var sh = ctx.Shell;
-            if (sh.DirStack.Count == 0) throw new ShellException(CommandSpec.Message("popd", "stackEmpty"));
+            if (sh.DirStack.Count == 0)
+            {
+                throw new ShellException(CommandSpec.Message("popd", "stackEmpty"));
+            }
+
             ChangeDir(ctx, sh.DirStack[0]);
             sh.DirStack.RemoveAt(0);
             ctx.Stdout.WriteLine(Dirs(sh));
@@ -82,22 +133,37 @@ internal static partial class Builtins
             if (ctx.Args.Any(a => a is "-p" or "-v"))
             {
                 var all = line.Split(' ');
-                for (int i = 0; i < all.Length; i++) ctx.Stdout.WriteLine(ctx.Args.Contains("-v") ? $"{i,2}  {all[i]}" : all[i]);
+                for (int i = 0; i < all.Length; i++)
+                {
+                    ctx.Stdout.WriteLine(ctx.Args.Contains("-v") ? $"{i,2}  {all[i]}" : all[i]);
+                }
             }
-            else ctx.Stdout.WriteLine(line);
+            else
+            {
+                ctx.Stdout.WriteLine(line);
+            }
+
             return 0;
         });
 
         shell.Register("basename", ctx =>
         {
             var a = Args.Parse(ctx.Args, CommandSpec.Of("basename"));
-            if (a.Positional.Count == 0) throw new UsageException(CommandSpec.Message("basename", "missingOperand"));
+            if (a.Positional.Count == 0)
+            {
+                throw new UsageException(CommandSpec.Message("basename", "missingOperand"));
+            }
+
             var suffix = a.Value('s') ?? (!a.Has('a') && a.Positional.Count == 2 ? a.Positional[1] : null);
             var names = a.Has('a') || a.Value('s') != null ? a.Positional : a.Positional.Take(1).ToList();
             foreach (var n in names)
             {
                 var b = n.TrimEnd('/') is var t && t.Length == 0 ? "/" : t[(t.LastIndexOf('/') + 1)..];
-                if (suffix != null && b.EndsWith(suffix) && b != suffix) b = b[..^suffix.Length];
+                if (suffix != null && b.EndsWith(suffix) && b != suffix)
+                {
+                    b = b[..^suffix.Length];
+                }
+
                 ctx.Stdout.WriteLine(b);
             }
             return 0;
@@ -106,7 +172,11 @@ internal static partial class Builtins
         shell.Register("dirname", ctx =>
         {
             var a = Args.Parse(ctx.Args, CommandSpec.Of("dirname"));
-            if (a.Positional.Count == 0) throw new UsageException(CommandSpec.Message("dirname", "missingOperand"));
+            if (a.Positional.Count == 0)
+            {
+                throw new UsageException(CommandSpec.Message("dirname", "missingOperand"));
+            }
+
             foreach (var n in a.Positional)
             {
                 var t = n.TrimEnd('/');
@@ -122,7 +192,11 @@ internal static partial class Builtins
             bool readlink = ctx.Name == "readlink", plain = readlink && !a.Has('f') && !a.Has('e') && !a.Has('m');
             // readlink is silent about failures unless -v; realpath reports them unless -q
             bool report = readlink ? a.Has('v') : !a.Has('q');
-            if (a.Positional.Count == 0 && readlink) throw new UsageException(CommandSpec.Message("readlink", "missingOperand"));
+            if (a.Positional.Count == 0 && readlink)
+            {
+                throw new UsageException(CommandSpec.Message("readlink", "missingOperand"));
+            }
+
             var fs = ctx.Fs;
             var end = a.Has('z') ? "\0" : readlink && a.Has('n') && a.Positional.Count == 1 ? "" : "\n";
             int code = 0;
@@ -131,11 +205,17 @@ internal static partial class Builtins
                 var abs = ctx.ResolvePath(p);
                 string? result, why;
                 if (plain)
+                {
                     try { result = fs.ReadLink(abs); why = null; }
                     catch (ShellException e) { result = null; why = Reason(e); }
+                }
                 else if (!readlink && a.Has('s')) { result = VirtualFileSystem.Normalize(ctx.Shell.Cwd, p); why = null; } // -s: no links resolved
-                else result = fs.RealPath(abs, out why, existing: a.Has('e')) ?? (a.Has('m') ? abs : null);
-                if (result == null) { if (report) ctx.Stderr.WriteLine($"{ctx.Name}: " + CommandSpec.Message(ctx.Name, "failed", ("file", p), ("errno", why ?? ""))); code = 1; continue; }
+                else
+                {
+                    result = fs.RealPath(abs, out why, existing: a.Has('e')) ?? (a.Has('m') ? abs : null);
+                }
+
+                if (result == null) { if (report) { ctx.Stderr.WriteLine($"{ctx.Name}: " + CommandSpec.Message(ctx.Name, "failed", ("file", p), ("errno", why ?? ""))); } code = 1; continue; }
                 ctx.Stdout.Write(result + end);
             }
             return Task.FromResult(code);
@@ -147,10 +227,18 @@ internal static partial class Builtins
         {
             var a = Args.Parse(ctx.Args, CommandSpec.Of("mktemp"));
             var template = a.Positional.FirstOrDefault() ?? "tmp.XXXXXXXXXX";
-            const string chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-            var name = System.Text.RegularExpressions.Regex.Replace(template, "X{3,}$", m => new string(Enumerable.Range(0, m.Length).Select(_ => chars[ctx.Shell.NextRandom(chars.Length)]).ToArray()));
+            const string Chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+            var name = System.Text.RegularExpressions.Regex.Replace(template, "X{3,}$", m => new string(Enumerable.Range(0, m.Length).Select(_ => Chars[ctx.Shell.NextRandom(Chars.Length)]).ToArray()));
             var path = template.Contains('/') && a.Value('p') == null && !a.Has('t') ? ctx.ResolvePath(name) : VirtualFileSystem.Normalize(a.Value('p') ?? "/tmp", name);
-            if (a.Has('d')) ctx.Fs.CreateDirectory(path); else ctx.Fs.WriteAllText(path, "");
+            if (a.Has('d'))
+            {
+                ctx.Fs.CreateDirectory(path);
+            }
+            else
+            {
+                ctx.Fs.WriteAllText(path, "");
+            }
+
             ctx.Stdout.WriteLine(path);
             return 0;
         });
