@@ -32,7 +32,8 @@ Console.WriteLine(await agent.RunAsync("How many lines are in notes.txt?"));
 - `TopwaterFileStore` is an `AgentFileStore` over one directory of the shell (by default the user's home), for
   `FileAccessProvider` and `FileMemoryProvider`. It runs as the shell's user, within the shell's disk limit, and
   refuses paths that leave its root or enter a mounted folder.
-- Calls through every executor and file store over the same shell run one at a time.
+- Calls through every executor and file store over the same shell run one at a time, together with the shell's
+  `AsAIFunction()` and `BashTool.ExecuteAsync`.
 
 If you use `ShellEnvironmentProvider`, set `OverrideFamily = ShellFamily.Posix` and your own `InstructionsFormatter`:
 its default text names the host's operating system, not the shell's.

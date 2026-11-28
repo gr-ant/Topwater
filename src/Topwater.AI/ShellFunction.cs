@@ -1,6 +1,6 @@
 // Copyright (c) Grant Miller. Licensed under the MIT License.
 
-using System.Runtime.CompilerServices;
+using System;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -13,8 +13,6 @@ namespace Topwater.AI;
 /// </summary>
 public static partial class AIExtensions
 {
-    private static readonly ConditionalWeakTable<Shell, SemaphoreSlim> s_gates = new();
-
     /// <summary>
     /// Exposes the shell as the model's only tool: an <see cref="AIFunction"/> named <c>bash</c> with a single string parameter,
     /// <c>command</c>.
@@ -26,8 +24,9 @@ public static partial class AIExtensions
     /// </para>
     /// <para>
     /// A <see cref="Shell"/> is not thread-safe, and a model can ask for several tool calls at once. Calls through any function made
-    /// from the same shell therefore run one at a time, in the order they arrive. Calls made on the shell directly are not
-    /// serialized.
+    /// from the same shell therefore run one at a time, in the order they arrive, together with the calls that
+    /// <see cref="BashTool.ExecuteAsync"/> and Topwater.Agents make on it. Calls made with <see cref="Shell.RunAsync"/> directly are
+    /// not serialized.
     /// </para>
     /// </remarks>
     /// <param name="shell">The shell that runs the commands.</param>
@@ -36,11 +35,14 @@ public static partial class AIExtensions
     /// </param>
     /// <returns>An <see cref="AIFunction"/> that runs commands in <paramref name="shell"/>.</returns>
     /// <exception cref="System.ArgumentNullException"><paramref name="shell"/> is <see langword="null"/>.</exception>
-    public static AIFunction AsAIFunction(this Shell shell, string? description = null) =>
-        new ShellFunction(shell, s_gates.GetValue(shell, _ => new SemaphoreSlim(1, 1)), description ?? BashTool.DescriptionFor(shell));
+    public static AIFunction AsAIFunction(this Shell shell, string? description = null)
+    {
+        ArgumentNullException.ThrowIfNull(shell);
+        return new ShellFunction(shell, description ?? BashTool.DescriptionFor(shell));
+    }
 }
 
-internal sealed class ShellFunction(Shell shell, SemaphoreSlim gate, string description) : AIFunction
+internal sealed class ShellFunction(Shell shell, string description) : AIFunction
 {
     private static readonly JsonElement s_schema = JsonDocument.Parse(BashTool.InputSchemaJson).RootElement.Clone();
 
@@ -65,8 +67,7 @@ internal sealed class ShellFunction(Shell shell, SemaphoreSlim gate, string desc
             return "bash: the \"command\" argument (a string) is required\n[exit code 2]";
         }
 
-        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try { return await BashTool.ExecuteAsync(shell, command, cancellationToken).ConfigureAwait(false); }
-        finally { gate.Release(); }
+        // BashTool takes the shell's lock.
+        return await BashTool.ExecuteAsync(shell, command, cancellationToken).ConfigureAwait(false);
     }
 }

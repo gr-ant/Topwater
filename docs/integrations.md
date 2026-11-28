@@ -68,7 +68,8 @@ Console.WriteLine(response.Text);
   `FileAccessProvider` and `FileMemoryProvider`. The file tools and the shell see the same files. It runs as the
   shell's user within its disk limit, and refuses a path that leaves its root (symbolic links included) or enters a
   [mount](mounts.md).
-- Calls through every executor and file store over the same shell run one at a time.
+- Calls through every executor and file store over the same shell run one at a time, together with the shell's
+  `AsAIFunction()` and `BashTool.ExecuteAsync`.
 - If you add `ShellEnvironmentProvider`, set `OverrideFamily = ShellFamily.Posix` and your own
   `InstructionsFormatter`: its default text describes the host's operating system, not the shell.
 

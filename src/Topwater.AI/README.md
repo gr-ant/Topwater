@@ -45,6 +45,7 @@ Your own functions can be commands in the shell instead of tools the model sees 
 `shell.RegisterTools("crm", functions, approver)` makes `crm FUNCTION --option value` call them, and an
 `ApprovalRequiredAIFunction` runs only when `approver` approves the call.
 
-The function is named `bash` and takes one `command` string. Calls from the same shell run one at a time.
+The function is named `bash` and takes one `command` string. Calls on the same shell run one at a time, together with
+Topwater.Agents' executors and file stores and `BashTool.ExecuteAsync`.
 See [Connect to a model](https://github.com/gr-ant/Topwater/blob/main/docs/integrations.md#microsoftextensionsai) for
 details.

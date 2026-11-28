@@ -11,6 +11,15 @@ Topwater is in preview: APIs and file formats may change between previews. The p
   thousand deep used to parse, then take from 20 seconds to several minutes to unwind from the run-time nesting limit,
   well past the call's time limit.
 
+### Fixed (.NET)
+
+- **One lock per shell for every tool entry point.** `shell.AsAIFunction()` (`Topwater.AI`) and
+  `TopwaterShellExecutor` and `TopwaterFileStore` (`Topwater.Agents`) each had their own lock, so a host that gave an
+  agent both over one shell could run two calls on it at once, and a shell is not thread-safe. They now share one lock
+  owned by the shell, which `BashTool.ExecuteAsync` also takes. A call made from inside another call on the same shell
+  (a command that uses the file store, say) does not wait for itself. `Shell.RunAsync` called directly is still not
+  serialized.
+
 ### Microsoft.Extensions.AI functions as commands (.NET)
 
 - **`Topwater.AI`: `shell.RegisterTools(program, functions, approver, description)`** registers `AIFunction`s as one
