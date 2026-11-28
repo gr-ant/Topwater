@@ -5,6 +5,20 @@ Topwater is in preview: APIs and file formats may change between previews. The p
 
 ## Unreleased
 
+### Agent Framework's own tools in the sandbox (.NET)
+
+- **`Topwater.Agents`**, a new package for Microsoft Agent Framework, marked `[Experimental("TW003")]` and pinned to
+  exact framework versions (`Microsoft.Agents.AI.Tools.Shell` 1.28.0-preview.261106.1, `Microsoft.Agents.AI`
+  1.28.0). `TopwaterShellExecutor` is a `ShellExecutor` over `Shell.RunAsync`, so the framework's shell tool
+  (`executor.AsAIFunction()`, named `run_shell`) runs in Topwater and starts no process on the host. Limits come back
+  as results, never exceptions: a timeout is exit code 124 with `TimedOut`, the note naming the limit ends `Stderr`,
+  and output past 30,000 characters is cut with `Truncated`. Approval works through the framework's
+  `UseToolApproval()`. `TopwaterFileStore` is an `AgentFileStore` over a directory of the shell for the framework's
+  file tools; it runs as the shell's user within its disk limit and refuses paths that leave its root or enter a
+  mount. See [docs/integrations.md](docs/integrations.md#microsoft-agent-framework).
+- **`examples/Harness`**: `TOOL=bash` or `TOOL=run_shell` runs the seven tasks as an Agent Framework agent on
+  OpenRouter, with Topwater.AI's tool or the framework's.
+
 ### A web page as files (.NET)
 
 - **`Topwater.Browser`**, a new package. `BrowserSource` mounts a live web page, driven by Microsoft Playwright in a

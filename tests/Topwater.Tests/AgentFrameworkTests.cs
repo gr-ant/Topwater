@@ -41,7 +41,7 @@ public class AgentFrameworkTests
         var model = new FakeModel();
         IChatClient chatClient = model;
 
-        // the docs/integrations.md example, verbatim from here down
+        // the route docs/integrations.md gives as the alternative to Topwater.Agents
         var shell = new Shell();
         shell.Fs.WriteAllText("/home/agent/notes.txt", "one\ntwo\n");
 
@@ -49,7 +49,7 @@ public class AgentFrameworkTests
         AgentSession session = await agent.CreateSessionAsync();
         AgentResponse response = await agent.RunAsync("How many lines are in notes.txt?", session);
         Console.WriteLine(response.Text);
-        // end of the example
+        // end of the route
 
         Assert.Equal("The tool said: 2\n", response.Text);
         Assert.Contains("bash", model.ToolsOffered);
