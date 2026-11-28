@@ -220,6 +220,20 @@ public class McpServerTests
         Assert.True(reached);
     }
 
+    [Theory]
+    [InlineData("X-Forwarded-For", "203.0.113.7")]
+    [InlineData("Forwarded", "for=203.0.113.7")]
+    [InlineData("X-Real-IP", "203.0.113.7")]
+    [InlineData("X-Forwarded-Host", "public.example")]
+    public async Task WithoutAuthenticationAProxiedRequestIsRefusedAsync(string header, string value)
+    {
+        // A reverse proxy on the same computer (nginx sends Host: localhost:5000 by default) would otherwise put an
+        // unauthenticated server on the internet.
+        await using var server = await Server.StartAsync(_ => { });
+        Assert.Equal(HttpStatusCode.Forbidden, (await PostAsync(server.Endpoint, r => r.Headers.Add(header, value))).StatusCode);
+        Assert.NotEqual(HttpStatusCode.Forbidden, (await PostAsync(server.Endpoint)).StatusCode);
+    }
+
     [Fact]
     public async Task OversizedRequestsAndFloodsAreRefusedAsync()
     {
@@ -434,6 +448,53 @@ public class McpServerTests
         finally
         {
             Directory.Delete(dir, true);
+        }
+    }
+
+    /// <summary>
+    /// A store that keeps every snapshot written, in order.
+    /// </summary>
+    private sealed class RecordingStore : IShellStore
+    {
+        public ConcurrentQueue<byte[]> Written { get; } = new();
+        public ValueTask<Stream?> OpenReadAsync(string key, CancellationToken cancellationToken) => new((Stream?)null);
+        public async ValueTask WriteAsync(string key, Func<Stream, CancellationToken, ValueTask> write, CancellationToken cancellationToken)
+        {
+            var buffer = new MemoryStream();
+            await write(buffer, cancellationToken);
+            this.Written.Enqueue(buffer.ToArray());
+        }
+
+        public ValueTask DeleteAsync(string key, CancellationToken cancellationToken) => default;
+    }
+
+    [Fact]
+    public async Task ASaveWaitsForTheMachineInsteadOfInheritingTheCallsTurnAsync()
+    {
+        // A save scheduled at once (the last one was long enough ago) must still queue for the machine behind a call
+        // that was already waiting; started from inside the call, it used to slip past and snapshot a busy shell.
+        var store = new RecordingStore();
+        await using var server = await Server.StartAsync(Keys(o =>
+        {
+            o.Store = store;
+            o.SaveInterval = TimeSpan.Zero;
+        }));
+        await using var client = await server.ClientAsync(AliceKey);
+        await RunAsync(client, "echo 0 > /tmp/a; echo 0 > /tmp/b");
+        for (int i = 1; i <= 10; i++)
+        {
+            var first = RunAsync(client, $"sleep 0.3; echo {i} > /tmp/a");
+            await Task.Delay(150);
+            await Task.WhenAll(first, RunAsync(client, $"echo {i} > /tmp/b"));
+        }
+
+        await Task.Delay(500);
+        foreach (var bytes in store.Written)
+        {
+            var shell = new Shell();
+            shell.Restore(ShellSnapshot.Load(new MemoryStream(bytes)));
+            // The second call was queued before the first ended, so no save sees the first without the second.
+            Assert.Equal(shell.Fs.ReadAllText("/tmp/a"), shell.Fs.ReadAllText("/tmp/b"));
         }
     }
 

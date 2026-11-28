@@ -169,13 +169,21 @@ internal sealed class RequestGuard
     }
 
     /// <summary>
-    /// Checks that both ends of the connection are loopback addresses and that the Host header names this computer, so
-    /// that neither another computer nor a page using DNS rebinding reaches an unauthenticated server.
+    /// Checks that both ends of the connection are loopback addresses, that no proxy forwarded the request, and that the
+    /// Host header names this computer, so that neither another computer nor a page using DNS rebinding reaches an
+    /// unauthenticated server.
     /// </summary>
     private static bool IsLocal(HttpContext context)
     {
         static bool Loopback(IPAddress? a) => a is not null && IPAddress.IsLoopback(a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : a);
         var host = context.Request.Host.Host;
+        var headers = context.Request.Headers;
+        // A proxy on this computer makes every caller look local; these headers say one is in between.
+        if (headers.ContainsKey("Forwarded") || headers.ContainsKey("X-Forwarded-For") || headers.ContainsKey("X-Forwarded-Host") || headers.ContainsKey("X-Real-IP"))
+        {
+            return false;
+        }
+
         return Loopback(context.Connection.RemoteIpAddress) && Loopback(context.Connection.LocalIpAddress)
             && (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase) || host == "127.0.0.1" || host == "[::1]");
     }

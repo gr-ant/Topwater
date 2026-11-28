@@ -54,8 +54,11 @@ protocol (2026-07-28, no sessions) and older clients (`initialize`, 2025-11-25) 
 
 **None.** The server refuses to start when Kestrel has bound anything but a loopback address (`0.0.0.0`, `+`, `*`, a
 LAN address), and it also refuses every request whose connection is not loopback on both ends or whose `Host` header
-is not `localhost`, `127.0.0.1` or `[::1]`, so a web page using DNS rebinding cannot reach it. There is no switch to
-turn this off; put your own authentication in front and use `Host`.
+is not `localhost`, `127.0.0.1` or `[::1]`, so a web page using DNS rebinding cannot reach it. A request that carries
+`Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host` or `X-Real-IP` is refused too, since a reverse proxy on the same
+computer makes every caller look local; a proxy that adds none of them and sends `Host: localhost` cannot be told apart,
+so never put one in front of this mode. There is no switch to turn this off; put your own authentication in front and
+use `Host`.
 
 **ApiKey.** Keys are configured by name with their SHA-256 hash in hexadecimal, never the key itself
 (`options.ApiKeys["alice"] = "<hash>"`). The key comes in the `X-Api-Key` header (`ApiKeyHeader` changes the name),

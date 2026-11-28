@@ -481,7 +481,11 @@ internal sealed class MachineRegistry : IHostedService, IAsyncDisposable
         {
             entry.SaveScheduled = true;
             var delay = entry.LastSave + this._options.SaveInterval - DateTime.UtcNow;
-            _ = Task.Run(() => this.SaveLaterAsync(entry, delay < TimeSpan.Zero ? TimeSpan.Zero : delay));
+            // Without the call's context: it holds the machine's gate, and a save that inherited it would skip the queue.
+            using (ExecutionContext.SuppressFlow())
+            {
+                _ = Task.Run(() => this.SaveLaterAsync(entry, delay < TimeSpan.Zero ? TimeSpan.Zero : delay));
+            }
         }
     }
 
