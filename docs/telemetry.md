@@ -24,6 +24,8 @@ using var metrics = Sdk.CreateMeterProviderBuilder()
 
 In an ASP.NET Core or Aspire app, the same two calls go in `AddOpenTelemetry().WithTracing(t => t.AddSource("Topwater"))`
 and `.WithMetrics(m => m.AddMeter("Topwater"))`.
+[`examples/AspireAgent`](../examples/AspireAgent/README.md) is a complete Aspire app: an Agent Framework agent on a
+Topwater shell whose agent, model, tool and shell spans show in the Aspire dashboard, offline with a scripted model.
 
 ## The span
 

@@ -1,0 +1,5 @@
+{
+  "appHost": {
+    "path": "AspireAgent.AppHost/AspireAgent.AppHost.csproj"
+  }
+}
