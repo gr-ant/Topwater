@@ -66,7 +66,7 @@ public sealed partial class Shell
                     this.Positional = positional;
                 }
 
-                try { return await this.ExecScriptAsync(script, io, ct); }
+                try { return await this.ExecScriptAsync(script, io, ct).ConfigureAwait(false); }
                 finally
                 {
                     if (positional != null)
@@ -98,11 +98,11 @@ public sealed partial class Shell
             {
                 if (process?.Login == true)
                 {
-                    await this.SourceLoginFilesAsync(io, ct);
+                    await this.SourceLoginFilesAsync(io, ct).ConfigureAwait(false);
                 }
 
-                try { return process != null ? await this.ExecTopLevelAsync(script, io, ct) : await this.ExecScriptAsync(script, io, ct); }
-                finally { await this.RunExitTrapAsync(io, ct); }
+                try { return process != null ? await this.ExecTopLevelAsync(script, io, ct).ConfigureAwait(false) : await this.ExecScriptAsync(script, io, ct).ConfigureAwait(false); }
+                finally { await this.RunExitTrapAsync(io, ct).ConfigureAwait(false); }
             }
             catch (ExitSignal e) { return e.Code; }
             catch (LineAbort) { return 1; } // $(...) ends with the bad substitution
@@ -131,7 +131,7 @@ public sealed partial class Shell
             }
 
             this.SourceDepth++;
-            try { await this.RunScriptTextAsync(this.Fs.ReadAllText(file), io, subshell: false, ct, sourced: file); }
+            try { await this.RunScriptTextAsync(this.Fs.ReadAllText(file), io, subshell: false, ct, sourced: file).ConfigureAwait(false); }
             catch (ReturnSignal) { }
             finally { this.SourceDepth--; }
         }
@@ -167,7 +167,7 @@ public sealed partial class Shell
         }
 
         var savedCode = this.LastExitCode;
-        try { await this.RunScriptTextAsync(action, io, subshell: false, ct); }
+        try { await this.RunScriptTextAsync(action, io, subshell: false, ct).ConfigureAwait(false); }
         catch (ControlFlow) { }
         this.LastExitCode = savedCode;
     }
@@ -230,7 +230,7 @@ public sealed partial class Shell
             }
 
             skip = 0;
-            try { code = await this.ExecScriptAsync(new Script([item]), io, ct); }
+            try { code = await this.ExecScriptAsync(new Script([item]), io, ct).ConfigureAwait(false); }
             catch (LineAbort) { code = this.LastExitCode = 1; skip = LineOf(item); }
         }
         return code;
@@ -241,9 +241,9 @@ public sealed partial class Shell
         int code = 0;
         foreach (var item in script.Items)
         {
-            if (item.Background) { code = await this.ExecBackgroundAsync(item with { Background = false }, io, ct); continue; }
+            if (item.Background) { code = await this.ExecBackgroundAsync(item with { Background = false }, io, ct).ConfigureAwait(false); continue; }
             // every command but the last of an && / || list is a condition: set -e and the ERR trap ignore it
-            code = await this.ExecListPipelineAsync(item.First, item.Rest.Count > 0, io, ct);
+            code = await this.ExecListPipelineAsync(item.First, item.Rest.Count > 0, io, ct).ConfigureAwait(false);
             int lastRun = 0;
             bool negated = item.First.Negate;
             for (int k = 0; k < item.Rest.Count; k++)
@@ -254,7 +254,7 @@ public sealed partial class Shell
                     continue;
                 }
 
-                code = await this.ExecListPipelineAsync(next, k < item.Rest.Count - 1, io, ct);
+                code = await this.ExecListPipelineAsync(next, k < item.Rest.Count - 1, io, ct).ConfigureAwait(false);
                 lastRun = k + 1;
                 negated = next.Negate;
             }
@@ -263,7 +263,7 @@ public sealed partial class Shell
                 if (this.Traps.TryGetValue("ERR", out var onError) && onError.Length > 0 && !this._inErrTrap)
                 {
                     this._inErrTrap = true;
-                    try { await this.RunScriptTextAsync(onError, io, subshell: false, ct); }
+                    try { await this.RunScriptTextAsync(onError, io, subshell: false, ct).ConfigureAwait(false); }
                     finally { this._inErrTrap = false; this.LastExitCode = code; }
                 }
                 if (this.Errexit)
@@ -279,11 +279,11 @@ public sealed partial class Shell
     {
         if (!condition)
         {
-            return await this.ExecPipelineAsync(p, io, ct);
+            return await this.ExecPipelineAsync(p, io, ct).ConfigureAwait(false);
         }
 
         this._condDepth++;
-        try { return await this.ExecPipelineAsync(p, io, ct); }
+        try { return await this.ExecPipelineAsync(p, io, ct).ConfigureAwait(false); }
         finally { this._condDepth--; }
     }
 
@@ -297,7 +297,7 @@ public sealed partial class Shell
     {
         var saved = this.SaveState();
         int code;
-        try { code = await this.ExecScriptAsync(new Script([item]), io with { Stdin = new StdinBuffer("") }, ct); }
+        try { code = await this.ExecScriptAsync(new Script([item]), io with { Stdin = new StdinBuffer("") }, ct).ConfigureAwait(false); }
         catch (ExitSignal e) { code = e.Code; }
         catch (LineAbort) { code = 1; }
         finally { this.RestoreState(saved); }
@@ -324,7 +324,7 @@ public sealed partial class Shell
         if (p.Timed)
         {
             var elapsed = this.StartTimer();
-            int status = p.Commands.Count == 0 ? 0 : await this.ExecPipelineAsync(p with { Timed = false }, io, ct);
+            int status = p.Commands.Count == 0 ? 0 : await this.ExecPipelineAsync(p with { Timed = false }, io, ct).ConfigureAwait(false);
             var t = elapsed();
             io.Err.Write(p.PosixTime ? FormattableString.Invariant($"real {t.TotalSeconds:0.00}\nuser 0.00\nsys 0.00\n")
                 : FormattableString.Invariant($"\nreal\t{(int)t.TotalMinutes}m{t.TotalSeconds % 60:0.000}s\nuser\t0m0.000s\nsys\t0m0.000s\n"));
@@ -332,12 +332,12 @@ public sealed partial class Shell
         }
         if (!p.Negate)
         {
-            return await this.RunPipelineAsync(p, io, ct);
+            return await this.RunPipelineAsync(p, io, ct).ConfigureAwait(false);
         }
 
         this._condDepth++; // like a condition, a negated pipeline is exempt from set -e
         int code;
-        try { code = await this.RunPipelineAsync(p, io, ct); }
+        try { code = await this.RunPipelineAsync(p, io, ct).ConfigureAwait(false); }
         finally { this._condDepth--; }
         return this.LastExitCode = code == 0 ? 1 : 0;
     }
@@ -356,12 +356,12 @@ public sealed partial class Shell
             var stage = io with { Stdin = input, Out = output };
             if (p.Commands.Count == 1)
             {
-                code = await this.ExecCommandAsync(p.Commands[k], stage, ct);
+                code = await this.ExecCommandAsync(p.Commands[k], stage, ct).ConfigureAwait(false);
             }
             else if (last)
             {
                 // shortcut: the last stage keeps its variables (bash's lastpipe), so `cmd | while read` loops can count; only `exit` is contained
-                try { code = await this.ExecCommandAsync(p.Commands[k], stage, ct); }
+                try { code = await this.ExecCommandAsync(p.Commands[k], stage, ct).ConfigureAwait(false); }
                 catch (ExitSignal e) { code = e.Code; }
                 catch (LineAbort) { code = 1; }
             }
@@ -369,7 +369,7 @@ public sealed partial class Shell
             {
                 // every stage but the last is a subshell: `exit`, `cd` and assignments stay inside it
                 var saved = this.SaveState();
-                try { code = await this.ExecCommandAsync(p.Commands[k], stage, ct); }
+                try { code = await this.ExecCommandAsync(p.Commands[k], stage, ct).ConfigureAwait(false); }
                 catch (ExitSignal e) { code = e.Code; }
                 catch (LineAbort) { code = 1; }
                 finally { this.RestoreState(saved); }
@@ -407,7 +407,7 @@ public sealed partial class Shell
 
         if (cmd is SimpleCommand { Assignments.Count: 0, Words: [var only] } && only.Is("exec"))
         {
-            return await this.ExecRedirectsAsync(cmd.Redirects, io, ct);
+            return await this.ExecRedirectsAsync(cmd.Redirects, io, ct).ConfigureAwait(false);
         }
 
         if (cmd.Line > 0)
@@ -416,7 +416,7 @@ public sealed partial class Shell
         }
 
         var sinks = new List<FileSink>();
-        var redirected = await this.ApplyRedirectsAsync(cmd.Redirects, io, sinks, ct);
+        var redirected = await this.ApplyRedirectsAsync(cmd.Redirects, io, sinks, ct).ConfigureAwait(false);
         if (redirected is not { } rio)
         {
             return 1;
@@ -427,18 +427,18 @@ public sealed partial class Shell
         {
             code = cmd switch
             {
-                SimpleCommand s => await this.ExecSimpleAsync(s, rio, ct),
-                GroupCommand { Subshell: false } g => await this.ExecScriptAsync(g.Body, rio, ct),
-                GroupCommand g => await this.ExecSubshellAsync(g.Body, rio, ct),
-                IfCommand i => await this.ExecIfAsync(i, rio, ct),
-                LoopCommand l => await this.ExecLoopAsync(l, rio, ct),
-                ForCommand { Select: true } f => await this.ExecSelectAsync(f, rio, ct),
-                ForCommand f => await this.ExecForAsync(f, rio, ct),
-                ArithForCommand f => await this.ExecArithForAsync(f, rio, ct),
-                CaseCommand c => await this.ExecCaseAsync(c, rio, ct),
+                SimpleCommand s => await this.ExecSimpleAsync(s, rio, ct).ConfigureAwait(false),
+                GroupCommand { Subshell: false } g => await this.ExecScriptAsync(g.Body, rio, ct).ConfigureAwait(false),
+                GroupCommand g => await this.ExecSubshellAsync(g.Body, rio, ct).ConfigureAwait(false),
+                IfCommand i => await this.ExecIfAsync(i, rio, ct).ConfigureAwait(false),
+                LoopCommand l => await this.ExecLoopAsync(l, rio, ct).ConfigureAwait(false),
+                ForCommand { Select: true } f => await this.ExecSelectAsync(f, rio, ct).ConfigureAwait(false),
+                ForCommand f => await this.ExecForAsync(f, rio, ct).ConfigureAwait(false),
+                ArithForCommand f => await this.ExecArithForAsync(f, rio, ct).ConfigureAwait(false),
+                CaseCommand c => await this.ExecCaseAsync(c, rio, ct).ConfigureAwait(false),
                 FunctionDef d => this.DefineFunction(d),
-                ArithCommand a => await this.EvalArithAsync(a.Expr, rio, ct) != 0 ? 0 : 1,
-                CondCommand c => await new CondEvaluator(this, c.Items, rio, ct).EvaluateAsync() ? 0 : 1,
+                ArithCommand a => await this.EvalArithAsync(a.Expr, rio, ct).ConfigureAwait(false) != 0 ? 0 : 1,
+                CondCommand c => await new CondEvaluator(this, c.Items, rio, ct).EvaluateAsync().ConfigureAwait(false) ? 0 : 1,
                 _ => throw new InvalidOperationException(cmd.GetType().Name),
             };
         }
@@ -459,7 +459,7 @@ public sealed partial class Shell
             }
             if (this._mounts.Items.Count > 0 && DateTime.UtcNow < this._callDeadline)
             {
-                await this._mounts.SettleAsync(io.Err); // live mode: what the command and its redirections wrote
+                await this._mounts.SettleAsync(io.Err).ConfigureAwait(false); // live mode: what the command and its redirections wrote
             }
         }
         return code;
@@ -475,7 +475,7 @@ public sealed partial class Shell
     private async Task<int> ExecSubshellAsync(Script body, Io io, CancellationToken ct)
     {
         var saved = this.SaveState();
-        try { return await this.ExecScriptAsync(body, io with { Out = new SwitchWriter(io.Out), Err = new SwitchWriter(io.Err) }, ct); }
+        try { return await this.ExecScriptAsync(body, io with { Out = new SwitchWriter(io.Out), Err = new SwitchWriter(io.Err) }, ct).ConfigureAwait(false); }
         catch (ExitSignal e) { return e.Code; }
         catch (LineAbort) { return 1; }
         finally { this.RestoreState(saved); }
@@ -484,7 +484,7 @@ public sealed partial class Shell
     private async Task<int> ConditionAsync(Script cond, Io io, CancellationToken ct)
     {
         this._condDepth++;
-        try { return await this.ExecScriptAsync(cond, io, ct); }
+        try { return await this.ExecScriptAsync(cond, io, ct).ConfigureAwait(false); }
         finally { this._condDepth--; }
     }
 
@@ -492,20 +492,20 @@ public sealed partial class Shell
     {
         foreach (var (cond, body) in c.Branches)
         {
-            if (await this.ConditionAsync(cond, io, ct) == 0)
+            if (await this.ConditionAsync(cond, io, ct).ConfigureAwait(false) == 0)
             {
-                return await this.ExecScriptAsync(body, io, ct);
+                return await this.ExecScriptAsync(body, io, ct).ConfigureAwait(false);
             }
         }
 
-        return c.Else != null ? await this.ExecScriptAsync(c.Else, io, ct) : 0;
+        return c.Else != null ? await this.ExecScriptAsync(c.Else, io, ct).ConfigureAwait(false) : 0;
     }
 
     /// <summary>Runs a loop body; returns (exit code, true if `break`).</summary>
     private async Task<(int Code, bool Break)> LoopBodyAsync(Script body, Io io, CancellationToken ct)
     {
         this.LoopDepth++;
-        try { return (await this.ExecScriptAsync(body, io, ct), false); }
+        try { return (await this.ExecScriptAsync(body, io, ct).ConfigureAwait(false), false); }
         catch (LoopControl lc)
         {
             if (lc.Levels > 1 && this.LoopDepth > 1)
@@ -539,13 +539,13 @@ public sealed partial class Shell
         int code = 0, n = 0;
         while (true)
         {
-            if ((await this.ConditionAsync(l.Cond, io, ct) == 0) == l.Until)
+            if ((await this.ConditionAsync(l.Cond, io, ct).ConfigureAwait(false) == 0) == l.Until)
             {
                 break;
             }
 
             this.CheckIterations(ref n, ct); // counts body runs, so a loop of exactly the limit still finishes
-            var (c, brk) = await this.LoopBodyAsync(l.Body, io, ct);
+            var (c, brk) = await this.LoopBodyAsync(l.Body, io, ct).ConfigureAwait(false);
             code = c;
             if (brk)
             {
@@ -557,13 +557,13 @@ public sealed partial class Shell
 
     private async Task<int> ExecForAsync(ForCommand f, Io io, CancellationToken ct)
     {
-        var items = f.Items == null ? this.Positional.ToList() : await this.ExpandWordsAsync(f.Items, io, ct);
+        var items = f.Items == null ? this.Positional.ToList() : await this.ExpandWordsAsync(f.Items, io, ct).ConfigureAwait(false);
         int code = 0, n = 0;
         foreach (var item in items)
         {
             this.CheckIterations(ref n, ct);
             this.SetVar(f.Var, item);
-            var (c, brk) = await this.LoopBodyAsync(f.Body, io, ct);
+            var (c, brk) = await this.LoopBodyAsync(f.Body, io, ct).ConfigureAwait(false);
             code = c;
             if (brk)
             {
@@ -576,7 +576,7 @@ public sealed partial class Shell
     /// <summary>select: the menu and the PS3 prompt go to stderr, choices come from stdin, until `break` or end of input.</summary>
     private async Task<int> ExecSelectAsync(ForCommand f, Io io, CancellationToken ct)
     {
-        var items = f.Items == null ? this.Positional.ToList() : await this.ExpandWordsAsync(f.Items, io, ct);
+        var items = f.Items == null ? this.Positional.ToList() : await this.ExpandWordsAsync(f.Items, io, ct).ConfigureAwait(false);
         int code = 0, n = 0;
         bool menu = true;
         while (true)
@@ -599,7 +599,7 @@ public sealed partial class Shell
 
             this.SetVar("REPLY", line);
             this.SetVar(f.Var, int.TryParse(line.Trim(), out var choice) && choice >= 1 && choice <= items.Count ? items[choice - 1] : "");
-            var (c, brk) = await this.LoopBodyAsync(f.Body, io, ct);
+            var (c, brk) = await this.LoopBodyAsync(f.Body, io, ct).ConfigureAwait(false);
             code = c;
             if (brk)
             {
@@ -614,13 +614,13 @@ public sealed partial class Shell
         int code = 0, n = 0;
         if (f.Init.Length > 0)
         {
-            await this.EvalArithAsync(f.Init, io, ct);
+            await this.EvalArithAsync(f.Init, io, ct).ConfigureAwait(false);
         }
 
-        while (f.Cond.Length == 0 || await this.EvalArithAsync(f.Cond, io, ct) != 0)
+        while (f.Cond.Length == 0 || await this.EvalArithAsync(f.Cond, io, ct).ConfigureAwait(false) != 0)
         {
             this.CheckIterations(ref n, ct);
-            var (c, brk) = await this.LoopBodyAsync(f.Body, io, ct);
+            var (c, brk) = await this.LoopBodyAsync(f.Body, io, ct).ConfigureAwait(false);
             code = c;
             if (brk)
             {
@@ -629,7 +629,7 @@ public sealed partial class Shell
 
             if (f.Step.Length > 0)
             {
-                await this.EvalArithAsync(f.Step, io, ct);
+                await this.EvalArithAsync(f.Step, io, ct).ConfigureAwait(false);
             }
         }
         return code;
@@ -637,7 +637,7 @@ public sealed partial class Shell
 
     private async Task<int> ExecCaseAsync(CaseCommand c, Io io, CancellationToken ct)
     {
-        var subject = await this.ExpandSingleAsync(c.Subject, io, ct);
+        var subject = await this.ExpandSingleAsync(c.Subject, io, ct).ConfigureAwait(false);
         int code = 0;
         bool fallThrough = false;
         foreach (var (patterns, body, terminator) in c.Clauses)
@@ -647,7 +647,7 @@ public sealed partial class Shell
                 bool matched = false;
                 foreach (var pattern in patterns)
                 {
-                    if (matched = Glob.ToRegex(await this.PatternAsync(pattern, io, ct), this.Shopts.Contains("nocasematch"), slashes: true).IsMatch(subject))
+                    if (matched = Glob.ToRegex(await this.PatternAsync(pattern, io, ct).ConfigureAwait(false), this.Shopts.Contains("nocasematch"), slashes: true).IsMatch(subject))
                     {
                         break;
                     }
@@ -658,7 +658,7 @@ public sealed partial class Shell
                     continue;
                 }
             }
-            code = await this.ExecScriptAsync(body, io, ct);
+            code = await this.ExecScriptAsync(body, io, ct).ConfigureAwait(false);
             if (terminator == ";;")
             {
                 return code;
@@ -688,7 +688,7 @@ internal sealed class CondEvaluator(Shell shell, List<Word> items, Shell.Io io, 
             throw new ShellException(CommandSpec.Diagnostics.ConditionalSyntax, 2);
         }
 
-        var v = await this.OrAsync();
+        var v = await this.OrAsync().ConfigureAwait(false);
         if (this._p < items.Count)
         {
             throw new ShellException(CommandSpec.Format(CommandSpec.Diagnostics.ConditionalSyntaxNear, ("token", items[this._p].ToString())), 2);
@@ -699,15 +699,15 @@ internal sealed class CondEvaluator(Shell shell, List<Word> items, Shell.Io io, 
 
     private async Task<bool> OrAsync()
     {
-        var l = await this.AndAsync();
-        while (this.IsOp("||")) { this._p++; var r = await this.AndAsync(); l = l || r; }
+        var l = await this.AndAsync().ConfigureAwait(false);
+        while (this.IsOp("||")) { this._p++; var r = await this.AndAsync().ConfigureAwait(false); l = l || r; }
         return l;
     }
 
     private async Task<bool> AndAsync()
     {
-        var l = await this.NotAsync();
-        while (this.IsOp("&&")) { this._p++; var r = await this.NotAsync(); l = l && r; }
+        var l = await this.NotAsync().ConfigureAwait(false);
+        while (this.IsOp("&&")) { this._p++; var r = await this.NotAsync().ConfigureAwait(false); l = l && r; }
         return l;
     }
 
@@ -715,7 +715,7 @@ internal sealed class CondEvaluator(Shell shell, List<Word> items, Shell.Io io, 
     {
         bool negate = false;
         while (this.IsOp("!")) { this._p++; negate = !negate; } // a loop: a limit thrown through 100,000 awaits takes minutes to unwind
-        return negate != await this.PrimaryAsync();
+        return negate != await this.PrimaryAsync().ConfigureAwait(false);
     }
 
     private async Task<bool> PrimaryAsync()
@@ -729,7 +729,7 @@ internal sealed class CondEvaluator(Shell shell, List<Word> items, Shell.Io io, 
             }
 
             this._p++;
-            var v = await this.OrAsync();
+            var v = await this.OrAsync().ConfigureAwait(false);
             this._depth--;
             if (!this.IsOp(")"))
             {
@@ -746,7 +746,7 @@ internal sealed class CondEvaluator(Shell shell, List<Word> items, Shell.Io io, 
 
         if (items[this._p].UnquotedLiteral is { } u && s_unary.Contains(u) && this._p + 1 < items.Count && !(this._p + 2 < items.Count && Parser.IsCondBinary(items[this._p + 1])))
         {
-            var arg = await shell.ExpandSingleAsync(items[this._p + 1], io, ct);
+            var arg = await shell.ExpandSingleAsync(items[this._p + 1], io, ct).ConfigureAwait(false);
             this._p += 2;
             return Test.Unary(shell, u == "-a" ? "-e" : u == "-h" ? "-L" : u, arg);
         }
@@ -760,18 +760,18 @@ internal sealed class CondEvaluator(Shell shell, List<Word> items, Shell.Io io, 
             }
 
             var right = items[this._p++];
-            var l = await shell.ExpandSingleAsync(left, io, ct);
+            var l = await shell.ExpandSingleAsync(left, io, ct).ConfigureAwait(false);
             switch (op)
             {
                 case "==" or "=" or "!=":
-                    bool match = Glob.ToRegex(await shell.PatternAsync(right, io, ct), shell.Shopts.Contains("nocasematch"), slashes: true).IsMatch(l);
+                    bool match = Glob.ToRegex(await shell.PatternAsync(right, io, ct).ConfigureAwait(false), shell.Shopts.Contains("nocasematch"), slashes: true).IsMatch(l);
                     return op == "!=" ? !match : match;
                 case "=~":
                     // quoted parts of the regex match literally
                     var reText = new StringBuilder();
                     foreach (var part in right.Parts)
                     {
-                        var t = await shell.ExpandPartAsync(part, io, ct);
+                        var t = await shell.ExpandPartAsync(part, io, ct).ConfigureAwait(false);
                         reText.Append(part.Quoted ? Regex.Escape(t) : t);
                     }
                     var re = reText.ToString();
@@ -793,17 +793,17 @@ internal sealed class CondEvaluator(Shell shell, List<Word> items, Shell.Io io, 
                         return m.Success;
                     }
                     catch (ArgumentException) { throw new ShellException($"invalid regular expression `{re}'", 2); }
-                case "<": return string.CompareOrdinal(l, await shell.ExpandSingleAsync(right, io, ct)) < 0;
-                case ">": return string.CompareOrdinal(l, await shell.ExpandSingleAsync(right, io, ct)) > 0;
-                case "-nt": return Test.Newer(shell, l, await shell.ExpandSingleAsync(right, io, ct));
-                case "-ot": return Test.Newer(shell, await shell.ExpandSingleAsync(right, io, ct), l);
-                case "-ef": return shell.Fs.SameFile(shell.ResolvePath(l), shell.ResolvePath(await shell.ExpandSingleAsync(right, io, ct)));
+                case "<": return string.CompareOrdinal(l, await shell.ExpandSingleAsync(right, io, ct).ConfigureAwait(false)) < 0;
+                case ">": return string.CompareOrdinal(l, await shell.ExpandSingleAsync(right, io, ct).ConfigureAwait(false)) > 0;
+                case "-nt": return Test.Newer(shell, l, await shell.ExpandSingleAsync(right, io, ct).ConfigureAwait(false));
+                case "-ot": return Test.Newer(shell, await shell.ExpandSingleAsync(right, io, ct).ConfigureAwait(false), l);
+                case "-ef": return shell.Fs.SameFile(shell.ResolvePath(l), shell.ResolvePath(await shell.ExpandSingleAsync(right, io, ct).ConfigureAwait(false)));
                 default:
                     var a = Arith.Eval(shell, l);
-                    var b = Arith.Eval(shell, await shell.ExpandSingleAsync(right, io, ct));
+                    var b = Arith.Eval(shell, await shell.ExpandSingleAsync(right, io, ct).ConfigureAwait(false));
                     return op switch { "-eq" => a == b, "-ne" => a != b, "-lt" => a < b, "-le" => a <= b, "-gt" => a > b, "-ge" => a >= b, _ => false };
             }
         }
-        return (await shell.ExpandSingleAsync(left, io, ct)).Length > 0;
+        return (await shell.ExpandSingleAsync(left, io, ct).ConfigureAwait(false)).Length > 0;
     }
 }

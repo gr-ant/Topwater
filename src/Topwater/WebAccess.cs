@@ -613,7 +613,7 @@ internal sealed class WebSession
         {
             // past the cap by the longest secret, so a credential cut in half at the cap is still scrubbed
             long cap = this.Policy.MaxResponseBytes + (secrets.Length > 0 ? secrets[0].Length : 0);
-            exchange = await this.ExchangeAsync(url, method, sent, body, timeout, cap, ct);
+            exchange = await this.ExchangeAsync(url, method, sent, body, timeout, cap, ct).ConfigureAwait(false);
             // from a host with a credential nothing of a cut body is kept: the cut may split the credential
             if (auth != null && exchange is { Status: not 0, Error: not null })
             {
@@ -677,7 +677,7 @@ internal sealed class WebSession
         WebExchange Failed(string kind) => new(method, url.ToString(), 0, "", [], []) { Error = kind };
         try
         {
-            using var response = await this._client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, limit.Token);
+            using var response = await this._client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, limit.Token).ConfigureAwait(false);
             var list = new List<KeyValuePair<string, string>>();
             foreach (var h in response.Headers.NonValidated.Concat(response.Content.Headers.NonValidated))
             {
@@ -701,11 +701,12 @@ internal sealed class WebSession
             string? cut = null;
             if (method != "HEAD")
             {
-                await using var stream = await response.Content.ReadAsStreamAsync(limit.Token);
+                var stream = await response.Content.ReadAsStreamAsync(limit.Token).ConfigureAwait(false);
+                await using var streamDisposal = stream.ConfigureAwait(false);
                 var chunk = new byte[16384];
                 try
                 {
-                    for (int n; buffer.Length <= cap && (n = await stream.ReadAsync(chunk, limit.Token)) > 0;)
+                    for (int n; buffer.Length <= cap && (n = await stream.ReadAsync(chunk, limit.Token).ConfigureAwait(false)) > 0;)
                     {
                         buffer.Write(chunk, 0, (int)Math.Min(n, cap + 1 - buffer.Length));
                     }
@@ -832,7 +833,7 @@ internal sealed class WebSession
     {
         var host = context.DnsEndPoint.Host;
         IPAddress[] addresses;
-        try { addresses = resolve?.Invoke(host) ?? await Dns.GetHostAddressesAsync(host, ct); }
+        try { addresses = resolve?.Invoke(host) ?? await Dns.GetHostAddressesAsync(host, ct).ConfigureAwait(false); }
         catch (SocketException) { throw new WebFailure(WebError.Resolve, host); }
         if (addresses.Length == 0)
         {
@@ -850,7 +851,7 @@ internal sealed class WebSession
         foreach (var a in addresses)
         {
             var socket = new Socket(a.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
-            try { await socket.ConnectAsync(new IPEndPoint(a, context.DnsEndPoint.Port), ct); return new NetworkStream(socket, ownsSocket: true); }
+            try { await socket.ConnectAsync(new IPEndPoint(a, context.DnsEndPoint.Port), ct).ConfigureAwait(false); return new NetworkStream(socket, ownsSocket: true); }
             catch (SocketException) { socket.Dispose(); }
         }
         throw new WebFailure(WebError.Connect, host);
@@ -871,7 +872,7 @@ internal sealed class WebSession
             // the agent's own Authorization and Cookie stay with the origin it gave them for, as curl does
             var hopHeaders = (url.Scheme, url.Host, url.Port) == origin ? headers
                 : headers.Where(h => !h.Key.Equals("Authorization", StringComparison.OrdinalIgnoreCase) && !h.Key.Equals("Cookie", StringComparison.OrdinalIgnoreCase)).ToList();
-            var response = await this.SendAsync(url, forcedMethod ?? method, hopHeaders, body, timeout, ct, credential);
+            var response = await this.SendAsync(url, forcedMethod ?? method, hopHeaders, body, timeout, ct, credential).ConfigureAwait(false);
             onHop?.Invoke(response);
             if (!follow || response.Error != null || response.Status is not (301 or 302 or 303 or 307 or 308) || response.Header("Location") is not { Length: > 0 } location)
             {

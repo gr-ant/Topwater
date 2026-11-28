@@ -22,7 +22,15 @@ namespace Topwater;
 
 /// <summary>What the agent's changes to a mount do: nothing (read-only), a change set the host applies (staged), or writes
 /// applied after every command (live). Saved as "read-only", "staged" and "live".</summary>
-public enum MountMode { ReadOnly, Staged, Live }
+public enum MountMode
+{
+    /// <summary>The agent can read the mount but not change it.</summary>
+    ReadOnly,
+    /// <summary>The agent's changes wait as pending changes until the host applies them.</summary>
+    Staged,
+    /// <summary>The agent's changes are written to the source after every command.</summary>
+    Live
+}
 
 // ---------- sources ----------
 
@@ -40,7 +48,19 @@ public class MountSourceException(string message) : Exception(message);
 
 /// <summary>Which changes a source can make; None for a read-only source. Staged and live mounts need Write.</summary>
 [Flags]
-public enum MountCapabilities { None = 0, Write = 1, Delete = 2, Rename = 4, Mkdir = 8 }
+public enum MountCapabilities
+{
+    /// <summary>The source is read-only.</summary>
+    None = 0,
+    /// <summary>It can create and replace files.</summary>
+    Write = 1,
+    /// <summary>It can delete entries.</summary>
+    Delete = 2,
+    /// <summary>It can rename and move entries.</summary>
+    Rename = 4,
+    /// <summary>It can create directories.</summary>
+    Mkdir = 8
+}
 
 /// <summary>
 /// An outside store of files (docs/mounts.md). Paths are canonical and absolute within the source: "/" is its root.
@@ -50,8 +70,11 @@ public enum MountCapabilities { None = 0, Write = 1, Delete = 2, Rename = 4, Mkd
 /// </summary>
 public interface IMountSource
 {
+    /// <summary>The kind of source, e.g. "local-folder" or "graph". Saved in snapshots.</summary>
     string Type { get; }
+    /// <summary>Which store of that kind, e.g. a folder or site name. Saved in snapshots, so never a secret.</summary>
     string Id { get; }
+    /// <summary>The changes the source can make.</summary>
     MountCapabilities Capabilities { get; }
     /// <summary>A directory's entries; more than <paramref name="maxEntries"/> are not used, so a source that pages may stop there.</summary>
     Task<IReadOnlyList<MountEntry>> ListAsync(string path, int maxEntries, CancellationToken cancellationToken);
@@ -61,6 +84,7 @@ public interface IMountSource
     Task<byte[]> ReadAsync(string path, long maxBytes, CancellationToken cancellationToken);
     /// <summary>Creates the file (<paramref name="expectedVersion"/> null: it must not exist) or replaces it; returns its new version.</summary>
     Task<string> WriteAsync(string path, byte[] data, string? expectedVersion, CancellationToken cancellationToken) => throw new NotSupportedException("the source cannot write");
+    /// <summary>Deletes the entry, provided its version is still <paramref name="expectedVersion"/>.</summary>
     Task DeleteAsync(string path, string? expectedVersion, CancellationToken cancellationToken) => throw new NotSupportedException("the source cannot delete");
     /// <summary>Returns the entry's new version (null: unchanged).</summary>
     Task<string?> RenameAsync(string path, string to, string? expectedVersion, CancellationToken cancellationToken) => throw new NotSupportedException("the source cannot rename");
@@ -87,6 +111,7 @@ public sealed class LocalFolderSource : IMountSource
     private readonly string _root;
     private static readonly HashSet<string> s_windowsReserved = ["CON", "PRN", "AUX", "NUL", .. Enumerable.Range(1, 9).SelectMany(i => new[] { $"COM{i}", $"LPT{i}" })];
 
+    /// <summary>Serves the host folder <paramref name="root"/>: read-only unless <paramref name="writable"/>. <paramref name="id"/> defaults to the folder's name.</summary>
     public LocalFolderSource(string root, bool writable = false, string? id = null)
     {
         var full = Path.GetFullPath(root);
@@ -105,8 +130,11 @@ public sealed class LocalFolderSource : IMountSource
         this.Capabilities = writable ? MountCapabilities.Write | MountCapabilities.Delete | MountCapabilities.Rename | MountCapabilities.Mkdir : MountCapabilities.None;
     }
 
+    /// <inheritdoc/>
     public string Type => "local-folder";
+    /// <inheritdoc/>
     public string Id { get; }
+    /// <inheritdoc/>
     public MountCapabilities Capabilities { get; }
 
     private static string[] Names(string path)
@@ -210,6 +238,7 @@ public sealed class LocalFolderSource : IMountSource
         return st;
     }
 
+    /// <inheritdoc/>
     public Task<IReadOnlyList<MountEntry>> ListAsync(string path, int maxEntries, CancellationToken cancellationToken) => Task.FromResult(this.Guard(path, () =>
     {
         var output = new List<MountEntry>();
@@ -229,9 +258,11 @@ public sealed class LocalFolderSource : IMountSource
         return (IReadOnlyList<MountEntry>)output;
     }));
 
+    /// <inheritdoc/>
     public Task<MountEntry?> StatAsync(string path, CancellationToken cancellationToken) => Task.FromResult(path == "/" ? new MountEntry("", true) : this.Guard(path, () =>
         Plain(this.Host(path, Names(path), false)) is { } f ? new MountEntry(path[(path.LastIndexOf('/') + 1)..], f is DirectoryInfo, Entry("", f).Size, f.LastWriteTimeUtc, Entry("", f).Version) : null));
 
+    /// <inheritdoc/>
     public Task<byte[]> ReadAsync(string path, long maxBytes, CancellationToken cancellationToken) => Task.FromResult(this.Guard(path, () =>
     {
         var full = this.Host(path, Names(path), false);
@@ -258,6 +289,7 @@ public sealed class LocalFolderSource : IMountSource
         return buffer[..n];
     }));
 
+    /// <inheritdoc/>
     public Task<string> WriteAsync(string path, byte[] data, string? expectedVersion, CancellationToken cancellationToken) => Task.FromResult(this.Guard(path, () =>
     {
         var names = Names(path);
@@ -286,6 +318,7 @@ public sealed class LocalFolderSource : IMountSource
         return Entry("", new FileInfo(full)).Version;
     }));
 
+    /// <inheritdoc/>
     public Task DeleteAsync(string path, string? expectedVersion, CancellationToken cancellationToken) => Task.FromResult(this.Guard(path, () =>
     {
         var full = this.Host(path, Names(path), true);
@@ -306,6 +339,7 @@ public sealed class LocalFolderSource : IMountSource
         return true;
     }));
 
+    /// <inheritdoc/>
     public Task<string?> RenameAsync(string path, string to, string? expectedVersion, CancellationToken cancellationToken) => Task.FromResult(this.Guard(path, () =>
     {
         var from = this.Host(path, Names(path), true);
@@ -328,6 +362,7 @@ public sealed class LocalFolderSource : IMountSource
         return (string?)null;
     }));
 
+    /// <inheritdoc/>
     public Task<string?> MkdirAsync(string path, CancellationToken cancellationToken) => Task.FromResult(this.Guard(path, () =>
     {
         var full = this.Host(path, Names(path), true);
@@ -415,6 +450,7 @@ public sealed class MemorySource : IMountSource
     private readonly Dictionary<string, (byte[]? Data, string Version)> _items = new(StringComparer.Ordinal) { ["/"] = (null, "0") }; // Data null: a directory
     private int _next;
 
+    /// <summary>Starts with <paramref name="files"/> (see the class summary); every entry reports <paramref name="modified"/> as its modification time (default 2026-01-01 UTC).</summary>
     public MemorySource(IReadOnlyDictionary<string, object?>? files = null, string id = "memory", DateTime? modified = null)
     {
         this.Id = id;
@@ -432,11 +468,17 @@ public sealed class MemorySource : IMountSource
         }
     }
 
+    /// <inheritdoc/>
     public string Type => "memory";
+    /// <inheritdoc/>
     public string Id { get; }
+    /// <summary>The modification time every entry reports.</summary>
     public DateTime Modified { get; }
+    /// <inheritdoc/>
     public MountCapabilities Capabilities { get; set; } = MountCapabilities.Write | MountCapabilities.Delete | MountCapabilities.Rename | MountCapabilities.Mkdir;
+    /// <summary>Called with (op, path) before every operation; it can wait or throw to simulate latency, failures and conflicts.</summary>
     public Func<string, string, Task>? Hook { get; set; }
+    /// <summary>Every (op, path) asked of the source, in order.</summary>
     public List<(string Op, string Path)> Calls { get; } = [];
 
     private string NextVersion() => Interlocked.Increment(ref this._next).ToString(CultureInfo.InvariantCulture);
@@ -460,6 +502,7 @@ public sealed class MemorySource : IMountSource
         this._items[path] = (content switch { string s => Encoding.UTF8.GetBytes(s), byte[] b => (byte[])b.Clone(), _ => throw new ArgumentException("content is a string or bytes") }, this.NextVersion());
     }
 
+    /// <summary>Removes an entry, and everything under it, from outside the mount.</summary>
     public void Remove(string path)
     {
         path = VirtualFileSystem.Normalize("/", path);
@@ -482,7 +525,7 @@ public sealed class MemorySource : IMountSource
 
         if (this.Hook != null)
         {
-            await this.Hook(op, path);
+            await this.Hook(op, path).ConfigureAwait(false);
         }
     }
 
@@ -502,9 +545,10 @@ public sealed class MemorySource : IMountSource
         }
     }
 
+    /// <inheritdoc/>
     public async Task<IReadOnlyList<MountEntry>> ListAsync(string path, int maxEntries, CancellationToken cancellationToken)
     {
-        await this.EnterAsync("list", path);
+        await this.EnterAsync("list", path).ConfigureAwait(false);
         if (!this.IsDir(path))
         {
             throw Missing(path);
@@ -514,21 +558,24 @@ public sealed class MemorySource : IMountSource
         return [.. this._items.Keys.Where(p => p != "/" && p.StartsWith(prefix, StringComparison.Ordinal) && !p[prefix.Length..].Contains('/')).Take(maxEntries).Select(p => this.EntryAt(p)!)];
     }
 
+    /// <inheritdoc/>
     public async Task<MountEntry?> StatAsync(string path, CancellationToken cancellationToken)
     {
-        await this.EnterAsync("stat", path);
+        await this.EnterAsync("stat", path).ConfigureAwait(false);
         return this.EntryAt(path);
     }
 
+    /// <inheritdoc/>
     public async Task<byte[]> ReadAsync(string path, long maxBytes, CancellationToken cancellationToken)
     {
-        await this.EnterAsync("read", path);
+        await this.EnterAsync("read", path).ConfigureAwait(false);
         return this._items.TryGetValue(path, out var item) && item.Data != null ? item.Data : throw Missing(path);
     }
 
+    /// <inheritdoc/>
     public async Task<string> WriteAsync(string path, byte[] data, string? expectedVersion, CancellationToken cancellationToken)
     {
-        await this.EnterAsync("write", path);
+        await this.EnterAsync("write", path).ConfigureAwait(false);
         this.Check(path, expectedVersion);
         var parent = VirtualFileSystem.GetParent(path);
         if (!this.IsDir(parent))
@@ -541,9 +588,10 @@ public sealed class MemorySource : IMountSource
         return version;
     }
 
+    /// <inheritdoc/>
     public async Task DeleteAsync(string path, string? expectedVersion, CancellationToken cancellationToken)
     {
-        await this.EnterAsync("delete", path);
+        await this.EnterAsync("delete", path).ConfigureAwait(false);
         if (this.IsDir(path))
         {
             if (this._items.Keys.Any(p => p.StartsWith(path + "/", StringComparison.Ordinal)))
@@ -562,9 +610,10 @@ public sealed class MemorySource : IMountSource
         }
     }
 
+    /// <inheritdoc/>
     public async Task<string?> RenameAsync(string path, string to, string? expectedVersion, CancellationToken cancellationToken)
     {
-        await this.EnterAsync("rename", path);
+        await this.EnterAsync("rename", path).ConfigureAwait(false);
         if (this._items.ContainsKey(to))
         {
             throw new MountConflictException($"{to}: already exists");
@@ -589,9 +638,10 @@ public sealed class MemorySource : IMountSource
         return null;
     }
 
+    /// <inheritdoc/>
     public async Task<string?> MkdirAsync(string path, CancellationToken cancellationToken)
     {
-        await this.EnterAsync("mkdir", path);
+        await this.EnterAsync("mkdir", path).ConfigureAwait(false);
         if (this._items.ContainsKey(path))
         {
             throw new MountConflictException($"{path}: already exists");
@@ -611,7 +661,18 @@ public sealed class MemorySource : IMountSource
 
 // ---------- changes ----------
 
-public enum MountChangeKind { Write, Delete, Rename, Mkdir }
+/// <summary>What a <see cref="MountChange"/> does.</summary>
+public enum MountChangeKind
+{
+    /// <summary>Creates or replaces a file.</summary>
+    Write,
+    /// <summary>Deletes an entry.</summary>
+    Delete,
+    /// <summary>Moves an entry to <see cref="MountChange.To"/>.</summary>
+    Rename,
+    /// <summary>Creates a directory.</summary>
+    Mkdir
+}
 
 /// <summary>One operation that makes the source match the mount: <see cref="Path"/> (and <see cref="To"/> for a rename) within
 /// the source; <see cref="Version"/>: what the entry was when read (null: it must not exist); <see cref="Content"/> for a write.
@@ -622,9 +683,11 @@ public sealed record MountChange(MountChangeKind Kind, string Path, string? To =
     /// Never shown to the agent, never saved.</summary>
     public string? Note { get; init; }
 
+    /// <inheritdoc/>
     public bool Equals(MountChange? other) => other is not null && this.Kind == other.Kind && this.Path == other.Path && this.To == other.To && this.Version == other.Version
         && (this.Content == null ? other.Content == null : other.Content != null && this.Content.AsSpan().SequenceEqual(other.Content));
 
+    /// <inheritdoc/>
     public override int GetHashCode() => HashCode.Combine(this.Kind, this.Path, this.To, this.Version, this.Content?.Length);
 
     /// <summary>"write", "delete", "rename" or "mkdir", as files and the mount command name it.</summary>
@@ -636,6 +699,7 @@ public sealed record MountChange(MountChangeKind Kind, string Path, string? To =
 /// <see cref="NotTried"/> the changes after it.</summary>
 public sealed record MountApplyResult(IReadOnlyList<MountChange> Applied, MountChange? Failed = null, string? Error = null, bool Conflict = false)
 {
+    /// <summary>The changes after the failed one, which were not tried.</summary>
     public IReadOnlyList<MountChange> NotTried { get; init; } = [];
 }
 
@@ -729,7 +793,7 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
         try
         {
             var task = run(this.Source ?? throw new SourceFailure(this.Shown ?? "unavailable", this.Error ?? "unavailable"), cts.Token);
-            r = bounded || host.CanBeCanceled ? await task.WaitAsync(cts.Token) : await task;
+            r = bounded || host.CanBeCanceled ? await task.WaitAsync(cts.Token).ConfigureAwait(false) : await task.ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (host.IsCancellationRequested) { throw new OperationCanceledException(host); }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
@@ -739,7 +803,7 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
             var rest = shell.CallDeadline - DateTime.UtcNow;
             if (bounded && rest >= TimeSpan.Zero && rest < TimeSpan.FromSeconds(1))
             {
-                await Task.Delay(rest + TimeSpan.FromMilliseconds(2)); // a delay can end a moment early too
+                await Task.Delay(rest + TimeSpan.FromMilliseconds(2)).ConfigureAwait(false); // a delay can end a moment early too
             }
 
             if (bounded)
@@ -771,23 +835,23 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
     private static string? Clip(string? v) => v is { Length: > MountManager.MaxVersion } ? v[..MountManager.MaxVersion] : v;
 
     public Task<IReadOnlyList<MountEntry>> ListAsync(string p, int maxEntries) =>
-        this.CallAsync("list", p, async (s, ct) => (IReadOnlyList<MountEntry>)[.. (await s.ListAsync(p, maxEntries, ct) ?? []).Take(maxEntries + 64)], // a few bad names may be skipped; never read without end
+        this.CallAsync("list", p, async (s, ct) => (IReadOnlyList<MountEntry>)[.. (await s.ListAsync(p, maxEntries, ct).ConfigureAwait(false) ?? []).Take(maxEntries + 64)], // a few bad names may be skipped; never read without end
             r => s_blank with { Entries = r });
 
     public Task<MountEntry?> StatAsync(string p) => this.CallAsync("stat", p, (s, ct) => s.StatAsync(p, ct), r => s_blank with { Entry = r });
 
     public Task<byte[]> ReadAsync(string p, long maxBytes) =>
-        this.CallAsync("read", p, async (s, ct) => await s.ReadAsync(p, maxBytes, ct) ?? throw new SourceFailure(Msg("notBytes"), Msg("notBytes")), r => s_blank with { Body = r });
+        this.CallAsync("read", p, async (s, ct) => await s.ReadAsync(p, maxBytes, ct).ConfigureAwait(false) ?? throw new SourceFailure(Msg("notBytes"), Msg("notBytes")), r => s_blank with { Body = r });
 
     public Task<string?> WriteAsync(string p, byte[] data, string? version) =>
-        this.CallAsync("write", p, async (s, ct) => Clip(await s.WriteAsync(p, data, version, ct)), r => s_blank with { Version = r });
+        this.CallAsync("write", p, async (s, ct) => Clip(await s.WriteAsync(p, data, version, ct).ConfigureAwait(false)), r => s_blank with { Version = r });
 
-    public Task<bool> DeleteAsync(string p, string? version) => this.CallAsync("delete", p, async (s, ct) => { await s.DeleteAsync(p, version, ct); return true; }, _ => s_blank);
+    public Task<bool> DeleteAsync(string p, string? version) => this.CallAsync("delete", p, async (s, ct) => { await s.DeleteAsync(p, version, ct).ConfigureAwait(false); return true; }, _ => s_blank);
 
     public Task<string?> RenameAsync(string p, string to, string? version) =>
-        this.CallAsync("rename", p, async (s, ct) => Clip(await s.RenameAsync(p, to, version, ct)), r => s_blank with { Version = r }, to);
+        this.CallAsync("rename", p, async (s, ct) => Clip(await s.RenameAsync(p, to, version, ct).ConfigureAwait(false)), r => s_blank with { Version = r }, to);
 
-    public Task<string?> MkdirAsync(string p) => this.CallAsync("mkdir", p, async (s, ct) => Clip(await s.MkdirAsync(p, ct)), r => s_blank with { Version = r });
+    public Task<string?> MkdirAsync(string p) => this.CallAsync("mkdir", p, async (s, ct) => Clip(await s.MkdirAsync(p, ct).ConfigureAwait(false)), r => s_blank with { Version = r });
 
     /// <summary>Lists the unlisted directories in <paramref name="queue"/> (source path, node, depth), breadth first, then (deep)
     /// what they hold; no new directory is started past <paramref name="budget"/> entries or <see cref="MountManager.ListSeconds"/>,
@@ -816,7 +880,7 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
 
                 return;
             }
-            var got = await this.ListAsync(bp, left);
+            var got = await this.ListAsync(bp, left).ConfigureAwait(false);
             var names = new HashSet<string>(StringComparer.Ordinal);
             var good = new List<MountEntry>();
             int skipped = 0;
@@ -951,7 +1015,7 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
             var bp = at.GetValueOrDefault(d);
             if (d.Unlisted != null && bp != null)
             {
-                await this.GrowAsync([(bp, d, bp != "/" ? bp.Count(c => c == '/') : 0)], budget, deep: deep && name == null);
+                await this.GrowAsync([(bp, d, bp != "/" ? bp.Count(c => c == '/') : 0)], budget, deep: deep && name == null).ConfigureAwait(false);
                 foreach (var (p, b) in this.Base)
                 {
                     if (b.Node != null)
@@ -962,7 +1026,7 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
             }
             else if (name == null && deep)
             {
-                await this.GrowAsync([.. MountManager.DirsUnder(d).Where(n => n.Unlisted != null && at.ContainsKey(n)).Select(n => (at[n], n, 0))], budget);
+                await this.GrowAsync([.. MountManager.DirsUnder(d).Where(n => n.Unlisted != null && at.ContainsKey(n)).Select(n => (at[n], n, 0))], budget).ConfigureAwait(false);
             }
 
             if (name == null)
@@ -982,7 +1046,7 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
         try
         {
             var root = this.Build();
-            await this.GrowAsync([("/", root, 0)], MountManager.ListBudget);
+            await this.GrowAsync([("/", root, 0)], MountManager.ListBudget).ConfigureAwait(false);
         }
         catch (SourceFailure e)
         {
@@ -990,7 +1054,7 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
             this.Stale = true;
             return;
         }
-        await this.RevealForAsync(changes);
+        await this.RevealForAsync(changes).ConfigureAwait(false);
         this.Replay(changes);
     }
 
@@ -1031,7 +1095,7 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
             {
                 if (p != null)
                 {
-                    await this.RevealAsync(this.Machine(VirtualFileSystem.GetParent(p)), false);
+                    await this.RevealAsync(this.Machine(VirtualFileSystem.GetParent(p)), false).ConfigureAwait(false);
                 }
             }
         }
@@ -1116,7 +1180,7 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
 
             long share = Math.Max(room / batch.Count, 0);
             var tasks = batch.Select(n => this.FetchOneAsync(at[n].Path, at[n].Base, share)).ToArray();
-            try { await Task.WhenAll(tasks); }
+            try { await Task.WhenAll(tasks).ConfigureAwait(false); }
             catch (Exception) { } // each task's own outcome is looked at below
             for (int k = 0; k < batch.Count; k++)
             {
@@ -1162,7 +1226,7 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
             throw new SourceFailure(Msg("tooLarge"), Msg("tooLarge"));
         }
 
-        var data = await this.ReadAsync(p, room);
+        var data = await this.ReadAsync(p, room).ConfigureAwait(false);
         if (data.Length > room)
         {
             throw new SourceFailure(Msg("tooLarge"), Msg("tooLarge"));
@@ -1461,7 +1525,7 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
                         throw new SourceFailure(Msg("cannot", ("kind", c.KindName)), Msg("cannot", ("kind", c.KindName)));
                     }
 
-                    var now = await this.StatAsync(c.Path);
+                    var now = await this.StatAsync(c.Path).ConfigureAwait(false);
                     if (c.Kind == MountChangeKind.Mkdir || (c.Kind != MountChangeKind.Write && now is { IsDir: true }))
                     {
                         if ((now != null) != (c.Kind != MountChangeKind.Mkdir)) // directories: only whether they exist
@@ -1474,17 +1538,17 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
                         throw new MountConflictException($"{c.Path}: version {now?.Version ?? "None"}, expected {c.Version ?? "None"}");
                     }
 
-                    if (c.Kind == MountChangeKind.Rename && await this.StatAsync(c.To!) != null)
+                    if (c.Kind == MountChangeKind.Rename && await this.StatAsync(c.To!).ConfigureAwait(false) != null)
                     {
                         throw new MountConflictException($"{c.To}: already exists");
                     }
 
                     switch (c.Kind)
                     {
-                        case MountChangeKind.Write: version = await this.WriteAsync(c.Path, c.Content ?? [], c.Version); break;
-                        case MountChangeKind.Delete: await this.DeleteAsync(c.Path, c.Version); break;
-                        case MountChangeKind.Rename: version = await this.RenameAsync(c.Path, c.To!, c.Version); break;
-                        default: version = await this.MkdirAsync(c.Path); break;
+                        case MountChangeKind.Write: version = await this.WriteAsync(c.Path, c.Content ?? [], c.Version).ConfigureAwait(false); break;
+                        case MountChangeKind.Delete: await this.DeleteAsync(c.Path, c.Version).ConfigureAwait(false); break;
+                        case MountChangeKind.Rename: version = await this.RenameAsync(c.Path, c.To!, c.Version).ConfigureAwait(false); break;
+                        default: version = await this.MkdirAsync(c.Path).ConfigureAwait(false); break;
                     }
                 }
                 catch (MountConflictException e)
@@ -1667,7 +1731,7 @@ internal sealed class MountManager(Shell shell)
         }
 
         var root = mount.Build();
-        try { await mount.GrowAsync([("/", root, 0)], ListBudget); }
+        try { await mount.GrowAsync([("/", root, 0)], ListBudget).ConfigureAwait(false); }
         catch (SourceFailure e)
         {
             this.Cleanup(mount, old);
@@ -1728,7 +1792,7 @@ internal sealed class MountManager(Shell shell)
         var changes = m.Changes();
         var listing = m.Available ? m.Listing() : null;
         var root = m.Build();
-        try { await m.GrowAsync([("/", root, 0)], ListBudget); }
+        try { await m.GrowAsync([("/", root, 0)], ListBudget).ConfigureAwait(false); }
         catch when (listing != null)
         {
             // failed or cancelled: the files as they were, so the agent's changes are not lost
@@ -1736,14 +1800,14 @@ internal sealed class MountManager(Shell shell)
             m.Replay(changes);
             throw;
         }
-        await m.RevealForAsync(changes);
+        await m.RevealForAsync(changes).ConfigureAwait(false);
         m.Replay(changes);
     }
 
     public async Task<MountApplyResult> ApplyAsync(string path, IEnumerable<MountChange>? changes, CancellationToken cancellationToken = default)
     {
         this._hostToken.Value = cancellationToken;
-        return await this.Get(path).ApplyAsync(changes);
+        return await this.Get(path).ApplyAsync(changes).ConfigureAwait(false);
     }
 
     /// <summary>The pending changes, each with the source's note for the host.</summary>
@@ -1780,7 +1844,7 @@ internal sealed class MountManager(Shell shell)
 
         var changes = m.Held;
         m.Held = [];
-        await m.RevealForAsync(changes);
+        await m.RevealForAsync(changes).ConfigureAwait(false);
         m.Replay(changes);
     }
 
@@ -1792,7 +1856,7 @@ internal sealed class MountManager(Shell shell)
     {
         foreach (var m in this.Items.ToList())
         {
-            if (m.Available && m.Source!.Volatile) { await m.RelistAsync(keep: true); continue; } // it may have changed since the last call
+            if (m.Available && m.Source!.Volatile) { await m.RelistAsync(keep: true).ConfigureAwait(false); continue; } // it may have changed since the last call
             if (!(m.Stale && m.Source != null))
             {
                 continue;
@@ -1801,7 +1865,7 @@ internal sealed class MountManager(Shell shell)
             try
             {
                 var root = m.Build();
-                await m.GrowAsync([("/", root, 0)], ListBudget);
+                await m.GrowAsync([("/", root, 0)], ListBudget).ConfigureAwait(false);
             }
             catch (SourceFailure e)
             {
@@ -1813,7 +1877,7 @@ internal sealed class MountManager(Shell shell)
             {
                 var changes = m.Held;
                 m.Held = [];
-                await m.RevealForAsync(changes);
+                await m.RevealForAsync(changes).ConfigureAwait(false);
                 m.Replay(changes);
             }
         }
@@ -1877,10 +1941,10 @@ internal sealed class MountManager(Shell shell)
                 continue;
             }
 
-            await m.RevealAsync(p, deep || outOf.Contains(p));
+            await m.RevealAsync(p, deep || outOf.Contains(p)).ConfigureAwait(false);
             if ((content || outOf.Contains(p)) && fs.Exists(p, follow: false))
             {
-                await m.FetchAsync(m.StubsUnder(p), err, p);
+                await m.FetchAsync(m.StubsUnder(p), err, p).ConfigureAwait(false);
             }
         }
     }
@@ -1900,11 +1964,11 @@ internal sealed class MountManager(Shell shell)
             {
                 if (n is Dir { Unlisted: not null } d && m.Base.FirstOrDefault(kv => kv.Value.Node == d).Key is { } bp)
                 {
-                    await m.GrowAsync([(bp, d, bp.Count(c => c == '/'))], ListBudget, deep: false);
+                    await m.GrowAsync([(bp, d, bp.Count(c => c == '/'))], ListBudget, deep: false).ConfigureAwait(false);
                 }
             }
 
-            await m.FetchAsync(nodes.OfType<FileNode>());
+            await m.FetchAsync(nodes.OfType<FileNode>()).ConfigureAwait(false);
         }
     }
 
@@ -1924,7 +1988,7 @@ internal sealed class MountManager(Shell shell)
             bool tried = todo.Count > 0;
             while (todo.Count > 0)
             {
-                var r = await m.ApplyAsync(todo);
+                var r = await m.ApplyAsync(todo).ConfigureAwait(false);
                 if (r.Failed == null)
                 {
                     break;
@@ -1942,7 +2006,7 @@ internal sealed class MountManager(Shell shell)
             {
                 // what a write did is only known by listing again; a write that failed was reported above and is dropped
                 m.Stuck = [];
-                await m.RelistAsync(keep: false);
+                await m.RelistAsync(keep: false).ConfigureAwait(false);
                 continue;
             }
             var current = m.Changes();

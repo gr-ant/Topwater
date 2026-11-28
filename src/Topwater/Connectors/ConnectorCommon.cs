@@ -346,7 +346,7 @@ internal sealed class ConnectorApi
     {
         if (t > TimeSpan.Zero)
         {
-            await this.Delay(t, ct);
+            await this.Delay(t, ct).ConfigureAwait(false);
         }
     }
 
@@ -365,7 +365,7 @@ internal sealed class ConnectorApi
                 this._next = start + this._interval;
                 wait = start - now;
             }
-            await this.WaitAsync(wait, ct);
+            await this.WaitAsync(wait, ct).ConfigureAwait(false);
             bool last = attempt == ConnectorCommon.MaxRetries;
             int status;
             List<KeyValuePair<string, string>> rh;
@@ -388,21 +388,21 @@ internal sealed class ConnectorApi
 
                 if (auth)
                 {
-                    req.Headers.TryAddWithoutValidation("Authorization", "Bearer " + await this._token(ct));
+                    req.Headers.TryAddWithoutValidation("Authorization", "Bearer " + await this._token(ct).ConfigureAwait(false));
                 }
 
                 using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 cts.CancelAfter(this._timeout);
-                using var resp = await this._client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+                using var resp = await this._client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
                 status = (int)resp.StatusCode;
                 rh = [.. resp.Headers.Concat(resp.Content.Headers).SelectMany(h => h.Value.Select(v => KeyValuePair.Create(h.Key, v)))];
-                raw = await ReadBoundedAsync(await resp.Content.ReadAsStreamAsync(cts.Token), limit < long.MaxValue ? limit + 1 : limit, cts.Token);
+                raw = await ReadBoundedAsync(await resp.Content.ReadAsStreamAsync(cts.Token).ConfigureAwait(false), limit < long.MaxValue ? limit + 1 : limit, cts.Token).ConfigureAwait(false);
             }
             catch (Exception e) when (!ct.IsCancellationRequested && e is not MountSourceException)
             {
                 if (method == "GET" && !last)
                 {
-                    await this.WaitAsync(TimeSpan.FromSeconds(Math.Pow(2, attempt)), ct);
+                    await this.WaitAsync(TimeSpan.FromSeconds(Math.Pow(2, attempt)), ct).ConfigureAwait(false);
                     continue;
                 }
                 throw new MountSourceException(this.M(method == "GET" ? "noAnswer" : "noAnswerWrite"));
@@ -428,7 +428,7 @@ internal sealed class ConnectorApi
                         this._next = until;
                     }
                 } // every request waits, not only this one
-                await this.WaitAsync(pause, ct);
+                await this.WaitAsync(pause, ct).ConfigureAwait(false);
                 continue;
             }
             return (status, rh, raw);
@@ -441,7 +441,7 @@ internal sealed class ConnectorApi
         using var ms = new MemoryStream();
         var buf = new byte[81920];
         int n;
-        while (ms.Length < max && (n = await s.ReadAsync(buf.AsMemory(0, (int)Math.Min(buf.Length, max - ms.Length)), ct)) > 0)
+        while (ms.Length < max && (n = await s.ReadAsync(buf.AsMemory(0, (int)Math.Min(buf.Length, max - ms.Length)), ct).ConfigureAwait(false)) > 0)
         {
             ms.Write(buf, 0, n);
         }
@@ -485,7 +485,7 @@ internal sealed class ConnectorApi
         }
 
         byte[]? data = body != null ? Encoding.UTF8.GetBytes(body.ToJsonString()) : method is "POST" or "PUT" or "PATCH" ? [] : null; // 411 without a length
-        var (status, _, raw) = await this.SendAsync(method, url, data, hs, ct);
+        var (status, _, raw) = await this.SendAsync(method, url, data, hs, ct).ConfigureAwait(false);
         return this.Answer(status, raw);
     }
 

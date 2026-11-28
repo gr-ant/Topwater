@@ -24,6 +24,7 @@ public sealed class BuildContext
         this.Dockerfile = dockerfile; this.SetupScript = setup; this.SessionScript = session; this.Layer = layer; this.Report = report;
     }
 
+    /// <summary>The Dockerfile that builds the image.</summary>
     public string Dockerfile { get; }
     /// <summary>setup.sh, run as root while the image builds: creates the accounts, removes deleted files, hooks the session into ~/.bashrc.</summary>
     public string SetupScript { get; }
@@ -57,6 +58,7 @@ public sealed class BuildContext
 /// <summary>Snapshot to container. Host APIs only: no command inside the shell can reach them.</summary>
 public static class ContainerExport
 {
+    /// <summary>The image an export builds on unless given another.</summary>
     public const string DefaultBaseImage = "ubuntu:24.04";
 
     /// <summary>Generated files in the image: the session script, and the list of paths the export wrote or deleted (read back by an import).</summary>
@@ -82,7 +84,7 @@ public static class ContainerExport
     private static async Task<BuildContext> BuildImageCoreAsync(ShellSnapshot snapshot, string tag, string baseImage, CancellationToken cancellationToken)
     {
         var context = snapshot.ToBuildContext(baseImage);
-        await Docker.RunAsync(["build", "-q", "-t", tag, "-"], stdin: s => { context.WriteTar(s); return Task.CompletedTask; }, cancellationToken: cancellationToken);
+        await Docker.RunAsync(["build", "-q", "-t", tag, "-"], stdin: s => { context.WriteTar(s); return Task.CompletedTask; }, cancellationToken: cancellationToken).ConfigureAwait(false);
         return context;
     }
 

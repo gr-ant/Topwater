@@ -18,6 +18,7 @@ public sealed class HostCommandOptions
     public string? Workspace { get; init; }
     /// <summary>Extra environment variables for the program.</summary>
     public IDictionary<string, string> Environment { get; init; } = new Dictionary<string, string>();
+    /// <summary>Longest the program may run; past it it is stopped and the command fails.</summary>
     public TimeSpan Timeout { get; init; } = TimeSpan.FromSeconds(120);
     /// <summary>File or directory names kept out of the sync in both directions.</summary>
     public ICollection<string> Exclude { get; init; } = [];
@@ -27,7 +28,9 @@ public sealed class HostCommandOptions
     public Func<IReadOnlyList<string>, string, IReadOnlyList<string>>? Launcher { get; init; }
     /// <summary>Redirect path-like arguments into the mirror (on by default).</summary>
     public bool RewritePaths { get; init; } = true;
+    /// <summary>Most bytes kept from the program's stdout, and again from its stderr; the rest is dropped.</summary>
     public int MaxOutputBytes { get; init; } = 1_000_000;
+    /// <summary>The command's one-line summary; null: "NAME (host program)".</summary>
     public string? Description { get; init; }
 }
 
@@ -77,6 +80,7 @@ public sealed class HostCommand : IDisposable
         this._privateTmp = Directory.CreateTempSubdirectory($"topwater-{name}-tmp-").FullName;
     }
 
+    /// <summary>Removes the mirror directory and puts back what the command name ran before.</summary>
     public void Dispose()
     {
         this.Restore?.Invoke();
@@ -483,23 +487,23 @@ public sealed class HostCommand : IDisposable
             try
             {
                 var input = ByteText.Encode(ctx.StdinText);
-                await proc.StandardInput.BaseStream.WriteAsync(input, cts.Token);
+                await proc.StandardInput.BaseStream.WriteAsync(input, cts.Token).ConfigureAwait(false);
                 proc.StandardInput.Close();
             }
             catch (IOException) { } // the program closed stdin early
             catch (OperationCanceledException) { }
             bool timedOut = false;
-            try { await proc.WaitForExitAsync(cts.Token); }
+            try { await proc.WaitForExitAsync(cts.Token).ConfigureAwait(false); }
             catch (OperationCanceledException)
             {
                 try { proc.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
                 timedOut = true;
             }
             // a child the program left running may hold the pipes open for good; take what has arrived and move on
-            if (await Task.WhenAny(readers, Task.Delay(2000)) != readers)
+            if (await Task.WhenAny(readers, Task.Delay(2000)).ConfigureAwait(false) != readers)
             {
                 readCts.Cancel();
-                await Task.WhenAny(readers, Task.Delay(500));
+                await Task.WhenAny(readers, Task.Delay(500)).ConfigureAwait(false);
             }
             byte[] Snapshot(MemoryStream ms) { lock (ms) { return ms.ToArray(); } }
             var (outText, errText) = (this.Clean(Snapshot(outBuf)), this.Clean(Snapshot(errBuf)));
@@ -526,7 +530,7 @@ public sealed class HostCommand : IDisposable
         try
         {
             int n;
-            while ((n = await stream.ReadAsync(buffer, ct)) > 0)
+            while ((n = await stream.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
             {
                 lock (into)
                 {
@@ -601,6 +605,7 @@ public static class HostSandbox
     }
 }
 
+/// <summary>Gives the agent real host programs as commands (<see cref="RegisterHostCommand"/>).</summary>
 public static class HostCommandExtensions
 {
     /// <summary>

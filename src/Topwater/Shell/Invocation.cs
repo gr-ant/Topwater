@@ -25,12 +25,12 @@ public sealed partial class Shell
             // shortcut: the DEBUG trap runs before simple commands only, not before (( )), [[ ]], for and case
             this._inDebugTrap = true;
             var status = this.LastExitCode;
-            try { await this.RunScriptTextAsync(debug, io, subshell: false, ct); }
+            try { await this.RunScriptTextAsync(debug, io, subshell: false, ct).ConfigureAwait(false); }
             finally { this._inDebugTrap = false; this.LastExitCode = status; }
         }
         var words = c.Words;
         bool declaration = words.Count > 1 && IsDeclaration(words[0]);
-        if (declaration && !words[0].Is("export") && await this.DeclareArraysAsync(words, io, ct) is { } rest)
+        if (declaration && !words[0].Is("export") && await this.DeclareArraysAsync(words, io, ct).ConfigureAwait(false) is { } rest)
         {
             if (rest.Count == 1)
             {
@@ -39,14 +39,14 @@ public sealed partial class Shell
 
             words = rest;
         }
-        var argv = declaration ? await this.ExpandDeclarationAsync(words, io, ct) : await this.ExpandWordsAsync(words, io, ct);
+        var argv = declaration ? await this.ExpandDeclarationAsync(words, io, ct).ConfigureAwait(false) : await this.ExpandWordsAsync(words, io, ct).ConfigureAwait(false);
         var assigned = new List<(string Name, string Value, bool Append)>();
         foreach (var a in c.Assignments)
         {
             try
             {
-                if (a.Elements != null || a.Index != null) { await this.AssignArrayAsync(a, io, ct); continue; }
-                var v = await this.ExpandAssignmentAsync(a.Value, io, ct);
+                if (a.Elements != null || a.Index != null) { await this.AssignArrayAsync(a, io, ct).ConfigureAwait(false); continue; }
+                var v = await this.ExpandAssignmentAsync(a.Value, io, ct).ConfigureAwait(false);
                 if (this.Xtrace)
                 {
                     io.Err.WriteLine($"+ {a.Name}{(a.Append ? "+=" : "=")}{TraceQuote(v)}");
@@ -78,11 +78,11 @@ public sealed partial class Shell
             // an alias holding a pipeline or list is shell text, not just words
             if (assigned.Count == 0 && alias.IndexOfAny(['|', ';', '&', '<', '>']) >= 0 && this.Aliases.Remove(argv[0]))
             {
-                try { return await this.RunScriptTextAsync(alias + " " + string.Join(' ', argv.Skip(1).Select(Printf.ShellQuote)), io, subshell: false, ct); }
+                try { return await this.RunScriptTextAsync(alias + " " + string.Join(' ', argv.Skip(1).Select(Printf.ShellQuote)), io, subshell: false, ct).ConfigureAwait(false); }
                 finally { this.Aliases[argv[0]] = alias; }   // removed while it runs so it can't expand itself
             }
 
-            argv = [.. await this.ExpandWordsAsync(Parser.ParseWords(alias), io, ct), .. argv.Skip(1)];
+            argv = [.. await this.ExpandWordsAsync(Parser.ParseWords(alias), io, ct).ConfigureAwait(false), .. argv.Skip(1)];
         }
         if (this.Xtrace)
         {
@@ -93,7 +93,7 @@ public sealed partial class Shell
         {
             if (assigned.Count == 0)
             {
-                return await this.InvokeAsync(argv, io, ct);
+                return await this.InvokeAsync(argv, io, ct).ConfigureAwait(false);
             }
 
             // VAR=x cmd: the variable only exists for that command
@@ -103,7 +103,7 @@ public sealed partial class Shell
                 this.Environment[k] = append ? this.Environment.GetValueOrDefault(k) + v : v;
                 this.SetAttrs(k, "x"); // exported to the command
             }
-            try { return await this.InvokeAsync(argv, io, ct); }
+            try { return await this.InvokeAsync(argv, io, ct).ConfigureAwait(false); }
             finally
             {
                 foreach (var (k, (v, attrs)) in saved)
@@ -139,11 +139,11 @@ public sealed partial class Shell
         {
             if (argv.Count > 0 && Parser.TryAssignment(w) is { Elements: null, Index: null } a)
             {
-                argv.Add(a.Name + (a.Append ? "+=" : "=") + await this.ExpandAssignmentAsync(a.Value, io, ct));
+                argv.Add(a.Name + (a.Append ? "+=" : "=") + await this.ExpandAssignmentAsync(a.Value, io, ct).ConfigureAwait(false));
             }
             else
             {
-                argv.AddRange(await this.ExpandWordsAsync([w], io, ct));
+                argv.AddRange(await this.ExpandWordsAsync([w], io, ct).ConfigureAwait(false));
             }
         }
         return argv;
@@ -161,7 +161,7 @@ public sealed partial class Shell
         var name = argv[0];
         if (!skipFunctions && this.Functions.TryGetValue(name, out var fn))
         {
-            return await this.CallFunctionAsync(fn.Body, argv, io, ct);
+            return await this.CallFunctionAsync(fn.Body, argv, io, ct).ConfigureAwait(false);
         }
 
         if (name.Contains('/'))
@@ -173,7 +173,7 @@ public sealed partial class Shell
             }
             else
             {
-                return await this.RunScriptFileAsync(name, path, argv, io, ct);
+                return await this.RunScriptFileAsync(name, path, argv, io, ct).ConfigureAwait(false);
             }
         }
         else if (!Builtins.IsShellBuiltin(this, name) && !this.IsUnfiled(name))
@@ -201,7 +201,7 @@ public sealed partial class Shell
             }
             if (this.StubCommand(found) is not { } registered)
             {
-                return await this.RunScriptFileAsync(found, this.ResolvePath(found), [found, .. argv.Skip(1)], io, ct);
+                return await this.RunScriptFileAsync(found, this.ResolvePath(found), [found, .. argv.Skip(1)], io, ct).ConfigureAwait(false);
             }
 
             name = registered;
@@ -220,15 +220,15 @@ public sealed partial class Shell
         var mounts = this._mounts.Items.Count > 0 ? this._mounts : null;
         if (mounts != null)
         {
-            await mounts.BeforeAsync(name, argv, io.Err);
+            await mounts.BeforeAsync(name, argv, io.Err).ConfigureAwait(false);
         }
 
-        try { return await this.RunHandlerAsync(cmd, ctx, name, io); }
+        try { return await this.RunHandlerAsync(cmd, ctx, name, io).ConfigureAwait(false); }
         finally
         {
             if (mounts != null && DateTime.UtcNow < this._callDeadline)
             {
-                await mounts.AfterAsync();
+                await mounts.AfterAsync().ConfigureAwait(false);
             }
         }
     }
@@ -237,7 +237,7 @@ public sealed partial class Shell
     {
         try
         {
-            return await cmd.Handler(ctx);
+            return await cmd.Handler(ctx).ConfigureAwait(false);
         }
         catch (OperationCanceledException) { throw; }
         catch (ControlFlow) { throw; }
@@ -282,7 +282,7 @@ public sealed partial class Shell
         {
             if (this.StubCommand(path) is { } stub)
             {
-                return await this.InvokeAsync([stub, .. argv.Skip(1)], io, ct, skipFunctions: true);
+                return await this.InvokeAsync([stub, .. argv.Skip(1)], io, ct, skipFunctions: true).ConfigureAwait(false);
             }
 
             io.Err.WriteLine(this.ErrPrefix + CommandSpec.Format(CommandSpec.Diagnostics.CannotExecuteBinary, ("name", name)));
@@ -305,11 +305,11 @@ public sealed partial class Shell
                     throw new LimitExceeded("maximum script nesting level exceeded (100)");
                 }
 
-                try { return await this.RunInterpreterAsync(name, line, argv, io, ct); }
+                try { return await this.RunInterpreterAsync(name, line, argv, io, ct).ConfigureAwait(false); }
                 finally { this._scriptDepth--; }
             }
         }
-        return await this.RunScriptTextAsync(text, io, subshell: true, ct, argv.Skip(1).ToList(), new NewProcess(name, name));
+        return await this.RunScriptTextAsync(text, io, subshell: true, ct, argv.Skip(1).ToList(), new NewProcess(name, name)).ConfigureAwait(false);
     }
 
     /// <summary>The script a script file's #! line hands it to (resolved), or null when that is a program or there is none.</summary>
@@ -350,7 +350,7 @@ public sealed partial class Shell
                 io.Err.WriteLine("bash: " + CommandSpec.Format(CommandSpec.Diagnostics.BadInterpreter, ("name", name), ("interpreter", parts[0]), ("reason", CommandSpec.Errno.ELOOP)));
                 return 126;
             }
-            return await this.RunScriptFileAsync(parts[0], interp, [parts[0], .. opt == "" ? [] : new[] { opt }, name, .. argv.Skip(1)], io, ct);
+            return await this.RunScriptFileAsync(parts[0], interp, [parts[0], .. opt == "" ? [] : new[] { opt }, name, .. argv.Skip(1)], io, ct).ConfigureAwait(false);
         }
         if (this.StubCommand(parts[0]) is not { } program)
         {
@@ -360,7 +360,7 @@ public sealed partial class Shell
         List<string> words = opt == "" ? [] : program == "env" && opt.StartsWith("-S") ? [.. opt[2..].Split((char[])[' ', '\t'], StringSplitOptions.RemoveEmptyEntries)] : [opt];
         if (program != "env")
         {
-            return await this.InvokeAsync([program, .. words, name, .. argv.Skip(1)], io, ct, skipFunctions: true);
+            return await this.InvokeAsync([program, .. words, name, .. argv.Skip(1)], io, ct, skipFunctions: true).ConfigureAwait(false);
         }
         // shortcut: env in a #! line only looks the program up on PATH; env's own options are not supported
         if (words.Count == 0 || !this.IsUnfiled(words[0]) && !this.SearchPathAll(words[0]).Any())
@@ -373,7 +373,7 @@ public sealed partial class Shell
 
             return 127;
         }
-        return await this.InvokeAsync([.. words, name, .. argv.Skip(1)], io, ct, skipFunctions: true);
+        return await this.InvokeAsync([.. words, name, .. argv.Skip(1)], io, ct, skipFunctions: true).ConfigureAwait(false);
     }
 
     // ---------- lookup ----------
@@ -509,7 +509,7 @@ public sealed partial class Shell
         var where = this._funcWhere.GetValueOrDefault(argv[0], "environment");
         this._errWhere.Add((where, where != "environment"));
         int code, line = this._lineno;
-        try { code = await this.ExecCommandAsync(body, io, ct); }
+        try { code = await this.ExecCommandAsync(body, io, ct).ConfigureAwait(false); }
         catch (ReturnSignal r) { code = r.Code; }
         finally
         {
@@ -540,7 +540,7 @@ public sealed partial class Shell
         if (this.Traps.TryGetValue("RETURN", out var trap) && trap != onReturn && trap.Length > 0)
         {
             this.Traps.Remove("RETURN");
-            await this.RunScriptTextAsync(trap, io, subshell: false, ct);
+            await this.RunScriptTextAsync(trap, io, subshell: false, ct).ConfigureAwait(false);
         }
         return this.LastExitCode = code;
     }

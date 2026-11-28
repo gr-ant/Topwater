@@ -127,7 +127,7 @@ dotnet_diagnostic.CA1848.severity = none # Use LoggerMessage delegates
 dotnet_diagnostic.CA1849.severity = none # Call async methods when in an async method
 dotnet_diagnostic.CA1865.severity = none # Use StartsWith(char)
 dotnet_diagnostic.CA1867.severity = none # Use EndsWith(char)
-dotnet_diagnostic.CA2007.severity = none # ConfigureAwait: enabled for the libraries in src/.editorconfig
+dotnet_diagnostic.CA2007.severity = none # ConfigureAwait: turned on for the libraries below
 dotnet_diagnostic.CA2225.severity = none # Operator overloads have named alternates
 dotnet_diagnostic.CA2227.severity = none # Collection properties should be read only
 dotnet_diagnostic.CA2263.severity = suggestion # Prefer the generic overload
@@ -259,6 +259,12 @@ csharp_space_between_method_call_empty_parameter_list_parentheses = false
 # Wrapping
 csharp_preserve_single_line_statements = true
 csharp_preserve_single_line_blocks = true
+
+# The libraries await with ConfigureAwait(false); the CLI, tests and examples are applications and do not
+[src/**.cs]
+dotnet_diagnostic.CA2007.severity = warning
+[src/Topwater.Cli/**.cs]
+dotnet_diagnostic.CA2007.severity = none
 
 # Generated command tables: tools/spec-gen/gen.py owns their layout
 [src/Topwater/Generated/**.cs]

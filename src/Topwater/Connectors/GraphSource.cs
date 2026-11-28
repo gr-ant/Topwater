@@ -55,6 +55,7 @@ public sealed class GraphOptions
 [System.Diagnostics.CodeAnalysis.Experimental("TW001")]
 public sealed partial class GraphSource : IMountSource
 {
+    /// <summary>The Microsoft Graph v1.0 endpoint, the default <see cref="GraphOptions.ApiUrl"/>.</summary>
     public const string Graph = "https://graph.microsoft.com/v1.0";
     internal const int SimpleUpload = 4 * 1024 * 1024; // bytes a single PUT may send; more goes through an upload session
     internal const int Chunk = 10 * 320 * 1024; // an upload session's chunk: a multiple of 320 KiB
@@ -186,6 +187,7 @@ public sealed partial class GraphSource : IMountSource
 
     internal ConnectorApi Api { get; }
 
+    /// <summary>Mounts the site or drive <paramref name="options"/> names. <paramref name="token"/> supplies a Graph access token when a request needs one; the agent never sees it.</summary>
     public GraphSource(Func<CancellationToken, ValueTask<string>> token, GraphOptions options)
     {
         ArgumentNullException.ThrowIfNull(token);
@@ -207,8 +209,11 @@ public sealed partial class GraphSource : IMountSource
         this.Api = new ConnectorApi("Microsoft Graph", token, options.Transport, options.Timeout, options.Rate);
     }
 
+    /// <inheritdoc/>
     public string Type => "graph";
+    /// <inheritdoc/>
     public string Id { get; }
+    /// <inheritdoc/>
     public MountCapabilities Capabilities => MountCapabilities.Write | MountCapabilities.Delete | MountCapabilities.Rename | MountCapabilities.Mkdir;
 
     // ----- requests -----
@@ -222,7 +227,7 @@ public sealed partial class GraphSource : IMountSource
     /// <summary>A GET whose 404 is null.</summary>
     private async Task<JsonObject?> GetAsync(string url, CancellationToken ct)
     {
-        try { return await this.CallAsync("GET", url, null, null, ct); }
+        try { return await this.CallAsync("GET", url, null, null, ct).ConfigureAwait(false); }
         catch (ApiError e) when (e.Status == 404) { return null; }
     }
 
@@ -233,7 +238,7 @@ public sealed partial class GraphSource : IMountSource
         url = $"{this._apiUrl}{url}{(url.Contains('?') ? '&' : '?')}$top={Math.Max(1, Math.Min(Page, max))}";
         for (int i = 0; i < MaxListRequests; i++)
         {
-            var got = await this.CallAsync("GET", url, null, null, ct);
+            var got = await this.CallAsync("GET", url, null, null, ct).ConfigureAwait(false);
             if (got["value"] is JsonArray rows)
             {
                 output.AddRange(rows.OfType<JsonObject>());
@@ -269,7 +274,7 @@ public sealed partial class GraphSource : IMountSource
     /// <summary>Runs an operation; an error answer that nothing more specific caught becomes the agent's message for the path.</summary>
     private static async Task<T> GuardAsync<T>(string path, Func<Task<T>> run)
     {
-        try { return await run(); }
+        try { return await run().ConfigureAwait(false); }
         catch (ApiError e) { throw Refusal(path, e); }
     }
 
@@ -286,12 +291,12 @@ public sealed partial class GraphSource : IMountSource
         {
             if (this._driveRef is not null)
             {
-                var d = await this.CallAsync("GET", (this._driveRef == "me" ? "/me/drive" : $"/drives/{SafeId(this._driveRef)}") + "?$select=id,webUrl", null, null, ct);
+                var d = await this.CallAsync("GET", (this._driveRef == "me" ? "/me/drive" : $"/drives/{SafeId(this._driveRef)}") + "?$select=id,webUrl", null, null, ct).ConfigureAwait(false);
                 this._root = new Loc("drive", "/", Drive: SafeId(Str(d["id"])), Prefix: WebPath(Str(d["webUrl"])));
             }
             else
             {
-                var s = await this.CallAsync("GET", SiteUrl(this._siteRef!) + "?$select=id,webUrl", null, null, ct);
+                var s = await this.CallAsync("GET", SiteUrl(this._siteRef!) + "?$select=id,webUrl", null, null, ct).ConfigureAwait(false);
                 this._root = new Loc("site", "/", Site: SafeId(Str(s["id"])));
             }
         }
@@ -313,9 +318,9 @@ public sealed partial class GraphSource : IMountSource
             return known;
         }
 
-        var drives = await this.PagesAsync($"/sites/{siteId}/drives?$select=id,name,webUrl", 2000, ct);
-        var lists = await this.PagesAsync($"/sites/{siteId}/lists?$select=id,displayName,list", 2000, ct);
-        var subs = depth < MaxSiteDepth ? await this.PagesAsync($"/sites/{siteId}/sites?$select=id,displayName,name", 2000, ct) : [];
+        var drives = await this.PagesAsync($"/sites/{siteId}/drives?$select=id,name,webUrl", 2000, ct).ConfigureAwait(false);
+        var lists = await this.PagesAsync($"/sites/{siteId}/lists?$select=id,displayName,list", 2000, ct).ConfigureAwait(false);
+        var subs = depth < MaxSiteDepth ? await this.PagesAsync($"/sites/{siteId}/sites?$select=id,displayName,name", 2000, ct).ConfigureAwait(false) : [];
         var found = new List<(string Name, Container C)>();
         foreach (var d in drives.OrderBy(d => Sortable(d["name"]), StringComparer.Ordinal))
         {
@@ -373,7 +378,7 @@ public sealed partial class GraphSource : IMountSource
 
     private async Task<Loc> WhereAsync(string path, CancellationToken ct)
     {
-        var root = await this.StartAsync(ct);
+        var root = await this.StartAsync(ct).ConfigureAwait(false);
         if (root.Kind == "drive")
         {
             return root with { Rel = path };
@@ -384,10 +389,10 @@ public sealed partial class GraphSource : IMountSource
         int depth = 0;
         for (int i = 0; i < parts.Length; i++)
         {
-            var names = await this.SiteNamesAsync(sitePath, site, depth, false, ct);
+            var names = await this.SiteNamesAsync(sitePath, site, depth, false, ct).ConfigureAwait(false);
             if (!names.ByName.TryGetValue(parts[i], out var c))
             {
-                names = await this.SiteNamesAsync(sitePath, site, depth, true, ct);
+                names = await this.SiteNamesAsync(sitePath, site, depth, true, ct).ConfigureAwait(false);
                 if (!names.ByName.TryGetValue(parts[i], out c))
                 {
                     throw new Missing(M("missing", ("path", path)));
@@ -469,7 +474,7 @@ public sealed partial class GraphSource : IMountSource
     private async Task<JsonObject?> ItemAsync(Loc loc, string path, CancellationToken ct, string? rel = null)
     {
         JsonObject? got;
-        try { got = await this.GetAsync(Dp(loc, rel) + $"?$select={Select}", ct); }
+        try { got = await this.GetAsync(Dp(loc, rel) + $"?$select={Select}", ct).ConfigureAwait(false); }
         catch (ApiError e) { throw Refusal(path, e); }
         rel ??= loc.Rel;
         if (got is null || (rel != "/" && Str(got["name"]) != rel[(rel.LastIndexOf('/') + 1)..]))
@@ -506,7 +511,7 @@ public sealed partial class GraphSource : IMountSource
             return data;
         }
 
-        var rows = await this.PagesAsync($"/sites/{loc.Site}/lists/{loc.List}/columns", 2000, ct);
+        var rows = await this.PagesAsync($"/sites/{loc.Site}/lists/{loc.List}/columns", 2000, ct).ConfigureAwait(false);
         var cols = new List<Column>();
         var keys = new HashSet<string>(StringComparer.Ordinal);
         foreach (var c in rows)
@@ -548,8 +553,8 @@ public sealed partial class GraphSource : IMountSource
 
     private async Task<List<(string Name, JsonObject Item)>> ListItemsAsync(Loc loc, int max, CancellationToken ct)
     {
-        var data = await this.ColumnsAsync(loc, true, ct);
-        var items = (await this.PagesAsync($"/sites/{loc.Site}/lists/{loc.List}/items?expand=fields", max, ct))
+        var data = await this.ColumnsAsync(loc, true, ct).ConfigureAwait(false);
+        var items = (await this.PagesAsync($"/sites/{loc.Site}/lists/{loc.List}/items?expand=fields", max, ct).ConfigureAwait(false))
             .Where(it => Str(it["id"]) is { } id && OkId(id) && it["fields"] is JsonObject && Str((it["contentType"] as JsonObject)?["name"]) != "Folder")
             .OrderBy(it => NumericKey(Str(it["id"])!)).ToList();
         var names = Unique(items.Select(it => SafeName(Str(it["fields"]!["Title"]), $"Item {Str(it["id"])}") + ".md"));
@@ -561,7 +566,7 @@ public sealed partial class GraphSource : IMountSource
     {
         if (!this._lists.TryGetValue(loc.List, out var data) || !data.Names.ContainsKey(loc.Rel))
         {
-            await this.ListItemsAsync(loc, 5000, ct);
+            await this.ListItemsAsync(loc, 5000, ct).ConfigureAwait(false);
             data = this._lists[loc.List];
         }
         if (!data.Names.TryGetValue(loc.Rel, out var iid))
@@ -569,7 +574,7 @@ public sealed partial class GraphSource : IMountSource
             return null;
         }
 
-        try { return await this.GetAsync($"/sites/{loc.Site}/lists/{loc.List}/items/{iid}?expand=fields", ct); }
+        try { return await this.GetAsync($"/sites/{loc.Site}/lists/{loc.List}/items/{iid}?expand=fields", ct).ConfigureAwait(false); }
         catch (ApiError e) { throw Refusal(path, e); }
     }
 
@@ -705,19 +710,20 @@ public sealed partial class GraphSource : IMountSource
 
     // ----- the source -----
 
+    /// <inheritdoc/>
     public Task<IReadOnlyList<MountEntry>> ListAsync(string path, int maxEntries, CancellationToken cancellationToken) => GuardAsync(path, async () =>
     {
         var ct = cancellationToken;
-        var loc = await this.WhereAsync(path, ct);
+        var loc = await this.WhereAsync(path, ct).ConfigureAwait(false);
         if (loc.Kind == "site")
         {
             int depth = loc.Top == "/" ? 0 : loc.Top.Count(c => c == '/');
-            var names = await this.SiteNamesAsync(loc.Top, loc.Site, depth, true, ct);
+            var names = await this.SiteNamesAsync(loc.Top, loc.Site, depth, true, ct).ConfigureAwait(false);
             return (IReadOnlyList<MountEntry>)[.. names.Order.Take(maxEntries).Select(kv => new MountEntry(kv.Key, true, 0, null, $"{kv.Value.Kind}:{kv.Value.Id}"))];
         }
         if (loc.Kind == "list")
         {
-            var items = await this.ListItemsAsync(loc, maxEntries, ct);
+            var items = await this.ListItemsAsync(loc, maxEntries, ct).ConfigureAwait(false);
             var data = this._lists[loc.List];
             return [.. items.Select(x => new MountEntry(x.Name, false, Render(data, x.Item).Length, When(x.Item), Text(x.Item["eTag"])))];
         }
@@ -726,15 +732,16 @@ public sealed partial class GraphSource : IMountSource
             throw new MountSourceException(M("notDir", ("path", path)));
         }
 
-        var rows = await this.PagesAsync(Dp(loc, tail: "/children") + $"?$select={Select}", maxEntries, ct);
+        var rows = await this.PagesAsync(Dp(loc, tail: "/children") + $"?$select={Select}", maxEntries, ct).ConfigureAwait(false);
         return [.. rows.Select(Entry).OfType<MountEntry>()];
     });
 
+    /// <inheritdoc/>
     public Task<MountEntry?> StatAsync(string path, CancellationToken cancellationToken) => GuardAsync(path, async () =>
     {
         var ct = cancellationToken;
         Loc loc;
-        try { loc = await this.WhereAsync(path, ct); }
+        try { loc = await this.WhereAsync(path, ct).ConfigureAwait(false); }
         catch (Missing) { return null; }
         var name = path[(path.LastIndexOf('/') + 1)..];
         if (loc.Kind is "site" or "list" || (loc.Kind == "drive" && loc.Rel == "/"))
@@ -744,20 +751,21 @@ public sealed partial class GraphSource : IMountSource
 
         if (loc.Kind == "item")
         {
-            var it = await this.ItemOfAsync(loc, path, ct);
+            var it = await this.ItemOfAsync(loc, path, ct).ConfigureAwait(false);
             return it is null ? null : new MountEntry(name, false, Render(this._lists[loc.List], it).Length, When(it), Text(it["eTag"]));
         }
-        var e = await this.ItemAsync(loc, path, ct) is { } item ? Entry(item) : null;
+        var e = await this.ItemAsync(loc, path, ct).ConfigureAwait(false) is { } item ? Entry(item) : null;
         return e is null ? null : e with { Name = name };
     });
 
+    /// <inheritdoc/>
     public Task<byte[]> ReadAsync(string path, long maxBytes, CancellationToken cancellationToken) => GuardAsync(path, async () =>
     {
         var ct = cancellationToken;
-        var loc = await this.WhereAsync(path, ct);
+        var loc = await this.WhereAsync(path, ct).ConfigureAwait(false);
         if (loc.Kind == "item")
         {
-            var it = await this.ItemOfAsync(loc, path, ct) ?? throw new Missing(M("missing", ("path", path)));
+            var it = await this.ItemOfAsync(loc, path, ct).ConfigureAwait(false) ?? throw new Missing(M("missing", ("path", path)));
             return Render(this._lists[loc.List], it);
         }
         if (loc.Kind != "drive" || loc.Rel == "/")
@@ -765,7 +773,7 @@ public sealed partial class GraphSource : IMountSource
             throw new MountSourceException(M("isDir", ("path", path)));
         }
 
-        var (status, rh, raw) = await this.Api.SendAsync("GET", this._apiUrl + Dp(loc, tail: "/content"), null, null, ct, limit: maxBytes);
+        var (status, rh, raw) = await this.Api.SendAsync("GET", this._apiUrl + Dp(loc, tail: "/content"), null, null, ct, limit: maxBytes).ConfigureAwait(false);
         if (status is 301 or 302 or 303 or 307 or 308)
         {
             var where = ConnectorApi.Header(rh, "Location") ?? "";
@@ -774,7 +782,7 @@ public sealed partial class GraphSource : IMountSource
                 throw new MountSourceException(M("downloadNotHttps", ("path", path)));
             }
 
-            (status, _, raw) = await this.Api.SendAsync("GET", where, null, null, ct, auth: false, limit: maxBytes); // pre-signed: no token
+            (status, _, raw) = await this.Api.SendAsync("GET", where, null, null, ct, auth: false, limit: maxBytes).ConfigureAwait(false); // pre-signed: no token
         }
         if (status == 404)
         {
@@ -794,13 +802,14 @@ public sealed partial class GraphSource : IMountSource
         return raw;
     });
 
+    /// <inheritdoc/>
     public Task<string> WriteAsync(string path, byte[] data, string? expectedVersion, CancellationToken cancellationToken) => GuardAsync(path, async () =>
     {
         var ct = cancellationToken;
-        var loc = await this.WhereNewAsync(path, ct);
+        var loc = await this.WhereNewAsync(path, ct).ConfigureAwait(false);
         if (loc.Kind == "item")
         {
-            return await this.WriteItemAsync(loc, path, data, expectedVersion, ct);
+            return await this.WriteItemAsync(loc, path, data, expectedVersion, ct).ConfigureAwait(false);
         }
 
         if (loc.Kind != "drive" || loc.Rel == "/")
@@ -817,12 +826,12 @@ public sealed partial class GraphSource : IMountSource
                 var url = Dp(loc, tail: "/content") + (string.IsNullOrEmpty(expectedVersion) ? "?@microsoft.graph.conflictBehavior=fail" : "");
                 var hs = H(("Content-Type", "application/octet-stream"));
                 hs.AddRange(IfMatch(expectedVersion) ?? []);
-                var (status, _, raw) = await this.Api.SendAsync("PUT", this._apiUrl + url, data, hs, ct);
+                var (status, _, raw) = await this.Api.SendAsync("PUT", this._apiUrl + url, data, hs, ct).ConfigureAwait(false);
                 got = this.Api.Answer(status, raw);
             }
             else
             {
-                got = await this.UploadAsync(loc, path, data, expectedVersion, ct);
+                got = await this.UploadAsync(loc, path, data, expectedVersion, ct).ConfigureAwait(false);
             }
         }
         catch (ApiError e) { throw Refusal(path, e); }
@@ -832,7 +841,7 @@ public sealed partial class GraphSource : IMountSource
     private async Task<JsonObject> UploadAsync(Loc loc, string path, byte[] data, string? expected, CancellationToken ct)
     {
         var s = await this.CallAsync("POST", Dp(loc, tail: "/createUploadSession"),
-            new JsonObject { ["item"] = new JsonObject { ["@microsoft.graph.conflictBehavior"] = string.IsNullOrEmpty(expected) ? "fail" : "replace" } }, IfMatch(expected), ct);
+            new JsonObject { ["item"] = new JsonObject { ["@microsoft.graph.conflictBehavior"] = string.IsNullOrEmpty(expected) ? "fail" : "replace" } }, IfMatch(expected), ct).ConfigureAwait(false);
         var url = Str(s["uploadUrl"]);
         if (url is null || !Uri.TryCreate(url, UriKind.Absolute, out var u) || u.Scheme != "https")
         {
@@ -845,7 +854,7 @@ public sealed partial class GraphSource : IMountSource
             {
                 var part = data[start..Math.Min(data.Length, start + Chunk)];
                 var range = $"bytes {start}-{start + part.Length - 1}/{data.Length}";
-                var (status, _, raw) = await this.Api.SendAsync("PUT", url, part, H(("Content-Range", range)), ct, auth: false); // pre-signed
+                var (status, _, raw) = await this.Api.SendAsync("PUT", url, part, H(("Content-Range", range)), ct, auth: false).ConfigureAwait(false); // pre-signed
                 if (status is 200 or 201)
                 {
                     return this.Api.Answer(status, raw);
@@ -861,7 +870,7 @@ public sealed partial class GraphSource : IMountSource
         catch
         {
             using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(10)); // the call may be out of time; the session goes anyway
-            try { await this.Api.SendAsync("DELETE", url, null, null, cleanup.Token, auth: false); } catch (Exception) { }
+            try { await this.Api.SendAsync("DELETE", url, null, null, cleanup.Token, auth: false).ConfigureAwait(false); } catch (Exception) { }
             throw;
         }
     }
@@ -869,12 +878,12 @@ public sealed partial class GraphSource : IMountSource
     /// <summary>Where a path that may not exist yet would go: its parent must exist.</summary>
     private async Task<Loc> WhereNewAsync(string path, CancellationToken ct)
     {
-        try { return await this.WhereAsync(path, ct); }
+        try { return await this.WhereAsync(path, ct).ConfigureAwait(false); }
         catch (Missing)
         {
             int slash = path.LastIndexOf('/');
             var (parent, name) = (path[..slash], path[(slash + 1)..]);
-            var loc = await this.WhereAsync(parent.Length == 0 ? "/" : parent, ct);
+            var loc = await this.WhereAsync(parent.Length == 0 ? "/" : parent, ct).ConfigureAwait(false);
             return loc.Kind switch
             {
                 "drive" => loc with { Rel = loc.Rel.TrimEnd('/') + "/" + name },
@@ -900,7 +909,7 @@ public sealed partial class GraphSource : IMountSource
         string text;
         try { text = new UTF8Encoding(false, true).GetString(data); }
         catch (DecoderFallbackException) { throw new MountSourceException(M("itemUtf8", ("path", path))); }
-        var cols = await this.ColumnsAsync(loc, false, ct);
+        var cols = await this.ColumnsAsync(loc, false, ct).ConfigureAwait(false);
         var items = $"/sites/{loc.Site}/lists/{loc.List}/items";
         JsonObject got;
         try
@@ -909,7 +918,7 @@ public sealed partial class GraphSource : IMountSource
             {
                 var fields = Fields(path, cols, text, null);
                 fields["Title"] = loc.Rel[..^3];
-                got = await this.CallAsync("POST", items, new JsonObject { ["fields"] = fields }, null, ct);
+                got = await this.CallAsync("POST", items, new JsonObject { ["fields"] = fields }, null, ct).ConfigureAwait(false);
                 if (Str(got["id"]) is { } id && OkId(id))
                 {
                     cols.Change(n => n[loc.Rel] = id);
@@ -917,24 +926,25 @@ public sealed partial class GraphSource : IMountSource
 
                 return Text(got["eTag"]);
             }
-            var it = await this.ItemOfAsync(loc, path, ct) ?? throw new MountConflictException(M("deleted", ("path", path)));
+            var it = await this.ItemOfAsync(loc, path, ct).ConfigureAwait(false) ?? throw new MountConflictException(M("deleted", ("path", path)));
             var changed = Fields(path, cols, text, Render(cols, it));
             if (changed.Count == 0)
             {
                 return Text(it["eTag"]);
             }
 
-            got = await this.CallAsync("PATCH", $"{items}/{Str(it["id"])}/fields", changed, IfMatch(expected), ct);
+            got = await this.CallAsync("PATCH", $"{items}/{Str(it["id"])}/fields", changed, IfMatch(expected), ct).ConfigureAwait(false);
         }
         catch (ApiError e) { throw Refusal(path, e); }
         var tag = Text(got["@odata.etag"]);
-        return tag.Length > 0 ? tag : Text((await this.ItemOfAsync(loc, path, ct))?["eTag"]);
+        return tag.Length > 0 ? tag : Text((await this.ItemOfAsync(loc, path, ct).ConfigureAwait(false))?["eTag"]);
     }
 
+    /// <inheritdoc/>
     public Task DeleteAsync(string path, string? expectedVersion, CancellationToken cancellationToken) => GuardAsync(path, async () =>
     {
         var ct = cancellationToken;
-        var loc = await this.WhereAsync(path, ct);
+        var loc = await this.WhereAsync(path, ct).ConfigureAwait(false);
         if (loc.Kind is "site" or "list" || (loc.Kind == "drive" && loc.Rel == "/"))
         {
             throw new MountSourceException(M("noDeleteContainer", ("path", path)));
@@ -942,32 +952,33 @@ public sealed partial class GraphSource : IMountSource
 
         if (loc.Kind == "item")
         {
-            var it = await this.ItemOfAsync(loc, path, ct) ?? throw new MountConflictException(M("deleted", ("path", path)));
-            await this.CallAsync("DELETE", $"/sites/{loc.Site}/lists/{loc.List}/items/{Str(it["id"])}", null, IfMatch(expectedVersion), ct);
+            var it = await this.ItemOfAsync(loc, path, ct).ConfigureAwait(false) ?? throw new MountConflictException(M("deleted", ("path", path)));
+            await this.CallAsync("DELETE", $"/sites/{loc.Site}/lists/{loc.List}/items/{Str(it["id"])}", null, IfMatch(expectedVersion), ct).ConfigureAwait(false);
             this._lists[loc.List].Change(n => n.Remove(loc.Rel));
             return true;
         }
-        var item = await this.ItemAsync(loc, path, ct) ?? throw new MountConflictException(M("deleted", ("path", path)));
+        var item = await this.ItemAsync(loc, path, ct).ConfigureAwait(false) ?? throw new MountConflictException(M("deleted", ("path", path)));
         if (item.ContainsKey("folder"))
         {
-            if ((await this.PagesAsync(Dp(loc, tail: "/children") + "?$select=id,name", 1, ct)).Count > 0)
+            if ((await this.PagesAsync(Dp(loc, tail: "/children") + "?$select=id,name", 1, ct).ConfigureAwait(false)).Count > 0)
             {
                 throw new MountSourceException(M("notEmpty", ("path", path)));
             }
 
-            await this.CallAsync("DELETE", Dp(loc), null, null, ct);
+            await this.CallAsync("DELETE", Dp(loc), null, null, ct).ConfigureAwait(false);
         }
         else
         {
-            await this.CallAsync("DELETE", Dp(loc), null, IfMatch(expectedVersion), ct);
+            await this.CallAsync("DELETE", Dp(loc), null, IfMatch(expectedVersion), ct).ConfigureAwait(false);
         }
 
         return true;
     });
 
+    /// <inheritdoc/>
     public Task<string?> MkdirAsync(string path, CancellationToken cancellationToken) => GuardAsync(path, async () =>
     {
-        var loc = await this.WhereNewAsync(path, cancellationToken);
+        var loc = await this.WhereNewAsync(path, cancellationToken).ConfigureAwait(false);
         if (loc.Kind == "new-in-site")
         {
             throw new MountSourceException(M("noCreateContainer", ("path", path)));
@@ -987,15 +998,16 @@ public sealed partial class GraphSource : IMountSource
         int slash = loc.Rel.LastIndexOf('/');
         var (parent, name) = (loc.Rel[..slash], loc.Rel[(slash + 1)..]);
         var got = await this.CallAsync("POST", Dp(loc, parent.Length == 0 ? "/" : parent, "/children"),
-            new JsonObject { ["name"] = name, ["folder"] = new JsonObject(), ["@microsoft.graph.conflictBehavior"] = "fail" }, null, cancellationToken);
+            new JsonObject { ["name"] = name, ["folder"] = new JsonObject(), ["@microsoft.graph.conflictBehavior"] = "fail" }, null, cancellationToken).ConfigureAwait(false);
         return Text(got["eTag"]) is { Length: > 0 } v ? v : null;
     });
 
+    /// <inheritdoc/>
     public Task<string?> RenameAsync(string path, string to, string? expectedVersion, CancellationToken cancellationToken) => GuardAsync(path, async () =>
     {
         var ct = cancellationToken;
-        var src = await this.WhereAsync(path, ct);
-        var dst = await this.WhereNewAsync(to, ct);
+        var src = await this.WhereAsync(path, ct).ConfigureAwait(false);
+        var dst = await this.WhereNewAsync(to, ct).ConfigureAwait(false);
         if (src.Kind is "site" or "list" || (src.Kind == "drive" && src.Rel == "/"))
         {
             throw new MountSourceException(M("noRenameContainer", ("path", path)));
@@ -1010,7 +1022,7 @@ public sealed partial class GraphSource : IMountSource
 
             if (dst.List != src.List)
             {
-                return await this.CopyItemAsync(src, dst, path, to, expectedVersion, ct);
+                return await this.CopyItemAsync(src, dst, path, to, expectedVersion, ct).ConfigureAwait(false);
             }
 
             if (!dst.Rel.EndsWith(".md", StringComparison.Ordinal))
@@ -1018,9 +1030,9 @@ public sealed partial class GraphSource : IMountSource
                 throw new MountSourceException(M("itemsAreMd", ("path", to)));
             }
 
-            var it = await this.ItemOfAsync(src, path, ct) ?? throw new MountConflictException(M("deleted", ("path", path)));
+            var it = await this.ItemOfAsync(src, path, ct).ConfigureAwait(false) ?? throw new MountConflictException(M("deleted", ("path", path)));
             var id = Str(it["id"])!;
-            var patched = await this.CallAsync("PATCH", $"/sites/{src.Site}/lists/{src.List}/items/{id}/fields", new JsonObject { ["Title"] = dst.Rel[..^3] }, IfMatch(expectedVersion), ct);
+            var patched = await this.CallAsync("PATCH", $"/sites/{src.Site}/lists/{src.List}/items/{id}/fields", new JsonObject { ["Title"] = dst.Rel[..^3] }, IfMatch(expectedVersion), ct).ConfigureAwait(false);
             this._lists[src.List].Change(n => { n[dst.Rel] = n.Remove(src.Rel, out var was) ? was : id; });
             return Text(patched["@odata.etag"]) is { Length: > 0 } v ? v : null;
         }
@@ -1032,15 +1044,15 @@ public sealed partial class GraphSource : IMountSource
         CheckName(to, dst, dst.Rel);
         if (dst.Drive != src.Drive)
         {
-            return await this.CopyDriveAsync(src, dst, path, to, expectedVersion, ct);
+            return await this.CopyDriveAsync(src, dst, path, to, expectedVersion, ct).ConfigureAwait(false);
         }
 
-        var item = await this.ItemAsync(src, path, ct) ?? throw new MountConflictException(M("deleted", ("path", path)));
+        var item = await this.ItemAsync(src, path, ct).ConfigureAwait(false) ?? throw new MountConflictException(M("deleted", ("path", path)));
         var body = new JsonObject { ["name"] = dst.Rel[(dst.Rel.LastIndexOf('/') + 1)..] };
         string Parent(string rel) => rel[..rel.LastIndexOf('/')] is { Length: > 0 } p ? p : "/";
         if (Parent(dst.Rel) != Parent(src.Rel))
         {
-            var p = await this.ItemAsync(dst, to, ct, Parent(dst.Rel));
+            var p = await this.ItemAsync(dst, to, ct, Parent(dst.Rel)).ConfigureAwait(false);
             if (p is null || !p.ContainsKey("folder") || Str(p["id"]) is not { } pid || !OkId(pid))
             {
                 throw new MountSourceException(M("noTargetFolder", ("path", to)));
@@ -1048,7 +1060,7 @@ public sealed partial class GraphSource : IMountSource
 
             body["parentReference"] = new JsonObject { ["id"] = pid };
         }
-        var got = await this.CallAsync("PATCH", Dp(src), body, item.ContainsKey("folder") ? null : IfMatch(expectedVersion), ct);
+        var got = await this.CallAsync("PATCH", Dp(src), body, item.ContainsKey("folder") ? null : IfMatch(expectedVersion), ct).ConfigureAwait(false);
         return Tag(got) is { Length: > 0 } version ? version : null;
     });
 
@@ -1056,7 +1068,7 @@ public sealed partial class GraphSource : IMountSource
 
     private async Task<string?> CopyDriveAsync(Loc src, Loc dst, string path, string to, string? expected, CancellationToken ct)
     {
-        var it = await this.ItemAsync(src, path, ct) ?? throw new MountConflictException(M("deleted", ("path", path)));
+        var it = await this.ItemAsync(src, path, ct).ConfigureAwait(false) ?? throw new MountConflictException(M("deleted", ("path", path)));
         bool file = it.ContainsKey("file");
         if (file && !string.IsNullOrEmpty(expected) && Tag(it) != expected)
         {
@@ -1064,8 +1076,8 @@ public sealed partial class GraphSource : IMountSource
         }
 
         var budget = new long[] { MaxCopyEntries, MaxCopyBytes };
-        var version = await this.CopyTreeAsync(src, dst, path, to, it, budget, ct);
-        try { await this.CallAsync("DELETE", Dp(src), null, file ? IfMatch(expected) : null, ct); }
+        var version = await this.CopyTreeAsync(src, dst, path, to, it, budget, ct).ConfigureAwait(false);
+        try { await this.CallAsync("DELETE", Dp(src), null, file ? IfMatch(expected) : null, ct).ConfigureAwait(false); }
         catch (ApiError e) { throw new MountSourceException(M("copiedNotDeleted", ("path", path), ("to", to), ("reason", Refusal(path, e).Message))); }
         return version;
     }
@@ -1079,8 +1091,8 @@ public sealed partial class GraphSource : IMountSource
 
         if (it.ContainsKey("folder"))
         {
-            var version = await this.MkdirAsync(to, ct);
-            foreach (var child in await this.PagesAsync(Dp(src, tail: "/children") + $"?$select={Select}", MaxCopyEntries, ct))
+            var version = await this.MkdirAsync(to, ct).ConfigureAwait(false);
+            foreach (var child in await this.PagesAsync(Dp(src, tail: "/children") + $"?$select={Select}", MaxCopyEntries, ct).ConfigureAwait(false))
             {
                 if (Str(child["name"]) is not { } name || Entry(child) is null)
                 {
@@ -1090,7 +1102,7 @@ public sealed partial class GraphSource : IMountSource
                 var s = src with { Rel = src.Rel.TrimEnd('/') + "/" + name };
                 var d = dst with { Rel = dst.Rel.TrimEnd('/') + "/" + name };
                 CheckName(to + "/" + name, d, d.Rel);
-                await this.CopyTreeAsync(s, d, path + "/" + name, to + "/" + name, child, budget, ct);
+                await this.CopyTreeAsync(s, d, path + "/" + name, to + "/" + name, child, budget, ct).ConfigureAwait(false);
             }
             return version;
         }
@@ -1101,24 +1113,24 @@ public sealed partial class GraphSource : IMountSource
             throw new MountSourceException(M("copyTooLarge", ("path", path), ("max", MaxCopyBytes)));
         }
 
-        var data = await this.ReadAsync(path, Math.Max(size, 0) + 1, ct);
-        return await this.WriteAsync(to, data, null, ct);
+        var data = await this.ReadAsync(path, Math.Max(size, 0) + 1, ct).ConfigureAwait(false);
+        return await this.WriteAsync(to, data, null, ct).ConfigureAwait(false);
     }
 
     private async Task<string?> CopyItemAsync(Loc src, Loc dst, string path, string to, string? expected, CancellationToken ct)
     {
-        var it = await this.ItemOfAsync(src, path, ct) ?? throw new MountConflictException(M("deleted", ("path", path)));
+        var it = await this.ItemOfAsync(src, path, ct).ConfigureAwait(false) ?? throw new MountConflictException(M("deleted", ("path", path)));
         if (!string.IsNullOrEmpty(expected) && Text(it["eTag"]) != expected)
         {
             throw new MountConflictException(M("changed", ("path", path)));
         }
 
         var (fm, _) = SplitFrontMatter(path, Encoding.UTF8.GetString(Render(this._lists[src.List], it)));
-        var target = await this.ColumnsAsync(dst, false, ct);
+        var target = await this.ColumnsAsync(dst, false, ct).ConfigureAwait(false);
         var keep = target.Columns.Where(c => c.ReadOnly.Length == 0).Select(c => c.Key).ToHashSet(StringComparer.Ordinal);
         var text = FrontMatter((fm ?? []).Where(kv => keep.Contains(kv.Key) && kv.Value is not null).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal));
-        var version = await this.WriteItemAsync(dst, to, Encoding.UTF8.GetBytes(text), null, ct);
-        try { await this.CallAsync("DELETE", $"/sites/{src.Site}/lists/{src.List}/items/{Str(it["id"])}", null, IfMatch(expected), ct); }
+        var version = await this.WriteItemAsync(dst, to, Encoding.UTF8.GetBytes(text), null, ct).ConfigureAwait(false);
+        try { await this.CallAsync("DELETE", $"/sites/{src.Site}/lists/{src.List}/items/{Str(it["id"])}", null, IfMatch(expected), ct).ConfigureAwait(false); }
         catch (ApiError e) { throw new MountSourceException(M("copiedNotDeleted", ("path", path), ("to", to), ("reason", Refusal(path, e).Message))); }
         this._lists[src.List].Change(n => n.Remove(src.Rel));
         return version;

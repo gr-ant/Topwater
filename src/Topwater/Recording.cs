@@ -29,6 +29,7 @@ public sealed class Recording
     private const string HistoryFormat = "topwater-history";
     private const string LegacyFormat = "topwater-recording"; // the JSON Lines recordings before .topwater files
 
+    /// <summary>Starts an empty recording of a machine and the options it runs with.</summary>
     public Recording(ShellSnapshot start, ShellOptions options)
     {
         this.Start = start;
@@ -37,6 +38,7 @@ public sealed class Recording
         this.MaxCallDuration = options.MaxCallDuration; this.MaxFileSystemBytes = options.MaxFileSystemBytes; this.MaxStringBytes = options.MaxStringBytes;
     }
 
+    /// <summary>When the recording started.</summary>
     public DateTimeOffset Created { get; set; } = DateTimeOffset.UtcNow;
     /// <summary>The Topwater version that made the recording (informational).</summary>
     public string? TopwaterVersion { get; set; } = CurrentVersion;
@@ -46,18 +48,29 @@ public sealed class Recording
     public List<string> AppCommands { get; init; } = [];
     /// <summary>The machine before the first call.</summary>
     public ShellSnapshot Start { get; set; }
+    /// <summary>The tool calls, in order.</summary>
     public List<RecordedCall> Calls { get; init; } = [];
 
     // the ShellOptions that shape behaviour (not FileSystem, which the snapshot replaces)
+    /// <summary>The recorded shell's <see cref="ShellOptions.User"/>.</summary>
     public string User { get; set; }
+    /// <summary>The recorded shell's <see cref="ShellOptions.Hostname"/>.</summary>
     public string Hostname { get; set; }
+    /// <summary>The recorded shell's <see cref="ShellOptions.StartTime"/>.</summary>
     public DateTimeOffset? StartTime { get; set; }
+    /// <summary>The recorded shell's <see cref="ShellOptions.RandomSeed"/>.</summary>
     public int? RandomSeed { get; set; }
+    /// <summary>The recorded shell's <see cref="ShellOptions.MaxLoopIterations"/>.</summary>
     public int MaxLoopIterations { get; set; }
+    /// <summary>The recorded shell's <see cref="ShellOptions.MaxExtractBytes"/>.</summary>
     public long MaxExtractBytes { get; set; }
+    /// <summary>The recorded shell's <see cref="ShellOptions.MaxExtractEntries"/>.</summary>
     public int MaxExtractEntries { get; set; }
+    /// <summary>The recorded shell's <see cref="ShellOptions.MaxCallDuration"/>.</summary>
     public TimeSpan MaxCallDuration { get; set; }
+    /// <summary>The recorded shell's <see cref="ShellOptions.MaxFileSystemBytes"/>.</summary>
     public long MaxFileSystemBytes { get; set; }
+    /// <summary>The recorded shell's <see cref="ShellOptions.MaxStringBytes"/>.</summary>
     public long MaxStringBytes { get; set; }
     /// <summary>The web access the shell had (<see cref="Shell.AllowWeb(WebPolicy)"/>), without its credentials or handler; null: none.
     /// A replay serves the recorded responses under it and never touches the network.</summary>
@@ -121,7 +134,7 @@ public sealed class Recording
         var shell = this.CreateShell(configure, from >= 0 ? this.Calls[from].SnapshotAfter : null, from + 1);
         for (int i = from + 1; i <= index; i++)
         {
-            await shell.RunAsync(this.Calls[i].Command, cancellationToken);
+            await shell.RunAsync(this.Calls[i].Command, cancellationToken).ConfigureAwait(false);
         }
 
         return shell;
@@ -138,7 +151,7 @@ public sealed class Recording
         int differing = 0;
         foreach (var call in this.Calls)
         {
-            var actual = await target.RunAsync(call.Command, cancellationToken);
+            var actual = await target.RunAsync(call.Command, cancellationToken).ConfigureAwait(false);
             var replayed = new ReplayedCall(call, actual, Compare(call, actual, options));
             results.Add(replayed);
             options.OnCall?.Invoke(replayed);
@@ -160,8 +173,9 @@ public sealed class Recording
     public Task<ReplayReport> ReplayAsync(ReplayOptions? options = null, Action<Shell>? configure = null, CancellationToken cancellationToken = default) =>
         OffContext.Run(async () =>
         {
-            await using var target = new ShellTarget(this.CreateShell(configure));
-            return await this.ReplayCoreAsync(target, options, cancellationToken);
+            var target = new ShellTarget(this.CreateShell(configure));
+            await using var targetDisposal = target.ConfigureAwait(false);
+            return await this.ReplayCoreAsync(target, options, cancellationToken).ConfigureAwait(false);
         });
 
     private static List<ReplayDifference> Compare(RecordedCall expected, ShellResult actual, ReplayOptions o)
@@ -200,7 +214,7 @@ public sealed class Recording
             var call = this.Calls[i];
             DateTimeOffset? started = shell?.NowUtc;
             var watch = System.Diagnostics.Stopwatch.StartNew();
-            var r = await target.RunAsync(call.Command, cancellationToken);
+            var r = await target.RunAsync(call.Command, cancellationToken).ConfigureAwait(false);
             var after = shell?.Snapshot();
             copy.Calls.Add(RecordedCall.From(call.Index, call.Command, r, watch.Elapsed) with
             {
@@ -1046,12 +1060,15 @@ public sealed record RecordedCall(int Index, string Command, string Stdout, stri
     /// <summary>What the call asked mounted sources and what they answered, in order (null: none).</summary>
     public IReadOnlyList<MountExchange>? Mounts { get; init; }
 
+    /// <summary>The call's result as a <see cref="ShellResult"/>.</summary>
     public ShellResult Result => new(this.Stdout, this.Stderr, this.ExitCode) { Trailer = this.Trailer };
 
+    /// <summary>A recorded call from its position, command, result and wall time.</summary>
     public static RecordedCall From(int index, string command, ShellResult r, TimeSpan elapsed) =>
         new(index, command, r.Stdout, r.Stderr, r.ExitCode, r.Trailer, elapsed);
 }
 
+/// <summary>Options for <see cref="Shell.StartRecording"/>.</summary>
 public sealed class RecordingOptions
 {
     /// <summary>Free-form facts to store in the header: model, task, ...</summary>
@@ -1128,9 +1145,12 @@ public sealed class ShellRecorder : IDisposable
         }
     }
 
+    /// <summary>Stops recording (<see cref="Stop"/>).</summary>
     public void Dispose() => this.Stop();
 
+    /// <summary>Saves the recording so far to a stream.</summary>
     public void Save(Stream stream) => this.Recording.Save(stream);
+    /// <summary>Saves the recording so far to a file.</summary>
     public void Save(string path) => this.Recording.Save(path);
 }
 
@@ -1146,15 +1166,35 @@ public interface IReplayTarget : IAsyncDisposable
 /// <summary>Replays on a Topwater shell (this version). Build one with <see cref="Recording.CreateShell(Action{Shell}, ShellSnapshot)"/> for the recording's start, or from any shell.</summary>
 public sealed class ShellTarget(Shell shell, string? name = null) : IReplayTarget
 {
+    /// <summary>The shell the calls run on.</summary>
     public Shell Shell { get; } = shell;
+    /// <inheritdoc/>
     public string Name { get; } = name ?? "topwater " + typeof(Shell).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion?.Split('+')[0];
+    /// <inheritdoc/>
     public Task<ShellResult> RunAsync(string command, CancellationToken cancellationToken = default) => this.Shell.RunAsync(command, cancellationToken);
+    /// <inheritdoc/>
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
+/// <summary>The parts of a call's result a replay compares.</summary>
 [Flags]
-public enum ReplayFields { None = 0, Stdout = 1, Stderr = 2, ExitCode = 4, Trailer = 8, All = Stdout | Stderr | ExitCode | Trailer }
+public enum ReplayFields
+{
+    /// <summary>Nothing.</summary>
+    None = 0,
+    /// <summary>Standard output.</summary>
+    Stdout = 1,
+    /// <summary>Standard error.</summary>
+    Stderr = 2,
+    /// <summary>The exit code.</summary>
+    ExitCode = 4,
+    /// <summary>The note a safety limit adds (<see cref="ShellResult.Trailer"/>).</summary>
+    Trailer = 8,
+    /// <summary>All four.</summary>
+    All = Stdout | Stderr | ExitCode | Trailer
+}
 
+/// <summary>How a recording is replayed and compared.</summary>
 public sealed class ReplayOptions
 {
     /// <summary>What to compare; all four by default.</summary>
@@ -1200,19 +1240,34 @@ public static class ReplayNormalizers
     public static Func<string, string> Chain(params Func<string, string>[] normalizers) => s => normalizers.Aggregate(s, (t, f) => f(t));
 }
 
+/// <summary>One field of one call that came back different.</summary>
+/// <param name="Index">The call's position in the recording.</param>
+/// <param name="Command">The call's command line.</param>
+/// <param name="Field">"exitCode", "stdout", "stderr" or "trailer".</param>
+/// <param name="Expected">What the recording holds.</param>
+/// <param name="Actual">What the target returned.</param>
 public sealed record ReplayDifference(int Index, string Command, string Field, string Expected, string Actual);
 
+/// <summary>One call as replayed.</summary>
+/// <param name="Expected">The recorded call.</param>
+/// <param name="Actual">What the target returned.</param>
+/// <param name="Differences">How the two differ; empty when they match.</param>
 public sealed record ReplayedCall(RecordedCall Expected, ShellResult Actual, IReadOnlyList<ReplayDifference> Differences);
 
 /// <summary>The outcome of a replay: per call, what came back and how it differed from the recording.</summary>
 public sealed class ReplayReport(string target, int recordedCalls, IReadOnlyList<ReplayedCall> calls, IReadOnlyList<string> warnings)
 {
+    /// <summary>The name of the target replayed against (<see cref="IReplayTarget.Name"/>).</summary>
     public string Target { get; } = target;
+    /// <summary>How many calls the recording holds.</summary>
     public int RecordedCalls { get; } = recordedCalls;
     /// <summary>The calls that ran (fewer than recorded if <see cref="ReplayOptions.StopAfter"/> cut it short).</summary>
     public IReadOnlyList<ReplayedCall> Calls { get; } = calls;
+    /// <summary>What the replay could not reproduce faithfully, such as app commands the target lacks.</summary>
     public IReadOnlyList<string> Warnings { get; } = warnings;
+    /// <summary>Every difference, call by call.</summary>
     public IEnumerable<ReplayDifference> Differences => this.Calls.SelectMany(c => c.Differences);
+    /// <summary>True when every recorded call ran and none differed.</summary>
     public bool Matches => this.Calls.Count == this.RecordedCalls && this.Calls.All(c => c.Differences.Count == 0);
     /// <summary>The normalizer the comparison used, so the summary points at a line that really differs.</summary>
     public Func<string, string>? Normalize { get; init; }

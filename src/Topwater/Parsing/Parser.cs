@@ -7,6 +7,8 @@ using System.Text;
 
 namespace Topwater.Parsing;
 
+/// <summary>A command line that does not parse.</summary>
+/// <param name="message">The syntax error, as bash words it.</param>
 public sealed class ParseException(string message) : Exception(message)
 {
     /// <summary>The line the error is on (0: not known yet), and for an unexpected token the source line bash echoes.</summary>

@@ -21,10 +21,10 @@ public sealed partial class Shell
     {
         LiteralPart l => l.Text,
         ExpandedTextPart e => e.Text,
-        VariablePart v => await this.ExpandParameterAsync(v.Name, io, ct, v.Quoted),
-        CommandSubPart c => await this.CaptureAsync(c.Source, io, ct),
-        ArithPart a => (await this.ArithExpansionAsync(a.Expr, io, ct)).ToString(CultureInfo.InvariantCulture),
-        ProcSubPart p => await this.ProcessSubstitutionAsync(p.Source, io, ct),
+        VariablePart v => await this.ExpandParameterAsync(v.Name, io, ct, v.Quoted).ConfigureAwait(false),
+        CommandSubPart c => await this.CaptureAsync(c.Source, io, ct).ConfigureAwait(false),
+        ArithPart a => (await this.ArithExpansionAsync(a.Expr, io, ct).ConfigureAwait(false)).ToString(CultureInfo.InvariantCulture),
+        ProcSubPart p => await this.ProcessSubstitutionAsync(p.Source, io, ct).ConfigureAwait(false),
         _ => "",
     };
 
@@ -33,7 +33,7 @@ public sealed partial class Shell
     {
         // each level of $(( $(( ... )) )) re-reads what is inside it, so unbounded nesting is quadratic work
         if (++this._arithDepth > 100) { this._arithDepth = 0; throw new LimitExceeded("arithmetic is nested too deeply"); }
-        try { return Arith.Eval(this, expr.IndexOfAny(['$', '`']) < 0 ? expr : await this.ExpandSingleAsync(new Word(new Lexer(expr).LexQuoted(null)), io, ct)); }
+        try { return Arith.Eval(this, expr.IndexOfAny(['$', '`']) < 0 ? expr : await this.ExpandSingleAsync(new Word(new Lexer(expr).LexQuoted(null)), io, ct).ConfigureAwait(false)); }
         finally
         {
             if (this._arithDepth > 0)
@@ -45,7 +45,7 @@ public sealed partial class Shell
     /// <summary>$(( )): unlike (( )) and let, an error here ends the script, as in bash.</summary>
     private async Task<long> ArithExpansionAsync(string expr, Io io, CancellationToken ct)
     {
-        try { return await this.EvalArithAsync(expr, io, ct); }
+        try { return await this.EvalArithAsync(expr, io, ct).ConfigureAwait(false); }
         catch (ShellException e) { throw this.Fatal(io, e.Message, 1); }
     }
 
@@ -74,7 +74,7 @@ public sealed partial class Shell
     /// <summary>Expands parts[i]; a bad substitution there ends the script, naming the word or quoted string around it.</summary>
     private async Task<string> ExpandPartInAsync(IReadOnlyList<WordPart> parts, int i, Io io, CancellationToken ct)
     {
-        try { return await this.ExpandPartAsync(parts[i], io, ct); }
+        try { return await this.ExpandPartAsync(parts[i], io, ct).ConfigureAwait(false); }
         catch (BadSubstitution e)
         {
             static bool InString(WordPart p) => p.Quoted && p is not LiteralPart { Verbatim: true };
@@ -156,7 +156,7 @@ public sealed partial class Shell
         var sb = new StringBuilder();
         foreach (var part in this.ParamWord(text, quoted).Parts)
         {
-            var t = await this.ExpandPartAsync(part, io, ct);
+            var t = await this.ExpandPartAsync(part, io, ct).ConfigureAwait(false);
             if (sb.Length == 0 && part is LiteralPart { Quoted: false } && this.TildePrefix(t) is var (home, length))
             {
                 t = home + t[length..];
@@ -186,7 +186,7 @@ public sealed partial class Shell
 
             if (this.IndirectTarget(expr) is { } target)
             {
-                return await this.ExpandParameterAsync(target, io, ct, quoted);
+                return await this.ExpandParameterAsync(target, io, ct, quoted).ConfigureAwait(false);
             }
         }
         if (expr.Length > 1 && expr[0] == '#' && ArrayRef(expr[1..]) is { Keys: false, Tail: "" } counted)
@@ -196,10 +196,10 @@ public sealed partial class Shell
                 return (this.GetArray(counted.Name) is { } a ? a.Items.Count : this.LookUp(counted.Name) != null ? 1 : 0).ToString(CultureInfo.InvariantCulture);
             }
 
-            return (this.GetElement(counted.Name, await this.SubscriptAsync(counted.Sub, io, ct)) ?? "").Length.ToString(CultureInfo.InvariantCulture);
+            return (this.GetElement(counted.Name, await this.SubscriptAsync(counted.Sub, io, ct).ConfigureAwait(false)) ?? "").Length.ToString(CultureInfo.InvariantCulture);
         }
         // as one string, ${a[*]} joins with the first character of IFS and ${a[@]} with a space
-        if (await this.ArrayElementsAsync(expr, io, ct, quoted) is { } all)
+        if (await this.ArrayElementsAsync(expr, io, ct, quoted).ConfigureAwait(false) is { } all)
         {
             return string.Join(ArrayRef(expr)!.Value.Sub == "*" ? this.IfsJoiner : " ", all);
         }
@@ -207,9 +207,9 @@ public sealed partial class Shell
         if (ArrayRef(expr) is { Keys: false } one)
         {
             string? element;
-            try { element = this.GetElement(one.Name, await this.SubscriptAsync(one.Sub, io, ct)); }
+            try { element = this.GetElement(one.Name, await this.SubscriptAsync(one.Sub, io, ct).ConfigureAwait(false)); }
             catch (ShellException e) when (e is not FatalError) { io.Err.WriteLine($"{this.ErrPrefix}{e.Message}"); element = null; } // like bash: reported, and the expansion is empty
-            return await this.ElementOpAsync(element, one.Tail, io, ct, quoted);
+            return await this.ElementOpAsync(element, one.Tail, io, ct, quoted).ConfigureAwait(false);
         }
         if (expr.Length > 1 && expr[0] == '#')
         {
@@ -246,7 +246,7 @@ public sealed partial class Shell
             bool missing = op[0] == ':' ? value.Length == 0 : !this.IsSet(name);
             switch (op[^1])
             {
-                case '-': return missing ? await this.ParamWordAsync(word, quoted, io, ct) : value;
+                case '-': return missing ? await this.ParamWordAsync(word, quoted, io, ct).ConfigureAwait(false) : value;
                 case '=':
                     if (!missing)
                     {
@@ -258,13 +258,13 @@ public sealed partial class Shell
                         throw new ShellException(CommandSpec.Format(CommandSpec.Diagnostics.CannotAssign, ("name", name)));
                     }
 
-                    this.SetVar(name, await this.ParamWordAsync(word, quoted, io, ct));
+                    this.SetVar(name, await this.ParamWordAsync(word, quoted, io, ct).ConfigureAwait(false));
                     return this.GetVariable(name);
-                case '+': return missing ? "" : await this.ParamWordAsync(word, quoted, io, ct);
+                case '+': return missing ? "" : await this.ParamWordAsync(word, quoted, io, ct).ConfigureAwait(false);
                 default:
                     if (missing)
                     {
-                        throw this.Fatal(io, $"{name}: {(word.Length > 0 ? await this.ParamWordAsync(word, quoted, io, ct) : op[0] == ':' ? "parameter null or not set" : "parameter not set")}", 127);
+                        throw this.Fatal(io, $"{name}: {(word.Length > 0 ? await this.ParamWordAsync(word, quoted, io, ct).ConfigureAwait(false) : op[0] == ':' ? "parameter null or not set" : "parameter not set")}", 127);
                     }
 
                     return value;
@@ -273,7 +273,7 @@ public sealed partial class Shell
         if (rest[0] is '#' or '%')
         {
             bool longest = rest.Length > 1 && rest[1] == rest[0];
-            var re = Glob.ToRegex(await this.PatternAsync(this.ParamWord(rest[(longest ? 2 : 1)..], quoted), io, ct), slashes: true);
+            var re = Glob.ToRegex(await this.PatternAsync(this.ParamWord(rest[(longest ? 2 : 1)..], quoted), io, ct).ConfigureAwait(false), slashes: true);
             if (rest[0] == '#')
             {
                 for (int i = longest ? value.Length : 0; longest ? i >= 0 : i <= value.Length; i += longest ? -1 : 1)
@@ -313,8 +313,8 @@ public sealed partial class Shell
                 if (body[i] == '"') { for (i++; i < body.Length && body[i] != '"'; i++) { if (body[i] == '\\') { i++; } } continue; }
                 if (body[i] == '/') { slash = i; break; }
             }
-            var pat = Glob.ToRegexBody(await this.PatternAsync(this.ParamWord(slash < 0 ? body : body[..slash], quoted), io, ct), slashes: true);
-            var rep = slash < 0 ? "" : await this.ReplacementAsync(body[(slash + 1)..], quoted, io, ct);
+            var pat = Glob.ToRegexBody(await this.PatternAsync(this.ParamWord(slash < 0 ? body : body[..slash], quoted), io, ct).ConfigureAwait(false), slashes: true);
+            var rep = slash < 0 ? "" : await this.ReplacementAsync(body[(slash + 1)..], quoted, io, ct).ConfigureAwait(false);
             // an empty pattern matches nothing, except at an anchor: ${x/#/pre-} and ${x/%/-post} add to the ends
             if (pat.Length == 0)
             {
@@ -335,7 +335,7 @@ public sealed partial class Shell
         {
             // ${x^} ${x^^} ${x,} ${x,,} ${x~} ${x~~}, optionally only for characters matching a pattern: ${x^^[aeiou]}
             bool every = rest.Length > 1 && rest[1] == rest[0];
-            var only = rest.Length > (every ? 2 : 1) ? Glob.ToRegex(await this.PatternAsync(this.ParamWord(rest[(every ? 2 : 1)..], quoted), io, ct), slashes: true) : null;
+            var only = rest.Length > (every ? 2 : 1) ? Glob.ToRegex(await this.PatternAsync(this.ParamWord(rest[(every ? 2 : 1)..], quoted), io, ct).ConfigureAwait(false), slashes: true) : null;
             var chars = value.ToCharArray();
             for (int i = 0; i < chars.Length && (every || i == 0); i++)
             {
@@ -374,7 +374,7 @@ public sealed partial class Shell
         if (rest[0] == ':')
         {
             var spec = rest[1..].Split(':', 2);
-            long offset = await this.EvalArithAsync(spec[0], io, ct);
+            long offset = await this.EvalArithAsync(spec[0], io, ct).ConfigureAwait(false);
             if (offset < 0)
             {
                 offset += value.Length;
@@ -391,7 +391,7 @@ public sealed partial class Shell
                 return tail;
             }
 
-            long len = await this.EvalArithAsync(spec[1], io, ct);
+            long len = await this.EvalArithAsync(spec[1], io, ct).ConfigureAwait(false);
             if (len < 0 && (len += tail.Length) < 0)
             {
                 throw new ShellException(CommandSpec.Format(CommandSpec.Diagnostics.SubstringNegative, ("expression", spec[1].Trim())));
@@ -430,14 +430,14 @@ public sealed partial class Shell
             this.Errexit = false;
         }
 
-        try { return await this.RunScriptTextAsync(source, io, subshell: true, ct, substitution: true); }
+        try { return await this.RunScriptTextAsync(source, io, subshell: true, ct, substitution: true).ConfigureAwait(false); }
         finally { this.Errexit = errexit; }
     }
 
     private async Task<string> ProcessSubstitutionAsync(string source, Io io, CancellationToken ct)
     {
         var output = new CappedWriter(this);
-        await this.RunSubstitutionAsync(source, io with { Stdin = new StdinBuffer(""), Out = output }, ct);
+        await this.RunSubstitutionAsync(source, io with { Stdin = new StdinBuffer(""), Out = output }, ct).ConfigureAwait(false);
         var path = $"/dev/fd/{63 + this._procSubCount++}";
         using (this.Fs.AsRoot())
         {
@@ -451,7 +451,7 @@ public sealed partial class Shell
     {
         if (ReadFileWord(source) is { } fileWord) // $(< file) is the file's contents
         {
-            var target = await this.ExpandSingleAsync(fileWord, io, ct);
+            var target = await this.ExpandSingleAsync(fileWord, io, ct).ConfigureAwait(false);
             try
             {
                 var text = this.Fs.ReadAllText(this.ResolvePath(target));
@@ -466,7 +466,7 @@ public sealed partial class Shell
             }
         }
         var output = new CappedWriter(this);
-        this.LastExitCode = await this.RunSubstitutionAsync(source, io with { Stdin = new StdinBuffer(""), Out = output }, ct);
+        this.LastExitCode = await this.RunSubstitutionAsync(source, io with { Stdin = new StdinBuffer(""), Out = output }, ct).ConfigureAwait(false);
         return output.ToString().TrimEnd('\n');
     }
 
@@ -493,7 +493,7 @@ public sealed partial class Shell
         var sb = new StringBuilder();
         for (int i = 0; i < word.Parts.Count; i++)
         {
-            var text = await this.ExpandPartInAsync(word.Parts, i, io, ct);
+            var text = await this.ExpandPartInAsync(word.Parts, i, io, ct).ConfigureAwait(false);
             if (i == 0 && word.Parts[i] is LiteralPart { Quoted: false } && this.TildePrefix(text) is var (home, length))
             {
                 text = home + text[length..];
@@ -517,7 +517,7 @@ public sealed partial class Shell
         var sb = new StringBuilder();
         for (int i = 0; i < word.Parts.Count; i++)
         {
-            var text = await this.ExpandPartInAsync(word.Parts, i, io, ct);
+            var text = await this.ExpandPartInAsync(word.Parts, i, io, ct).ConfigureAwait(false);
             if (word.Parts[i] is LiteralPart { Quoted: false } && text.Contains('~'))
             {
                 bool atStart = i == 0 || sb.Length > 0 && sb[^1] == ':';
@@ -534,7 +534,7 @@ public sealed partial class Shell
         var sb = new StringBuilder();
         foreach (var part in word.Parts)
         {
-            var text = await this.ExpandPartAsync(part, io, ct);
+            var text = await this.ExpandPartAsync(part, io, ct).ConfigureAwait(false);
             sb.Append(part.Quoted ? Glob.Escape(text) : text);
         }
         return sb.ToString();
@@ -624,7 +624,7 @@ public sealed partial class Shell
             return null;
         }
 
-        var value = element != null ? this.GetElement(element.Value.Name, await this.SubscriptAsync(element.Value.Sub, io, ct))
+        var value = element != null ? this.GetElement(element.Value.Name, await this.SubscriptAsync(element.Value.Sub, io, ct).ConfigureAwait(false))
             : this.IsSet(match!.Groups[1].Value) ? this.GetVariable(match.Groups[1].Value) : null;
         bool missing = op[0] == ':' ? string.IsNullOrEmpty(value) : value == null;
         if (op[^1] == '-' ? !missing : missing)
@@ -719,13 +719,13 @@ public sealed partial class Shell
                         // ${@:2} and ${@:2:3} slice the parameters, not the characters; ${@:0} starts at $0
                         var spec = slice.Split(':', 2);
                         List<string> all = ["bash", .. this.Positional];
-                        long from = await this.EvalArithAsync(spec[0], io, ct);
+                        long from = await this.EvalArithAsync(spec[0], io, ct).ConfigureAwait(false);
                         if (from < 0)
                         {
                             from += all.Count;
                         }
 
-                        long count = spec.Length == 1 ? all.Count : await this.EvalArithAsync(spec[1], io, ct);
+                        long count = spec.Length == 1 ? all.Count : await this.EvalArithAsync(spec[1], io, ct).ConfigureAwait(false);
                         var items = from < 0 || from > all.Count ? [] : all.Skip((int)from).Take((int)Math.Clamp(count, 0, all.Count)).ToList();
                         if (vp.Quoted && name[0] == '*')
                         {
@@ -738,12 +738,12 @@ public sealed partial class Shell
 
                         continue;
                     }
-                    if (ArrayRef(name) is { Sub: "@" or "*" } ar && (ar.Sub == "@" || !vp.Quoted) && await this.ArrayElementsAsync(name, io, ct, vp.Quoted) is { } elements)
+                    if (ArrayRef(name) is { Sub: "@" or "*" } ar && (ar.Sub == "@" || !vp.Quoted) && await this.ArrayElementsAsync(name, io, ct, vp.Quoted).ConfigureAwait(false) is { } elements)
                     {
                         AddEach(elements, vp.Quoted);
                         continue;
                     }
-                    if (!vp.Quoted && name.AsSpan().IndexOfAny('-', '+') >= 0 && await this.AlternativeWordAsync(name, io, ct) is { } alternative)
+                    if (!vp.Quoted && name.AsSpan().IndexOfAny('-', '+') >= 0 && await this.AlternativeWordAsync(name, io, ct).ConfigureAwait(false) is { } alternative)
                     {
                         parts = [.. parts.Take(i), .. alternative, .. parts.Skip(i + 1)];
                         i--;
@@ -754,7 +754,7 @@ public sealed partial class Shell
                         part = vp with { Name = name };
                     }
                 }
-                var text = part == parts[i] ? await this.ExpandPartInAsync(parts, i, io, ct) : await this.ExpandPartAsync(part, io, ct);
+                var text = part == parts[i] ? await this.ExpandPartInAsync(parts, i, io, ct).ConfigureAwait(false) : await this.ExpandPartAsync(part, io, ct).ConfigureAwait(false);
                 if (part is LiteralPart)
                 {
                     if (i == 0 && !part.Quoted && this.TildePrefix(text) is var (home, length))

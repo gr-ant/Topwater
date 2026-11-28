@@ -11,6 +11,7 @@ namespace Topwater;
 /// <summary>Thrown by commands and the filesystem; becomes "cmd: message" on stderr with the given exit code.</summary>
 public class ShellException(string message, int exitCode = 1) : Exception(message)
 {
+    /// <summary>The exit status the command ends with.</summary>
     public int ExitCode { get; } = exitCode;
 }
 
@@ -22,6 +23,7 @@ public sealed class UsageException(string message) : ShellException(message, 1);
 /// <param name="LinkTarget">For a symbolic link (a stat that didn't follow it): the path it holds. Its Size is that path's length in bytes.</param>
 public readonly record struct FileStat(bool IsDirectory, long Size, DateTime Modified, int Mode, string Owner, int Links = 1, string? LinkTarget = null)
 {
+    /// <summary>True for a symbolic link (a stat that did not follow it).</summary>
     public bool IsSymlink => this.LinkTarget != null;
 
     /// <summary>512-byte blocks in use, as `stat %b` and `ls -s` count them: whole 4 KiB filesystem blocks.</summary>
@@ -131,7 +133,9 @@ public sealed class VirtualFileSystem
         }
     }
 
+    /// <summary>The permission bits of a new file: 0644.</summary>
     public const int DefaultFileMode = 0b110_100_100; // 0644
+    /// <summary>The permission bits of a new directory: 0755.</summary>
     public const int DefaultDirMode = 0b111_101_101;  // 0755
 
     /// <summary>The shell's umask: bits taken away from what the agent's commands create (your own calls create 0644 and 0755).</summary>
@@ -273,7 +277,9 @@ public sealed class VirtualFileSystem
         return "/" + string.Join('/', stack);
     }
 
+    /// <summary>The last segment of a path ("/" for the root).</summary>
     public static string GetName(string path) => Normalize("/", path) is var p && p == "/" ? "/" : p[(p.LastIndexOf('/') + 1)..];
+    /// <summary>The directory that holds a path ("/" for the root and its children).</summary>
     public static string GetParent(string path) => Normalize("/", path) is var p && p.LastIndexOf('/') is var i and > 0 ? p[..i] : "/";
 
     /// <summary>"drwxr-xr-x" style rendering of a mode.</summary>
@@ -450,11 +456,17 @@ public sealed class VirtualFileSystem
 
     /// <param name="follow">false: a symbolic link counts itself (lstat), even one whose target is missing.</param>
     public bool Exists(string path, bool follow = true) => this.Find(path, follow) != null;
+    /// <summary>Whether the path is a directory.</summary>
     public bool IsDirectory(string path, bool follow = true) => this.Find(path, follow) is Dir;
+    /// <summary>Whether the path is a regular file.</summary>
     public bool IsFile(string path, bool follow = true) => this.Find(path, follow) is FileNode;
+    /// <summary>Whether the path itself is a symbolic link.</summary>
     public bool IsSymlink(string path) => this.Find(path, follow: false) is LinkNode;
+    /// <summary>Whether the path exists and its permission bits let the current user read it.</summary>
     public bool CanRead(string path) => this.Find(path) is { } n && this.Allowed(n, 4);
+    /// <summary>Whether the path exists and its permission bits let the current user write it.</summary>
     public bool CanWrite(string path) => this.Find(path) is { } n && this.Allowed(n, 2);
+    /// <summary>Whether the path exists and its permission bits let the current user execute it.</summary>
     public bool CanExecute(string path) => this.Find(path) is { } n && this.Allowed(n, 1);
 
     /// <summary>Whether two paths lead to the same file or directory (`test -ef`): through hard or symbolic links.</summary>
@@ -565,6 +577,7 @@ public sealed class VirtualFileSystem
         spot.Parent.Modified = this.Clock();
     }
 
+    /// <summary>Reads a file as UTF-8 text. Throws <see cref="ShellException"/> when it is missing, a directory or unreadable.</summary>
     public string ReadAllText(string path) => this.ReadNode(path) is var f && f.Data == null ? f.Content : System.Text.Encoding.UTF8.GetString(f.Data);
 
     /// <summary>What `cat` and `&lt;` put on a pipe: like <see cref="ReadAllText"/>, but a binary file's bytes survive (see <see cref="ByteText"/>).</summary>
@@ -583,8 +596,11 @@ public sealed class VirtualFileSystem
         }
     }
 
+    /// <summary>Creates or replaces a file with the text, stored as UTF-8.</summary>
     public void WriteAllText(string path, string content) => this.Write(path, content, null, append: false);
+    /// <summary>Adds the text to the end of a file, creating it when missing.</summary>
     public void AppendAllText(string path, string content) => this.Write(path, content, null, append: true);
+    /// <summary>Creates or replaces a file with a copy of the bytes.</summary>
     public void WriteAllBytes(string path, byte[] data) => this.Write(path, null, (byte[])data.Clone(), append: false);
 
     /// <summary>Mounts a real document from the host for the agent; see <see cref="AddDocument(string, byte[], bool)"/>.</summary>
@@ -681,6 +697,7 @@ public sealed class VirtualFileSystem
         }
     }
 
+    /// <summary>Sets a file's modification time to now, creating an empty file when it is missing.</summary>
     public void Touch(string path)
     {
         if (this.Find(path, out var why) is { } n)
@@ -698,6 +715,7 @@ public sealed class VirtualFileSystem
         }
     }
 
+    /// <summary>Creates a directory; with <paramref name="parents"/>, any missing parents too (<c>mkdir -p</c>).</summary>
     public void CreateDirectory(string path, bool parents = false)
     {
         path = Normalize("/", path);

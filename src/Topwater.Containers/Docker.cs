@@ -25,7 +25,7 @@ public static class Docker
         try
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            await RunAsync(["version", "--format", "{{.Server.Version}}"], cancellationToken: cts.Token);
+            await RunAsync(["version", "--format", "{{.Server.Version}}"], cancellationToken: cts.Token).ConfigureAwait(false);
             return true;
         }
         catch (Exception e) when (e is ContainerException or OperationCanceledException or System.ComponentModel.Win32Exception) { return false; }
@@ -56,20 +56,20 @@ public static class Docker
         {
             var feed = stdin == null ? Task.CompletedTask : Task.Run(async () =>
             {
-                try { await stdin(p.StandardInput.BaseStream); }
+                try { await stdin(p.StandardInput.BaseStream).ConfigureAwait(false); }
                 finally { p.StandardInput.Close(); }
             }, cancellationToken);
             if (readStdout != null)
             {
-                await readStdout(p.StandardOutput.BaseStream);
+                await readStdout(p.StandardOutput.BaseStream).ConfigureAwait(false);
             }
             else
             {
-                output = await p.StandardOutput.ReadToEndAsync(cancellationToken);
+                output = await p.StandardOutput.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
             }
 
-            await feed;
-            await p.WaitForExitAsync(cancellationToken);
+            await feed.ConfigureAwait(false);
+            await p.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
         }
         catch
         {
@@ -78,7 +78,7 @@ public static class Docker
         }
         if (p.ExitCode != 0)
         {
-            throw new ContainerException($"{Executable} {string.Join(' ', psi.ArgumentList.Take(2))} failed (exit {p.ExitCode}): {(await err).Trim()}");
+            throw new ContainerException($"{Executable} {string.Join(' ', psi.ArgumentList.Take(2))} failed (exit {p.ExitCode}): {(await err.ConfigureAwait(false)).Trim()}");
         }
 
         return output;

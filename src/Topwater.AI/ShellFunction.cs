@@ -8,6 +8,7 @@ using Microsoft.Extensions.AI;
 
 namespace Topwater.AI;
 
+/// <summary>Turns a <see cref="Shell"/> into a Microsoft.Extensions.AI function.</summary>
 public static class AIExtensions
 {
     private static readonly ConditionalWeakTable<Shell, SemaphoreSlim> s_gates = new();
@@ -48,8 +49,8 @@ internal sealed class ShellFunction(Shell shell, SemaphoreSlim gate, string desc
             return "bash: the \"command\" argument (a string) is required\n[exit code 2]";
         }
 
-        await gate.WaitAsync(cancellationToken);
-        try { return await BashTool.ExecuteAsync(shell, command, cancellationToken); }
+        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try { return await BashTool.ExecuteAsync(shell, command, cancellationToken).ConfigureAwait(false); }
         finally { gate.Release(); }
     }
 }

@@ -21,6 +21,7 @@ public sealed record ToolResult(string Text, bool IsError = false);
 /// <summary>Calls a tool by its original name with the arguments parsed from the command line.</summary>
 public delegate Task<ToolResult> ToolInvoker(string tool, JsonObject arguments, CancellationToken cancellationToken);
 
+/// <summary>Gives the agent a set of tools as one program (<see cref="RegisterTools"/>).</summary>
 public static class ToolCommandExtensions
 {
     /// <summary>
@@ -82,7 +83,7 @@ internal sealed class ToolGroup(string program, string? description, List<ToolSp
             return 2;
         }
 
-        var result = await invoke(tool.Name, call, ctx.CancellationToken);
+        var result = await invoke(tool.Name, call, ctx.CancellationToken).ConfigureAwait(false);
         var text = result.Text.Length == 0 || result.Text.EndsWith('\n') ? result.Text : result.Text + "\n";
         if (!result.IsError) { ctx.Stdout.Write(text); return 0; }
         ctx.Stderr.Write(text.Length == 0 ? $"{program} {Kebab(tool.Name)}: the tool reported an error\n" : text);

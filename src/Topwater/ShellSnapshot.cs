@@ -92,6 +92,7 @@ public sealed class ShellSnapshot
 
     /// <summary>The agent's user name on the machine the snapshot was taken from.</summary>
     public string User { get; }
+    /// <summary>The host name of the machine the snapshot was taken from.</summary>
     public string Hostname { get; }
     /// <summary>When the snapshot was taken (UTC).</summary>
     public DateTime Created { get; }

@@ -24,7 +24,9 @@ namespace Topwater;
 [AttributeUsage(AttributeTargets.Method)]
 public sealed class CommandAttribute(string name) : Attribute
 {
+    /// <summary>The command name.</summary>
     public string Name { get; } = name;
+    /// <summary>The command's one-line summary.</summary>
     public string Description { get; set; } = "";
 }
 
@@ -264,7 +266,7 @@ internal static class AttributeBinder
 
             if (result is Task task)
             {
-                await task;
+                await task.ConfigureAwait(false);
                 var rt = this._method.ReturnType;
                 result = rt.IsGenericType && rt.GetGenericTypeDefinition() == typeof(Task<>) ? rt.GetProperty("Result")!.GetValue(task) : null;
             }

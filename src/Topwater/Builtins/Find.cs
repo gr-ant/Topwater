@@ -63,7 +63,7 @@ internal sealed class Find
                 code = 1;
                 return;
             }
-            if (depth >= this._minDepth && await expr(new Entry(abs, VirtualFileSystem.GetName(abs), display, depth, start, follow)) && !this._hasAction)
+            if (depth >= this._minDepth && await expr(new Entry(abs, VirtualFileSystem.GetName(abs), display, depth, start, follow)).ConfigureAwait(false) && !this._hasAction)
             {
                 this._ctx.Stdout.WriteLine(display);
             }
@@ -79,7 +79,7 @@ internal sealed class Find
             above.Add((real, display));
             foreach (var name in names)
             {
-                await Walk(VirtualFileSystem.Normalize(abs, name), display.EndsWith('/') ? display + name : display + "/" + name, depth + 1, start, mode == 'L');
+                await Walk(VirtualFileSystem.Normalize(abs, name), display.EndsWith('/') ? display + name : display + "/" + name, depth + 1, start, mode == 'L').ConfigureAwait(false);
             }
 
             above.RemoveAt(above.Count - 1);
@@ -91,13 +91,13 @@ internal sealed class Find
                 var abs = this._ctx.ResolvePath(s);
                 bool follow = mode != 'P' || s.EndsWith('/');
                 if (!fs.Exists(abs, follow) && !fs.Exists(abs, follow: false)) { this._ctx.Stderr.WriteLine("find: " + CommandSpec.Message("find", "cannotRead", ("file", s), ("errno", fs.WhyMissing(abs, follow)))); code = 1; continue; }
-                await Walk(abs, s, 0, s, follow);
+                await Walk(abs, s, 0, s, follow).ConfigureAwait(false);
             }
         }
         catch (QuitSignal) { }
         foreach (var (cmd, paths) in this._batches)
         {
-            if (paths.Count > 0 && await this._ctx.InvokeAsync(cmd.SelectMany(x => x == "{}" ? paths : [x]).ToList()) != 0)
+            if (paths.Count > 0 && await this._ctx.InvokeAsync(cmd.SelectMany(x => x == "{}" ? paths : [x]).ToList()).ConfigureAwait(false) != 0)
             {
                 code = 1;
             }
@@ -134,7 +134,7 @@ internal sealed class Find
             return parts[0];
         }
 
-        return async e => { Shell.CheckStack(); foreach (var p in parts) { if (await p(e)) { return true; } } return false; };
+        return async e => { Shell.CheckStack(); foreach (var p in parts) { if (await p(e).ConfigureAwait(false)) { return true; } } return false; };
     }
 
     private Pred ParseAnd()
@@ -154,7 +154,7 @@ internal sealed class Find
             return parts[0];
         }
 
-        return async e => { Shell.CheckStack(); foreach (var p in parts) { if (!await p(e)) { return false; } } return true; };
+        return async e => { Shell.CheckStack(); foreach (var p in parts) { if (!await p(e).ConfigureAwait(false)) { return false; } } return true; };
     }
 
     private Pred ParseNot()
@@ -162,7 +162,7 @@ internal sealed class Find
         Shell.CheckStack();
         bool negate = false;
         while (this.Is("!") || this.Is("-not")) { this._p++; negate = !negate; }
-        if (negate) { var inner = this.ParseNot(); return async e => !await inner(e); }
+        if (negate) { var inner = this.ParseNot(); return async e => !await inner(e).ConfigureAwait(false); }
         if (this.Is("("))
         {
             this._p++;
@@ -403,7 +403,7 @@ internal sealed class Find
                     this._batches.Add(batch);
                     return e => { batch.Item2.Add(e.Display); return T(true); };
                 }
-                return async e => await this._ctx.InvokeAsync(cmd.Select(x => x.Replace("{}", e.Display)).ToList()) == 0;
+                return async e => await this._ctx.InvokeAsync(cmd.Select(x => x.Replace("{}", e.Display)).ToList()).ConfigureAwait(false) == 0;
             }
             default:
                 throw new ShellException(CommandSpec.Message("find", "unknownPredicate", ("predicate", tok)));

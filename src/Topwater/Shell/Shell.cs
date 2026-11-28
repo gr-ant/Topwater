@@ -32,6 +32,7 @@ public sealed partial class Shell
     private string _cwd = "/";
     private int _condDepth;
 
+    /// <summary>Creates a fresh machine: a standard Linux filesystem, the built-in commands, and the user, host name and limits in <paramref name="options"/>.</summary>
     public Shell(ShellOptions? options = null) : this(options ?? new ShellOptions(), null) { }
 
     /// <param name="forked">The fork's filesystem: when set, the machine isn't seeded and no built-ins are registered (see <see cref="Fork"/>).</param>
@@ -211,12 +212,19 @@ public sealed partial class Shell
     internal static int Oct(string s) => Convert.ToInt32(s, 8);
     private int _procSubCount;
 
+    /// <summary>The options the shell was created with.</summary>
     public ShellOptions Options { get; }
+    /// <summary>The machine's in-memory filesystem.</summary>
     public VirtualFileSystem Fs { get; }
+    /// <summary>The shell's environment variables by name.</summary>
     public Dictionary<string, string> Environment { get; internal set; } = new(StringComparer.Ordinal);
+    /// <summary>The aliases defined with <c>alias</c>, by name.</summary>
     public Dictionary<string, string> Aliases { get; private set; } = new(StringComparer.Ordinal);
+    /// <summary>The command lines run so far, oldest first.</summary>
     public IReadOnlyList<string> History => this._history;
+    /// <summary>Every command the shell can run, built-in and registered, by name.</summary>
     public IReadOnlyDictionary<string, RegisteredCommand> Commands => this._commands;
+    /// <summary>The exit status of the last command line (<c>$?</c>).</summary>
     public int LastExitCode { get; private set; }
 
     internal Dictionary<string, FunctionDef> Functions { get; private set; } = new(StringComparer.Ordinal);
@@ -295,6 +303,7 @@ public sealed partial class Shell
 
     private readonly Dictionary<(string, bool), Word> _paramWords = [];
 
+    /// <summary>The current working directory. Setting it to a path that is not a directory throws <see cref="ShellException"/>.</summary>
     public string Cwd
     {
         get => this._cwd;
@@ -338,7 +347,7 @@ public sealed partial class Shell
     {
         if (this._virtualNow is not { } now)
         {
-            return await body();
+            return await body().ConfigureAwait(false);
         }
 
         var saved = this._virtualDeadline;
@@ -348,7 +357,7 @@ public sealed partial class Shell
             this._virtualDeadline = mine;
         }
 
-        try { return await body(); }
+        try { return await body().ConfigureAwait(false); }
         catch (VirtualTimeout) when (this._virtualNow >= mine) { return null; }
         finally { this._virtualDeadline = saved; }
     }
@@ -381,6 +390,8 @@ public sealed partial class Shell
 
     // ---------- registration ----------
 
+    /// <summary>Adds a command, or replaces the one with the same name, and gives it a program file in /usr/bin and /bin.</summary>
+    /// <returns>This shell, for chaining.</returns>
     public Shell Register(string name, CommandHandler handler, string description = "", string? usage = null)
     {
         // built-ins take their summary and help from spec/ (Generated/CommandSpec.g.cs)
@@ -447,6 +458,8 @@ public sealed partial class Shell
         }
     }
 
+    /// <summary>Adds a synchronous command; see <see cref="Register(string, CommandHandler, string, string?)"/>.</summary>
+    /// <returns>This shell, for chaining.</returns>
     public Shell Register(string name, Func<CommandContext, int> handler, string description = "", string? usage = null) =>
         this.Register(name, ctx => Task.FromResult(handler(ctx)), description, usage);
 
@@ -530,6 +543,7 @@ public sealed partial class Shell
     /// <summary>Lists the source again, keeping the pending changes.</summary>
     public Task RefreshMountAsync(string path, CancellationToken cancellationToken = default) => OffContext.Run(() => this._mounts.RefreshAsync(path, cancellationToken));
 
+    /// <summary>Removes a command and its program file; false when there was no such command.</summary>
     public bool Unregister(string name)
     {
         using (this.Fs.AsRoot())
@@ -548,6 +562,7 @@ public sealed partial class Shell
 
     // ---------- run ----------
 
+    /// <summary>Runs one command line, as the bash tool does. Files, variables and the working directory carry over to the next call.</summary>
     public Task<ShellResult> RunAsync(string commandLine, CancellationToken cancellationToken = default) =>
         OffContext.Run(() => this.RunRecordedAsync(commandLine, cancellationToken));
 
@@ -555,12 +570,12 @@ public sealed partial class Shell
     {
         if (this.Recorder is not { } recorder)
         {
-            return await this.RunCallAsync(commandLine, cancellationToken);
+            return await this.RunCallAsync(commandLine, cancellationToken).ConfigureAwait(false);
         }
 
         var started = this.NowUtc;
         var watch = System.Diagnostics.Stopwatch.StartNew();
-        var result = await this.RunCallAsync(commandLine, cancellationToken);
+        var result = await this.RunCallAsync(commandLine, cancellationToken).ConfigureAwait(false);
         recorder.Add(commandLine, result, watch.Elapsed, started, this.Web?.TakeLog(), this._mounts.TakeLog());
         return result;
     }
@@ -588,17 +603,17 @@ public sealed partial class Shell
             {
                 if (this._mounts.Items.Count > 0)
                 {
-                    await this._mounts.PrepareAsync();
+                    await this._mounts.PrepareAsync().ConfigureAwait(false);
                 }
 
-                code = await this.ExecTopLevelAsync(Parser.Parse(commandLine), io, callToken);
+                code = await this.ExecTopLevelAsync(Parser.Parse(commandLine), io, callToken).ConfigureAwait(false);
             }
             finally
             {
-                await this.RunExitTrapAsync(io, callToken);
+                await this.RunExitTrapAsync(io, callToken).ConfigureAwait(false);
                 if (this._mounts.Items.Count > 0 && DateTime.UtcNow < this._callDeadline)
                 {
-                    await this._mounts.SettleAsync(io.Err);
+                    await this._mounts.SettleAsync(io.Err).ConfigureAwait(false);
                 }
             }
         }

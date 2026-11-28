@@ -95,18 +95,18 @@ public sealed partial class Shell
                 switch (r.Op)
                 {
                     case "<<" or "<<<" or "<":
-                        var input = await this.OpenInputAsync(r, io, ct);
+                        var input = await this.OpenInputAsync(r, io, ct).ConfigureAwait(false);
                         io = r.Fd >= 3 ? io with { Fds = new(io.Fds ?? []) { [r.Fd] = input } } : io with { Stdin = input };
                         break;
                     case ">&" or "<&":
-                        var target = await this.ExpandSingleAsync(r.Target!, io, ct);
+                        var target = await this.ExpandSingleAsync(r.Target!, io, ct).ConfigureAwait(false);
                         object dup = target == "-" ? (r.Op == "<&" ? new StdinBuffer("") : TextWriter.Null)
                             : int.TryParse(target, out var n) && this.Descriptor(n, io) is { } d ? d
                             : throw new ShellException(CommandSpec.Format(CommandSpec.Diagnostics.RedirectFailed, ("target", target), ("reason", int.TryParse(target, out _) ? CommandSpec.Errno.EBADF : CommandSpec.Diagnostics.AmbiguousRedirect)));
                         io = WithFd(io, r.Fd, dup);
                         break;
                     default: // > >> >| &> &>>
-                        var w = await this.OpenOutputAsync(r, io, ct, path => { var sink = new FileSink(this, path); sinks.Add(sink); return sink; });
+                        var w = await this.OpenOutputAsync(r, io, ct, path => { var sink = new FileSink(this, path); sinks.Add(sink); return sink; }).ConfigureAwait(false);
                         io = r.Op.StartsWith('&') ? io with { Out = w, Err = w } : WithFd(io, r.Fd, w);
                         break;
                 }
@@ -122,17 +122,17 @@ public sealed partial class Shell
 
     private async Task<StdinBuffer> OpenInputAsync(Redirect r, Io io, CancellationToken ct) => r.Op switch
     {
-        "<<" => new StdinBuffer(await this.ExpandSingleAsync(r.Here!.Body, io, ct)),
-        "<<<" => new StdinBuffer(await this.ExpandSingleAsync(r.Target!, io, ct) + "\n"),
-        _ => await this.ReadRedirectAsync(r, io, ct),
+        "<<" => new StdinBuffer(await this.ExpandSingleAsync(r.Here!.Body, io, ct).ConfigureAwait(false)),
+        "<<<" => new StdinBuffer(await this.ExpandSingleAsync(r.Target!, io, ct).ConfigureAwait(false) + "\n"),
+        _ => await this.ReadRedirectAsync(r, io, ct).ConfigureAwait(false),
     };
 
     private async Task<StdinBuffer> ReadRedirectAsync(Redirect r, Io io, CancellationToken ct)
     {
-        var target = await this.ExpandSingleAsync(r.Target!, io, ct);
+        var target = await this.ExpandSingleAsync(r.Target!, io, ct).ConfigureAwait(false);
         if (this._mounts.Items.Count > 0)
         {
-            await this._mounts.BeforeAsync("<", [], io.Err, target);
+            await this._mounts.BeforeAsync("<", [], io.Err, target).ConfigureAwait(false);
         }
 
         try { return new StdinBuffer(this.Fs.ReadPipeText(this.ResolvePath(target))); }
@@ -142,7 +142,7 @@ public sealed partial class Shell
     /// <summary>The writer for > >> >| &amp;> &amp;>>: /dev/null, /dev/stdout, /dev/stderr, or a file made by <paramref name="open"/>.</summary>
     private async Task<TextWriter> OpenOutputAsync(Redirect r, Io io, CancellationToken ct, Func<string, TextWriter> open)
     {
-        var target = await this.ExpandSingleAsync(r.Target!, io, ct);
+        var target = await this.ExpandSingleAsync(r.Target!, io, ct).ConfigureAwait(false);
         var path = this.ResolvePath(target);
         if (path == "/dev/null")
         {
@@ -171,7 +171,7 @@ public sealed partial class Shell
 
         if (this._mounts.Items.Count > 0)
         {
-            await this._mounts.BeforeAsync(r.Op.EndsWith(">>") ? ">>" : ">", [], io.Err, target);
+            await this._mounts.BeforeAsync(r.Op.EndsWith(">>") ? ">>" : ">", [], io.Err, target).ConfigureAwait(false);
         }
 
         try
@@ -208,17 +208,17 @@ public sealed partial class Shell
                 object? target;
                 if (r.Op is "<<" or "<<<" or "<")
                 {
-                    target = await this.OpenInputAsync(r, io, ct);
+                    target = await this.OpenInputAsync(r, io, ct).ConfigureAwait(false);
                 }
                 else if (r.Op is ">&" or "<&")
                 {
-                    var t = await this.ExpandSingleAsync(r.Target!, io, ct);
+                    var t = await this.ExpandSingleAsync(r.Target!, io, ct).ConfigureAwait(false);
                     target = t == "-" ? null : int.TryParse(t, out var n) && this.Descriptor(n, io) is { } d ? (d is SwitchWriter sw ? sw.Target : d)
                         : throw new ShellException(CommandSpec.Format(CommandSpec.Diagnostics.RedirectFailed, ("target", t), ("reason", CommandSpec.Errno.EBADF)));
                 }
                 else
                 {
-                    target = await this.OpenOutputAsync(r, io, ct, path => new FileAppender(this.Fs, path));
+                    target = await this.OpenOutputAsync(r, io, ct, path => new FileAppender(this.Fs, path)).ConfigureAwait(false);
                 }
 
                 int named = r.FdVariable == null ? r.Fd

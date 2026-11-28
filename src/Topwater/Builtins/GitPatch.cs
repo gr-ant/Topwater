@@ -1306,7 +1306,7 @@ internal static partial class Git
             while (true)
             {
                 g.Out(SubMsg("bisect", "running", ("command", shown)) + "\n");
-                int code = await g.Ctx.Shell.InvokeAsync(rest, g.Ctx.Io, g.Ctx.CancellationToken);
+                int code = await g.Ctx.Shell.InvokeAsync(rest, g.Ctx.Io, g.Ctx.CancellationToken).ConfigureAwait(false);
                 if (!g.Ctx.Fs.IsDirectory(g.Cwd))
                 {
                     g.Cwd = g.Ctx.Shell.Cwd;

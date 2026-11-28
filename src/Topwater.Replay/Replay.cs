@@ -10,6 +10,7 @@ namespace Topwater.Replay;
 /// <summary>Thrown by <see cref="Replay.AssertMatches"/>; the message is the replay report.</summary>
 public sealed class ReplayMismatchException(ReplayReport report, string message) : Exception(message)
 {
+    /// <summary>The replay report the message was made from.</summary>
     public ReplayReport Report { get; } = report;
 }
 
@@ -39,13 +40,14 @@ public static class Replay
         var recording = Recording.Load(path);
         if (Environment.GetEnvironmentVariable(RerecordVariable) is "1" or "true")
         {
-            await using var target = new ShellTarget(recording.CreateShell(configure));
+            var target = new ShellTarget(recording.CreateShell(configure));
+            await using var targetDisposal = target.ConfigureAwait(false);
             // written back as a .topwater file, whatever the old one was (Load tells them apart by content)
-            (await recording.RerecordAsync(target)).Save(path);
+            (await recording.RerecordAsync(target).ConfigureAwait(false)).Save(path);
             return;
         }
         options ??= new ReplayOptions { Normalize = recording.IsDeterministic ? null : ReplayNormalizers.Volatile };
-        var report = await recording.ReplayAsync(options, configure);
+        var report = await recording.ReplayAsync(options, configure).ConfigureAwait(false);
         if (!report.Matches)
         {
             throw new ReplayMismatchException(report, $"{Path.GetFileName(path)}: {report}\nIf the change is intended, run the test again with {RerecordVariable}=1 to update the recording.");

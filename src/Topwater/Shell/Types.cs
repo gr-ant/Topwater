@@ -10,10 +10,14 @@ using System.Threading.Tasks;
 
 namespace Topwater;
 
+/// <summary>Settings for a <see cref="Shell"/>: who and where the agent is, and the limits on what one call may do.</summary>
 public sealed class ShellOptions
 {
+    /// <summary>The agent's user name (<c>whoami</c>, <c>$USER</c>, the home directory's name).</summary>
     public string User { get; init; } = "agent";
+    /// <summary>The machine's host name (<c>hostname</c>, <c>$HOSTNAME</c>).</summary>
     public string Hostname { get; init; } = "topwater";
+    /// <summary>A filesystem to start from; null (the default): a fresh standard Linux tree.</summary>
     public VirtualFileSystem? FileSystem { get; init; }
     /// <summary>Upper bound on iterations of any single loop, so a runaway `while true` can't hang the agent.</summary>
     public int MaxLoopIterations { get; init; } = 100_000;
@@ -38,6 +42,10 @@ public sealed class ShellOptions
     public int? RandomSeed { get; init; }
 }
 
+/// <summary>What one command line returned.</summary>
+/// <param name="Stdout">Everything the command line wrote to standard output.</param>
+/// <param name="Stderr">Everything it wrote to standard error.</param>
+/// <param name="ExitCode">The exit status of its last command, as <c>$?</c> holds it.</param>
 public sealed record ShellResult(string Stdout, string Stderr, int ExitCode)
 {
     /// <summary>Set when a safety limit ended the call: a bracketed note that <see cref="ToToolOutput"/> always shows last, never cut.</summary>
@@ -63,8 +71,14 @@ public sealed record ShellResult(string Stdout, string Stderr, int ExitCode)
     }
 }
 
+/// <summary>Runs an app command: reads its arguments and stdin from the context, writes to its stdout and stderr, and returns the exit code.</summary>
 public delegate Task<int> CommandHandler(CommandContext context);
 
+/// <summary>A command the shell can run, as <see cref="Shell.Commands"/> lists it.</summary>
+/// <param name="Name">The name it is called by.</param>
+/// <param name="Description">Its one-line summary.</param>
+/// <param name="Usage">The text <c>--help</c> shows, or null.</param>
+/// <param name="Handler">The code that runs it.</param>
 public sealed record RegisteredCommand(string Name, string Description, string? Usage, CommandHandler Handler);
 
 /// <summary>A command's stdin. Shared by every command in a loop body so `while read` consumes it line by line.</summary>
@@ -119,16 +133,25 @@ public sealed class CommandContext
         this.Shell = shell; this.Name = name; this.Args = args; this._stdin = stdin; this.Stdout = stdout; this.Stderr = stderr; this.CancellationToken = ct;
     }
 
+    /// <summary>The shell the command runs in.</summary>
     public Shell Shell { get; }
+    /// <summary>The name the command was called by.</summary>
     public string Name { get; }
+    /// <summary>The arguments after the command name, already expanded.</summary>
     public IReadOnlyList<string> Args { get; }
     /// <summary>Everything piped or redirected into the command ("" when nothing was). Reading it consumes stdin.</summary>
     public string StdinText => this._stdinText ??= this._stdin.ReadAll();
+    /// <summary>Standard input as a reader over <see cref="StdinText"/>; reading it consumes stdin.</summary>
     public TextReader Stdin => new StringReader(this.StdinText);
+    /// <summary>The command's standard output.</summary>
     public TextWriter Stdout { get; }
+    /// <summary>The command's standard error.</summary>
     public TextWriter Stderr { get; }
+    /// <summary>Cancelled when the call's time limit passes or the caller cancels the call.</summary>
     public CancellationToken CancellationToken { get; }
+    /// <summary>The shell's filesystem (<see cref="Shell.Fs"/>).</summary>
     public VirtualFileSystem Fs => this.Shell.Fs;
+    /// <summary>Makes a path the agent gave absolute, relative to the current directory.</summary>
     public string ResolvePath(string path) => this.Shell.ResolvePath(path);
 
     /// <summary>Reads one line of stdin (without the newline), or null at end of input.</summary>

@@ -7,6 +7,7 @@ using System.Linq;
 using System.Net.Http;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace Topwater;
 
@@ -16,7 +17,9 @@ namespace Topwater;
 /// </summary>
 public sealed class ApiEndpoint(string baseUrl)
 {
+    /// <summary>The URL every request goes under; https unless <see cref="AllowHttp"/>.</summary>
     public string BaseUrl { get; } = baseUrl;
+    /// <summary>What the API is for, listed with its alias in the command's help.</summary>
     public string? Description { get; init; }
     /// <summary>Returns the credential header's value (e.g. <c>"Bearer " + token</c>). Called in host code for every request; never shown to the agent.</summary>
     public Func<string>? Auth { get; init; }
@@ -28,11 +31,13 @@ public sealed class ApiEndpoint(string baseUrl)
     public IReadOnlyList<string>? Paths { get; init; }
     /// <summary>Permit a plain <c>http://</c> base URL (local test servers). The credential then travels unencrypted.</summary>
     public bool AllowHttp { get; init; }
+    /// <summary>Longest one request may take; past it the command fails.</summary>
     public TimeSpan Timeout { get; init; } = TimeSpan.FromSeconds(30);
     /// <summary>Response bodies beyond this are dropped, with a note on stderr.</summary>
     public int MaxResponseBytes { get; init; } = 1_000_000;
 }
 
+/// <summary>Gives the agent HTTP APIs through one command (<see cref="RegisterApi"/>).</summary>
 public static class ApiCommandExtensions
 {
     // headers that cannot carry a credential, change the destination or smuggle a second request
@@ -241,16 +246,17 @@ public static class ApiCommandExtensions
             bool truncated;
             try
             {
-                response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+                response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
                 using (response)
                 {
                     // read past the cap by the longest secret, so a credential cut in half at the cap still gets scrubbed
                     int limit = ep.MaxResponseBytes + (secrets.Length > 0 ? secrets[0].Length : 0);
                     var buffer = new MemoryStream();
-                    await using (var stream = await response.Content.ReadAsStreamAsync(timeout.Token))
+                    var stream = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
+                    await using (stream.ConfigureAwait(false))
                     {
                         var chunk = new byte[16384];
-                        for (int n; buffer.Length <= limit && (n = await stream.ReadAsync(chunk, timeout.Token)) > 0;)
+                        for (int n; buffer.Length <= limit && (n = await stream.ReadAsync(chunk, timeout.Token).ConfigureAwait(false)) > 0;)
                         {
                             buffer.Write(chunk, 0, (int)Math.Min(n, limit + 1 - buffer.Length));
                         }

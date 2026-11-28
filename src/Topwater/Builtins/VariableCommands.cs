@@ -192,7 +192,7 @@ internal static partial class Builtins
 
                         continue; // plain unset passes over what can be neither a variable nor a function, silently
                     }
-                    var a = await ctx.Shell.ExpandSubscriptAsync(arg, ctx.Io, ctx.CancellationToken);
+                    var a = await ctx.Shell.ExpandSubscriptAsync(arg, ctx.Io, ctx.CancellationToken).ConfigureAwait(false);
                     // with neither -v nor -f, a name that is no variable but a function unsets the function
                     if (flags.Contains('f') || !flags.Contains('v') && !ctx.Shell.IsVariableSet(a) && ctx.Shell.Functions.ContainsKey(a))
                     {
@@ -307,7 +307,7 @@ internal static partial class Builtins
                     args[0] = path;
                 }
 
-                return await sh.InvokeAsync(args, ctx.Io, ctx.CancellationToken, skipFunctions: true);
+                return await sh.InvokeAsync(args, ctx.Io, ctx.CancellationToken, skipFunctions: true).ConfigureAwait(false);
             }
             finally
             {

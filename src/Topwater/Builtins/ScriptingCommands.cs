@@ -267,7 +267,7 @@ internal static partial class Builtins
                     throw new ShellException(CommandSpec.Message(ctx.Name, "cOptionArgument"), 2);
                 }
 
-                return await sh.RunScriptTextAsync(args[0], io, subshell: true, ctx.CancellationToken, args.Skip(2).ToList(), new(args.ElementAtOrDefault(1) ?? ctx.Name, null, Setup, login));
+                return await sh.RunScriptTextAsync(args[0], io, subshell: true, ctx.CancellationToken, args.Skip(2).ToList(), new(args.ElementAtOrDefault(1) ?? ctx.Name, null, Setup, login)).ConfigureAwait(false);
             }
             if (args.Count == 0)
             {
@@ -276,7 +276,7 @@ internal static partial class Builtins
                     throw new ShellException(CommandSpec.Message(ctx.Name, "filenameRequired"), 2);
                 }
 
-                return await sh.RunScriptTextAsync(ctx.StdinText, io with { Stdin = new StdinBuffer("") }, subshell: true, ctx.CancellationToken, [], new(ctx.Name, null, Setup, login));
+                return await sh.RunScriptTextAsync(ctx.StdinText, io with { Stdin = new StdinBuffer("") }, subshell: true, ctx.CancellationToken, [], new(ctx.Name, null, Setup, login)).ConfigureAwait(false);
             }
             string text;
             try { text = ctx.Fs.ReadAllText(ctx.ResolvePath(args[0])); }
@@ -288,11 +288,11 @@ internal static partial class Builtins
             }
             if (isBash)
             {
-                return await sh.RunScriptTextAsync(text, io, subshell: true, ctx.CancellationToken, args.Skip(1).ToList(), new(args[0], args[0], Setup, login));
+                return await sh.RunScriptTextAsync(text, io, subshell: true, ctx.CancellationToken, args.Skip(1).ToList(), new(args[0], args[0], Setup, login)).ConfigureAwait(false);
             }
 
             sh.SourceDepth++;
-            try { return await sh.RunScriptTextAsync(text, io, subshell: false, ctx.CancellationToken, args.Count > 1 ? args.Skip(1).ToList() : null, sourced: args[0]); }
+            try { return await sh.RunScriptTextAsync(text, io, subshell: false, ctx.CancellationToken, args.Count > 1 ? args.Skip(1).ToList() : null, sourced: args[0]).ConfigureAwait(false); }
             catch (ReturnSignal r) { return r.Code; }   // `return` in a sourced file ends that file only
             finally { sh.SourceDepth--; }
         };
@@ -609,7 +609,7 @@ internal static partial class Builtins
                 return 0;
             }
 
-            throw new ExitSignal(await ctx.Shell.InvokeAsync(args, ctx.Io, ctx.CancellationToken, skipFunctions: true));
+            throw new ExitSignal(await ctx.Shell.InvokeAsync(args, ctx.Io, ctx.CancellationToken, skipFunctions: true).ConfigureAwait(false));
         });
 
         shell.Register("hash", ctx =>
@@ -730,7 +730,7 @@ internal static partial class Builtins
                 var env = ctx.Shell.Environment;
                 var saved = env.GetValueOrDefault("PATH");
                 env["PATH"] = "/bin:/usr/bin";
-                try { return await ctx.Shell.InvokeAsync(args, ctx.Io, ctx.CancellationToken, skipFunctions: true); }
+                try { return await ctx.Shell.InvokeAsync(args, ctx.Io, ctx.CancellationToken, skipFunctions: true).ConfigureAwait(false); }
                 finally
                 {
                     if (saved == null)
@@ -745,7 +745,7 @@ internal static partial class Builtins
             }
             if (!describe)
             {
-                return await ctx.Shell.InvokeAsync(args, ctx.Io, ctx.CancellationToken, skipFunctions: true);
+                return await ctx.Shell.InvokeAsync(args, ctx.Io, ctx.CancellationToken, skipFunctions: true).ConfigureAwait(false);
             }
 
             int code = 0;

@@ -1334,7 +1334,7 @@ internal static partial class Builtins
                     ctx.Stderr.WriteLine("xargs: " + CommandSpec.Message("xargs", "cannotRun", ("command", argv[0]), ("errno", error)));
                     return error == CommandSpec.Errno.EACCES ? 126 : 127;
                 }
-                var rc = await ctx.InvokeAsync(argv);
+                var rc = await ctx.InvokeAsync(argv).ConfigureAwait(false);
                 if (rc == 127)
                 {
                     return 127;

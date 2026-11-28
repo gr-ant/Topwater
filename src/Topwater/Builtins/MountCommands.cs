@@ -53,7 +53,7 @@ internal static partial class Builtins
         {
             if (a.Has('r'))
             {
-                try { await mounts.RefreshAsync(m.Path); }
+                try { await mounts.RefreshAsync(m.Path).ConfigureAwait(false); }
                 catch (SourceFailure e)
                 {
                     ctx.Stderr.WriteLine($"mount: {m.Path}: {e.Safe}");

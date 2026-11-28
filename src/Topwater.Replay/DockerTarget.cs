@@ -13,6 +13,7 @@ using System.Threading.Tasks;
 
 namespace Topwater.Replay;
 
+/// <summary>Options for <see cref="DockerTarget"/>.</summary>
 public sealed class DockerTargetOptions
 {
     /// <summary>The base image. The default is the release Topwater imitates.</summary>
@@ -32,6 +33,7 @@ public sealed class DockerTargetOptions
     /// 64 MiB, is twice what one Topwater call can print at the default <see cref="ShellOptions.MaxStringBytes"/>.
     /// </summary>
     public long MaxOutputBytes { get; init; } = 64L << 20;
+    /// <summary>The docker program to run: a name on PATH or a path.</summary>
     public string Docker { get; init; } = "docker";
 }
 
@@ -52,6 +54,7 @@ public sealed class DockerTarget : IReplayTarget
         this._o = o; this._container = container; this._user = user; this._env = env; this.Name = "docker " + image;
     }
 
+    /// <inheritdoc/>
     public string Name { get; }
 
     /// <summary>Starts a container holding <paramref name="start"/>'s machine. Throws when docker isn't usable.</summary>
@@ -61,7 +64,7 @@ public sealed class DockerTarget : IReplayTarget
     private static async Task<DockerTarget> StartCoreAsync(ShellSnapshot start, DockerTargetOptions? options, CancellationToken ct)
     {
         var o = options ?? new DockerTargetOptions();
-        var image = await EnsureImageAsync(o, ct);
+        var image = await EnsureImageAsync(o, ct).ConfigureAwait(false);
         var shell = new Shell(new ShellOptions { User = start.User, Hostname = start.Hostname, MaxFileSystemBytes = long.MaxValue, MaxExtractEntries = int.MaxValue });
         shell.Restore(start);
         var pristine = new Shell(new ShellOptions { User = start.User, Hostname = start.Hostname });
@@ -84,7 +87,7 @@ public sealed class DockerTarget : IReplayTarget
         }
 
         run.AddRange([image, "sleep", "infinity"]);
-        await RunDockerAsync(o, run, null, ct, check: true);
+        await RunDockerAsync(o, run, null, ct, check: true).ConfigureAwait(false);
         // by number, not by name: the snapshot's files replace /etc/passwd, so a name could map to any uid. Only a root snapshot
         // runs as root (with the three capabilities above)
         var id = start.User == "root" ? "0:0" : "1000:1000";
@@ -108,10 +111,10 @@ public sealed class DockerTarget : IReplayTarget
             }
 
             setup.Append($"mkdir -p {StateDir}\nchown {user} {StateDir}\n");
-            await target.ExecAsync(["-u", "root"], ["bash", "-c", setup.ToString()], null, ct, check: true);
+            await target.ExecAsync(["-u", "root"], ["bash", "-c", setup.ToString()], null, ct, check: true).ConfigureAwait(false);
             if (tar.Length > 0)
             {
-                await target.ExecAsync(["-i", "-u", "root"], ["tar", "-xpf", "-", "-C", "/", "--numeric-owner"], tar, ct, check: true);
+                await target.ExecAsync(["-i", "-u", "root"], ["tar", "-xpf", "-", "-C", "/", "--numeric-owner"], tar, ct, check: true).ConfigureAwait(false);
             }
 
             // the session: exported variables become the environment, the rest (and functions) the saved state
@@ -125,13 +128,13 @@ public sealed class DockerTarget : IReplayTarget
             }
 
             var state = Encoding.UTF8.GetBytes(env.ToString());
-            await target.ExecAsync(["-i", "-u", id], ["bash", "-c", $"cat > {StateDir}/env && printf %s {Quote(shell.Cwd)} > {StateDir}/cwd"], state, ct, check: true);
+            await target.ExecAsync(["-i", "-u", id], ["bash", "-c", $"cat > {StateDir}/env && printf %s {Quote(shell.Cwd)} > {StateDir}/cwd"], state, ct, check: true).ConfigureAwait(false);
             target._env.AddRange(new[] { "HOME", "USER", "LOGNAME", "SHELL", "PATH", "LANG", "TERM" }.Where(shell.Environment.ContainsKey).Select(k => $"{k}={shell.Environment[k]}"));
             return target;
         }
         catch
         {
-            await target.DisposeAsync();
+            await target.DisposeAsync().ConfigureAwait(false);
             throw;
         }
     }
@@ -142,7 +145,7 @@ public sealed class DockerTarget : IReplayTarget
 
     private static async Task<bool> IsAvailableCoreAsync(string docker)
     {
-        try { return (await RunDockerAsync(new DockerTargetOptions { Docker = docker }, ["version", "--format", "{{.Server.Version}}"], null, default)).Code == 0; }
+        try { return (await RunDockerAsync(new DockerTargetOptions { Docker = docker }, ["version", "--format", "{{.Server.Version}}"], null, default).ConfigureAwait(false)).Code == 0; }
         catch (System.ComponentModel.Win32Exception) { return false; }
     }
 
@@ -170,6 +173,7 @@ public sealed class DockerTarget : IReplayTarget
         eval "$1"
         """;
 
+    /// <inheritdoc/>
     public Task<ShellResult> RunAsync(string command, CancellationToken cancellationToken = default) =>
         OffContext.Run(() => this.RunCoreAsync(command, cancellationToken));
 
@@ -182,13 +186,14 @@ public sealed class DockerTarget : IReplayTarget
         }
 
         var seconds = Math.Max(1, (int)this._o.CallTimeout.TotalSeconds).ToString(System.Globalization.CultureInfo.InvariantCulture);
-        var (code, stdout, stderr) = await this.ExecAsync(flags, ["timeout", "-k", "5", seconds, "bash", "-c", Wrapper, "bash", command], null, cancellationToken);
+        var (code, stdout, stderr) = await this.ExecAsync(flags, ["timeout", "-k", "5", seconds, "bash", "-c", Wrapper, "bash", command], null, cancellationToken).ConfigureAwait(false);
         return new ShellResult(stdout, stderr, code);
     }
 
+    /// <summary>Removes the container.</summary>
     public async ValueTask DisposeAsync()
     {
-        try { await RunDockerAsync(this._o, ["rm", "-f", this._container], null, default); } catch (Exception) { /* best effort */ }
+        try { await RunDockerAsync(this._o, ["rm", "-f", this._container], null, default).ConfigureAwait(false); } catch (Exception) { /* best effort */ }
     }
 
     private Task<(int Code, string Stdout, string Stderr)> ExecAsync(List<string> flags, IEnumerable<string> argv, byte[]? stdin, CancellationToken ct, bool check = false) =>
@@ -205,18 +210,18 @@ public sealed class DockerTarget : IReplayTarget
         using var p = Process.Start(psi)!;
         async Task<string> Read(Stream s)
         {
-            try { return await ReadCappedAsync(s, o.MaxOutputBytes, args.Take(2), ct); }
+            try { return await ReadCappedAsync(s, o.MaxOutputBytes, args.Take(2), ct).ConfigureAwait(false); }
             catch { try { p.Kill(entireProcessTree: true); } catch (Exception) { /* already gone */ } throw; }
         }
         var outTask = Read(p.StandardOutput.BaseStream);
         var errTask = Read(p.StandardError.BaseStream);
         if (stdin != null)
         {
-            await p.StandardInput.BaseStream.WriteAsync(stdin, ct);
+            await p.StandardInput.BaseStream.WriteAsync(stdin, ct).ConfigureAwait(false);
             p.StandardInput.Close();
         }
-        await p.WaitForExitAsync(ct);
-        var result = (p.ExitCode, await outTask, await errTask);
+        await p.WaitForExitAsync(ct).ConfigureAwait(false);
+        var result = (p.ExitCode, await outTask.ConfigureAwait(false), await errTask.ConfigureAwait(false));
         if (check && result.ExitCode != 0)
         {
             throw new InvalidOperationException($"docker {string.Join(' ', args.Take(3))} failed ({result.ExitCode}): {result.Item3.Trim()}");
@@ -230,7 +235,7 @@ public sealed class DockerTarget : IReplayTarget
         var ms = new MemoryStream();
         var buffer = new byte[81920];
         int n;
-        while ((n = await s.ReadAsync(buffer, ct)) > 0)
+        while ((n = await s.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
         {
             if (ms.Length + n > max)
             {
@@ -251,12 +256,12 @@ public sealed class DockerTarget : IReplayTarget
 
         var dockerfile = $"FROM {o.Image}\nRUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends {string.Join(' ', o.Packages)} && rm -rf /var/lib/apt/lists/*\n";
         var tag = "topwater-replay:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(dockerfile)))[..12].ToLowerInvariant();
-        if ((await RunDockerAsync(o, ["image", "inspect", tag], null, ct)).Code == 0)
+        if ((await RunDockerAsync(o, ["image", "inspect", tag], null, ct).ConfigureAwait(false)).Code == 0)
         {
             return tag;
         }
 
-        await RunDockerAsync(o, ["build", "-t", tag, "-"], Encoding.UTF8.GetBytes(dockerfile), ct, check: true);
+        await RunDockerAsync(o, ["build", "-t", tag, "-"], Encoding.UTF8.GetBytes(dockerfile), ct, check: true).ConfigureAwait(false);
         return tag;
     }
 

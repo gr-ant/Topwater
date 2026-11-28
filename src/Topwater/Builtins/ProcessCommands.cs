@@ -218,7 +218,7 @@ internal static partial class Builtins
             }
 
             var total = ctx.Args.Aggregate(TimeSpan.Zero, (t, a) => t + ParseDuration(a));
-            await ctx.Shell.SleepAsync(total, ctx.CancellationToken);
+            await ctx.Shell.SleepAsync(total, ctx.CancellationToken).ConfigureAwait(false);
             return 0;
         });
 
@@ -237,14 +237,14 @@ internal static partial class Builtins
             }
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ctx.CancellationToken);
             cts.CancelAfter(ParseDuration(args[0]));
-            try { return await ctx.Shell.WithVirtualTimeoutAsync(ParseDuration(args[0]), () => ctx.Shell.InvokeAsync(args.Skip(1).ToList(), ctx.Io, cts.Token)) ?? 124; }
+            try { return await ctx.Shell.WithVirtualTimeoutAsync(ParseDuration(args[0]), () => ctx.Shell.InvokeAsync(args.Skip(1).ToList(), ctx.Io, cts.Token)).ConfigureAwait(false) ?? 124; }
             catch (OperationCanceledException) when (!ctx.CancellationToken.IsCancellationRequested) { return 124; }
         });
 
         shell.Register("time", async ctx =>
         {
             var elapsed = ctx.Shell.StartTimer();
-            int code = ctx.Args.Count == 0 ? 0 : await ctx.Shell.InvokeAsync(ctx.Args.ToList(), ctx.Io, ctx.CancellationToken);
+            int code = ctx.Args.Count == 0 ? 0 : await ctx.Shell.InvokeAsync(ctx.Args.ToList(), ctx.Io, ctx.CancellationToken).ConfigureAwait(false);
             var t = elapsed();
             ctx.Stderr.Write($"\nreal\t{(int)t.TotalMinutes}m{t.TotalSeconds % 60:0.000}s\nuser\t0m0.000s\nsys\t0m0.000s\n");
             return code;

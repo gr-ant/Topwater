@@ -9,6 +9,7 @@ namespace Topwater.Containers;
 /// <summary>Something that didn't make the move, and why.</summary>
 public sealed record ContainerReportItem(string What, string Why)
 {
+    /// <summary>"what: why".</summary>
     public override string ToString() => $"{this.What}: {this.Why}";
 }
 
@@ -27,6 +28,7 @@ public sealed class ContainerReport
 
     internal void Skip(string what, string why) => this._notCarried.Add(new(what, why));
 
+    /// <summary>The counts, then one line per thing not carried.</summary>
     public override string ToString() =>
         $"{this.Carried.Count} paths carried, {this.Deleted.Count} deleted, {this.NotCarried.Count} not carried"
         + string.Concat(this.NotCarried.Select(i => "\n  " + i));

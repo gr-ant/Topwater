@@ -776,7 +776,7 @@ internal static partial class Git
         try
         {
             // bisect run awaits the commands it runs
-            return s_asyncHandlers.TryGetValue(sub, out var run) ? await run(g, rest) : s_handlers[sub](g, rest);
+            return s_asyncHandlers.TryGetValue(sub, out var run) ? await run(g, rest).ConfigureAwait(false) : s_handlers[sub](g, rest);
         }
         catch (RegexMatchTimeoutException e)
         {

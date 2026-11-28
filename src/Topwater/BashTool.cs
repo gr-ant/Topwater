@@ -10,8 +10,10 @@ namespace Topwater;
 /// <summary>The single tool definition to give the model. Wire its "command" input to <see cref="Shell.RunAsync"/>.</summary>
 public static class BashTool
 {
+    /// <summary>The tool's name: "bash".</summary>
     public const string Name = "bash";
 
+    /// <summary>The tool's description for the model.</summary>
     public const string Description =
         "Run a command in a sandboxed Linux shell (bash). The working directory, environment variables and files persist between calls. " +
         "Standard command-line tools are available (ls, cat, grep, sed, awk, jq, find, sort, diff, git, ...); git works on local repositories. " +
@@ -46,6 +48,7 @@ public static class BashTool
         _ => $" `{m.Path}` is a folder from outside; your changes there are saved to it after each command.",
     }));
 
+    /// <summary>The tool's input schema: one required string, "command".</summary>
     public const string InputSchemaJson = """
         {
           "type": "object",
@@ -58,5 +61,5 @@ public static class BashTool
 
     /// <summary>Runs the model's command and returns the text to send back as the tool result.</summary>
     public static Task<string> ExecuteAsync(Shell shell, string command, CancellationToken cancellationToken = default) =>
-        OffContext.Run(async () => (await shell.RunAsync(command, cancellationToken)).ToToolOutput());
+        OffContext.Run(async () => (await shell.RunAsync(command, cancellationToken).ConfigureAwait(false)).ToToolOutput());
 }

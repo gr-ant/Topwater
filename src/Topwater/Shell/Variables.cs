@@ -437,7 +437,7 @@ public sealed partial class Shell
             bool missing = items.Count == 0 || op[0] == ':' && string.Join(r.Sub == "*" ? this.IfsJoiner : " ", items).Length == 0;
             if (op.EndsWith('?') && missing)
             {
-                throw this.Fatal(io, $"{r.Name}[{r.Sub}]: {(word.Length > 0 ? await this.ParamWordAsync(word, quoted, io, ct) : "parameter null or not set")}", 127);
+                throw this.Fatal(io, $"{r.Name}[{r.Sub}]: {(word.Length > 0 ? await this.ParamWordAsync(word, quoted, io, ct).ConfigureAwait(false) : "parameter null or not set")}", 127);
             }
 
             if (op.EndsWith('=') && missing)
@@ -447,12 +447,12 @@ public sealed partial class Shell
 
             if (op.EndsWith('-'))
             {
-                return missing ? [await this.ParamWordAsync(word, quoted, io, ct)] : items;
+                return missing ? [await this.ParamWordAsync(word, quoted, io, ct).ConfigureAwait(false)] : items;
             }
 
             if (op.EndsWith('+'))
             {
-                return missing ? [] : [await this.ParamWordAsync(word, quoted, io, ct)];
+                return missing ? [] : [await this.ParamWordAsync(word, quoted, io, ct).ConfigureAwait(false)];
             }
 
             return items;
@@ -460,8 +460,8 @@ public sealed partial class Shell
         if (r.Tail[0] == ':')
         {
             var spec = r.Tail[1..].Split(':', 2);
-            long from = await this.EvalArithAsync(spec[0], io, ct);
-            long count = spec.Length == 1 ? long.MaxValue : await this.EvalArithAsync(spec[1], io, ct);
+            long from = await this.EvalArithAsync(spec[0], io, ct).ConfigureAwait(false);
+            long count = spec.Length == 1 ? long.MaxValue : await this.EvalArithAsync(spec[1], io, ct).ConfigureAwait(false);
             if (count < 0)
             {
                 throw new ShellException(CommandSpec.Format(CommandSpec.Diagnostics.SubstringNegative, ("expression", spec[1].Trim())));
@@ -499,7 +499,7 @@ public sealed partial class Shell
         var result = new List<string>();
         foreach (var item in items)
         {
-            result.Add(await this.ElementOpAsync(item, r.Tail, io, ct, quoted));
+            result.Add(await this.ElementOpAsync(item, r.Tail, io, ct, quoted).ConfigureAwait(false));
         }
 
         return result;
@@ -524,24 +524,24 @@ public sealed partial class Shell
             this.Environment[ScratchVariable] = value;
         }
 
-        try { return await this.ExpandParameterAsync(ScratchVariable + rest, io, ct, quoted); }
+        try { return await this.ExpandParameterAsync(ScratchVariable + rest, io, ct, quoted).ConfigureAwait(false); }
         finally { this.Environment.Remove(ScratchVariable); }
     }
 
     /// <summary>`unset 'a[${#a[@]}-1]'`: name[sub] with the subscript's expansions done (the subscript stays text otherwise).</summary>
     internal async Task<string> ExpandSubscriptAsync(string target, Io io, CancellationToken ct) =>
-        ArrayRef(target) is { Keys: false, Tail: "" } r && r.Sub.IndexOfAny(['$', '`']) >= 0 ? $"{r.Name}[{await this.SubscriptAsync(r.Sub, io, ct)}]" : target;
+        ArrayRef(target) is { Keys: false, Tail: "" } r && r.Sub.IndexOfAny(['$', '`']) >= 0 ? $"{r.Name}[{await this.SubscriptAsync(r.Sub, io, ct).ConfigureAwait(false)}]" : target;
 
     private async Task<string> SubscriptAsync(string sub, Io io, CancellationToken ct) =>
-        sub.IndexOfAny(['$', '`', '"', '\'']) < 0 ? sub : await this.ExpandSingleAsync(new Word(new Lexer(Unquote(sub)).LexQuoted(null)), io, ct);
+        sub.IndexOfAny(['$', '`', '"', '\'']) < 0 ? sub : await this.ExpandSingleAsync(new Word(new Lexer(Unquote(sub)).LexQuoted(null)), io, ct).ConfigureAwait(false);
 
     private async Task AssignArrayAsync(Assignment a, Io io, CancellationToken ct)
     {
         var name = this.Resolve(a.Name);
         if (a.Elements == null)
         {
-            var key = await this.ExpandSingleAsync(a.Index!, io, ct);
-            var value = await this.ExpandAssignmentAsync(a.Value, io, ct);
+            var key = await this.ExpandSingleAsync(a.Index!, io, ct).ConfigureAwait(false);
+            var value = await this.ExpandAssignmentAsync(a.Value, io, ct).ConfigureAwait(false);
             if (this.Xtrace)
             {
                 io.Err.WriteLine($"+ {name}[{key}]{(a.Append ? "+=" : "=")}{TraceQuote(value)}");
@@ -566,11 +566,11 @@ public sealed partial class Shell
             // [key]=value sets that element; anything else is appended, after the usual splitting and globbing
             if (w.Parts is [LiteralPart { Quoted: false, Text: ['[', ..] }, ..] && Parser.SplitSubscript(w, 1) is var (index, element, _))
             {
-                target.Set(this.ArrayKey(target, await this.ExpandSingleAsync(index, io, ct)), await this.ExpandSingleAsync(element, io, ct));
+                target.Set(this.ArrayKey(target, await this.ExpandSingleAsync(index, io, ct).ConfigureAwait(false)), await this.ExpandSingleAsync(element, io, ct).ConfigureAwait(false));
             }
             else
             {
-                foreach (var field in await this.ExpandWordsAsync([w], io, ct))
+                foreach (var field in await this.ExpandWordsAsync([w], io, ct).ConfigureAwait(false))
                 {
                     target.Set(target.Next.ToString(CultureInfo.InvariantCulture), field);
                 }
@@ -606,7 +606,7 @@ public sealed partial class Shell
             if (assignment is { Elements: not null })
             {
                 this.DeclareArray(assignment.Name, assoc, local);
-                await this.AssignArrayAsync(assignment, io, ct);
+                await this.AssignArrayAsync(assignment, io, ct).ConfigureAwait(false);
             }
             else if (assignment == null && (assoc || flags.Contains('a')) && w.UnquotedLiteral is { } name && Parser.IsName(name))
             {

@@ -31,13 +31,16 @@ public sealed class McpMount : IAsyncDisposable
         this.Client = client; this.Tools = tools; this._ownsClient = ownsClient;
     }
 
+    /// <summary>The MCP client the tools are called through.</summary>
     public McpClient Client { get; }
     /// <summary>MCP names of the tools exposed to the agent.</summary>
     public IReadOnlyList<string> Tools { get; }
 
+    /// <summary>Disposes <see cref="Client"/> when the mount started it.</summary>
     public ValueTask DisposeAsync() => this._ownsClient ? this.Client.DisposeAsync() : ValueTask.CompletedTask;
 }
 
+/// <summary>Mounts MCP servers in a shell as programs.</summary>
 public static class McpExtensions
 {
     /// <summary>
@@ -56,14 +59,14 @@ public static class McpExtensions
     private static async Task<McpMount> StartAndMountAsync(Shell shell, string program, string command, IEnumerable<string>? arguments, McpMountOptions? options, CancellationToken cancellationToken)
     {
         var transport = new StdioClientTransport(new StdioClientTransportOptions { Name = program, Command = command, Arguments = arguments?.ToList() });
-        var client = await McpClient.CreateAsync(transport, cancellationToken: cancellationToken);
-        try { return await MountAsync(shell, program, client, options, ownsClient: true, cancellationToken); }
-        catch { await client.DisposeAsync(); throw; }
+        var client = await McpClient.CreateAsync(transport, cancellationToken: cancellationToken).ConfigureAwait(false);
+        try { return await MountAsync(shell, program, client, options, ownsClient: true, cancellationToken).ConfigureAwait(false); }
+        catch { await client.DisposeAsync().ConfigureAwait(false); throw; }
     }
 
     private static async Task<McpMount> MountAsync(Shell shell, string program, McpClient client, McpMountOptions? options, bool ownsClient, CancellationToken ct)
     {
-        var tools = (await client.ListToolsAsync(cancellationToken: ct))
+        var tools = (await client.ListToolsAsync(cancellationToken: ct).ConfigureAwait(false))
             .Where(t => options?.Include?.Invoke(t.Name) ?? true)
             .Select(t => new ToolSpec(t.Name, t.Description, t.JsonSchema)).ToList();
         var description = options?.Description ?? client.ServerInfo?.Description ?? client.ServerInfo?.Title ?? $"{client.ServerInfo?.Name ?? program} tools";
@@ -72,7 +75,7 @@ public static class McpExtensions
         {
             var arguments = args.ToDictionary(kv => kv.Key, kv => (object?)JsonDocument.Parse(kv.Value?.ToJsonString() ?? "null").RootElement.Clone());
             CallToolResult result;
-            try { result = await client.CallToolAsync(tool, arguments, cancellationToken: token); }
+            try { result = await client.CallToolAsync(tool, arguments, cancellationToken: token).ConfigureAwait(false); }
             catch (ModelContextProtocol.McpException e) { return new ToolResult(e.Message, IsError: true); }
             // a server that timed out or died is a failed command, not a reason to end the agent's run
             catch (OperationCanceledException) when (!token.IsCancellationRequested) { return new ToolResult("the server did not answer in time", IsError: true); }

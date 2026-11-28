@@ -52,18 +52,18 @@ public static class ContainerImport
 
     private static async Task<ContainerImportResult> FromContainerCoreAsync(string container, ContainerImportOptions? options, CancellationToken cancellationToken)
     {
-        using var doc = JsonDocument.Parse(await Docker.RunAsync(["container", "inspect", container], cancellationToken: cancellationToken));
+        using var doc = JsonDocument.Parse(await Docker.RunAsync(["container", "inspect", container], cancellationToken: cancellationToken).ConfigureAwait(false));
         var c = doc.RootElement[0].GetProperty("Config");
         string? Str(string name) => c.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
         var env = c.TryGetProperty("Env", out var e) && e.ValueKind == JsonValueKind.Array ? e.EnumerateArray().Select(x => x.GetString() ?? "").ToList() : [];
         var config = new ContainerConfig(Str("User"), Str("WorkingDir"), env);
 
-        var changes = (await Docker.RunAsync(["container", "diff", container], cancellationToken: cancellationToken)).Split('\n').ToList();
-        changes.AddRange(await TopwaterPathsAsync(container, (options?.Limits ?? new()).MaxStringBytes, cancellationToken));
+        var changes = (await Docker.RunAsync(["container", "diff", container], cancellationToken: cancellationToken).ConfigureAwait(false)).Split('\n').ToList();
+        changes.AddRange(await TopwaterPathsAsync(container, (options?.Limits ?? new()).MaxStringBytes, cancellationToken).ConfigureAwait(false));
 
         var importer = new Importer(config, changes, options ?? new());
-        await Docker.RunAsync(["container", "export", container], readStdout: s => importer.ReadAsync(s, cancellationToken), cancellationToken: cancellationToken);
-        return await importer.FinishAsync();
+        await Docker.RunAsync(["container", "export", container], readStdout: s => importer.ReadAsync(s, cancellationToken), cancellationToken: cancellationToken).ConfigureAwait(false);
+        return await importer.FinishAsync().ConfigureAwait(false);
     }
 
     /// <summary>Imports an image: a container is created from it (never started), imported with <see cref="FromContainerAsync"/>, and removed.</summary>
@@ -72,11 +72,11 @@ public static class ContainerImport
 
     private static async Task<ContainerImportResult> FromImageCoreAsync(string image, ContainerImportOptions? options, CancellationToken cancellationToken)
     {
-        var id = (await Docker.RunAsync(["create", image, "true"], cancellationToken: cancellationToken)).Trim();
-        try { return await FromContainerAsync(id, options, cancellationToken); }
+        var id = (await Docker.RunAsync(["create", image, "true"], cancellationToken: cancellationToken).ConfigureAwait(false)).Trim();
+        try { return await FromContainerAsync(id, options, cancellationToken).ConfigureAwait(false); }
         finally
         {
-            try { await Docker.RunAsync(["rm", "-f", id]); } catch (ContainerException) { } // don't hide the import's own error
+            try { await Docker.RunAsync(["rm", "-f", id]).ConfigureAwait(false); } catch (ContainerException) { } // don't hide the import's own error
         }
     }
 
@@ -92,8 +92,8 @@ public static class ContainerImport
     private static async Task<ContainerImportResult> FromTarCoreAsync(Stream rootfs, ContainerConfig config, IEnumerable<string>? changes, ContainerImportOptions? options, CancellationToken cancellationToken)
     {
         var importer = new Importer(config, changes ?? [], options ?? new());
-        await importer.ReadAsync(rootfs, cancellationToken);
-        return await importer.FinishAsync();
+        await importer.ReadAsync(rootfs, cancellationToken).ConfigureAwait(false);
+        return await importer.FinishAsync().ConfigureAwait(false);
     }
 
     /// <summary>The paths a Topwater export wrote or deleted, in docker diff's format; empty for other images. They're in the image, not the container's diff.</summary>
@@ -106,13 +106,13 @@ public static class ContainerImport
             {
                 s = new TarHeaderGuard(s);
                 using var tar = new TarReader(s);
-                if (await tar.GetNextEntryAsync(cancellationToken: ct) is { EntryType: TarEntryType.RegularFile or TarEntryType.V7RegularFile, DataStream: { } data } entry && entry.Length <= max)
+                if (await tar.GetNextEntryAsync(cancellationToken: ct).ConfigureAwait(false) is { EntryType: TarEntryType.RegularFile or TarEntryType.V7RegularFile, DataStream: { } data } entry && entry.Length <= max)
                 {
-                    lines.AddRange(PathsLines(await new StreamReader(data).ReadToEndAsync(ct)));
+                    lines.AddRange(PathsLines(await new StreamReader(data).ReadToEndAsync(ct).ConfigureAwait(false)));
                 }
 
-                await s.CopyToAsync(Stream.Null, ct);
-            }, cancellationToken: ct);
+                await s.CopyToAsync(Stream.Null, ct).ConfigureAwait(false);
+            }, cancellationToken: ct).ConfigureAwait(false);
         }
         catch (ContainerException) { } // not a Topwater image
         return lines;
@@ -143,7 +143,7 @@ public static class ContainerImport
         public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken ct) => this.ReadAsync(buffer.AsMemory(offset, count), ct).AsTask();
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
         {
-            int n = await inner.ReadAsync(buffer, ct);
+            int n = await inner.ReadAsync(buffer, ct).ConfigureAwait(false);
             return this.Inspect(buffer.Span[..n]);
         }
 
@@ -346,16 +346,16 @@ public static class ContainerImport
             try
             {
                 using var tar = new TarReader(stream);
-                while (await tar.GetNextEntryAsync(cancellationToken: ct) is { } e)
+                while (await tar.GetNextEntryAsync(cancellationToken: ct).ConfigureAwait(false) is { } e)
                 {
-                    await this.EntryAsync(e, ct);
+                    await this.EntryAsync(e, ct).ConfigureAwait(false);
                     // read what's left ourselves: TarReader can lose its place skipping unread data on a forward-only stream
                     if (e.DataStream != null)
                     {
-                        await e.DataStream.CopyToAsync(Stream.Null, ct);
+                        await e.DataStream.CopyToAsync(Stream.Null, ct).ConfigureAwait(false);
                     }
                 }
-                await stream.CopyToAsync(Stream.Null, ct); // the end-of-archive padding, so docker isn't left blocked writing it
+                await stream.CopyToAsync(Stream.Null, ct).ConfigureAwait(false); // the end-of-archive padding, so docker isn't left blocked writing it
             }
             catch (Exception ex) when (ex is not (InvalidDataException or OperationCanceledException or ContainerException))
             {
@@ -373,7 +373,7 @@ public static class ContainerImport
             if (captured) // held whether imported or not (every /home/*/.bash_history), so counted either way
             {
                 this.AddBytes(e.Length);
-                this._captured[path] = data = await ReadAsync(e, e.Length, ct);
+                this._captured[path] = data = await ReadAsync(e, e.Length, ct).ConfigureAwait(false);
             }
             if (!selected)
             {
@@ -406,7 +406,7 @@ public static class ContainerImport
                     if (!captured)
                     {
                         this.AddBytes(e.Length);
-                        data = await ReadAsync(e, e.Length, ct);
+                        data = await ReadAsync(e, e.Length, ct).ConfigureAwait(false);
                     }
                     if (!this._o.IncludeBinaries && data!.AsSpan().StartsWith("\u007fELF"u8))
                     {
@@ -458,7 +458,7 @@ public static class ContainerImport
             }
 
             var data = new byte[length];
-            await e.DataStream.ReadExactlyAsync(data, ct);
+            await e.DataStream.ReadExactlyAsync(data, ct).ConfigureAwait(false);
             return data;
         }
 
@@ -582,7 +582,7 @@ public static class ContainerImport
                 // the session script runs in the simulated shell, like any agent command: the container's content never reaches the host
                 var shell = new Shell(options);
                 shell.Restore(snapshot);
-                var r = await shell.RunAsync(Encoding.UTF8.GetString(session!));
+                var r = await shell.RunAsync(Encoding.UTF8.GetString(session!)).ConfigureAwait(false);
                 if (r.ExitCode != 0)
                 {
                     this._report.Skip(SessionPath, $"the session script ended with exit code {r.ExitCode}: {r.Stderr.Trim()}");

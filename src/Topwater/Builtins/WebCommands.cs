@@ -443,7 +443,7 @@ internal static partial class Builtins
                             throw new WebFailure(WebError.Protocol, next);
                         }
                     }
-                    (last, redirects) = await web.FetchAsync(url, method, forced, sent, body, follow, maxRedirs, timeout, OnHop, ctx.CancellationToken);
+                    (last, redirects) = await web.FetchAsync(url, method, forced, sent, body, follow, maxRedirs, timeout, OnHop, ctx.CancellationToken).ConfigureAwait(false);
                     var data = last.Body;
                     if (compressed && !last.Truncated && last.Header("Content-Encoding")?.Trim().ToLowerInvariant() is "gzip" or "x-gzip" or "deflate" && data.Length > 0)
                     {
@@ -540,7 +540,7 @@ internal static partial class Builtins
                         ("left", (retries - tries).ToString(CultureInfo.InvariantCulture)))));
                 }
 
-                await ctx.Shell.SleepAsync(TimeSpan.FromSeconds(Math.Min(wait, 86400)), ctx.CancellationToken); // a longer wait never ends before the call does
+                await ctx.Shell.SleepAsync(TimeSpan.FromSeconds(Math.Min(wait, 86400)), ctx.CancellationToken).ConfigureAwait(false); // a longer wait never ends before the call does
                 waited += Math.Min(wait, 86400);
             }
             exit = code; // without --fail-early, the last URL's status
@@ -869,7 +869,7 @@ internal static partial class Builtins
             }
             try
             {
-                var (r, _) = await web.FetchAsync(url, spider ? "HEAD" : body != null ? "POST" : "GET", null, [.. headers], body, true, maxRedirect, timeout, OnHop, ctx.CancellationToken);
+                var (r, _) = await web.FetchAsync(url, spider ? "HEAD" : body != null ? "POST" : "GET", null, [.. headers], body, true, maxRedirect, timeout, OnHop, ctx.CancellationToken).ConfigureAwait(false);
                 if (r.Status >= 400)
                 {
                     if (brief)
