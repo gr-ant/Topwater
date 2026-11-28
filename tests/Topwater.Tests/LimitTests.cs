@@ -440,6 +440,44 @@ public class AloneCollection { }
 [Collection("Alone")]
 public class HeapTests
 {
+    /// <summary>
+    /// Verifies that the nesting limit, hit a few thousand compound commands deep, ends the call quickly.
+    /// </summary>
+    /// <remarks>
+    /// With <c>ConfigureAwait(false)</c> on the interpreter's awaits, unwinding from this depth took about 20 seconds.
+    /// </remarks>
+    [Theory]
+    [InlineData("{ ", "; }", 3000)]
+    [InlineData("if true; then ", "; fi", 3000)]
+    [InlineData("{ ", "; }", 999)]
+    [InlineData("( ", " )", 999)]
+    public async Task TheNestingLimitUnwindsQuicklyAsync(string open, string close, int depth)
+    {
+        var sh = new Shell();
+        string command = string.Concat(Enumerable.Repeat(open, depth)) + "echo hi" + string.Concat(Enumerable.Repeat(close, depth));
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var r = await sh.RunAsync(command);
+
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), $"took {watch.Elapsed}");
+        Assert.True(r.Stdout == "hi\n" || r.Stderr.Contains("nested too deeply") || r.Stderr.Contains("nesting level exceeded"), r.Stderr);
+    }
+
+    /// <summary>
+    /// Verifies that a function that calls itself without end stops quickly at the nesting limit.
+    /// </summary>
+    [Fact]
+    public async Task EndlessRecursionUnwindsQuicklyAsync()
+    {
+        var sh = new Shell();
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var r = await sh.RunAsync("f() { f; }; f");
+
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), $"took {watch.Elapsed}");
+        Assert.Contains("nesting level exceeded", r.Stderr);
+    }
+
     [Fact]
     public async Task JoinOnOneRepeatedKeyStreamsItsOutputAsync()
     {

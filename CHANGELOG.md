@@ -5,6 +5,12 @@ Topwater is in preview: APIs and file formats may change between previews. The p
 
 ## Unreleased
 
+### Security (.NET)
+
+- **Compound commands nest at most 1000 deep** in one script (`command is nested too deeply`). A script nested a few
+  thousand deep used to parse, then take from 20 seconds to several minutes to unwind from the run-time nesting limit,
+  well past the call's time limit.
+
 ### Microsoft.Extensions.AI functions as commands (.NET)
 
 - **`Topwater.AI`: `shell.RegisterTools(program, functions, approver, description)`** registers `AIFunction`s as one

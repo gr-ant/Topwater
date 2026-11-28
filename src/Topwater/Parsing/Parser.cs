@@ -976,6 +976,12 @@ internal sealed class Parser
     private readonly List<Token> _t;
     private readonly string _src;
     private int _p;
+    private int _commandDepth;
+
+    /// <summary>
+    /// The deepest that compound commands may nest in one script.
+    /// </summary>
+    private const int MaxCommandDepth = 1000;
 
     private Parser(List<Token> tokens, string source) { this._t = tokens; this._src = source; }
 
@@ -1134,10 +1140,26 @@ internal sealed class Parser
 
     private Command ParseCommand()
     {
-        if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        // A fixed cap, not only the stack check: a script nested thousands deep parses, but then takes many seconds to
+        // unwind from the run-time nesting limit, past the call's time limit.
+        if (this._commandDepth >= MaxCommandDepth || !System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
         {
             throw new ParseException(CommandSpec.Diagnostics.NestedTooDeeply);
         }
+
+        this._commandDepth++;
+        try
+        {
+            return this.ParseCommandCore();
+        }
+        finally
+        {
+            this._commandDepth--;
+        }
+    }
+
+    private Command ParseCommandCore()
+    {
 
         int start = this.Cur?.Line ?? 0;
         if (this.Cur is { Kind: TokenKind.Arith } arith) { this._p++; return this.WithRedirects(new ArithCommand(arith.Op), start); }
