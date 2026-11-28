@@ -120,6 +120,8 @@ export class Shell implements ArithHost {
   /** @internal */ totalIterations = 0;
   /** @internal */ scriptDepth = 0;
   /** @internal */ arithDepth = 0;
+  /** @internal */ paramDepth = 0;
+  /** @internal */ paramChars = 0;
   /** @internal */ variableChars = 0;
   /** @internal */ procSubCount = 0;
   /** @internal */ inErrTrap = false;
@@ -409,7 +411,7 @@ export class Shell implements ArithHost {
     const stderr = new BufferWriter(this.options.maxStringBytes);
     let code: number;
     let trailer: string | undefined;
-    this.totalIterations = this.scriptDepth = this.callDepth = this.arithDepth = this.lineno = 0; // each call is a new bash -c: its lines count from 1
+    this.totalIterations = this.scriptDepth = this.callDepth = this.arithDepth = this.paramDepth = this.lineno = 0; // each call is a new bash -c: its lines count from 1
     this.web?.beginCall();
     const callDeadline: Deadline = { at: Date.now() + this.options.maxCallDurationMs };
     this.deadline = callDeadline;

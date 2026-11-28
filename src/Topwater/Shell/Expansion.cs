@@ -154,6 +154,8 @@ public sealed partial class Shell
         return target + m.Groups[2].Value;
     }
 
+    private const int MaxCachedParamWord = 4096;
+
     /// <summary>
     /// Gets the word of <c>${x op word}</c>, lexed once per distinct text. Quotes in it apply, and inside <c>"..."</c> a
     /// <c>'</c> is literal.
@@ -172,7 +174,8 @@ public sealed partial class Shell
 
         try { w = new Word(new Lexer(text).LexParamWord(quoted)); }
         catch (ParseException e) { throw new ShellException(e.Message); }
-        return this._paramWords[(text, quoted)] = w;
+        // Only short words: the cache outlives the call, and 512 long ones would hold memory no limit counts.
+        return text.Length > MaxCachedParamWord ? w : this._paramWords[(text, quoted)] = w;
     }
 
     private Task<string> ParamWordAsync(string text, bool quoted, Io io, CancellationToken ct) => this.ExpandSingleAsync(this.ParamWord(text, quoted), io, ct);
@@ -204,8 +207,16 @@ public sealed partial class Shell
     /// </summary>
     private async Task<string> ExpandParameterAsync(string expr, Io io, CancellationToken ct, bool quoted = false)
     {
-        // Each level of ${x:-${x#${x/a/...}}} relexes what is inside it, so unbounded nesting would be quadratic work.
-        if (++this._paramDepth > 100) { this._paramDepth = 0; throw new LimitExceeded("parameter expansion is nested too deeply", "nesting"); }
+        // Each level of ${x:-${x#${x/a/...}}} relexes and holds what is inside it, so unbounded nesting would be quadratic
+        // work, and even 100 levels of a 1 MB word would hold hundreds of megabytes: both the levels and the characters
+        // they hold together are capped.
+        this._paramChars = this._paramDepth == 0 ? expr.Length : this._paramChars + expr.Length;
+        if (++this._paramDepth > 100 || this._paramChars > this.Options.MaxStringBytes)
+        {
+            this._paramDepth = 0;
+            throw new LimitExceeded(CommandSpec.Diagnostics.ParameterNested, "nesting");
+        }
+
         try { return await this.ExpandParameterCoreAsync(expr, io, ct, quoted).ConfigureAwait(false); }
         finally
         {
@@ -827,7 +838,7 @@ public sealed partial class Shell
                     {
                         if ((relexed += name.Length) > this.Options.MaxStringBytes)
                         {
-                            throw new LimitExceeded("parameter expansion is nested too deeply", "nesting");
+                            throw new LimitExceeded(CommandSpec.Diagnostics.ParameterNested, "nesting");
                         }
 
                         parts = [.. parts.Take(i), .. alternative, .. parts.Skip(i + 1)];

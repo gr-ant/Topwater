@@ -258,7 +258,7 @@ internal static class Glob
         // One call per level of @(@(...)): deep nesting would overflow the stack, which ends the process.
         if (depth > 100 || !System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
         {
-            throw new LimitExceeded("pattern is nested too deeply", "nesting");
+            throw new LimitExceeded(CommandSpec.Diagnostics.PatternNested, "nesting");
         }
 
         string any = slashes ? "." : "[^/]";

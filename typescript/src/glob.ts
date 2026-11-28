@@ -2,11 +2,14 @@
 import { VirtualFileSystem, ShellError, ordinal } from './vfs.js';
 import { POSIX_CLASSES } from './regex.js';
 import { DIAGNOSTICS } from './spec.generated.js';
+import { LimitExceeded } from './command.js';
 import type { Word, WordPart } from './parser.js';
 
 // ---------- brace expansion ----------
 
 const MAX_BRACE_ITEMS = 10_000;
+// each level of {a,{a,...}} copies the whole word, so nesting alone would be quadratic in memory and time
+const MAX_BRACE_CHARS = 1 << 24;
 const PLACEHOLDER = 0xe000;
 
 /** a{b,c}d, {1..10}, {01..05}, {a..e}, {0..10..2}; a brace may span an expansion: {$x,y}. */
@@ -20,7 +23,7 @@ export function braceExpand(w: Word): Word[] {
     else { text += String.fromCharCode(PLACEHOLDER + opaque.length); opaque.push(p); }
   }
   if (opaque.length > 0x1000) return [w];
-  const results = expandBraceText(text);
+  const results = expandBraceText(text, { chars: 0 });
   if (results.length === 1 && results[0] === text) return [w];
   return results.map(t => {
     const parts: WordPart[] = [];
@@ -36,7 +39,7 @@ export function braceExpand(w: Word): Word[] {
   });
 }
 
-function expandBraceText(text: string): string[] {
+function expandBraceText(text: string, copied: { chars: number }): string[] {
   for (let open = text.indexOf('{'); open >= 0; open = text.indexOf('{', open + 1)) {
     if (open > 0 && text[open - 1] === '$') continue;
     const close = findClose(text, open);
@@ -45,7 +48,8 @@ function expandBraceText(text: string): string[] {
     if (!alts) continue;
     const results: string[] = [];
     for (const alt of alts) {
-      results.push(...expandBraceText(text.slice(0, open) + alt + text.slice(close + 1)));
+      if ((copied.chars += text.length) > MAX_BRACE_CHARS) throw new ShellError(DIAGNOSTICS.braceTooMany);
+      results.push(...expandBraceText(text.slice(0, open) + alt + text.slice(close + 1), copied));
       if (results.length > MAX_BRACE_ITEMS) throw new ShellError(DIAGNOSTICS.braceTooMany);
     }
     return results;
@@ -141,11 +145,13 @@ export function globMatch(pattern: string, text: string, ignoreCase = false): bo
 
 export function globBody(p: string, slashes = false): string {
   const state = { i: 0 };
-  return body(p, state, slashes, false);
+  return body(p, state, slashes, false, 0);
 }
 
 /** Translates the pattern from state.i, stopping at an unescaped | or ) inside an extglob group. */
-function body(p: string, st: { i: number }, slashes: boolean, inGroup: boolean): string {
+function body(p: string, st: { i: number }, slashes: boolean, inGroup: boolean, depth: number): string {
+  // one call per level of @(@(...)): deep nesting would overflow the stack
+  if (depth > 100) throw new LimitExceeded(DIAGNOSTICS.patternNested);
   const any = slashes ? '[^]' : '[^/]';
   let out = '';
   for (; st.i < p.length; st.i++) {
@@ -156,7 +162,7 @@ function body(p: string, st: { i: number }, slashes: boolean, inGroup: boolean):
       st.i += 2;
       const alts: string[] = [];
       for (;;) {
-        alts.push(body(p, st, slashes, true));
+        alts.push(body(p, st, slashes, true, depth + 1));
         if (st.i >= p.length || p[st.i] === ')') break;
         st.i++; // past '|'
       }

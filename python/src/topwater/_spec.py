@@ -283,6 +283,8 @@ DIAGNOSTICS = {
     "onlyInFunction": "can only be used in a function",
     "expressionNested": "expression is nested too deeply",
     "braceTooMany": "brace expansion: too many items",
+    "patternNested": "pattern is nested too deeply",
+    "parameterNested": "parameter expansion is nested too deeply",
     "processSubstitution": "process substitution >(...) is not supported by this shell (write to a file, then read it)",
     "coproc": "'coproc' is not supported by this shell",
     "ambiguousRedirect": "ambiguous redirect",

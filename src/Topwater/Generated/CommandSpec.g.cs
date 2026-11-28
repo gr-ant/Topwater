@@ -1260,6 +1260,8 @@ internal static partial class CommandSpec
         internal const string OnlyInFunction = "can only be used in a function";
         internal const string ExpressionNested = "expression is nested too deeply";
         internal const string BraceTooMany = "brace expansion: too many items";
+        internal const string PatternNested = "pattern is nested too deeply";
+        internal const string ParameterNested = "parameter expansion is nested too deeply";
         internal const string ProcessSubstitution = "process substitution >(...) is not supported by this shell (write to a file, then read it)";
         internal const string Coproc = "'coproc' is not supported by this shell";
         internal const string AmbiguousRedirect = "ambiguous redirect";
