@@ -424,10 +424,19 @@ public sealed class BrowserTests(BrowserFixture fixture) : IAsyncLifetime
             .Page("https://app.test/", "<title>Flood</title><button>Go</button><script>setTimeout(() => setInterval(() => { for (let i = 0; i < 20; i++) { const w = window.open(''); w && w.setInterval(() => w.open(''), 20) } }, 50), 1000)</script>");
         // The flood starts a second after load, so the mount's first read of the page isn't racing it on a busy machine.
         var (sh, source) = await this.OpenAsync(site);
-        await Task.Delay(3000);
-        Assert.InRange(source.Page.Context.Pages.Count, 1, 3);
+
+        // Older windows are closed asynchronously, so a moment's count can include one or two still closing. What
+        // matters is that it stays small: the page opens 20 windows every 50 ms.
+        int most = 0;
+        for (int i = 0; i < 30; i++)
+        {
+            await Task.Delay(100);
+            most = Math.Max(most, source.Page.Context.Pages.Count);
+        }
+
+        Assert.InRange(most, 1, 6);
         await sh.RunAsync("echo 1 > /web/elements/button-go/click");
-        Assert.InRange(source.Page.Context.Pages.Count, 1, 3);
+        Assert.InRange(source.Page.Context.Pages.Count, 1, 6);
     }
 
     [ChromiumFact]
