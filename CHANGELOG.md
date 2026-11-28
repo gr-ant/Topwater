@@ -34,6 +34,9 @@ Topwater is in preview: APIs and file formats may change between previews. The p
 - **`ShellOptions.OnHostError`** receives the exceptions the model only gets a short message for: a credential
   callback, a mounted source or a registered command that threw, a failed `api` request, an interpreter bug.
   See [docs/telemetry.md](docs/telemetry.md).
+- **`examples/AspireAgent`**: an Aspire 17 AppHost running an Agent Framework agent on `TopwaterShellExecutor`, with
+  Topwater's, Agent Framework's and Microsoft.Extensions.AI's spans and metrics in the Aspire dashboard. A scripted
+  chat client stands in for the model, so it runs offline; `OPENAI_API_KEY` switches to a real one.
 
 ### Agent Framework's own tools in the sandbox (.NET)
 
