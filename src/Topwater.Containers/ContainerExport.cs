@@ -14,9 +14,12 @@ using System.Threading.Tasks;
 namespace Topwater.Containers;
 
 /// <summary>
-/// A Docker build context for a snapshot: a Dockerfile, a setup script and a tar layer with the files. Nothing here starts
-/// a process; <see cref="ContainerExport.BuildImageAsync"/> hands it to docker. See docs/containers.md.
+/// Represents a Docker build context for a snapshot: a Dockerfile, a setup script and a tar layer that holds the files.
 /// </summary>
+/// <remarks>
+/// Nothing here starts a process; <see cref="ContainerExport.BuildImageAsync"/> hands the context to docker. See
+/// docs/containers.md.
+/// </remarks>
 public sealed class BuildContext
 {
     internal BuildContext(string dockerfile, string setup, string session, byte[] layer, ContainerReport report)
@@ -24,18 +27,33 @@ public sealed class BuildContext
         this.Dockerfile = dockerfile; this.SetupScript = setup; this.SessionScript = session; this.Layer = layer; this.Report = report;
     }
 
-    /// <summary>The Dockerfile that builds the image.</summary>
+    /// <summary>
+    /// Gets the Dockerfile that builds the image.
+    /// </summary>
     public string Dockerfile { get; }
-    /// <summary>setup.sh, run as root while the image builds: creates the accounts, removes deleted files, hooks the session into ~/.bashrc.</summary>
+    /// <summary>
+    /// Gets setup.sh, which runs as root while the image builds. It creates the accounts, removes deleted files and hooks the
+    /// session into ~/.bashrc.
+    /// </summary>
     public string SetupScript { get; }
-    /// <summary>The shell state that isn't files (variables, functions, aliases, options, traps) as bash. It lands at /etc/topwater/session.sh.</summary>
+    /// <summary>
+    /// Gets the shell state that isn't files (variables, functions, aliases, options and traps), written as bash. It lands at
+    /// /etc/topwater/session.sh.
+    /// </summary>
     public string SessionScript { get; }
-    /// <summary>layer.tar: the files, with numeric owners, modes and modification times.</summary>
+    /// <summary>
+    /// Gets layer.tar, which holds the files with their numeric owners, modes and modification times.
+    /// </summary>
     public byte[] Layer { get; }
-    /// <summary>What was exported and what couldn't be.</summary>
+    /// <summary>
+    /// Gets the report of what was exported and what couldn't be.
+    /// </summary>
     public ContainerReport Report { get; }
 
-    /// <summary>Writes Dockerfile, setup.sh and layer.tar into <paramref name="directory"/> (created if missing).</summary>
+    /// <summary>
+    /// Writes Dockerfile, setup.sh and layer.tar into <paramref name="directory"/>, creating it if it is missing.
+    /// </summary>
+    /// <param name="directory">The directory to write the files into.</param>
     public void WriteTo(string directory)
     {
         Directory.CreateDirectory(directory);
@@ -44,10 +62,13 @@ public sealed class BuildContext
         File.WriteAllBytes(Path.Combine(directory, "layer.tar"), this.Layer);
     }
 
-    /// <summary>Writes the same three files as one tar, the form <c>docker build -</c> reads from stdin.</summary>
+    /// <summary>
+    /// Writes the same three files as one tar, the form that <c>docker build -</c> reads from standard input.
+    /// </summary>
+    /// <param name="stream">The stream to write the tar to. It is left open.</param>
     public void WriteTar(Stream stream)
     {
-        using var tar = new TarWriter(stream, TarEntryFormat.Ustar, leaveOpen: true); // docker detects a context tar by its first header: no PAX extended header
+        using var tar = new TarWriter(stream, TarEntryFormat.Ustar, leaveOpen: true); // Docker detects a context tar by its first header, so there must be no PAX extended header.
         foreach (var (name, data) in new[] { ("Dockerfile", Encoding.UTF8.GetBytes(this.Dockerfile)), ("setup.sh", Encoding.UTF8.GetBytes(this.SetupScript)), ("layer.tar", this.Layer) })
         {
             tar.WriteEntry(new UstarTarEntry(TarEntryType.RegularFile, name) { DataStream = new MemoryStream(data), Mode = (UnixFileMode)420 });
@@ -55,29 +76,56 @@ public sealed class BuildContext
     }
 }
 
-/// <summary>Snapshot to container. Host APIs only: no command inside the shell can reach them.</summary>
+/// <summary>
+/// Turns a snapshot into a container image.
+/// </summary>
+/// <remarks>
+/// These are host APIs only: no command inside the shell can reach them.
+/// </remarks>
 public static class ContainerExport
 {
-    /// <summary>The image an export builds on unless given another.</summary>
+    /// <summary>
+    /// The image that an export builds on unless it is given another.
+    /// </summary>
     public const string DefaultBaseImage = "ubuntu:24.04";
 
-    /// <summary>Generated files in the image: the session script, and the list of paths the export wrote or deleted (read back by an import).</summary>
+    /// <summary>
+    /// The generated files in the image: the session script, and the list of paths that the export wrote or deleted (which an
+    /// import reads back).
+    /// </summary>
     internal const string SessionPath = "/etc/topwater/session.sh", PathsPath = "/etc/topwater/paths";
 
-    /// <summary>Appended to the user's ~/.bashrc; an import strips exactly this.</summary>
+    /// <summary>
+    /// The text appended to the user's ~/.bashrc. An import strips exactly this text.
+    /// </summary>
     internal const string BashrcHook = "\n# Topwater session: variables, functions, aliases and options from the snapshot\n[ -r /etc/topwater/session.sh ] && . /etc/topwater/session.sh\n";
 
     /// <summary>
-    /// The Docker build context for <paramref name="snapshot"/>. Only what differs from a fresh Topwater machine is exported;
-    /// <paramref name="baseImage"/> (Ubuntu 24.04, which Topwater imitates) provides the real system. Pure: no process, no disk.
+    /// Creates the Docker build context for <paramref name="snapshot"/>.
     /// </summary>
+    /// <remarks>
+    /// Only what differs from a fresh Topwater machine is exported; <paramref name="baseImage"/> (Ubuntu 24.04, which Topwater
+    /// imitates) provides the real system. The method is pure: it starts no process and touches no disk.
+    /// </remarks>
+    /// <param name="snapshot">The snapshot to export.</param>
+    /// <param name="baseImage">The image to build on.</param>
+    /// <returns>The build context.</returns>
     public static BuildContext ToBuildContext(this ShellSnapshot snapshot, string baseImage = DefaultBaseImage) =>
         new Exporter(snapshot, baseImage).Build();
 
     /// <summary>
-    /// Builds an image tagged <paramref name="tag"/> with <c>docker build</c> from <see cref="ToBuildContext"/>, and returns the context,
-    /// whose <see cref="BuildContext.Report"/> says what didn't carry over. <c>docker run -it tag</c> then lands in the machine.
+    /// Builds an image tagged <paramref name="tag"/> with <c>docker build</c> from <see cref="ToBuildContext"/>.
     /// </summary>
+    /// <remarks>
+    /// After the build, <c>docker run -it tag</c> lands in the machine.
+    /// </remarks>
+    /// <param name="snapshot">The snapshot to export.</param>
+    /// <param name="tag">The tag to give the image.</param>
+    /// <param name="baseImage">The image to build on.</param>
+    /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
+    /// <returns>The build context, whose <see cref="BuildContext.Report"/> says what didn't carry over.</returns>
+    /// <exception cref="ContainerException">Docker could not be started or the build failed.</exception>
+    /// <exception cref="OperationCanceledException">The operation was cancelled.</exception>
     public static Task<BuildContext> BuildImageAsync(this ShellSnapshot snapshot, string tag, string baseImage = DefaultBaseImage, CancellationToken cancellationToken = default) =>
         OffContext.Run(() => BuildImageCoreAsync(snapshot, tag, baseImage, cancellationToken));
 
@@ -88,25 +136,37 @@ public static class ContainerExport
         return context;
     }
 
-    // ---------- never exported, whatever the snapshot holds ----------
+    // ---------- Never exported, whatever the snapshot holds ----------
 
-    /// <summary>Simulated by Topwater; a container has the real ones.</summary>
+    /// <summary>
+    /// The directories that Topwater simulates. A container has the real ones.
+    /// </summary>
     internal static readonly string[] Simulated = ["/proc", "/sys", "/dev", "/run"];
 
-    /// <summary>Accounts are created with useradd/groupadd; copying these files would replace the image's whole account database.</summary>
+    /// <summary>
+    /// The account files. Accounts are created with useradd and groupadd instead, because copying these files would replace the
+    /// image's whole account database.
+    /// </summary>
     internal static readonly HashSet<string> AccountFiles = ["/etc/passwd", "/etc/group", "/etc/shadow", "/etc/gshadow"];
 
-    /// <summary>Docker writes these into every container when it starts.</summary>
+    /// <summary>
+    /// The files that Docker writes into every container when it starts.
+    /// </summary>
     internal static readonly HashSet<string> DockerManaged = ["/etc/hostname", "/etc/hosts", "/etc/resolv.conf"];
 
-    /// <summary>The program stub Topwater writes to /bin and /usr/bin for each command (Shell.ExecutableStub).</summary>
+    /// <summary>
+    /// The program stub that Topwater writes to /bin and /usr/bin for each command (<c>Shell.ExecutableStub</c>).
+    /// </summary>
     internal static readonly byte[] Stub = Encoding.UTF8.GetBytes("\u007fELF\u0002\u0001\u0001\0\0\0\0\0\0\0\0\0");
 
     internal static bool IsStub(FileItem f) => !f.IsDirectory && f.Data.AsSpan().SequenceEqual(Stub);
 
     internal static bool Under(string path, string dir) => path == dir || path.StartsWith(dir + "/", StringComparison.Ordinal);
 
-    /// <summary>Ubuntu merged /bin, /sbin and /lib into /usr: they are symlinks there, which a layer must not replace with directories.</summary>
+    /// <summary>
+    /// Maps a path to its place under /usr. Ubuntu merged /bin, /sbin and /lib into /usr, so they are symbolic links there, which
+    /// a layer must not replace with directories.
+    /// </summary>
     internal static string UsrMerge(string path)
     {
         foreach (var d in new[] { "/bin", "/sbin", "/lib", "/lib64", "/lib32", "/libx32" })
@@ -120,7 +180,9 @@ public static class ContainerExport
         return path;
     }
 
-    /// <summary>bash sets these itself, or they describe the running process: never carried.</summary>
+    /// <summary>
+    /// The variables that bash sets itself or that describe the running process. They are never carried over.
+    /// </summary>
     internal static readonly HashSet<string> ManagedVariables =
     [
         "PWD", "OLDPWD", "SHLVL", "_", "BASHPID", "PPID", "UID", "EUID", "GROUPS", "SHELLOPTS", "BASHOPTS", "RANDOM", "SRANDOM", "SECONDS",
@@ -128,7 +190,9 @@ public static class ContainerExport
         "BASH", "BASH_VERSION", "BASH_VERSINFO", "BASH_SOURCE", "BASH_LINENO", "BASH_ARGC", "BASH_ARGV", "BASH_COMMAND", "BASH_SUBSHELL", "OPTIND", "OPTARG",
     ];
 
-    /// <summary>Quotes <paramref name="s"/> as one bash word.</summary>
+    /// <summary>
+    /// Quotes <paramref name="s"/> as one bash word.
+    /// </summary>
     internal static string Quote(string s)
     {
         if (s.Length > 0 && s.All(c => char.IsAsciiLetterOrDigit(c) || "_./:@%+=,-".Contains(c)))
@@ -173,7 +237,7 @@ public static class ContainerExport
             var user = snapshot.User;
             var accounts = Account.ParsePasswd(this._snap.Text("/etc/passwd"));
             var groups = Account.ParseGroup(this._snap.Text("/etc/group"));
-            // useradd and groupadd would read a name starting with "-" as an option, and refuse it as a name
+            // useradd and groupadd would read a name that starts with "-" as an option, and refuse it as a name.
             foreach (var n in accounts.Select(a => a.Name).Concat(groups.Select(g => g.Name)).Where(n => n.StartsWith('-')).Distinct())
             {
                 this._report.Skip("account " + n, "its name starts with '-', which no real account name can; not created");
@@ -183,7 +247,7 @@ public static class ContainerExport
             groups.RemoveAll(g => g.Name.StartsWith('-'));
             var home = accounts.FirstOrDefault(a => a.Name == user)?.Home ?? "/home/" + user;
 
-            // ---- files: what differs from a fresh machine, by path in the image ----
+            // ---- Files: what differs from a fresh machine, by path in the image ----
             var layer = new SortedDictionary<string, FileItem>(StringComparer.Ordinal);
             foreach (var f in this._snap.Files.Values)
             {
@@ -220,7 +284,7 @@ public static class ContainerExport
                     layer[target] = f with { Path = target };
                 }
             }
-            // parents too, so each lands with the snapshot's owner and mode rather than root 0755
+            // Parents too, so that each lands with the snapshot's owner and mode rather than root 0755.
             foreach (var path in layer.Keys.ToList())
             {
                 for (var p = VirtualFileSystem.GetParent(path); p != "/" && !layer.ContainsKey(p); p = VirtualFileSystem.GetParent(p))
@@ -234,7 +298,7 @@ public static class ContainerExport
 
             this._report._carried.AddRange(layer.Keys);
 
-            // ---- deleted: in a fresh machine, gone from the snapshot ----
+            // ---- Deleted: present in a fresh machine, gone from the snapshot ----
             var deleted = new List<string>();
             foreach (var d in this._default.Files.Values)
             {
@@ -254,7 +318,7 @@ public static class ContainerExport
             }
             this._report._deleted.AddRange(deleted);
 
-            // ---- shell state: ENV, the session script, history, the ~/.bashrc hook ----
+            // ---- Shell state: ENV, the session script, history and the ~/.bashrc hook ----
             var session = this.Session(out var env);
             var now = DateTime.UtcNow;
             var bashrc = home + "/.bashrc";
@@ -263,7 +327,7 @@ public static class ContainerExport
             {
                 layer[bashrc] = rc! with { Data = [.. rc.Data!, .. Encoding.UTF8.GetBytes(BashrcHook)] };
             }
-            // NUL-terminated: a path can hold a line break, never a NUL
+            // NUL-terminated, because a path can hold a line break but never a NUL.
             var paths = string.Concat(layer.Keys.Select(p => "A " + p + "\0").Concat(deleted.Select(p => "D " + p + "\0")));
             layer.TryAdd("/etc/topwater", new FileItem("/etc/topwater", true, 0x1ED, "root", now));
             layer[SessionPath] = new FileItem(SessionPath, false, 0x1A4, "root", now, Encoding.UTF8.GetBytes(session));
@@ -271,13 +335,13 @@ public static class ContainerExport
             var history = this.Strings("history");
             if (history.Count > 0)
             {
-                // timestamped, so a multi-line command stays one entry
+                // Timestamped, so that a multi-line command stays one entry.
                 var stamp = ((DateTimeOffset)DateTime.SpecifyKind(snapshot.Created, DateTimeKind.Utc)).ToUnixTimeSeconds();
                 layer[home + "/.bash_history"] = new FileItem(home + "/.bash_history", false, 0x180, user, snapshot.Created,
                     Encoding.UTF8.GetBytes(string.Concat(history.Select(h => $"#{stamp}\n{h}\n"))));
             }
 
-            // ---- accounts: every owner in the layer needs a real uid, known before the build ----
+            // ---- Accounts: every owner in the layer needs a real uid, known before the build ----
             var owners = new SortedSet<string>(layer.Values.Select(f => f.Owner).Append(user), StringComparer.Ordinal);
             int next = accounts.Select(a => a.Uid).Concat(groups.Select(g => g.Gid)).Where(id => id is >= 1000 and < 60000).Select(id => id + 1).DefaultIfEmpty(1000).Max();
             foreach (var o in owners.Where(o => !accounts.Any(a => a.Name == o)))
@@ -288,21 +352,23 @@ public static class ContainerExport
                 next++;
             }
             var byName = accounts.GroupBy(a => a.Name).ToDictionary(g => g.Key, g => g.First());
-            var needed = byName.Values.ToList(); // every account in the snapshot, plus the owners added above
+            var needed = byName.Values.ToList(); // Every account in the snapshot, plus the owners added above.
 
             this.NotCarriedState();
             return new BuildContext(this.Dockerfile(env, user), Setup(accounts, groups, needed, deleted, hookInLayer ? null : bashrc, user), session,
                 Layer(layer, byName), this._report);
         }
 
-        /// <summary>The session script; exported scalars a Dockerfile ENV can hold go to <paramref name="env"/> instead.</summary>
+        /// <summary>
+        /// Builds the session script. Exported scalars that a Dockerfile ENV can hold go to <paramref name="env"/> instead.
+        /// </summary>
         private string Session(out List<(string Name, string Value)> env)
         {
             env = [];
             var sb = new StringBuilder($"# Generated by Topwater from a snapshot taken {snapshot.Created.ToString("u", CultureInfo.InvariantCulture)}.\n");
             sb.Append("# Sourced by ~/.bashrc, so an interactive shell starts where the Topwater session was.\n\n");
 
-            // variables that differ from a fresh machine's
+            // Variables that differ from a fresh machine's.
             var defaults = this._default.Variables.ToDictionary(v => (string)v["name"]!, v => v.ToJsonString());
             var names = new HashSet<string>(StringComparer.Ordinal);
             foreach (var v in this._snap.Variables)
@@ -349,7 +415,7 @@ public static class ContainerExport
                 }
             }
 
-            sb.Append("unalias -a\n"); // ~/.bashrc's own aliases give way to the snapshot's
+            sb.Append("unalias -a\n"); // The aliases of ~/.bashrc give way to the snapshot's.
             foreach (var (k, v) in this._snap.Manifest["aliases"]?.AsObject() ?? [])
             {
                 sb.Append($"alias {Quote(k + "=" + (string)v!)}\n");
@@ -424,7 +490,7 @@ public static class ContainerExport
         private static string Setup(List<Account> accounts, List<(string Name, int Gid)> groups, List<Account> needed, List<string> deleted, string? hookBashrc, string user)
         {
             var sb = new StringBuilder("#!/bin/bash\n# Generated by Topwater: accounts, deletions and the session hook. Runs once, as root, while the image builds.\nset -e\n");
-            // an account of the base image holding an id the snapshot needs gives way (ubuntu:24.04 ships "ubuntu", uid and gid 1000)
+            // An account of the base image that holds an id the snapshot needs gives way (ubuntu:24.04 ships "ubuntu", uid and gid 1000).
             sb.Append($"keep={Quote("|" + string.Join('|', accounts.Select(a => a.Name).Concat(groups.Select(g => g.Name)).Distinct()) + "|")}\n");
             sb.Append("free_uid() { o=$(getent passwd \"$1\" | cut -d: -f1); case \"$keep\" in *\"|$o|\"*) ;; *) [ -z \"$o\" ] || userdel -r \"$o\" 2>/dev/null || userdel \"$o\";; esac; }\n");
             sb.Append("free_gid() { o=$(getent group \"$1\" | cut -d: -f1); case \"$keep\" in *\"|$o|\"*) ;; *) [ -z \"$o\" ] || groupdel \"$o\";; esac; }\n");
@@ -469,7 +535,7 @@ public static class ContainerExport
                 foreach (var (path, f) in layer)
                 {
                     var a = accounts.GetValueOrDefault(f.Owner) ?? new Account("root", 0, 0, "", "/root", "");
-                    // another name of a file goes in as a hard link when its first name is earlier in the layer, else as a copy
+                    // Another name of a file goes in as a hard link when its first name is earlier in the layer; otherwise, as a copy.
                     var hard = f.HardLink is { } h && layer.ContainsKey(UsrMerge(h)) && string.CompareOrdinal(UsrMerge(h), path) < 0 ? UsrMerge(h) : null;
                     var type = f.IsDirectory ? TarEntryType.Directory : hard != null ? TarEntryType.HardLink : f.LinkTarget != null ? TarEntryType.SymbolicLink : TarEntryType.RegularFile;
                     var e = new GnuTarEntry(type, path[1..] + (f.IsDirectory ? "/" : ""))
@@ -499,7 +565,7 @@ public static class ContainerExport
         private string Dockerfile(List<(string Name, string Value)> env, string user)
         {
             static string Env(string s) => "\"" + s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("$", "\\$") + "\"";
-            // a line break ends a Dockerfile instruction and quoting can't carry one, so such values never reach the file
+            // A line break ends a Dockerfile instruction and quoting can't carry one, so such values never reach the file.
             static bool OneLine(string s) => s.IndexOfAny(['\n', '\r']) < 0;
             static string Flat(string s) => s.Replace('\n', ' ').Replace('\r', ' ');
             if (!IsPlainName(user) || user.StartsWith('-') || user.All(char.IsAsciiDigit))

@@ -1,9 +1,9 @@
 // Copyright (c) Grant Miller. Licensed under the MIT License.
 
-// A live web page as a mount source (docs/browser.md). Microsoft Playwright drives a browser the host owns; every request the
-// page makes is fetched by Topwater under the host's web policy (the browser itself reaches nothing), and the page shows as a
+// A live web page as a mount source (docs/browser.md). Microsoft Playwright drives a browser that the host owns, and Topwater
+// fetches every request the page makes under the host's web policy, so the browser itself reaches nothing. The page shows as a
 // sysfs-like tree: files to read (url, title, text.md, tree.txt, an element's value) and files whose write is an action (click,
-// value, submit). The tree changes after every action, so the source is volatile: the mount lists it again after each write.
+// value, submit). The tree changes after every action, so the source is volatile and the mount lists it again after each write.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
@@ -22,65 +22,102 @@ using Topwater.Connectors;
 
 namespace Topwater.Browser;
 
-/// <summary>How a <see cref="BrowserSource"/> reaches the web and how much of a page it shows.</summary>
+/// <summary>
+/// Provides options for how a <see cref="BrowserSource"/> reaches the web and how much of a page it shows.
+/// </summary>
 [Experimental("TW002")]
 public sealed class BrowserSourceOptions
 {
-    /// <summary>The sites the page may load anything from, and the limits on its requests (docs/web.md). Required. Forms post:
-    /// add "POST" to <see cref="WebPolicy.Methods"/> for them. <see cref="WebPolicy.MaxRequestsPerCall"/> counts the requests of one
-    /// action (a navigation, a click, ...) and what the page fetches until the next one.</summary>
+    /// <summary>
+    /// Gets the sites the page may load anything from, and the limits on its requests (docs/web.md). This is required.
+    /// </summary>
+    /// <remarks>
+    /// Forms post, so add <c>"POST"</c> to <see cref="WebPolicy.Methods"/> for them. <see cref="WebPolicy.MaxRequestsPerCall"/>
+    /// counts the requests of one action (a navigation, a click, and so on) and what the page fetches until the next one.
+    /// </remarks>
     public required WebPolicy Policy { get; init; }
-    /// <summary>Your name for the mount in snapshots; never a secret.</summary>
+    /// <summary>
+    /// Gets your name for the mount in snapshots. It must never be a secret.
+    /// </summary>
     public string Id { get; init; } = "page";
-    /// <summary>The time one browser operation (a click, a navigation, a screenshot) may take; the call's own limit still applies.</summary>
+    /// <summary>
+    /// Gets the time one browser operation (a click, a navigation, a screenshot) may take. The call's own limit still applies.
+    /// </summary>
     public TimeSpan ActionTimeout { get; init; } = TimeSpan.FromSeconds(10);
-    /// <summary>After an action, how long to wait for the page's requests to stop (a navigation it started may take up to
-    /// <see cref="ActionTimeout"/>).</summary>
+    /// <summary>
+    /// Gets how long to wait after an action for the page's requests to stop. A navigation the action started may take up to
+    /// <see cref="ActionTimeout"/>.
+    /// </summary>
     public TimeSpan SettleTimeout { get; init; } = TimeSpan.FromSeconds(3);
-    /// <summary>Interactive elements shown under elements/; the rest are only in tree.txt.</summary>
+    /// <summary>
+    /// Gets the most interactive elements shown under elements/. The rest appear only in tree.txt.
+    /// </summary>
     public int MaxElements { get; init; } = 300;
-    /// <summary>Bytes of text.md and of tree.txt.</summary>
+    /// <summary>
+    /// Gets the most bytes of text.md, and of tree.txt.
+    /// </summary>
     public int MaxTextBytes { get; init; } = 200_000;
-    /// <summary>Bytes of screenshot.png.</summary>
+    /// <summary>
+    /// Gets the most bytes of screenshot.png.
+    /// </summary>
     public int MaxScreenshotBytes { get; init; } = 5_000_000;
-    /// <summary>Characters of a value read or written.</summary>
+    /// <summary>
+    /// Gets the most characters of a value read or written.
+    /// </summary>
     public int MaxValueLength { get; init; } = 100_000;
-    /// <summary>Bytes of a file given to an upload field.</summary>
+    /// <summary>
+    /// Gets the most bytes of a file given to an upload field.
+    /// </summary>
     public int MaxUploadBytes { get; init; } = 1_000_000;
-    /// <summary>Kinds of request (Playwright's resource types: "image", "media", "font", ...) answered in the browser without
-    /// going to the network: an image gets a blank 1x1 GIF, so the page's load handlers run and the sizes the page gives stay;
-    /// anything else fails as a request the browser blocked. Screenshots show blank images. Empty loads everything.</summary>
+    /// <summary>
+    /// Gets the kinds of request (Playwright's resource types, such as <c>"image"</c>, <c>"media"</c> and <c>"font"</c>) that are
+    /// answered in the browser without going to the network.
+    /// </summary>
+    /// <remarks>
+    /// An image gets a blank 1x1 GIF, so the page's load handlers run and the sizes the page gives stay; anything else fails as a
+    /// request the browser blocked. Screenshots show blank images. An empty collection loads everything.
+    /// </remarks>
     public IReadOnlyCollection<string> SkippedResourceTypes { get; init; } = ["image", "media", "font"];
-    /// <summary>Bytes of scripts, style sheets, images and fonts kept for the source's life, when the site lets anyone keep them;
-    /// 0 keeps none.</summary>
+    /// <summary>
+    /// Gets the most bytes of scripts, style sheets, images and fonts kept for the source's life, when the site lets anyone
+    /// keep them. Zero keeps none.
+    /// </summary>
     public long CacheBytes { get; init; } = 20_000_000;
 }
 
 /// <summary>
-/// A web page as a mount source (docs/browser.md). The host launches the browser and owns it; the source routes every request
-/// of the page's browser context through Topwater's <see cref="WebPolicy"/> and shows the page as files. Mount it live:
+/// Shows a web page as a mount source (docs/browser.md).
+/// </summary>
+/// <remarks>
+/// The host launches the browser and owns it. The source routes every request of the page's browser context through
+/// Topwater's <see cref="WebPolicy"/> and shows the page as files. Mount it live:
 /// <code>
 /// await using var page = await BrowserSource.LaunchAsync(new() { Policy = new() { Domains = ["example.com"] } }, "https://example.com/");
 /// await shell.MountAsync("/web", page, MountMode.Live);
 /// </code>
-/// </summary>
+/// </remarks>
 [Experimental("TW002")]
 public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
 {
-    /// <summary>Chromium flags that leave the browser no network of its own: every name fails to resolve and anything not
-    /// routed through the source meets a proxy that isn't there (service workers, WebRTC, prefetching). <see cref="LaunchAsync"/>
-    /// uses them; pass them when you launch the browser yourself.</summary>
+    /// <summary>
+    /// Gets the Chromium flags that leave the browser no network of its own.
+    /// </summary>
+    /// <remarks>
+    /// With them every name fails to resolve, and anything not routed through the source (service workers, WebRTC,
+    /// prefetching) meets a proxy that isn't there. <see cref="LaunchAsync"/> uses them; pass them when you launch the browser
+    /// yourself.
+    /// </remarks>
     public static IReadOnlyList<string> LaunchArgs { get; } =
     [
         "--host-resolver-rules=MAP * ~NOTFOUND", "--proxy-server=socks5://127.0.0.1:9", "--proxy-bypass-list=<-loopback>",
         "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--no-pings",
     ];
 
-    private const int ReadMs = 2000; // a read waits this long for its element
-    private const int MaxHtmlChars = 5_000_000; // of the page's HTML turned into text.md
+    private const int ReadMs = 2000; // A read waits this long for its element.
+    private const int MaxHtmlChars = 5_000_000; // The most characters of the page's HTML turned into text.md.
     private const int MaxFieldsJson = 1_000_000;
-    private const int MaxKept = 20; // refused requests and notes kept for status
-    private const int MaxInputs = 50; // file and password fields looked at
+    private const int MaxKept = 20; // The most refused requests and notes kept for status.
+    private const int MaxInputs = 50; // The most file and password fields looked at.
     private static readonly TimeSpan s_quiet = TimeSpan.FromMilliseconds(300);
 
     private static readonly string[] s_rootFiles = ["url", "title", "status", "text.md", "tree.txt", "screenshot.png", "dialog", "back", "forward", "reload"];
@@ -143,28 +180,38 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
     private readonly ResponseCache _cache;
     private readonly Func<IRoute, Task> _route;
     private readonly Task _ready;
-    private readonly SemaphoreSlim _gate = new(1, 1); // one action or snapshot at a time, until its browser call really ends
+    private readonly SemaphoreSlim _gate = new(1, 1); // One action or snapshot at a time, until its browser call really ends.
     private readonly CancellationTokenSource _life = new();
     private readonly object _lock = new();
     private PageTree _tree = PageTree.Empty;
-    private string? _treeVersion; // the page's version when _tree was read; null after an action
+    private string? _treeVersion; // The page's version when _tree was read; null after an action.
     private IPlaywright? _playwright;
     private IBrowser? _browser;
-    // what happened since the last action, for status and dialog (under _lock)
+    // What happened since the last action, for status and dialog (guarded by _lock).
     private readonly List<(string Url, string Why)> _refused = [];
     private readonly List<string> _notes = [];
     private string? _lastError, _navRefused, _dialog, _answer;
     private int? _status;
     private IPage? _popup;
-    private int _agentNav; // 1 while the agent's own navigation (url, back, forward, reload) has not been asked for yet
-    private int _inflight, _epoch; // requests in flight that the current action started (or the page fetched since)
+    private int _agentNav; // 1 while the agent's own navigation (url, back, forward, reload) has not been asked for yet.
+    private int _inflight, _epoch; // Requests in flight that the current action started, or that the page fetched since.
     private long _activity = DateTime.UtcNow.Ticks;
-    private long _heldUntil; // when the operation holding the gate is past its limit
+    private long _heldUntil; // When the operation holding the gate is past its limit.
     private bool _navPending;
 
-    /// <summary>Shows <paramref name="page"/>, a page of a browser you launched (pass <see cref="LaunchArgs"/>, and create its
-    /// context with downloads off and service workers blocked). Every request of the page's browser context goes through
-    /// <see cref="BrowserSourceOptions.Policy"/> from now on: create the source before the page loads anything.</summary>
+    /// <summary>
+    /// Initializes a new instance of the <see cref="BrowserSource"/> class that shows <paramref name="page"/>, a page of a
+    /// browser you launched.
+    /// </summary>
+    /// <remarks>
+    /// Launch the browser with <see cref="LaunchArgs"/>, and create the page's context with downloads off and service workers
+    /// blocked. From now on every request of the page's browser context goes through <see cref="BrowserSourceOptions.Policy"/>,
+    /// so create the source before the page loads anything.
+    /// </remarks>
+    /// <param name="page">The page to show.</param>
+    /// <param name="options">The options, including the web policy.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="page"/> or <paramref name="options"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">The web policy in <paramref name="options"/> is not valid.</exception>
     public BrowserSource(IPage page, BrowserSourceOptions options)
     {
         ArgumentNullException.ThrowIfNull(page);
@@ -172,7 +219,7 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
         this._page = page;
         this._context = page.Context;
         this._options = options;
-        this._web = new WebSession(options.Policy); // checks the policy
+        this._web = new WebSession(options.Policy); // This checks the policy.
         this._cache = new ResponseCache(options.CacheBytes);
         this._route = this.RouteAsync;
         this._page.Dialog += (_, d) => _ = this.AnswerAsync(d);
@@ -186,8 +233,10 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
         this._ready = this.InstallAsync();
     }
 
-    /// <summary>Keeps only the newest window the page (or a window it opened) opened: a page that opens windows in a loop
-    /// would otherwise fill the host's memory with them.</summary>
+    /// <summary>
+    /// Keeps only the newest window that the page, or a window it opened, opened. A page that opens windows in a loop would
+    /// otherwise fill the host's memory with them.
+    /// </summary>
     private void OnPopup(IPage p)
     {
         p.Popup += (_, q) => this.OnPopup(q);
@@ -210,8 +259,18 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
         }).ConfigureAwait(false);
     }
 
-    /// <summary>Launches headless Chromium with <see cref="LaunchArgs"/> (downloads off, service workers blocked), opens a page
-    /// and, given <paramref name="url"/>, loads it. The source owns that browser and closes it when disposed.</summary>
+    /// <summary>
+    /// Launches headless Chromium with <see cref="LaunchArgs"/> (downloads off, service workers blocked), opens a page and, when
+    /// <paramref name="url"/> is given, loads it.
+    /// </summary>
+    /// <remarks>
+    /// The source owns that browser and closes it when disposed.
+    /// </remarks>
+    /// <param name="options">The options, including the web policy.</param>
+    /// <param name="url">The page to load first, or <see langword="null"/> to start blank.</param>
+    /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
+    /// <returns>The source showing the new page.</returns>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
     public static Task<BrowserSource> LaunchAsync(BrowserSourceOptions options, string? url = null, CancellationToken cancellationToken = default) => OffContext.Run(async () =>
     {
         var playwright = await Playwright.CreateAsync().ConfigureAwait(false);
@@ -238,14 +297,22 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
         }
     });
 
-    /// <summary>Loads <paramref name="url"/> (under the policy), as writing it to url does. For the host: a start page.</summary>
+    /// <summary>
+    /// Loads <paramref name="url"/> under the policy, as writing it to the url file does. The host uses it for a start page.
+    /// </summary>
+    /// <param name="url">The URL to load.</param>
+    /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
+    /// <returns>A task that completes when the page has loaded and settled.</returns>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
     public Task OpenAsync(string url, CancellationToken cancellationToken = default) => OffContext.Run(async () =>
     {
         await this._ready.WaitAsync(cancellationToken).ConfigureAwait(false);
         await this.ActAsync(() => this.GoAsync(url), cancellationToken).ConfigureAwait(false);
     });
 
-    /// <summary>The page, for the host (never shown to the agent).</summary>
+    /// <summary>
+    /// Gets the page, for the host. It is never shown to the agent.
+    /// </summary>
     public IPage Page => this._page;
 
     /// <inheritdoc/>
@@ -279,7 +346,10 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
 
     // ---------- the tree ----------
 
-    /// <summary>The entries of a directory of the tree (name, is a directory), or null when there is no such directory.</summary>
+    /// <summary>
+    /// Gets the entries (name, and whether it is a directory) of a directory of the tree, or <see langword="null"/> when there
+    /// is no such directory.
+    /// </summary>
     private static List<(string Name, bool Dir)>? Children(string path, PageTree t)
     {
         if (path == "/")
@@ -348,7 +418,7 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
         await this._ready.WaitAsync(cancellationToken).ConfigureAwait(false);
         if (path == "/")
         {
-            this._tree = await this.GatedAsync(this.LookAsync, 2 * this._options.ActionTimeout, cancellationToken).ConfigureAwait(false); // a listing from the top is a new look at the page
+            this._tree = await this.GatedAsync(this.LookAsync, 2 * this._options.ActionTimeout, cancellationToken).ConfigureAwait(false); // A listing from the top is a new look at the page.
         }
 
         var kids = Children(path, this._tree) ?? throw new MountSourceException(Msg("noFile"));
@@ -369,8 +439,10 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
         return Task.FromResult(hit is { Name: not null } k ? new MountEntry(name, k.Dir, k.Dir ? 0 : null) : null);
     }
 
-    /// <summary>The tree as it is now: the last one when the page hasn't changed since it was read (no action, the same
-    /// document, no change to its elements or its fields' values), else a new snapshot.</summary>
+    /// <summary>
+    /// Gets the tree as it is now: the last one when the page hasn't changed since it was read (no action, the same document,
+    /// no change to its elements or its fields' values), otherwise a new snapshot.
+    /// </summary>
     private async Task<PageTree> LookAsync()
     {
         string? version;
@@ -382,13 +454,13 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
         }
 
         var tree = await this.SnapshotAsync().ConfigureAwait(false);
-        this._treeVersion = version; // read before the snapshot, so a change made meanwhile is seen next time
+        this._treeVersion = version; // Read before the snapshot, so a change made meanwhile is seen next time.
         return tree;
     }
 
     // Counts the changes to the document (elements, attributes, text) and the events that change a field's value, and adds a
     // digest of the fields' values for those a script sets without an event. Each document gets its own random id. The page
-    // can see it but not replace it; were it to fool it, the tree would only be as old as the last action.
+    // can see it but not replace it; even if it fooled it, the tree would only be as old as the last action.
     private const string VersionJs = """
         (() => {
           const id = Math.random().toString(36).slice(2);
@@ -409,7 +481,9 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
         })();
         """;
 
-    /// <summary>Reads the page as it is now: the accessibility snapshot, its elements, the file fields and the forms.</summary>
+    /// <summary>
+    /// Reads the page as it is now: the accessibility snapshot, its elements, the file fields and the forms.
+    /// </summary>
     private async Task<PageTree> SnapshotAsync()
     {
         string yaml = "";
@@ -425,7 +499,7 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
 
                 break;
             }
-            catch (Exception e) when (e is PlaywrightException or TimeoutException && tries < 2) { await Task.Delay(200).ConfigureAwait(false); } // between two documents
+            catch (Exception e) when (e is PlaywrightException or TimeoutException && tries < 2) { await Task.Delay(200).ConfigureAwait(false); } // The page was between two documents.
             catch (Exception e) when (e is PlaywrightException or TimeoutException) { this.Note(Msg("loading")); }
         }
         List<string> forms = [], files = [];
@@ -447,7 +521,7 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
           || f.getAttribute('name') || f.id || '').slice(0, 200))
         """;
 
-    // the text of a field's label without the text of controls inside it (a select's options)
+    // The text of a field's label, without the text of controls inside it (such as a select's options).
     private const string LabelOf = """
         const labelOf = e => { const l = e.labels && e.labels[0]; if (!l) return ''; const c = l.cloneNode(true);
           c.querySelectorAll('input,select,textarea,button').forEach(x => x.remove()); return c.textContent.trim().replace(/\s+/g, ' '); };
@@ -457,7 +531,9 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
         return els.slice(0, max).map(e => (labelOf(e) || e.getAttribute('aria-label') || e.name || e.id || '').trim().slice(0, 200)); }
         """;
 
-    /// <summary>Marks the elements that are password fields, whose values are never shown.</summary>
+    /// <summary>
+    /// Marks the elements that are password fields, whose values are never shown.
+    /// </summary>
     private async Task MarkPasswordsAsync(PageTree tree)
     {
         try
@@ -469,7 +545,7 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
                 var node = PageTree.Parse(await fields.Nth(i).AriaSnapshotAsync(new() { Timeout = ReadMs }).ConfigureAwait(false)).FirstOrDefault();
                 if (node == null)
                 {
-                    continue; // hidden
+                    continue; // The field is hidden.
                 }
 
                 var same = tree.Elements.Where(e => e.Role == node.Role && e.Name == (node.Name ?? "")).ToList();
@@ -576,7 +652,7 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
             case "disabled": return await this.Locate(e).IsDisabledAsync(new() { Timeout = ReadMs }).ConfigureAwait(false) ? "1" : "0";
         }
         var info = await this.Locate(e).EvaluateAsync<JsonElement>(InfoJs, this._options.MaxValueLength, new() { Timeout = ReadMs }).ConfigureAwait(false);
-        // the limits are applied here again: the script runs beside the page's, which can replace what it calls (String.prototype.slice)
+        // The limits are applied here again: the script runs beside the page's, which can replace what it calls (String.prototype.slice).
         return Cut(file switch
         {
             "options" => string.Join("\n", info.GetProperty("options") is { ValueKind: JsonValueKind.Array } a
@@ -589,7 +665,7 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
         }, this._options.MaxValueLength);
     }
 
-    // what an element says about itself, in one call
+    // What an element says about itself, in one call.
     private const string InfoJs = """
         (e, max) => {
           const t = (e.type || '').toLowerCase(), role = e.getAttribute('role');
@@ -658,9 +734,9 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
         return Encoding.UTF8.GetString(bytes, 0, n) + "\n[the rest of the page is left out]\n";
     }
 
-    // the page as HTML for text.md with only what the converter reads: no script, style, svg, head or nav (it skips those), and
-    // of the attributes only href, src, alt and start, minus inline data (base64 images) and script links. A big page's HTML
-    // is mostly what this leaves out.
+    // The page as HTML for text.md, with only what the converter reads: no script, style, svg, head or nav (it skips those),
+    // and of the attributes only href, src, alt and start, minus inline data (base64 images) and script links. A big page's
+    // HTML is mostly what this leaves out.
     private const string PageHtmlJs = """
         max => {
           const skip = new Set(['script', 'style', 'noscript', 'template', 'head', 'nav', 'svg', 'iframe']), keep = ['href', 'src', 'alt', 'start'];
@@ -684,8 +760,10 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
         }
         """;
 
-    /// <summary>A form's fields as the page shows them: the label (made unique), the index among the form's inputs, the type, the
-    /// value (a password's hidden).</summary>
+    /// <summary>
+    /// Gets a form's fields as the page shows them: the label (made unique), the index among the form's inputs, the type, and
+    /// the value (hidden for a password).
+    /// </summary>
     private async Task<List<(string Key, int Index, string Type, JsonElement Value)>> FieldsAsync(int form)
     {
         var raw = await this.Form(form).EvaluateAsync<JsonElement>(FieldsJs, this._options.MaxValueLength, new() { Timeout = ReadMs }).ConfigureAwait(false);
@@ -788,13 +866,18 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
         return "";
     }
 
-    /// <summary>Does one action, then waits for the page to settle: its requests stop (a navigation it started loads) within
-    /// the time limits, and a window it opened is shown here instead. Errors become text the agent may see.</summary>
+    /// <summary>
+    /// Does one action, then waits for the page to settle.
+    /// </summary>
+    /// <remarks>
+    /// Settling means the page's requests stop (a navigation the action started loads) within the time limits, and a window it
+    /// opened is shown here instead. Errors become text the agent may see.
+    /// </remarks>
     private async Task ActAsync(Func<Task> action, CancellationToken cancellationToken) => await this.GatedAsync(async () =>
     {
         lock (this._lock) { this._refused.Clear(); this._notes.Clear(); this._lastError = this._navRefused = null; this._epoch++; this._inflight = 0; this._navPending = false; this._agentNav = 0; }
-        this._treeVersion = null; // the next look reads the page again, whatever its version says
-        this._web.BeginCall(); // the policy's per-call request limit counts one action
+        this._treeVersion = null; // The next look reads the page again, whatever its version says.
+        this._web.BeginCall(); // The policy's per-call request limit counts one action.
         try
         {
             await action().ConfigureAwait(false);
@@ -809,12 +892,12 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
             throw new MountSourceException(why);
         }
         return true;
-    }, 3 * this._options.ActionTimeout + 2 * this._options.SettleTimeout, cancellationToken).ConfigureAwait(false); // the action, its settling and a window's page
+    }, 3 * this._options.ActionTimeout + 2 * this._options.SettleTimeout, cancellationToken).ConfigureAwait(false); // The action, its settling and a window's page.
 
     private async Task SettleAsync()
     {
         var start = DateTime.UtcNow;
-        await Task.Delay(100).ConfigureAwait(false); // a submit or a script schedules its request a moment later
+        await Task.Delay(100).ConfigureAwait(false); // A submit or a script schedules its request a moment later.
         while (true)
         {
             var now = DateTime.UtcNow;
@@ -907,7 +990,9 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
         }
     }
 
-    /// <summary>Chooses options of a select by label (or value), one a line; an unknown one is refused before anything changes.</summary>
+    /// <summary>
+    /// Chooses options of a select by label (or value), one per line. An unknown one is refused before anything changes.
+    /// </summary>
     private async Task SelectAsync(ILocator select, string value)
     {
         var options = await select.EvaluateAsync<string[][]>("e => Array.from(e.options).map(o => [o.label, o.value])", null, new() { Timeout = ReadMs }).ConfigureAwait(false);
@@ -947,7 +1032,7 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
         }
 
         var loc = await this.PresentAsync(e).ConfigureAwait(false);
-        // shortcut: each file written replaces the one before, so a multiple-file field gets the last; collect them when asked for
+        // shortcut: each file written replaces the one before, so a multiple-file field gets the last; collect them when someone asks for it.
         await loc.SetInputFilesAsync(new FilePayload { Name = name, MimeType = Mime(name), Buffer = data }, new() { Timeout = Ms(this._options.ActionTimeout) }).ConfigureAwait(false);
     }
 
@@ -965,7 +1050,9 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
         _ => "application/octet-stream",
     };
 
-    /// <summary>Fills a form from a JSON object of field labels and values; every name is checked before anything is filled.</summary>
+    /// <summary>
+    /// Fills a form from a JSON object of field labels and values. Every name is checked before anything is filled.
+    /// </summary>
     private async Task FillAsync(int form, byte[] data)
     {
         if (data.Length > MaxFieldsJson)
@@ -983,7 +1070,7 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
             var f = fields.FirstOrDefault(x => x.Key == key);
             if (f.Key == null)
             {
-                f = fields.FirstOrDefault(x => x.Key.Equals(key, StringComparison.OrdinalIgnoreCase)); // "Password" for a field labelled "password"
+                f = fields.FirstOrDefault(x => x.Key.Equals(key, StringComparison.OrdinalIgnoreCase)); // For example, "Password" for a field labelled "password".
             }
 
             if (f.Key == null)
@@ -1041,7 +1128,7 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
     {
         string? answer;
         lock (this._lock) { answer = this._answer; this._answer = null; }
-        bool accept = d.Type == "beforeunload" || answer?.StartsWith("accept", StringComparison.Ordinal) == true; // leaving a page is never held up
+        bool accept = d.Type == "beforeunload" || answer?.StartsWith("accept", StringComparison.Ordinal) == true; // Leaving a page is never held up.
         lock (this._lock)
         {
             this._dialog = $"{d.Type}: {Cut(d.Message, 1000)}\n{(accept ? "accepted" : "dismissed")}\n";
@@ -1063,15 +1150,19 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
 
     // ---------- the page's requests ----------
 
-    /// <summary>Every request of the browser context: checked and sent by Topwater's web session (the policy, its limits, the
-    /// connection pinned to an address it checked), and the answer handed to the browser. A refused request is aborted and
-    /// shown in status.</summary>
+    /// <summary>
+    /// Handles every request of the browser context: Topwater's web session checks and sends it (the policy, its limits, the
+    /// connection pinned to an address it checked), and the answer is handed to the browser.
+    /// </summary>
+    /// <remarks>
+    /// A refused request is aborted and shown in status.
+    /// </remarks>
     private async Task RouteAsync(IRoute route)
     {
         var req = route.Request;
         if (!req.IsNavigationRequest && this._options.SkippedResourceTypes.Contains(req.ResourceType))
         {
-            // answered here, not refused: nothing is sent or counted, and status doesn't list it
+            // Answered here, not refused: nothing is sent or counted, and status doesn't list it.
             try
             {
                 if (req.ResourceType == "image")
@@ -1110,9 +1201,9 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
                 }
             }
 
-            headers.Add(new("accept-encoding", "gzip, deflate")); // the encodings decoded below, within the policy's size limit
-            // a script, style or image anyone may keep is served from the cache, after the policy's check, without a request;
-            // nothing that a cookie or the policy's credential could have made personal is kept
+            headers.Add(new("accept-encoding", "gzip, deflate")); // The encodings decoded below, within the policy's size limit.
+            // A script, style or image anyone may keep is served from the cache, after the policy's check, without a request.
+            // Nothing that a cookie or the policy's credential could have made personal is kept.
             string? cacheKey = !nav && req.Method == "GET" && ResponseCache.Types.Contains(req.ResourceType) && this._web.CredentialFor(url) == null
                 && !headers.Any(h => h.Key.Equals("cookie", StringComparison.OrdinalIgnoreCase) || h.Key.Equals("authorization", StringComparison.OrdinalIgnoreCase))
                 ? url.ToString() : null;
@@ -1122,13 +1213,13 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
                 catch (WebFailure f) { await this.RefuseAsync(route, req.Url, Why(f), main, Code(f)).ConfigureAwait(false); return; }
                 if (this._cache.Get(cacheKey) is { } hit) { await route.FulfillAsync(new() { Status = hit.Status, Headers = hit.Headers, BodyBytes = hit.Body }).ConfigureAwait(false); return; }
             }
-            // the policy's credential goes only with a page the agent opened and with what a page of that same site asks for: a
+            // The policy's credential goes only with a page the agent opened and with what a page of that same site asks for, so a
             // script of another allowed site can't read the API it signs in to.
-            // shortcut: a frame's first page is asked for from about:blank and goes without; look at the parent frame if a host needs it
+            // shortcut: a frame's first page is asked for from about:blank and goes without it; look at the parent frame if a host needs it.
             bool credential = main && Interlocked.Exchange(ref this._agentNav, 0) == 1 || SameOrigin(url, FrameUrl(req));
             WebResponse r;
-            // while the page's own document is loading, Playwright can't look into the page at all: a navigation gets the
-            // action's time and is then aborted, whoever started it
+            // While the page's own document is loading, Playwright can't look into the page at all, so a navigation gets the
+            // action's time and is then aborted, whoever started it.
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(this._life.Token);
             if (main)
             {
@@ -1142,7 +1233,7 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
             }) : default;
             try
             {
-                // a navigation's redirect goes back to the page (below); a subresource's is followed here, each hop checked
+                // A navigation's redirect goes back to the page (below); a subresource's is followed here, with each hop checked.
                 r = nav ? await this._web.SendAsync(url, req.Method, headers, req.PostDataBuffer, this._options.Policy.Timeout, stop.Token, credential).WaitAsync(stop.Token).ConfigureAwait(false)
                     : (await this._web.FetchAsync(url, req.Method, null, headers, req.PostDataBuffer, true, -1, this._options.Policy.Timeout, null, stop.Token, credential).ConfigureAwait(false)).Response;
             }
@@ -1174,9 +1265,9 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
                 WebUrl next;
                 try { next = url.Resolve(location); }
                 catch (WebFailure f) { await this.RefuseAsync(route, location, Why(f), main, "blockedbyclient").ConfigureAwait(false); return; }
-                // the browser follows a fulfilled redirect without routing it again, so the page is sent on to it instead; the
+                // The browser follows a fulfilled redirect without routing it again, so the page is sent on to it instead. The
                 // new request is routed (and checked) like any other, and cookies the redirect set are kept.
-                // shortcut: a 307/308 POST arrives as a GET
+                // shortcut: a 307/308 POST arrives as a GET.
                 fulfil.Remove("location");
                 fulfil["content-type"] = "text/html; charset=utf-8";
                 await route.FulfillAsync(new() { Status = 200, Headers = fulfil, Body = $"<!doctype html><meta http-equiv=\"refresh\" content=\"0; url={WebUtility.HtmlEncode(next.ToString())}\">" }).ConfigureAwait(false);
@@ -1189,14 +1280,14 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
 
             await route.FulfillAsync(new() { Status = r.Status, Headers = fulfil, BodyBytes = body }).ConfigureAwait(false);
         }
-        catch (PlaywrightException) { } // the page or the request went away meanwhile
+        catch (PlaywrightException) { } // The page or the request went away meanwhile.
         catch (OperationCanceledException) { try { await route.AbortAsync("aborted").ConfigureAwait(false); } catch (PlaywrightException) { } }
         finally
         {
-            this._web.TakeLog(); // the session keeps every exchange for a shell's recording, bodies and all; the source records none
+            this._web.TakeLog(); // The session keeps every exchange, bodies and all, for a shell's recording; the source records none.
             if (epoch == this._epoch)
             {
-                Interlocked.Decrement(ref this._inflight); // one an earlier action left behind no longer counts
+                Interlocked.Decrement(ref this._inflight); // A request an earlier action left behind no longer counts.
             }
 
             Interlocked.Exchange(ref this._activity, DateTime.UtcNow.Ticks);
@@ -1217,7 +1308,7 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
     private static string? FrameUrl(IRequest req)
     {
         try { return req.Frame.Url; }
-        catch (PlaywrightException) { return null; } // a worker's request
+        catch (PlaywrightException) { return null; } // A worker's request.
     }
 
     private static bool SameOrigin(WebUrl url, string? other)
@@ -1280,10 +1371,19 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
 
     // ---------- helpers ----------
 
-    /// <summary>Runs one browser operation at a time. The caller stops waiting at its token or at <paramref name="limit"/>; the
-    /// gate stays closed until the operation really ends (each has its own timeout), so the next one never overlaps it. Some
-    /// Playwright calls have no timeout and never end while the page's script never yields: past its limit an operation still
-    /// holds the gate, and the next fails at once instead of waiting out every call.</summary>
+    /// <summary>
+    /// Runs one browser operation at a time.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The caller stops waiting at its token or at <paramref name="limit"/>. The gate stays closed until the operation really
+    /// ends (each has its own timeout), so the next one never overlaps it.
+    /// </para>
+    /// <para>
+    /// Some Playwright calls have no timeout and never end while the page's script never yields. Past its limit such an
+    /// operation still holds the gate, and the next one fails at once instead of waiting out every call.
+    /// </para>
+    /// </remarks>
     private async Task<T> GatedAsync<T>(Func<Task<T>> run, TimeSpan limit, CancellationToken cancellationToken)
     {
         var left = new DateTime(Interlocked.Read(ref this._heldUntil), DateTimeKind.Utc) - DateTime.UtcNow;
@@ -1305,8 +1405,10 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
 
     private static string Cut(string? s, int max) => s is null ? "" : s.Length > max ? s[..max] : s;
 
-    /// <summary>What the agent may see of a browser error: a known kind, or Playwright's first line when it is plain words
-    /// (never a path, a URL or a stack).</summary>
+    /// <summary>
+    /// Gets what the agent may see of a browser error: a known kind, or Playwright's first line when it is plain words (never
+    /// a path, a URL or a stack).
+    /// </summary>
     private static string Safe(Exception e)
     {
         if (e is System.TimeoutException)
@@ -1331,10 +1433,19 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
     private static partial Regex Plain();
 }
 
-/// <summary>Responses to the page's GETs of scripts, style sheets, images and fonts that the site lets anyone keep (a 200 with
-/// Cache-Control max-age, not private, no-store or no-cache, no Set-Cookie, varying at most by Accept-Encoding and User-Agent,
-/// which are the same for every request of the source), each for its max-age (a day at most), by exact URL. Bounded in bytes
-/// and entries, the oldest dropped first; emptied when the source is disposed.</summary>
+/// <summary>
+/// Keeps responses to the page's GETs of scripts, style sheets, images and fonts that the site lets anyone keep, each by exact
+/// URL for its max-age (a day at most).
+/// </summary>
+/// <remarks>
+/// <para>
+/// A response may be kept when it is a 200 with Cache-Control max-age, is not private, no-store or no-cache, has no Set-Cookie,
+/// and varies at most by Accept-Encoding and User-Agent, which are the same for every request of the source.
+/// </para>
+/// <para>
+/// The cache is bounded in bytes and entries, drops the oldest first, and is emptied when the source is disposed.
+/// </para>
+/// </remarks>
 internal sealed class ResponseCache(long maxBytes, int maxEntries = 1000)
 {
     internal static readonly HashSet<string> Types = ["script", "stylesheet", "image", "font"];
@@ -1342,7 +1453,7 @@ internal sealed class ResponseCache(long maxBytes, int maxEntries = 1000)
     internal sealed record Entry(string Url, int Status, Dictionary<string, string> Headers, byte[] Body, DateTime Until);
 
     private readonly Dictionary<string, LinkedListNode<Entry>> _byUrl = new(StringComparer.Ordinal);
-    private readonly LinkedList<Entry> _order = new(); // oldest first
+    private readonly LinkedList<Entry> _order = new(); // Oldest first.
     private long _bytes;
 
     public Entry? Get(string url)
@@ -1400,7 +1511,9 @@ internal sealed class ResponseCache(long maxBytes, int maxEntries = 1000)
         this._bytes -= node.Value.Body.Length;
     }
 
-    /// <summary>How long a response may be kept, or null when it may not be.</summary>
+    /// <summary>
+    /// Gets how long a response may be kept, or <see langword="null"/> when it may not be kept.
+    /// </summary>
     internal static TimeSpan? Lifetime(WebResponse r)
     {
         if (r.Status != 200 || r.Truncated || r.Error != null)

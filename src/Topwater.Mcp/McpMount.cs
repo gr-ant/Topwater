@@ -12,16 +12,31 @@ using ModelContextProtocol.Protocol;
 
 namespace Topwater.Mcp;
 
-/// <summary>Options for <see cref="McpExtensions.MountMcpAsync(Shell, string, McpClient, McpMountOptions?, CancellationToken)"/>.</summary>
+/// <summary>
+/// Represents the options for <see cref="McpExtensions.MountMcpAsync(Shell, string, McpClient, McpMountOptions?, CancellationToken)"/>.
+/// </summary>
 public sealed class McpMountOptions
 {
-    /// <summary>Shown in `help` and at the top of `program --help`. Defaults to the server's own description.</summary>
+    /// <summary>
+    /// Gets the description shown in <c>help</c> and at the top of <c>program --help</c>.
+    /// </summary>
+    /// <remarks>
+    /// When this is <see langword="null"/>, the server's own description is used.
+    /// </remarks>
     public string? Description { get; init; }
-    /// <summary>Return false to hide a tool from the agent (by its MCP name), e.g. to expose only read-only tools.</summary>
+    /// <summary>
+    /// Gets a filter that receives each tool's MCP name and returns <see langword="false"/> to hide that tool from the agent,
+    /// for example to expose only read-only tools.
+    /// </summary>
     public Func<string, bool>? Include { get; init; }
 }
 
-/// <summary>An MCP server mounted as a command. Dispose it to close a connection that the mount opened itself.</summary>
+/// <summary>
+/// Represents an MCP server mounted as a command.
+/// </summary>
+/// <remarks>
+/// Dispose it to close a connection that the mount opened itself.
+/// </remarks>
 public sealed class McpMount : IAsyncDisposable
 {
     private readonly bool _ownsClient;
@@ -31,28 +46,61 @@ public sealed class McpMount : IAsyncDisposable
         this.Client = client; this.Tools = tools; this._ownsClient = ownsClient;
     }
 
-    /// <summary>The MCP client the tools are called through.</summary>
+    /// <summary>
+    /// Gets the MCP client the tools are called through.
+    /// </summary>
     public McpClient Client { get; }
-    /// <summary>MCP names of the tools exposed to the agent.</summary>
+    /// <summary>
+    /// Gets the MCP names of the tools exposed to the agent.
+    /// </summary>
     public IReadOnlyList<string> Tools { get; }
 
-    /// <summary>Disposes <see cref="Client"/> when the mount started it.</summary>
+    /// <summary>
+    /// Disposes <see cref="Client"/> when the mount started it; otherwise does nothing.
+    /// </summary>
+    /// <returns>A task that completes when the client has been disposed.</returns>
     public ValueTask DisposeAsync() => this._ownsClient ? this.Client.DisposeAsync() : ValueTask.CompletedTask;
 }
 
-/// <summary>Mounts MCP servers in a shell as programs.</summary>
+/// <summary>
+/// Provides extension methods that mount MCP servers in a shell as programs.
+/// </summary>
 public static class McpExtensions
 {
     /// <summary>
     /// Mounts a connected MCP server as one program: <c>program</c> lists its tools, <c>program TOOL --help</c>
-    /// documents one, and <c>program TOOL --arg value</c> calls it. The model sees no tool definitions up front;
-    /// it discovers them the way it would discover any command-line program.
-    /// The tool list is read once, when mounting. The calls are real: they reach the server.
+    /// documents one, and <c>program TOOL --arg value</c> calls it.
     /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The model sees no tool definitions up front. It discovers them the way it would discover any command-line program.
+    /// </para>
+    /// <para>
+    /// The tool list is read once, when mounting. The calls are real: they reach the server.
+    /// </para>
+    /// </remarks>
+    /// <param name="shell">The shell to mount the server in.</param>
+    /// <param name="program">The name of the program the tools appear under.</param>
+    /// <param name="client">The connected MCP client. The mount does not take ownership of it.</param>
+    /// <param name="options">The options for the mount, or <see langword="null"/> for the defaults.</param>
+    /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
+    /// <returns>The mount, which lists the exposed tools.</returns>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
     public static Task<McpMount> MountMcpAsync(this Shell shell, string program, McpClient client, McpMountOptions? options = null, CancellationToken cancellationToken = default)
         => OffContext.Run(() => MountAsync(shell, program, client, options, ownsClient: false, cancellationToken));
 
-    /// <summary>Starts a local MCP server (stdio) and mounts it, e.g. <c>MountMcpAsync("fs", "npx", ["-y", "@modelcontextprotocol/server-filesystem", "/data"])</c>.</summary>
+    /// <summary>
+    /// Starts a local MCP server over stdio and mounts it, for example
+    /// <c>MountMcpAsync("fs", "npx", ["-y", "@modelcontextprotocol/server-filesystem", "/data"])</c>.
+    /// </summary>
+    /// <param name="shell">The shell to mount the server in.</param>
+    /// <param name="program">The name of the program the tools appear under.</param>
+    /// <param name="command">The host command that starts the server.</param>
+    /// <param name="arguments">The arguments for <paramref name="command"/>, or <see langword="null"/> for none.</param>
+    /// <param name="options">The options for the mount, or <see langword="null"/> for the defaults.</param>
+    /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
+    /// <returns>The mount, which owns the started server's client and closes it when disposed.</returns>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
     public static Task<McpMount> MountMcpAsync(this Shell shell, string program, string command, IEnumerable<string>? arguments = null, McpMountOptions? options = null, CancellationToken cancellationToken = default)
         => OffContext.Run(() => StartAndMountAsync(shell, program, command, arguments, options, cancellationToken));
 
@@ -77,7 +125,7 @@ public static class McpExtensions
             CallToolResult result;
             try { result = await client.CallToolAsync(tool, arguments, cancellationToken: token).ConfigureAwait(false); }
             catch (ModelContextProtocol.McpException e) { return new ToolResult(e.Message, IsError: true); }
-            // a server that timed out or died is a failed command, not a reason to end the agent's run
+            // A server that timed out or died is a failed command, not a reason to end the agent's run.
             catch (OperationCanceledException) when (!token.IsCancellationRequested) { return new ToolResult("the server did not answer in time", IsError: true); }
             catch (Exception e) when (e is IOException or ObjectDisposedException) { return new ToolResult($"the server is not reachable: {e.Message}", IsError: true); }
             return new ToolResult(Render(result), result.IsError == true);

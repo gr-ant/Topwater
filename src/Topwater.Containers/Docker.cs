@@ -10,13 +10,23 @@ using System.Threading.Tasks;
 
 namespace Topwater.Containers;
 
-/// <summary>Runs the docker CLI. The only place in Topwater.Containers that starts a process.</summary>
+/// <summary>
+/// Runs the docker CLI. This is the only place in Topwater.Containers that starts a process.
+/// </summary>
 public static class Docker
 {
-    /// <summary>The docker CLI to run. Something CLI-compatible (podman) may work but is untested.</summary>
+    /// <summary>
+    /// Gets or sets the docker CLI to run.
+    /// </summary>
+    /// <remarks>
+    /// A CLI-compatible tool such as podman may work, but it is untested.
+    /// </remarks>
     public static string Executable { get; set; } = "docker";
 
-    /// <summary>True when the docker CLI runs and reaches a daemon (within 10 seconds).</summary>
+    /// <summary>
+    /// Checks whether the docker CLI runs and reaches a daemon within 10 seconds.
+    /// </summary>
+    /// <returns><see langword="true"/> when docker runs and reaches a daemon; otherwise, <see langword="false"/>.</returns>
     public static Task<bool> IsAvailableAsync() =>
         OffContext.Run(() => IsAvailableCoreAsync());
 
@@ -32,11 +42,19 @@ public static class Docker
     }
 
     /// <summary>
-    /// Runs docker with <paramref name="args"/> (no shell involved). <paramref name="stdin"/> is written to its input; with
-    /// <paramref name="readStdout"/>, its output is streamed to that callback, else returned as text. Throws
-    /// <see cref="ContainerException"/> with docker's error output when it exits non-zero. If the callback throws or the
-    /// call is cancelled, the process is killed.
+    /// Runs docker with <paramref name="args"/>, without a shell in between.
     /// </summary>
+    /// <remarks>
+    /// If a callback throws or the call is cancelled, the process is killed.
+    /// </remarks>
+    /// <param name="args">The arguments to pass to docker.</param>
+    /// <param name="stdin">A callback that writes docker's standard input, or <see langword="null"/> for none.</param>
+    /// <param name="readStdout">
+    /// A callback that docker's standard output is streamed to, or <see langword="null"/> to return the output as text.
+    /// </param>
+    /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
+    /// <returns>Docker's standard output, or an empty string when <paramref name="readStdout"/> consumed it.</returns>
+    /// <exception cref="ContainerException">Docker could not be started or exited non-zero; the message carries its error output.</exception>
     internal static async Task<string> RunAsync(IEnumerable<string> args, Func<Stream, Task>? stdin = null, Func<Stream, Task>? readStdout = null,
         CancellationToken cancellationToken = default)
     {

@@ -1,7 +1,7 @@
 // Copyright (c) Grant Miller. Licensed under the MIT License.
 
-// What one look at the page found (docs/browser.md): Playwright's accessibility snapshot read into nodes, the interactive ones
-// named as directories under elements/, and the overview tree.txt shows.
+// What one look at the page found (docs/browser.md): Playwright's accessibility snapshot read into nodes, the interactive
+// nodes named as directories under elements/, and the overview that tree.txt shows.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -11,10 +11,14 @@ using Topwater.Connectors;
 
 namespace Topwater.Browser;
 
-/// <summary>One line of the accessibility snapshot: its depth, role, accessible name, [attributes] and the text after the colon.</summary>
+/// <summary>
+/// One line of the accessibility snapshot: its depth, role, accessible name, [attributes] and the text after the colon.
+/// </summary>
 internal sealed record AriaNode(int Depth, string Role, string? Name, string Attrs, string? Value, int Parent);
 
-/// <summary>An interactive element: its directory, and how to find it again (role, exact name, which of the same).</summary>
+/// <summary>
+/// An interactive element: its directory, and how to find it again (its role, exact name, and which of the elements with both).
+/// </summary>
 internal sealed class PageElement(string dir, string role, string name, int nth, int node)
 {
     public string Dir { get; } = dir;
@@ -22,29 +26,29 @@ internal sealed class PageElement(string dir, string role, string name, int nth,
     public string Name { get; } = name;
     public int Nth { get; } = nth;
     public int Node { get; } = node;
-    public int? FileIndex { get; init; } // a file field: which input[type=file] it is (shown or not); it has upload/
+    public int? FileIndex { get; init; } // For a file field, which input[type=file] it is (shown or not); it has upload/.
     public bool File => this.FileIndex != null;
-    public bool Password { get; set; }   // its value is never shown
+    public bool Password { get; set; }   // Its value is never shown.
 }
 
 internal sealed class PageTree
 {
-    // roles an agent acts on; each becomes a directory under elements/
+    // The roles an agent acts on; each element with one becomes a directory under elements/.
     internal static readonly HashSet<string> Interactive = ["button", "link", "textbox", "searchbox", "checkbox", "radio", "switch", "combobox",
         "listbox", "option", "slider", "spinbutton", "tab", "menuitem", "menuitemcheckbox", "menuitemradio", "treeitem"];
     internal static readonly HashSet<string> HasValue = ["textbox", "searchbox", "combobox", "slider", "spinbutton", "listbox"];
     internal static readonly HashSet<string> HasOptions = ["combobox", "listbox"];
     internal static readonly HashSet<string> HasChecked = ["checkbox", "radio", "switch", "menuitemcheckbox", "menuitemradio"];
-    internal const int MaxLines = 50_000;  // snapshot lines read
-    internal const int MaxName = 1000;     // characters of a name kept
-    internal const int SlugChars = 60;     // characters of a name in a directory name
+    internal const int MaxLines = 50_000;  // The most snapshot lines read.
+    internal const int MaxName = 1000;     // The most characters of a name kept.
+    internal const int SlugChars = 60;     // The most characters of a name used in a directory name.
 
     public static readonly PageTree Empty = new([], 0);
 
     public List<AriaNode> Nodes { get; }
     public List<PageElement> Elements { get; } = [];
     public Dictionary<string, PageElement> ByDir { get; } = new(StringComparer.Ordinal);
-    public int Left { get; private set; } // interactive elements past the limit, not under elements/
+    public int Left { get; private set; } // The interactive elements past the limit, which are not under elements/.
     public List<string> Forms { get; init; } = [];
 
     public PageTree(List<AriaNode> nodes, int maxElements)
@@ -57,7 +61,7 @@ internal sealed class PageTree
             var n = nodes[i];
             if (!Interactive.Contains(n.Role) || n.Role == "option" && this.Ancestor(i, "combobox"))
             {
-                continue; // a select's options are its options file
+                continue; // A select's options go in its options file.
             }
 
             var name = n.Name ?? "";
@@ -76,8 +80,10 @@ internal sealed class PageTree
         }
     }
 
-    /// <summary>Adds the file fields (their labels in page order) as file-&lt;label&gt;: pages often hide the real input behind a
-    /// styled button, so they come from the page's inputs, not the accessibility snapshot.</summary>
+    /// <summary>
+    /// Adds the file fields (their labels in page order) as file-&lt;label&gt;. Pages often hide the real input behind a
+    /// styled button, so the fields come from the page's inputs, not the accessibility snapshot.
+    /// </summary>
     public void AddFiles(IReadOnlyList<string> labels)
     {
         var dirs = ConnectorCommon.Unique(labels.Select(l => Slug(l) is { Length: > 0 } s ? $"file-{s}" : "file"));
@@ -102,7 +108,9 @@ internal sealed class PageTree
         return false;
     }
 
-    /// <summary>The names of the option nodes below a node.</summary>
+    /// <summary>
+    /// Gets the names of the option nodes below a node.
+    /// </summary>
     public IEnumerable<string> OptionsOf(int node)
     {
         for (int i = node + 1; i < this.Nodes.Count && this.Nodes[i].Depth > this.Nodes[node].Depth; i++)
@@ -114,7 +122,10 @@ internal sealed class PageTree
         }
     }
 
-    /// <summary>Lower-case letters and digits of a name, other runs as one "-", at most <see cref="SlugChars"/> characters.</summary>
+    /// <summary>
+    /// Makes a directory name from a name: its lower-case letters and digits, with each run of other characters as one "-",
+    /// at most <see cref="SlugChars"/> characters long.
+    /// </summary>
     public static string Slug(string name)
     {
         var sb = new StringBuilder();
@@ -137,8 +148,10 @@ internal sealed class PageTree
         return sb.ToString().Trim('-');
     }
 
-    /// <summary>The overview: one line a node, indented by depth, each element followed by its directory; values of password
-    /// fields hidden; cut at <paramref name="maxBytes"/>.</summary>
+    /// <summary>
+    /// Renders the overview: one line per node, indented by depth, with each element followed by its directory. Password
+    /// field values are hidden, and the text is cut at <paramref name="maxBytes"/>.
+    /// </summary>
     public string Render(int maxBytes)
     {
         var at = this.Elements.ToDictionary(e => e.Node);
@@ -149,7 +162,7 @@ internal sealed class PageTree
             var n = this.Nodes[i];
             if (n.Role.StartsWith('/'))
             {
-                continue; // properties such as /url: href shows them
+                continue; // Properties such as /url are skipped; href shows them.
             }
 
             var line = new StringBuilder().Append(' ', n.Depth * 2).Append(n.Role);
@@ -189,12 +202,14 @@ internal sealed class PageTree
 
     // ---------- reading the snapshot ----------
 
-    /// <summary>Reads Playwright's YAML snapshot: "- role "name" [attrs]: text" lines, two spaces a level, a line quoted as a
-    /// whole when it holds characters YAML would misread.</summary>
+    /// <summary>
+    /// Reads Playwright's YAML snapshot: lines of the form "- role "name" [attrs]: text", indented two spaces a level, with a
+    /// line quoted as a whole when it holds characters YAML would misread.
+    /// </summary>
     public static List<AriaNode> Parse(string yaml)
     {
         var nodes = new List<AriaNode>();
-        var stack = new List<int>(); // the last node at each depth
+        var stack = new List<int>(); // The last node at each depth.
         foreach (var raw in yaml.Split('\n'))
         {
             if (nodes.Count >= MaxLines)
@@ -249,7 +264,7 @@ internal sealed class PageTree
             int parent = stack.Count > 0 ? stack[^1] : -1;
             if (stack.Count < depth)
             {
-                depth = stack.Count; // a jump in depth: under the last node
+                depth = stack.Count; // On a jump in depth, the node goes under the last node.
             }
 
             nodes.Add(new AriaNode(depth, role, name is { Length: > MaxName } ? name[..MaxName] : name, attrs, value is { Length: > MaxName } ? value[..MaxName] : value, parent));
@@ -258,7 +273,10 @@ internal sealed class PageTree
         return nodes;
     }
 
-    /// <summary>A YAML-quoted key at the start of <paramref name="s"/>, and what follows it; null when it doesn't close.</summary>
+    /// <summary>
+    /// Reads a YAML-quoted key at the start of <paramref name="s"/>, and what follows it.
+    /// </summary>
+    /// <returns>The key and the rest, or <see langword="null"/> when the quote doesn't close.</returns>
     private static (string Key, string Tail)? Quoted(string s, char q)
     {
         var sb = new StringBuilder();
@@ -281,7 +299,9 @@ internal sealed class PageTree
         return null;
     }
 
-    /// <summary>role, "name" (a JSON string), then [attributes].</summary>
+    /// <summary>
+    /// Splits a key into its role, "name" (a JSON string) and [attributes].
+    /// </summary>
     private static (string Role, string? Name, string Attrs) Key(string key)
     {
         int sp = key.IndexOf(' ');

@@ -13,35 +13,55 @@ using System.Threading.Tasks;
 
 namespace Topwater.Replay;
 
-/// <summary>Options for <see cref="DockerTarget"/>.</summary>
+/// <summary>
+/// Provides options for <see cref="DockerTarget"/>.
+/// </summary>
 public sealed class DockerTargetOptions
 {
-    /// <summary>The base image. The default is the release Topwater imitates.</summary>
+    /// <summary>
+    /// Gets the base image. The default is the Ubuntu release that Topwater imitates.
+    /// </summary>
     public string Image { get; init; } = "ubuntu:24.04";
     /// <summary>
-    /// apt packages added on top of <see cref="Image"/> (built once, then cached as a local image), so the real machine has
-    /// the programs Topwater provides that the base image lacks. Empty: use the image as it is. Building needs the network.
+    /// Gets the apt packages to add on top of <see cref="Image"/>, so the real machine has the programs that Topwater provides
+    /// and the base image lacks.
     /// </summary>
+    /// <remarks>
+    /// The image with the packages is built once and then cached as a local image; building it needs the network. When the
+    /// list is empty, the image is used as it is.
+    /// </remarks>
     public IReadOnlyList<string> Packages { get; init; } = ["jq", "tree", "file", "less", "bc", "zip", "unzip", "xxd", "bsdextrautils", "procps"];
-    /// <summary>Longest one call may run; past it the call is killed and returns 124, like Topwater's time limit.</summary>
+    /// <summary>
+    /// Gets the longest time one call may run. Past it the call is killed and returns 124, like Topwater's time limit.
+    /// </summary>
     public TimeSpan CallTimeout { get; init; } = TimeSpan.FromSeconds(30);
-    /// <summary>Give the container a network. Off by default, as Topwater has none.</summary>
+    /// <summary>
+    /// Gets a value indicating whether the container has a network. It is off by default, as Topwater has none.
+    /// </summary>
     public bool Network { get; init; }
     /// <summary>
-    /// Most bytes read from one docker command's stdout, and again from its stderr. Past it the command is killed and the call
-    /// throws <see cref="InvalidOperationException"/>, so a recording of <c>yes</c> cannot use up the host's memory. The default,
-    /// 64 MiB, is twice what one Topwater call can print at the default <see cref="ShellOptions.MaxStringBytes"/>.
+    /// Gets the most bytes read from one docker command's standard output, and separately from its standard error.
     /// </summary>
+    /// <remarks>
+    /// Past the limit the command is killed and the call throws <see cref="InvalidOperationException"/>, so a recording of
+    /// <c>yes</c> cannot use up the host's memory. The default, 64 MiB, is twice what one Topwater call can print at the
+    /// default <see cref="ShellOptions.MaxStringBytes"/>.
+    /// </remarks>
     public long MaxOutputBytes { get; init; } = 64L << 20;
-    /// <summary>The docker program to run: a name on PATH or a path.</summary>
+    /// <summary>
+    /// Gets the docker program to run: a name on PATH, or a path.
+    /// </summary>
     public string Docker { get; init; } = "docker";
 }
 
 /// <summary>
 /// Replays on real bash in a throwaway Docker container that starts from a snapshot's files, user, host name, working
-/// directory and exported variables. Each call is a fresh <c>bash -c</c>; the working directory, variables and functions are
-/// saved after it and restored before the next, so state carries over as in a Topwater shell (aliases and shell options don't).
+/// directory and exported variables.
 /// </summary>
+/// <remarks>
+/// Each call is a fresh <c>bash -c</c>. The working directory, variables and functions are saved after each call and
+/// restored before the next, so state carries over as in a Topwater shell; aliases and shell options don't.
+/// </remarks>
 public sealed class DockerTarget : IReplayTarget
 {
     private const string StateDir = "/run/topwater-replay";
@@ -57,7 +77,16 @@ public sealed class DockerTarget : IReplayTarget
     /// <inheritdoc/>
     public string Name { get; }
 
-    /// <summary>Starts a container holding <paramref name="start"/>'s machine. Throws when docker isn't usable.</summary>
+    /// <summary>
+    /// Starts a container that holds <paramref name="start"/>'s machine.
+    /// </summary>
+    /// <param name="start">The snapshot to start from.</param>
+    /// <param name="options">The options, or <see langword="null"/> for the defaults.</param>
+    /// <param name="ct">The token to monitor for cancellation requests.</param>
+    /// <returns>The started target.</returns>
+    /// <exception cref="ArgumentException">The snapshot's user is not an account name a container can hold.</exception>
+    /// <exception cref="InvalidOperationException">A docker command failed while the container was being set up.</exception>
+    /// <exception cref="System.ComponentModel.Win32Exception">The docker program could not be started.</exception>
     public static Task<DockerTarget> StartAsync(ShellSnapshot start, DockerTargetOptions? options = null, CancellationToken ct = default) =>
         OffContext.Run(() => StartCoreAsync(start, options, ct));
 
@@ -73,8 +102,8 @@ public sealed class DockerTarget : IReplayTarget
         {
             throw new ArgumentException($"snapshot user {start.User} is not an account name a container can hold");
         }
-        // commands may come from untrusted recordings: bound memory, swap, CPU, processes and file size; no capabilities beyond
-        // what the root setup step needs to write the files with their owners, and nothing can gain privileges (setuid)
+        // Commands may come from untrusted recordings, so bound memory, swap, CPU, processes and file size. Grant no capabilities
+        // beyond what the root setup step needs to write the files with their owners, and let nothing gain privileges (setuid).
         var run = new List<string>
         {
             "run", "-d", "--rm", "--log-driver", "none", "--name", container, "--hostname", start.Hostname, "--memory", "1g", "--memory-swap", "1g", "--cpus", "1",
@@ -88,8 +117,8 @@ public sealed class DockerTarget : IReplayTarget
 
         run.AddRange([image, "sleep", "infinity"]);
         await RunDockerAsync(o, run, null, ct, check: true).ConfigureAwait(false);
-        // by number, not by name: the snapshot's files replace /etc/passwd, so a name could map to any uid. Only a root snapshot
-        // runs as root (with the three capabilities above)
+        // Run by number, not by name: the snapshot's files replace /etc/passwd, so a name could map to any uid. Only a root
+        // snapshot runs as root (with the three capabilities above).
         var id = start.User == "root" ? "0:0" : "1000:1000";
         var target = new DockerTarget(o, container, id, [], image);
         try
@@ -101,7 +130,7 @@ public sealed class DockerTarget : IReplayTarget
             {
                 setup.Append($"userdel -r ubuntu 2>/dev/null || true\nid -u {user} >/dev/null 2>&1 || useradd -m -u 1000 -s /bin/bash {user}\nchmod 750 /home/{user}\n");
             }
-            // an owner no account can be named keeps its number only
+            // An owner that no account can be named after keeps only its number.
             foreach (var (name, uid) in owners)
             {
                 if (name != "root" && name != start.User && s_accountName.IsMatch(name))
@@ -117,7 +146,7 @@ public sealed class DockerTarget : IReplayTarget
                 await target.ExecAsync(["-i", "-u", "root"], ["tar", "-xpf", "-", "-C", "/", "--numeric-owner"], tar, ct, check: true).ConfigureAwait(false);
             }
 
-            // the session: exported variables become the environment, the rest (and functions) the saved state
+            // The session: exported variables become the environment; the rest, and the functions, become the saved state.
             var env = new StringBuilder();
             foreach (var (k, v) in shell.Environment)
             {
@@ -139,7 +168,11 @@ public sealed class DockerTarget : IReplayTarget
         }
     }
 
-    /// <summary>Runs <c>docker version</c>: true when a daemon answers, so tests can skip without docker.</summary>
+    /// <summary>
+    /// Runs <c>docker version</c> to check whether a daemon answers, so tests can skip when docker is missing.
+    /// </summary>
+    /// <param name="docker">The docker program to run: a name on PATH, or a path.</param>
+    /// <returns><see langword="true"/> when a daemon answers; otherwise, <see langword="false"/>.</returns>
     public static Task<bool> IsAvailableAsync(string docker = "docker") =>
         OffContext.Run(() => IsAvailableCoreAsync(docker));
 
@@ -149,7 +182,7 @@ public sealed class DockerTarget : IReplayTarget
         catch (System.ComponentModel.Win32Exception) { return false; }
     }
 
-    // restore state, run the command, save state on the way out (also after `exit N`)
+    // Restores the state, runs the command, and saves the state on the way out (also after `exit N`).
     private const string Wrapper = $$"""
         __tw_s={{StateDir}}
         [ -r $__tw_s/env ] && . $__tw_s/env 2>/dev/null
@@ -190,10 +223,13 @@ public sealed class DockerTarget : IReplayTarget
         return new ShellResult(stdout, stderr, code);
     }
 
-    /// <summary>Removes the container.</summary>
+    /// <summary>
+    /// Removes the container.
+    /// </summary>
+    /// <returns>A task that completes when the container is removed, or when removing it failed.</returns>
     public async ValueTask DisposeAsync()
     {
-        try { await RunDockerAsync(this._o, ["rm", "-f", this._container], null, default).ConfigureAwait(false); } catch (Exception) { /* best effort */ }
+        try { await RunDockerAsync(this._o, ["rm", "-f", this._container], null, default).ConfigureAwait(false); } catch (Exception) { /* Best effort. */ }
     }
 
     private Task<(int Code, string Stdout, string Stderr)> ExecAsync(List<string> flags, IEnumerable<string> argv, byte[]? stdin, CancellationToken ct, bool check = false) =>
@@ -211,7 +247,7 @@ public sealed class DockerTarget : IReplayTarget
         async Task<string> Read(Stream s)
         {
             try { return await ReadCappedAsync(s, o.MaxOutputBytes, args.Take(2), ct).ConfigureAwait(false); }
-            catch { try { p.Kill(entireProcessTree: true); } catch (Exception) { /* already gone */ } throw; }
+            catch { try { p.Kill(entireProcessTree: true); } catch (Exception) { /* It is already gone. */ } throw; }
         }
         var outTask = Read(p.StandardOutput.BaseStream);
         var errTask = Read(p.StandardError.BaseStream);
@@ -266,9 +302,13 @@ public sealed class DockerTarget : IReplayTarget
     }
 
     /// <summary>
-    /// A tar of what the snapshot adds to a fresh machine: files and directories a new shell doesn't have or has differently.
-    /// What the simulation invents (/proc, /sys, /dev, the program stubs in /usr/bin and /bin) stays out; the image provides the real ones.
+    /// Builds a tar of what the snapshot adds to a fresh machine: the files and directories a new shell doesn't have, or has
+    /// differently.
     /// </summary>
+    /// <remarks>
+    /// What the simulation invents (/proc, /sys, /dev, and the program stubs in /usr/bin and /bin) stays out; the image
+    /// provides the real ones.
+    /// </remarks>
     private static (byte[] Tar, Dictionary<string, int> Owners) FilesTar(Shell shell, Shell pristine)
     {
         var owners = new Dictionary<string, int>(StringComparer.Ordinal) { ["root"] = 0, [shell.Options.User] = shell.Options.User == "root" ? 0 : 1000 };
@@ -286,7 +326,7 @@ public sealed class DockerTarget : IReplayTarget
                     {
                         continue;
                     }
-                    // never followed: a link goes in as the link it is, so a loop or a fan-out of links costs one entry each
+                    // Links are never followed: a link goes in as the link it is, so a loop or a fan-out of links costs one entry each.
                     var st = shell.Fs.Stat(path, follow: false);
                     bool known = pristine.Fs.Exists(path, follow: false);
                     if (st.IsSymlink)

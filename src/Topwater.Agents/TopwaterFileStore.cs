@@ -60,7 +60,9 @@ public sealed class TopwaterFileStore : AgentFileStore
         this._gate = ShellGate.For(shell);
     }
 
-    /// <summary>Gets the directory in the shell that relative paths start from.</summary>
+    /// <summary>
+    /// Gets the directory in the shell that relative paths start from.
+    /// </summary>
     public string Root => this._root;
 
     /// <inheritdoc />

@@ -13,31 +13,51 @@ namespace Topwater.AI;
 
 /// <summary>
 /// Decides whether the agent may make one call to a function that requires approval (an <see cref="ApprovalRequiredAIFunction"/>).
-/// Answer with <c>request.CreateResponse(approved, reason)</c>, the same request and response Microsoft.Extensions.AI's
-/// function-invoking chat client passes to the user.
 /// </summary>
-/// <param name="request">The call waiting for approval: <c>request.ToolCall</c> is a <see cref="FunctionCallContent"/> with the function's name and arguments.</param>
-/// <param name="cancellationToken">Cancelled when the call is cancelled or runs out of time.</param>
+/// <remarks>
+/// Answer with <c>request.CreateResponse(approved, reason)</c>. These are the same request and response that the
+/// function-invoking chat client in Microsoft.Extensions.AI passes to the user.
+/// </remarks>
+/// <param name="request">
+/// The call waiting for approval. Its <c>ToolCall</c> is a <see cref="FunctionCallContent"/> that carries the function's name
+/// and arguments.
+/// </param>
+/// <param name="cancellationToken">A token that is cancelled when the call is cancelled or runs out of time.</param>
+/// <returns>The response that approves or refuses the call.</returns>
 public delegate ValueTask<ToolApprovalResponseContent> ToolApprover(ToolApprovalRequestContent request, CancellationToken cancellationToken);
 
-/// <summary>Gives the agent Microsoft.Extensions.AI functions as commands.</summary>
+/// <summary>
+/// Gives the agent Microsoft.Extensions.AI functions as commands.
+/// </summary>
 public static partial class AIExtensions
 {
     /// <summary>
-    /// Exposes Microsoft.Extensions.AI functions as one program with a subcommand per function, the way
-    /// <see cref="ToolCommandExtensions.RegisterTools(Shell, string, IEnumerable{ToolSpec}, ToolInvoker, string?)"/> does for any
-    /// schema-described tool: <c>program</c> lists them, <c>program FUNCTION --help</c> documents one from its description and
-    /// JSON schema, and <c>program FUNCTION --arg value</c> (or <c>--json '{...}'</c>) calls it.
-    /// A function that requires approval (an <see cref="ApprovalRequiredAIFunction"/>) is called only after <paramref name="approver"/>
-    /// approves that call; without an approver such a function is refused here, with an <see cref="ArgumentException"/>.
-    /// An exception the function throws becomes a failed command; its message is shown only for an <see cref="ArgumentException"/>.
+    /// Exposes Microsoft.Extensions.AI functions as one program with a subcommand for each function.
     /// </summary>
+    /// <remarks>
+    /// <para>
+    /// This works the way <see cref="ToolCommandExtensions.RegisterTools(Shell, string, IEnumerable{ToolSpec}, ToolInvoker, string?)"/>
+    /// does for any tool described by a schema: <c>program</c> lists the functions, <c>program FUNCTION --help</c> documents one
+    /// from its description and JSON schema, and <c>program FUNCTION --arg value</c> (or <c>--json '{...}'</c>) calls it.
+    /// </para>
+    /// <para>
+    /// A function that requires approval (an <see cref="ApprovalRequiredAIFunction"/>) is called only after
+    /// <paramref name="approver"/> approves that call. Without an approver, registering such a function fails.
+    /// </para>
+    /// <para>
+    /// An exception that a function throws becomes a failed command. Its message is shown only for an
+    /// <see cref="ArgumentException"/>.
+    /// </para>
+    /// </remarks>
     /// <param name="shell">The shell to register the program in.</param>
     /// <param name="program">The program's name.</param>
     /// <param name="functions">The functions, each called by its <see cref="AITool.Name"/>.</param>
-    /// <param name="approver">Asked before each call to a function that requires approval.</param>
-    /// <param name="description">Shown in <c>help</c> and at the top of <c>program --help</c>.</param>
-    /// <returns>The shell.</returns>
+    /// <param name="approver">The approver asked before each call to a function that requires approval.</param>
+    /// <param name="description">The description shown in <c>help</c> and at the top of <c>program --help</c>.</param>
+    /// <returns>The same shell, for chaining.</returns>
+    /// <exception cref="ArgumentException">
+    /// Two functions share a name, or a function requires approval and <paramref name="approver"/> is <see langword="null"/>.
+    /// </exception>
     public static Shell RegisterTools(this Shell shell, string program, IEnumerable<AIFunction> functions, ToolApprover? approver = null, string? description = null)
     {
         var byName = new Dictionary<string, AIFunction>(StringComparer.Ordinal);
@@ -70,11 +90,11 @@ public static partial class AIExtensions
                 var call = new FunctionCallContent("call_" + Guid.NewGuid().ToString("N"), function.Name, arguments);
                 ToolApprovalResponseContent? response;
                 try { response = await approver(new ToolApprovalRequestContent(Guid.NewGuid().ToString("N"), call), token).ConfigureAwait(false); }
-                catch (Exception) when (!token.IsCancellationRequested) { response = null; }   // an approver that fails approves nothing
+                catch (Exception) when (!token.IsCancellationRequested) { response = null; }   // An approver that fails approves nothing.
 
                 if (response is not { Approved: true })
                 {
-                    // worded so the model takes no for an answer instead of rephrasing the call and asking again
+                    // The wording makes the model take no for an answer instead of rephrasing the call and asking again.
                     var reason = string.IsNullOrWhiteSpace(response?.Reason) ? "" : $" ({response!.Reason!.Trim()})";
                     return new ToolResult($"{prefix}the user refused this call{reason}. The decision is final: do not retry it or work around it.", IsError: true);
                 }
@@ -100,7 +120,7 @@ public static partial class AIExtensions
         }
         catch (Exception e)
         {
-            // like FunctionInvokingChatClient's default: the host's exception details stay out of the model's context
+            // As in FunctionInvokingChatClient's default, the host's exception details stay out of the model's context.
             return new ToolResult($"{prefix}the function failed ({e.GetType().Name})", IsError: true);
         }
     }

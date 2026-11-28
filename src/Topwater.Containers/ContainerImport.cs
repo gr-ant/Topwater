@@ -15,38 +15,91 @@ using static Topwater.Containers.ContainerExport;
 
 namespace Topwater.Containers;
 
-/// <summary>Options for <see cref="ContainerImport"/>.</summary>
+/// <summary>
+/// Provides options for <see cref="ContainerImport"/>.
+/// </summary>
 public sealed class ContainerImportOptions
 {
-    /// <summary>Paths imported whole (with everything below them) on top of what the container changed, e.g. /etc, /var/log, /app.</summary>
+    /// <summary>
+    /// Gets the paths imported whole, with everything below them, on top of what the container changed; for example
+    /// <c>/etc</c>, <c>/var/log</c> or <c>/app</c>.
+    /// </summary>
     public IReadOnlyList<string> Paths { get; init; } = [];
-    /// <summary>Import real executables (ELF files) as inert files. Off by default: Topwater can't run them, and they're most of a filesystem's bytes.</summary>
+    /// <summary>
+    /// Gets a value indicating whether real executables (ELF files) are imported as inert files.
+    /// </summary>
+    /// <remarks>
+    /// This is off by default: Topwater can't run them, and they make up most of a filesystem's bytes.
+    /// </remarks>
     public bool IncludeBinaries { get; init; }
-    /// <summary>For an image Topwater exported, re-create the shell session (functions, aliases, options, variables) from its session script,
-    /// run inside the new simulated shell. On by default.</summary>
+    /// <summary>
+    /// Gets a value indicating whether, for an image Topwater exported, the shell session (functions, aliases, options and
+    /// variables) is re-created by running its session script inside the new simulated shell.
+    /// </summary>
+    /// <remarks>
+    /// This is on by default.
+    /// </remarks>
     public bool RestoreSession { get; init; } = true;
-    /// <summary>Limits (MaxFileSystemBytes, MaxStringBytes, MaxExtractEntries, ...) and the host name of the new machine. The user comes from the container.</summary>
+    /// <summary>
+    /// Gets the limits (<see cref="ShellOptions.MaxFileSystemBytes"/>, <see cref="ShellOptions.MaxStringBytes"/>,
+    /// <see cref="ShellOptions.MaxExtractEntries"/> and the rest) and the host name of the new machine.
+    /// </summary>
+    /// <remarks>
+    /// The user comes from the container, not from these options.
+    /// </remarks>
     public ShellOptions? Limits { get; init; }
 }
 
-/// <summary>What <c>docker inspect</c> says about a container or image: <c>Config.User</c>, <c>Config.WorkingDir</c>, <c>Config.Env</c> ("NAME=value").</summary>
+/// <summary>
+/// Represents what <c>docker inspect</c> reports about a container or image.
+/// </summary>
+/// <param name="User">The user, from <c>Config.User</c>.</param>
+/// <param name="WorkingDir">The working directory, from <c>Config.WorkingDir</c>.</param>
+/// <param name="Env">The environment, from <c>Config.Env</c>, as <c>NAME=value</c> entries.</param>
 public sealed record ContainerConfig(string? User = null, string? WorkingDir = null, IReadOnlyList<string>? Env = null);
 
-/// <summary>The imported machine and the report of what didn't come over.</summary>
+/// <summary>
+/// Represents the result of an import: the imported machine and the report of what didn't come over.
+/// </summary>
+/// <param name="Snapshot">The imported machine.</param>
+/// <param name="Report">The report of what didn't come over.</param>
 public sealed record ContainerImportResult(ShellSnapshot Snapshot, ContainerReport Report);
 
 /// <summary>
-/// Container to snapshot. The container's content is untrusted, like a snapshot file: paths must be canonical, the import is
-/// bounded by MaxFileSystemBytes, MaxStringBytes and MaxExtractEntries, and nothing is written to disk. Host APIs only.
+/// Turns a container into a snapshot.
 /// </summary>
+/// <remarks>
+/// <para>
+/// The container's content is untrusted, like a snapshot file: paths must be canonical, the import is bounded by
+/// <see cref="ShellOptions.MaxFileSystemBytes"/>, <see cref="ShellOptions.MaxStringBytes"/> and
+/// <see cref="ShellOptions.MaxExtractEntries"/>, and nothing is written to disk.
+/// </para>
+/// <para>
+/// These are host APIs only.
+/// </para>
+/// </remarks>
 public static class ContainerImport
 {
     /// <summary>
-    /// Imports a container (running or stopped): what it changed relative to its image (<c>docker diff</c>), plus
-    /// <see cref="ContainerImportOptions.Paths"/>, plus, for an image Topwater exported, the files that export put there. They
-    /// are layered onto a fresh Topwater machine, so the simulated programs still work. User, environment and working
-    /// directory come from <c>docker inspect</c>.
+    /// Imports a container, running or stopped.
     /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The import takes what the container changed relative to its image (<c>docker diff</c>), plus
+    /// <see cref="ContainerImportOptions.Paths"/>, plus, for an image Topwater exported, the files that export put there.
+    /// They are layered onto a fresh Topwater machine, so the simulated programs still work.
+    /// </para>
+    /// <para>
+    /// The user, environment and working directory come from <c>docker inspect</c>.
+    /// </para>
+    /// </remarks>
+    /// <param name="container">The name or ID of the container.</param>
+    /// <param name="options">The import options, or <see langword="null"/> for the defaults.</param>
+    /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
+    /// <returns>The imported machine and the report of what didn't come over.</returns>
+    /// <exception cref="ContainerException">A docker command failed.</exception>
+    /// <exception cref="InvalidDataException">The container's archive is malformed or over a limit.</exception>
+    /// <exception cref="OperationCanceledException">The <paramref name="cancellationToken"/> was canceled.</exception>
     public static Task<ContainerImportResult> FromContainerAsync(string container, ContainerImportOptions? options = null, CancellationToken cancellationToken = default) =>
         OffContext.Run(() => FromContainerCoreAsync(container, options, cancellationToken));
 
@@ -66,7 +119,20 @@ public static class ContainerImport
         return await importer.FinishAsync().ConfigureAwait(false);
     }
 
-    /// <summary>Imports an image: a container is created from it (never started), imported with <see cref="FromContainerAsync"/>, and removed.</summary>
+    /// <summary>
+    /// Imports an image.
+    /// </summary>
+    /// <remarks>
+    /// A container is created from the image (but never started), imported with <see cref="FromContainerAsync"/>, and then
+    /// removed.
+    /// </remarks>
+    /// <param name="image">The name or ID of the image.</param>
+    /// <param name="options">The import options, or <see langword="null"/> for the defaults.</param>
+    /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
+    /// <returns>The imported machine and the report of what didn't come over.</returns>
+    /// <exception cref="ContainerException">A docker command failed.</exception>
+    /// <exception cref="InvalidDataException">The image's archive is malformed or over a limit.</exception>
+    /// <exception cref="OperationCanceledException">The <paramref name="cancellationToken"/> was canceled.</exception>
     public static Task<ContainerImportResult> FromImageAsync(string image, ContainerImportOptions? options = null, CancellationToken cancellationToken = default) =>
         OffContext.Run(() => FromImageCoreAsync(image, options, cancellationToken));
 
@@ -76,15 +142,28 @@ public static class ContainerImport
         try { return await FromContainerAsync(id, options, cancellationToken).ConfigureAwait(false); }
         finally
         {
-            try { await Docker.RunAsync(["rm", "-f", id]).ConfigureAwait(false); } catch (ContainerException) { } // don't hide the import's own error
+            try { await Docker.RunAsync(["rm", "-f", id]).ConfigureAwait(false); } catch (ContainerException) { } // Don't hide the import's own error.
         }
     }
 
     /// <summary>
-    /// The process-free core of an import: a root filesystem as a tar (what <c>docker export</c> writes), the container's config,
-    /// and its changes as <c>docker diff</c> prints them ("A /path", "C /path", "D /path"). Only changed paths and
-    /// <see cref="ContainerImportOptions.Paths"/> are imported. Throws <see cref="InvalidDataException"/> for a malformed archive or one over a limit.
+    /// Imports a root filesystem from a tar archive, without starting any process.
     /// </summary>
+    /// <remarks>
+    /// This is the process-free core of an import. Only changed paths and <see cref="ContainerImportOptions.Paths"/> are
+    /// imported.
+    /// </remarks>
+    /// <param name="rootfs">The root filesystem as a tar archive, as <c>docker export</c> writes it.</param>
+    /// <param name="config">The container's configuration.</param>
+    /// <param name="changes">
+    /// The container's changes as <c>docker diff</c> prints them (<c>A /path</c>, <c>C /path</c>, <c>D /path</c>), or
+    /// <see langword="null"/> for none.
+    /// </param>
+    /// <param name="options">The import options, or <see langword="null"/> for the defaults.</param>
+    /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
+    /// <returns>The imported machine and the report of what didn't come over.</returns>
+    /// <exception cref="InvalidDataException">The archive is malformed or over a limit.</exception>
+    /// <exception cref="OperationCanceledException">The <paramref name="cancellationToken"/> was canceled.</exception>
     public static Task<ContainerImportResult> FromTarAsync(Stream rootfs, ContainerConfig config, IEnumerable<string>? changes = null,
         ContainerImportOptions? options = null, CancellationToken cancellationToken = default) =>
         OffContext.Run(() => FromTarCoreAsync(rootfs, config, changes, options, cancellationToken));
@@ -96,7 +175,10 @@ public static class ContainerImport
         return await importer.FinishAsync().ConfigureAwait(false);
     }
 
-    /// <summary>The paths a Topwater export wrote or deleted, in docker diff's format; empty for other images. They're in the image, not the container's diff.</summary>
+    /// <summary>
+    /// Gets the paths a Topwater export wrote or deleted, in docker diff's format, or nothing for other images. These paths
+    /// are in the image, so they don't show up in the container's diff.
+    /// </summary>
     private static async Task<List<string>> TopwaterPathsAsync(string container, long max, CancellationToken ct)
     {
         var lines = new List<string>();
@@ -114,22 +196,27 @@ public static class ContainerImport
                 await s.CopyToAsync(Stream.Null, ct).ConfigureAwait(false);
             }, cancellationToken: ct).ConfigureAwait(false);
         }
-        catch (ContainerException) { } // not a Topwater image
+        catch (ContainerException) { } // It isn't a Topwater image.
         return lines;
     }
 
-    /// <summary>/etc/topwater/paths: NUL-terminated entries; an image from before that has one per line.</summary>
+    /// <summary>
+    /// Splits <c>/etc/topwater/paths</c> into entries: they are NUL-terminated, or one per line in an image made before that.
+    /// </summary>
     private static string[] PathsLines(string text) => text.Split(text.Contains('\0') ? '\0' : '\n');
 
     private static readonly Regex s_userName = new(@"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}\z");
     private static readonly Regex s_varName = new(@"^[A-Za-z_][A-Za-z0-9_]*\z");
 
-    /// <summary>The most bytes one tar metadata entry (a PAX extended header, or a GNU long name or long link) may hold.</summary>
+    /// <summary>
+    /// The most bytes that one tar metadata entry (a PAX extended header, or a GNU long name or long link) may hold.
+    /// </summary>
     public const int MaxTarHeaderBytes = 1 << 20;
 
     /// <summary>
-    /// Passes a tar through, following its headers block by block as TarReader does (a PAX <c>size</c> included), and refuses a
-    /// metadata entry larger than <see cref="MaxTarHeaderBytes"/> before TarReader reads it: TarReader holds one whole in memory.
+    /// Passes a tar archive through, following its headers block by block as <see cref="TarReader"/> does (including a PAX
+    /// <c>size</c>), and refuses a metadata entry larger than <see cref="MaxTarHeaderBytes"/> before
+    /// <see cref="TarReader"/> reads it, because <see cref="TarReader"/> holds a whole one in memory.
     /// </summary>
     private sealed class TarHeaderGuard(Stream inner) : Stream
     {
@@ -199,7 +286,7 @@ public static class ContainerImport
             {
                 if (this._paxSize >= 0)
                 {
-                    size = this._paxSize; // a PAX size applies to the one entry after it
+                    size = this._paxSize; // A PAX size applies only to the entry right after it.
                 }
 
                 this._paxSize = -1;
@@ -207,7 +294,7 @@ public static class ContainerImport
             this._next += 512 + (size + 511) / 512 * 512;
         }
 
-        // the header's size field: octal digits between NULs and spaces, or base-256 when its first bit is set
+        // Reads the header's size field: octal digits between NULs and spaces, or base-256 when its first bit is set.
         private long Size()
         {
             var f = this._header.AsSpan(124, 12);
@@ -236,7 +323,7 @@ public static class ContainerImport
             return size;
         }
 
-        // a PAX header's "size" record, which TarReader takes as the next entry's length; -1 without one
+        // Reads a PAX header's "size" record, which TarReader takes as the next entry's length; returns -1 when there is none.
         private long PaxSize()
         {
             long found = -1;
@@ -268,7 +355,7 @@ public static class ContainerImport
         public int Mode = mode, Uid = uid;
         public DateTime Mtime = mtime;
         public byte[]? Data = data;
-        public string? LinkTarget; // a symbolic link: the path it holds
+        public string? LinkTarget; // For a symbolic link, the path it holds.
     }
 
     private sealed class Importer
@@ -281,7 +368,7 @@ public static class ContainerImport
         private readonly List<string> _deleted = [], _prefixes = [];
         private readonly Dictionary<string, Item> _items = new(StringComparer.Ordinal);
         private readonly Dictionary<string, string> _links = new(StringComparer.Ordinal);
-        private readonly Dictionary<string, byte[]> _captured = new(StringComparer.Ordinal); // /etc/passwd, the session script, histories
+        private readonly Dictionary<string, byte[]> _captured = new(StringComparer.Ordinal); // The /etc/passwd file, the session script and the histories.
         private long _bytes;
         private int _count;
 
@@ -337,7 +424,7 @@ public static class ContainerImport
 
         public async Task ReadAsync(Stream stream, CancellationToken ct)
         {
-            // an empty seekable stream stays as it is: TarReader reads it as an empty archive only when it can see its length
+            // Leave an empty seekable stream as it is: TarReader reads it as an empty archive only when it can see its length.
             if (!stream.CanSeek || stream.Length > stream.Position)
             {
                 stream = new TarHeaderGuard(stream);
@@ -349,13 +436,13 @@ public static class ContainerImport
                 while (await tar.GetNextEntryAsync(cancellationToken: ct).ConfigureAwait(false) is { } e)
                 {
                     await this.EntryAsync(e, ct).ConfigureAwait(false);
-                    // read what's left ourselves: TarReader can lose its place skipping unread data on a forward-only stream
+                    // Read what's left ourselves: TarReader can lose its place when it skips unread data on a forward-only stream.
                     if (e.DataStream != null)
                     {
                         await e.DataStream.CopyToAsync(Stream.Null, ct).ConfigureAwait(false);
                     }
                 }
-                await stream.CopyToAsync(Stream.Null, ct).ConfigureAwait(false); // the end-of-archive padding, so docker isn't left blocked writing it
+                await stream.CopyToAsync(Stream.Null, ct).ConfigureAwait(false); // Drain the end-of-archive padding, so docker isn't left blocked writing it.
             }
             catch (Exception ex) when (ex is not (InvalidDataException or OperationCanceledException or ContainerException))
             {
@@ -370,7 +457,7 @@ public static class ContainerImport
             bool selected = path != "/" && this.Selected(path);
             byte[]? data = null;
             bool captured = file && Captured(path) && e.Length <= this._limits.MaxStringBytes;
-            if (captured) // held whether imported or not (every /home/*/.bash_history), so counted either way
+            if (captured) // Held whether imported or not (every /home/*/.bash_history), so it's counted either way.
             {
                 this.AddBytes(e.Length);
                 this._captured[path] = data = await ReadAsync(e, e.Length, ct).ConfigureAwait(false);
@@ -387,7 +474,7 @@ public static class ContainerImport
 
             if (Under(path, "/etc/topwater"))
             {
-                return; // a Topwater export's own files
+                return; // These are a Topwater export's own files.
             }
 
             if (Simulated.Any(s => Under(path, s)) || DockerManaged.Contains(path))
@@ -421,7 +508,7 @@ public static class ContainerImport
                     this._items[path] = new Item(false, mode, e.Uid, mtime, data);
                     break;
                 case TarEntryType.SymbolicLink:
-                    // kept as the link it is: it is only a path, resolved in the machine with the agent's permissions
+                    // Keep it as the link it is: it is only a path, resolved inside the machine with the agent's permissions.
                     if (e.LinkName is not { Length: > 0 and <= 4096 })
                     {
                         this._report.Skip(path, "a symbolic link with an empty or overlong target");
@@ -449,7 +536,9 @@ public static class ContainerImport
             }
         }
 
-        /// <summary>Reads an entry's data, never more than its header claims.</summary>
+        /// <summary>
+        /// Reads an entry's data, never more than its header claims.
+        /// </summary>
         private static async Task<byte[]> ReadAsync(TarEntry e, long length, CancellationToken ct)
         {
             if (e.DataStream == null || length == 0)
@@ -466,7 +555,7 @@ public static class ContainerImport
         {
             this.ResolveLinks();
 
-            // owners by the container's own /etc/passwd
+            // Name the owners from the container's own /etc/passwd.
             var accounts = Account.ParsePasswd(this._captured.TryGetValue("/etc/passwd", out var pw) ? Encoding.UTF8.GetString(pw) : null);
             string Owner(int uid) => accounts.FirstOrDefault(a => a.Uid == uid)?.Name is { } n && s_userName.IsMatch(n) ? n : uid == 0 ? "root" : uid.ToString();
 
@@ -507,7 +596,7 @@ public static class ContainerImport
             var strict = new UTF8Encoding(false, throwOnInvalidBytes: true);
             foreach (var (path, item) in this._items.OrderBy(i => i.Key, StringComparer.Ordinal))
             {
-                // a crafted archive can hold entries below a symbolic link; a real filesystem can't
+                // A crafted archive can hold entries below a symbolic link, which a real filesystem can't.
                 var p = VirtualFileSystem.GetParent(path);
                 while (p != "/" && fs.GetValueOrDefault(p)?.LinkTarget == null)
                 {
@@ -531,7 +620,7 @@ public static class ContainerImport
                 this._report._carried.Add(path);
             }
 
-            // an image Topwater exported: undo the export's additions, take the history back
+            // For an image Topwater exported, undo the export's additions and take the history back.
             bool topwater = this._captured.TryGetValue(SessionPath, out var session);
             var bashrc = home + "/.bashrc";
             if (topwater && machine.Text(bashrc) is { } rc && rc.LastIndexOf(BashrcHook, StringComparison.Ordinal) is var at and >= 0)
@@ -579,7 +668,8 @@ public static class ContainerImport
 
             if (topwater && this._o.RestoreSession)
             {
-                // the session script runs in the simulated shell, like any agent command: the container's content never reaches the host
+                // The session script runs in the simulated shell, like any agent command, so the container's content never
+                // reaches the host.
                 var shell = new Shell(options);
                 shell.Restore(snapshot);
                 var r = await shell.RunAsync(Encoding.UTF8.GetString(session!)).ConfigureAwait(false);
@@ -602,7 +692,9 @@ public static class ContainerImport
             return new ContainerImportResult(snapshot, this._report);
         }
 
-        /// <summary>Makes <paramref name="dir"/> and its parents directories, replacing files in the way.</summary>
+        /// <summary>
+        /// Makes <paramref name="dir"/> and its parents directories, replacing any files in the way.
+        /// </summary>
         private void Ensure(SnapshotData machine, string dir)
         {
             if (dir == "/")
@@ -624,7 +716,10 @@ public static class ContainerImport
             machine.Files[dir] = new FileItem(dir, true, 0x1ED, "root", DateTime.UtcNow);
         }
 
-        /// <summary>Hard links whose target was imported become copies of it (a file, or a symbolic link); the others are skipped.</summary>
+        /// <summary>
+        /// Turns each hard link whose target was imported into a copy of that target (a file or a symbolic link), and skips
+        /// the others.
+        /// </summary>
         private void ResolveLinks()
         {
             foreach (var (link, target) in this._links)
@@ -644,7 +739,10 @@ public static class ContainerImport
             }
         }
 
-        /// <summary>A .bash_history: one command per line, or, with timestamps (#1700000000), one entry per timestamp.</summary>
+        /// <summary>
+        /// Parses a .bash_history: one command per line or, when it has timestamps (<c>#1700000000</c>), one entry per
+        /// timestamp.
+        /// </summary>
         private static List<string> History(string text)
         {
             var lines = text.Split('\n');

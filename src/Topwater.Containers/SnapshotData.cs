@@ -13,8 +13,10 @@ using System.Text.Json.Nodes;
 
 namespace Topwater.Containers;
 
-/// <summary>One file, directory or symbolic link (<see cref="LinkTarget"/>) of a snapshot. <see cref="Data"/> is null for a directory.
-/// <see cref="HardLink"/>: the path of the same file's earlier name, when it has several.</summary>
+/// <summary>
+/// One file, directory or symbolic link (<see cref="LinkTarget"/>) of a snapshot. <see cref="Data"/> is <see langword="null"/>
+/// for a directory. <see cref="HardLink"/> is the path of the same file's earlier name, when the file has several names.
+/// </summary>
 internal sealed record FileItem(string Path, bool IsDirectory, int Mode, string Owner, DateTime Mtime, byte[]? Data = null, bool Binary = false, long? ReportedSize = null,
     string? LinkTarget = null, string? HardLink = null)
 {
@@ -24,14 +26,19 @@ internal sealed record FileItem(string Path, bool IsDirectory, int Mode, string 
 }
 
 /// <summary>
-/// A snapshot opened through its saved format (manifest.json + blobs, see ShellSnapshot.Save). This package reads and builds
-/// snapshots only this way: the versioned format is the contract, so core needs no internals exposed, and everything this
-/// package builds goes back through <see cref="ShellSnapshot.Load"/> and its checks for untrusted input.
+/// A snapshot opened through its saved format (<c>manifest.json</c> plus blobs; see <see cref="ShellSnapshot.Save"/>).
 /// </summary>
+/// <remarks>
+/// This package reads and builds snapshots only this way. The versioned format is the contract, so the core library needs
+/// no internals exposed, and everything this package builds goes back through <see cref="ShellSnapshot.Load"/> and its
+/// checks for untrusted input.
+/// </remarks>
 internal sealed class SnapshotData
 {
     public required JsonObject Manifest { get; init; }
-    /// <summary>By path, ordinal order (parents before children).</summary>
+    /// <summary>
+    /// Gets the entries keyed by path, in ordinal order (so parents come before their children).
+    /// </summary>
     public required SortedDictionary<string, FileItem> Files { get; init; }
 
     public string User => (string)this.Manifest["user"]!;
@@ -82,11 +89,20 @@ internal sealed class SnapshotData
         return new SnapshotData { Manifest = manifest, Files = files };
     }
 
-    /// <summary>A fresh machine for <paramref name="user"/>: what a new Shell holds before the agent does anything.</summary>
+    /// <summary>
+    /// Returns a fresh machine for <paramref name="user"/>: what a new <see cref="Shell"/> holds before the agent does anything.
+    /// </summary>
+    /// <param name="user">The user name.</param>
+    /// <param name="hostname">The host name.</param>
+    /// <returns>The snapshot data of a new shell.</returns>
     public static SnapshotData Default(string user, string hostname) =>
         Read(new Shell(new ShellOptions { User = user, Hostname = hostname }).Snapshot());
 
-    /// <summary>Writes this as a saved snapshot and loads it back with <paramref name="limits"/>: the format checks and limits apply.</summary>
+    /// <summary>
+    /// Writes this as a saved snapshot and loads it back with <paramref name="limits"/>, so the format checks and the limits apply.
+    /// </summary>
+    /// <param name="limits">The options whose limits the load enforces.</param>
+    /// <returns>The loaded snapshot.</returns>
     public ShellSnapshot ToSnapshot(ShellOptions limits)
     {
         var ms = new MemoryStream();
@@ -110,7 +126,7 @@ internal sealed class SnapshotData
 
                 if (f.HardLink != null && this.Files.TryGetValue(f.HardLink, out var first) && !first.IsDirectory && first.HardLink == null && string.CompareOrdinal(first.Path, f.Path) < 0)
                 {
-                    entry["link"] = f.HardLink; // else its first name is gone or comes later: a file of its own
+                    entry["link"] = f.HardLink; // Otherwise its first name is gone or comes later, so it is saved as a file of its own.
                 }
 
                 links |= entry["target"] != null || entry["link"] != null;
@@ -146,7 +162,7 @@ internal sealed class SnapshotData
             manifest["files"] = files;
             if (links)
             {
-                manifest["version"] = 2; // links need format version 2
+                manifest["version"] = 2; // Links need format version 2.
             }
 
             using var m = zip.CreateEntry("manifest.json", CompressionLevel.Fastest).Open();
@@ -163,7 +179,11 @@ internal sealed class SnapshotData
 
     public JsonObject? Variable(string name) => this.Variables.FirstOrDefault(v => (string?)v["name"] == name);
 
-    /// <summary>Sets an exported scalar variable, replacing whatever had the name.</summary>
+    /// <summary>
+    /// Sets an exported scalar variable, replacing whatever already had the name.
+    /// </summary>
+    /// <param name="name">The variable name.</param>
+    /// <param name="value">The value.</param>
     public void SetExported(string name, string value)
     {
         var list = this.Manifest["variables"] as JsonArray ?? (JsonArray)(this.Manifest["variables"] = new JsonArray());
@@ -175,10 +195,17 @@ internal sealed class SnapshotData
         list.Add(new JsonObject { ["name"] = name, ["value"] = value, ["exported"] = true });
     }
 
-    /// <summary>Text of a file (UTF-8), or null when it isn't a file here.</summary>
+    /// <summary>
+    /// Returns the text of a file, decoded as UTF-8.
+    /// </summary>
+    /// <param name="path">The file's path.</param>
+    /// <returns>The text, or <see langword="null"/> when <paramref name="path"/> is not a file here.</returns>
     public string? Text(string path) => this.Files.TryGetValue(path, out var f) && !f.IsDirectory ? Encoding.UTF8.GetString(f.Data!) : null;
 
-    /// <summary>Removes <paramref name="path"/> and everything below it.</summary>
+    /// <summary>
+    /// Removes <paramref name="path"/> and everything below it.
+    /// </summary>
+    /// <param name="path">The path to remove.</param>
     public void RemoveTree(string path)
     {
         foreach (var p in this.Files.Keys.Where(p => p == path || p.StartsWith(path + "/", StringComparison.Ordinal)).ToList())
@@ -189,7 +216,9 @@ internal sealed class SnapshotData
 
 }
 
-/// <summary>Accounts from an /etc/passwd file.</summary>
+/// <summary>
+/// An account read from an <c>/etc/passwd</c> file.
+/// </summary>
 internal sealed record Account(string Name, int Uid, int Gid, string Gecos, string Home, string Shell)
 {
     public static List<Account> ParsePasswd(string? text)
@@ -207,7 +236,11 @@ internal sealed record Account(string Name, int Uid, int Gid, string Gecos, stri
         return list;
     }
 
-    /// <summary>name, gid from an /etc/group file.</summary>
+    /// <summary>
+    /// Reads the name and group ID of each group in an <c>/etc/group</c> file.
+    /// </summary>
+    /// <param name="text">The file's text, or <see langword="null"/> for none.</param>
+    /// <returns>The groups' names and IDs.</returns>
     public static List<(string Name, int Gid)> ParseGroup(string? text)
     {
         var list = new List<(string, int)>();

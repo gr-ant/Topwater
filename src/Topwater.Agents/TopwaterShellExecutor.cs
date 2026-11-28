@@ -34,7 +34,9 @@ namespace Topwater.Agents;
 [Experimental("TW003")]
 public sealed class TopwaterShellExecutor : ShellExecutor
 {
-    /// <summary>The default for the most characters of standard output a result keeps (30,000).</summary>
+    /// <summary>
+    /// The default for the most characters of standard output a result keeps (30,000).
+    /// </summary>
     public const int DefaultMaxOutputLength = 30_000;
 
     private readonly Shell _shell;
@@ -61,7 +63,9 @@ public sealed class TopwaterShellExecutor : ShellExecutor
         this._gate = ShellGate.For(shell);
     }
 
-    /// <summary>Gets the shell that runs the commands.</summary>
+    /// <summary>
+    /// Gets the shell that runs the commands.
+    /// </summary>
     public Shell Shell => this._shell;
 
     /// <inheritdoc />
