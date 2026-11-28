@@ -32,7 +32,7 @@ public sealed partial class Shell
     private async Task<long> EvalArithAsync(string expr, Io io, CancellationToken ct)
     {
         // each level of $(( $(( ... )) )) re-reads what is inside it, so unbounded nesting is quadratic work
-        if (++this._arithDepth > 100) { this._arithDepth = 0; throw new LimitExceeded("arithmetic is nested too deeply"); }
+        if (++this._arithDepth > 100) { this._arithDepth = 0; throw new LimitExceeded("arithmetic is nested too deeply", "nesting"); }
         try { return Arith.Eval(this, expr.IndexOfAny(['$', '`']) < 0 ? expr : await this.ExpandSingleAsync(new Word(new Lexer(expr).LexQuoted(null)), io, ct).ConfigureAwait(false)); }
         finally
         {

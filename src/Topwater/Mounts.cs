@@ -822,6 +822,11 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
         catch (Exception e)
         {
             var safe = MountManager.SafeText(e);
+            if (e is not SourceFailure)
+            {
+                shell.ReportHostError(e);
+            }
+
             this.Mounts.Log(x with { Error = safe });
             throw new SourceFailure(safe, e is SourceFailure f ? f.Full : e.Message is { Length: > 0 } m ? m : e.GetType().Name);
         }

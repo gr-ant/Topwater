@@ -218,7 +218,12 @@ public static class ApiCommandExtensions
 
             string credential;
             try { credential = ep.Auth?.Invoke() ?? ""; }
-            catch (Exception) { ctx.Stderr.WriteLine($"{program}: the credentials for {alias} are not available"); return 1; }  // the message may describe the secret
+            catch (Exception e)
+            {
+                ctx.Shell.ReportHostError(e); // the message may describe the secret: the host's to see, not the model's
+                ctx.Stderr.WriteLine($"{program}: the credentials for {alias} are not available");
+                return 1;
+            }
             var secrets = SecretsOf(credential);
             string Scrub(string s) => secrets.Aggregate(s, (t, secret) => t.Replace(secret, "[REDACTED]", StringComparison.Ordinal));
 
@@ -282,6 +287,7 @@ public static class ApiCommandExtensions
             catch (OperationCanceledException) { ctx.Stderr.WriteLine($"{program}: {alias} did not answer within {ep.Timeout.TotalSeconds:0.#} s"); return 1; }
             catch (Exception e)
             {
+                ctx.Shell.ReportHostError(e);
                 var reason = e is HttpRequestException ? (e.InnerException?.Message ?? e.Message) : e.GetType().Name;
                 ctx.Stderr.WriteLine(Scrub($"{program}: {method} {alias} {Printable(path)} failed: {reason.ReplaceLineEndings(" ")}"));
                 return 1;
@@ -302,6 +308,7 @@ public static class ApiCommandExtensions
             ctx.Stdout.Write(text.Length == 0 || text.EndsWith('\n') ? text : text + "\n");
             if (truncated)
             {
+                ctx.Shell.NoteTruncated(program);
                 ctx.Stderr.WriteLine($"{program}: response truncated at {ep.MaxResponseBytes} bytes");
             }
 

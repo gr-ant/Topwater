@@ -297,7 +297,7 @@ internal static class Jq
         {
             if (++this._depth > 10_000)
             {
-                throw new LimitExceeded("maximum nesting level exceeded");
+                throw new LimitExceeded("maximum nesting level exceeded", "nesting");
             }
 
             try { return this.ValueAt(); } finally { this._depth--; }
