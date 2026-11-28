@@ -9,7 +9,7 @@ using Microsoft.Extensions.AI;
 namespace Topwater.AI;
 
 /// <summary>Turns a <see cref="Shell"/> into a Microsoft.Extensions.AI function.</summary>
-public static class AIExtensions
+public static partial class AIExtensions
 {
     private static readonly ConditionalWeakTable<Shell, SemaphoreSlim> s_gates = new();
 

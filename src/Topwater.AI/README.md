@@ -41,6 +41,10 @@ The OpenAI and Anthropic .NET SDKs give an `IChatClient` (`chatClient.AsIChatCli
 Microsoft.Extensions.AI.OpenAI, `anthropicClient.AsIChatClient(model)` from Anthropic). For MCP clients such as Claude
 Desktop or VS Code, run `topwater mcp` (package Topwater.Cli) instead.
 
+Your own functions can be commands in the shell instead of tools the model sees up front:
+`shell.RegisterTools("crm", functions, approver)` makes `crm FUNCTION --option value` call them, and an
+`ApprovalRequiredAIFunction` runs only when `approver` approves the call.
+
 The function is named `bash` and takes one `command` string. Calls from the same shell run one at a time.
 See [Connect to a model](https://github.com/gr-ant/Topwater/blob/main/docs/integrations.md#microsoftextensionsai) for
 details.

@@ -134,6 +134,10 @@ returns the same text as `BashTool.ExecuteAsync`, `[exit code N]` included. `she
 description. Models may ask for several calls at once: calls through functions made from the same shell run one at a
 time, in arrival order. Calling `shell.RunAsync` yourself at the same time is not covered.
 
+The other direction works too: `shell.RegisterTools("crm", functions, approver)` gives the agent your `AIFunction`s
+as commands it discovers with `crm --help`, with approval for an `ApprovalRequiredAIFunction`. See
+[Microsoft.Extensions.AI functions](programs.md#microsoftextensionsai-functions-net).
+
 ### Semantic Kernel
 
 Semantic Kernel (1.4x and later) wraps any `AIFunction` as a kernel function, so the same function is a plugin with no

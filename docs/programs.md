@@ -84,6 +84,35 @@ The same mapping is available without MCP, for any tools you can describe with a
 shell.RegisterTools("crm", specs, async (tool, arguments, ct) => new ToolResult(await Call(tool, arguments)));
 ```
 
+### Microsoft.Extensions.AI functions (.NET)
+
+`Topwater.AI` registers `AIFunction`s (from `AIFunctionFactory.Create`, an MCP client, Semantic Kernel's
+`AsAIFunction`, ...) the same way. Each function's name, description and `JsonSchema` give the subcommand, its
+`--help` and its options, and the parsed arguments reach `InvokeAsync` as JSON values:
+
+```csharp
+using Microsoft.Extensions.AI;
+using Topwater.AI;
+
+shell.RegisterTools("crm", [
+    AIFunctionFactory.Create(FindCustomer, "find_customer", "Look a customer up by email."),
+    new ApprovalRequiredAIFunction(AIFunctionFactory.Create(RefundOrder, "refund_order", "Refund an order.")),
+], approver: async (request, ct) => request.CreateResponse(await AskTheUserAsync(request.ToolCall, ct)));
+```
+
+- A function that requires approval (an `ApprovalRequiredAIFunction`, found through `GetService`, so wrapped ones
+  count) makes `RegisterTools` throw `ArgumentException` unless you pass an approver. The approver gets a
+  `ToolApprovalRequestContent` whose `ToolCall` is a `FunctionCallContent` with the arguments, and answers with
+  `request.CreateResponse(approved, reason)`, as Microsoft.Extensions.AI's function-invoking client asks a user.
+  It is asked before every call of such a function, and only of those.
+- A refusal (or an approver that throws) exits 1 with a message that says the decision is final and not to retry,
+  and the function is not called.
+- An exception from the function exits 1 with `the function failed (ExceptionType)`; only an `ArgumentException`
+  shows its message, so the host's error details stay out of the model's context. A string result is printed as is,
+  anything else as JSON.
+- The shell's own limits bound the rest: arguments and buffered output by `MaxStringBytes`, the call by
+  `MaxCallDuration` (exit 124), and the cancellation token reaches the function.
+
 ## Authenticated API calls
 
 `RegisterApi` lets the agent call a few real HTTP APIs that you choose, with credentials it never sees:

@@ -5,6 +5,16 @@ Topwater is in preview: APIs and file formats may change between previews. The p
 
 ## Unreleased
 
+### Microsoft.Extensions.AI functions as commands (.NET)
+
+- **`Topwater.AI`: `shell.RegisterTools(program, functions, approver, description)`** registers `AIFunction`s as one
+  program with a subcommand per function, on top of the schema-based `RegisterTools`: help comes from each
+  function's description and JSON schema, and arguments map the same way. A function that requires approval
+  (`ApprovalRequiredAIFunction`) is refused at registration unless the host passes a `ToolApprover`, which gets a
+  `ToolApprovalRequestContent` and answers with `request.CreateResponse(...)`; a refusal exits 1 and tells the model
+  the decision is final. A function's exception is a failed command (exit 1) whose details are not shown, except an
+  `ArgumentException`'s message. See [docs/programs.md](docs/programs.md#microsoftextensionsai-functions-net).
+
 ### Agent Framework's own tools in the sandbox (.NET)
 
 - **`Topwater.Agents`**, a new package for Microsoft Agent Framework, marked `[Experimental("TW003")]` and pinned to
