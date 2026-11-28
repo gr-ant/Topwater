@@ -5,7 +5,8 @@ local process (Copilot Studio, a hosted agent, a team's shared endpoint) can sti
 tool. This note is the design for batch 3A of decision 047 (row 2D). Nothing here is built yet. It reuses what the
 stdio server in the CLI already does (`src/Topwater.Cli/McpServerCommand.cs`, `Machine.cs`) and changes what HTTP and
 many users in one process make necessary. The [Review](#review) at the end attacks the design and records what changed
-because of it; the [open questions](#open-questions-for-the-board) are for the board.
+because of it; the [open questions](#open-questions-for-the-board) carry the board's answers and the changes it
+asked for.
 
 - [What changed under us: MCP 2026-07-28 has no sessions](#what-changed-under-us-mcp-2026-07-28-has-no-sessions)
 - [Shape of the package](#shape-of-the-package)
@@ -455,25 +456,58 @@ The CLI does not get `topwater serve`: it would pull ASP.NET Core into the tool 
 
 ## Open questions for the board
 
-1. **Machine per principal or per conversation?** Default here: one per principal, with handles as an option. A
-   handle gives each conversation its own machine but asks the model to carry a string through every call, and if it
-   drops it, it silently starts over in a new machine. The AI SME should measure, as for 2A: the seven harness tasks,
-   two models, with and without the `machine` argument, counting dropped or mixed-up handles. If handles hold up,
-   should they become the default?
-2. **What does Copilot Studio actually send?** Which protocol version, whether it falls back to `initialize`, how it
-   presents API keys and Entra tokens, its timeouts and size limits. Not documented that we could find; it needs
-   Grant's tenant (047 Needs Grant item 2) when 3A is ready.
-3. **The standalone server: an example only, or a published image too?** A published image is a new artifact people
-   will run on the internet. And `Topwater.Mcp.Server` itself is a new NuGet ID, which decision 011 leaves to Grant.
-4. **Entra stays in host code, not in the package.** The cost is that the Copilot Studio walkthrough must show the
-   app registration and the Manual OAuth setup step by step. Agreed?
-5. **Server limits smaller than the library's** (32 MB disk, 8 MB strings, 60 s per call). An agent that works
-   locally may hit them on the server. Acceptable, or keep the library's and accept fewer machines per gigabyte?
-6. **Save every 30 s, not after every call.** A crash loses up to 30 s of a user's work; the CLI loses at most one call.
-7. **Soft multi-tenancy.** Is "one process per tenant when tenants are hostile to each other" an acceptable answer for
-   the first version, or must 3A ship process isolation (one worker process per principal)?
-8. **Retention of saved machines** (7 days). Saved machines hold whatever users typed into them; for a company server
-   that is data the operator keeps. Should the default be shorter, or off (delete on eviction) unless configured?
+The board answered these on 28 November 2026 and asked for nine changes (R1 to R9) before 3A is built. Where an
+answer or a change contradicts the sections above, the answer wins until the body is updated during 3A.
+
+1. **Machine per principal or per conversation?** Per principal only. Handles (`ConversationMachines` and the
+   `machine` argument) are cut from the first version, not shipped as an option, so the tool schema is exactly
+   `BashTool`'s. They come back only if a user asks or a measurement (the seven harness tasks, two models, with and
+   without `machine`, counting dropped or mixed-up handles) shows models keep them. The docs say that one user's
+   conversations share one machine.
+2. **What does Copilot Studio actually send?** Needs Grant's tenant and a Copilot Studio trial or licence. It gates the
+   Copilot Studio walkthrough, not 3A. Before that, 3A is tested with the C# SDK's client in both protocol eras and with
+   MCP Inspector.
+3. **The standalone server: an example only, or a published image too?** An example only (`examples/McpServer`). No
+   published image for now; that comes back to the board and Grant after the walkthrough. `Topwater.Mcp.Server` is
+   built and tested but kept out of the release packages until Grant approves the new NuGet ID.
+4. **Entra stays in host code, not in the package.** Agreed. The walkthrough shows the app registration and the
+   Manual OAuth setup step by step.
+5. **Server limits smaller than the library's.** Accepted. They are options, a limit that fires names itself in the
+   tool result, and the server docs list both sets.
+6. **Save every 30 s, not after every call.** Accepted, plus on eviction and graceful shutdown. The docs state the
+   30-second loss window.
+7. **Soft multi-tenancy.** Acceptable for the first version; no process isolation in 3A. The docs say one process
+   (container) per tenant when tenants must not affect each other, and the security review looks specifically for
+   anything that can still take the process down.
+8. **Retention of saved machines.** Default 24 hours, not 7 days, configurable. The docs say how a file name is
+   derived, so an operator can delete one user's machine.
+
+### Changes from the board's review
+
+- **R1 One gate per shell, owned by core.** The gate inside `Shell.AsAIFunction` is private to `Topwater.AI` and is
+  released inside each call, so the server cannot hold it while it takes a snapshot. `Topwater.Agents` also keeps its
+  own separate lock, so a shell shared between `AsAIFunction` and a `TopwaterFileStore` or `TopwaterShellExecutor`
+  can run two calls at once today. One internal gate per `Shell` in core, used by `Topwater.AI`, `Topwater.Agents` and
+  the server. Fixed on main first, before 3A and 3B.
+- **R2 Loading races.** The registry puts a loading entry in place under its lock; later calls for the same key wait
+  for it; caps count it and eviction skips it. Two first calls never build two machines.
+- **R3 Saves and eviction in order.** One writer per key, the newest snapshot wins, eviction waits for that writer.
+  Eviction saves outside the lock and drops the entry only if no call started meanwhile.
+- **R4 Principals carry their scheme** (`entra:<tid>:<oid>`, `key:<name>`, `local`), and the store key is SHA-256 over
+  length-prefixed fields, so no two principals can share a key.
+- **R5 Loopback is checked on every request** in None mode, as well as at startup, and the startup check reads the
+  addresses Kestrel actually bound.
+- **R6 The store is a write path to real systems.** Changes accepted from a stored snapshot are applied later under
+  the user's credentials, so `FileShellStore` creates its directory owner-only and refuses to start if others can
+  write it, and the `IShellStore` docs say write access to a store carries that power.
+- **R7 One host-error channel:** `ShellOptions.OnHostError` (from the telemetry work), set on each machine unless
+  `CreateOptions` set one, also receives the server's own `ConfigureMachine` and store failures. No separate
+  `OnError`. Spans carry no principal unless the host opts in.
+- **R8 No new public async snapshot API.** The server runs the existing `Save` and `Load` on the thread pool over a
+  buffered stream, the same on net8 and net10. `Shell.AccountedBytes` is internal.
+- **R9 Descriptions never overclaim.** When `ConfigureMachine` is set, the server uses `BashTool.Description` and adds
+  its operator sentence to the server description, because it cannot know what a machine was given (web access
+  reaches a real network without being a program). The plain sentence is for the standalone server only.
 
 ## Review
 
