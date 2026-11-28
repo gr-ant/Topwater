@@ -77,11 +77,15 @@ public static class BashTool
     /// <summary>
     /// Runs the model's command and returns the text to send back as the tool result.
     /// </summary>
+    /// <remarks>
+    /// Calls on one shell run one at a time, in the order they arrive, together with the calls that Topwater.AI and
+    /// Topwater.Agents make on it. Calls made with <see cref="Shell.RunAsync"/> directly are not serialized.
+    /// </remarks>
     /// <param name="shell">The shell that runs the command.</param>
     /// <param name="command">The command line the model asked to run.</param>
     /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
     /// <returns>The command's output, formatted as a tool result.</returns>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
     public static Task<string> ExecuteAsync(Shell shell, string command, CancellationToken cancellationToken = default) =>
-        OffContext.Run(async () => (await shell.RunAsync(command, cancellationToken).ConfigureAwait(false)).ToToolOutput());
+        OffContext.Run(() => shell.RunGatedAsync(async () => (await shell.RunAsync(command, cancellationToken).ConfigureAwait(false)).ToToolOutput(), cancellationToken));
 }

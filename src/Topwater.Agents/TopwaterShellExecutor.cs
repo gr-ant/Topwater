@@ -19,7 +19,7 @@ namespace Topwater.Agents;
 /// <para>
 /// The shell is persistent: the working directory, variables and files carry over from one command to the next, as in the
 /// framework's <see cref="ShellMode.Persistent"/> mode. Calls through every executor and <see cref="TopwaterFileStore"/> made
-/// over the same shell run one at a time.
+/// over the same shell run one at a time, together with the shell's Topwater.AI function and <see cref="BashTool.ExecuteAsync"/>.
 /// </para>
 /// <para>
 /// The shell's own limits apply (<see cref="ShellOptions.MaxCallDuration"/> and the others). A command that hits one ends
@@ -41,7 +41,6 @@ public sealed class TopwaterShellExecutor : ShellExecutor
 
     private readonly Shell _shell;
     private readonly int _maxOutputLength;
-    private readonly SemaphoreSlim _gate;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="TopwaterShellExecutor"/> class.
@@ -60,7 +59,6 @@ public sealed class TopwaterShellExecutor : ShellExecutor
 
         this._shell = shell;
         this._maxOutputLength = maxOutputLength;
-        this._gate = ShellGate.For(shell);
     }
 
     /// <summary>
@@ -73,34 +71,31 @@ public sealed class TopwaterShellExecutor : ShellExecutor
     {
         ArgumentNullException.ThrowIfNull(command);
 
-        await this._gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
+        return await this._shell.RunGatedAsync(() => this.RunInGateAsync(command, cancellationToken), cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<Microsoft.Agents.AI.Tools.Shell.ShellResult> RunInGateAsync(string command, CancellationToken cancellationToken)
+    {
+        Stopwatch stopwatch = Stopwatch.StartNew();
+        Topwater.ShellResult result = await this._shell.RunAsync(command, cancellationToken).ConfigureAwait(false);
+        stopwatch.Stop();
+
+        bool truncated = Clip(result.Stdout, this._maxOutputLength, out string stdout);
+        truncated |= Clip(result.Stderr, this._maxOutputLength / 6, out string stderr);
+
+        // The limit note is appended after the cut, so it is never lost.
+        if (result.Trailer is not null)
         {
-            Stopwatch stopwatch = Stopwatch.StartNew();
-            Topwater.ShellResult result = await this._shell.RunAsync(command, cancellationToken).ConfigureAwait(false);
-            stopwatch.Stop();
-
-            bool truncated = Clip(result.Stdout, this._maxOutputLength, out string stdout);
-            truncated |= Clip(result.Stderr, this._maxOutputLength / 6, out string stderr);
-
-            // The limit note is appended after the cut, so it is never lost.
-            if (result.Trailer is not null)
-            {
-                stderr += (stderr.Length == 0 || stderr.EndsWith('\n') ? string.Empty : "\n") + result.Trailer;
-            }
-
-            return new Microsoft.Agents.AI.Tools.Shell.ShellResult(
-                stdout,
-                stderr,
-                result.ExitCode,
-                stopwatch.Elapsed,
-                truncated,
-                TimedOut: result.ExitCode == 124 && result.Trailer is not null);
+            stderr += (stderr.Length == 0 || stderr.EndsWith('\n') ? string.Empty : "\n") + result.Trailer;
         }
-        finally
-        {
-            this._gate.Release();
-        }
+
+        return new Microsoft.Agents.AI.Tools.Shell.ShellResult(
+            stdout,
+            stderr,
+            result.ExitCode,
+            stopwatch.Elapsed,
+            truncated,
+            TimedOut: result.ExitCode == 124 && result.Trailer is not null);
     }
 
     /// <summary>

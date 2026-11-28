@@ -33,7 +33,6 @@ public sealed class TopwaterFileStore : AgentFileStore
 {
     private readonly Shell _shell;
     private readonly string _root;
-    private readonly SemaphoreSlim _gate;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="TopwaterFileStore"/> class.
@@ -57,7 +56,6 @@ public sealed class TopwaterFileStore : AgentFileStore
 
         this._shell = shell;
         this._root = "/" + string.Join('/', root.Split('/', StringSplitOptions.RemoveEmptyEntries));
-        this._gate = ShellGate.For(shell);
     }
 
     /// <summary>
@@ -138,30 +136,27 @@ public sealed class TopwaterFileStore : AgentFileStore
     {
         string relative = Normalize(path, isDirectory);
 
-        await this._gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        return await this._shell.RunGatedAsync(() => Task.FromResult(this.RunInGate(path, relative, operation)), cancellationToken).ConfigureAwait(false);
+    }
+
+    private T RunInGate<T>(string path, string relative, Func<VirtualFileSystem, string, T> operation)
+    {
+        VirtualFileSystem fs = this._shell.Fs;
+        string? previousUser = fs.RunAs;
+        fs.RunAs = this._shell.Options.User;
         try
         {
-            VirtualFileSystem fs = this._shell.Fs;
-            string? previousUser = fs.RunAs;
-            fs.RunAs = this._shell.Options.User;
-            try
-            {
-                string full = relative.Length == 0 ? this._root : this._root == "/" ? "/" + relative : this._root + "/" + relative;
-                this.CheckInside(fs, path, full);
-                return operation(fs, full);
-            }
-            catch (ShellException e)
-            {
-                throw new IOException(e.Message, e);
-            }
-            finally
-            {
-                fs.RunAs = previousUser;
-            }
+            string full = relative.Length == 0 ? this._root : this._root == "/" ? "/" + relative : this._root + "/" + relative;
+            this.CheckInside(fs, path, full);
+            return operation(fs, full);
+        }
+        catch (ShellException e)
+        {
+            throw new IOException(e.Message, e);
         }
         finally
         {
-            this._gate.Release();
+            fs.RunAs = previousUser;
         }
     }
 

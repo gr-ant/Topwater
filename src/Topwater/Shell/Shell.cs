@@ -714,6 +714,59 @@ public sealed partial class Shell
     // ---------- run ----------
 
     /// <summary>
+    /// The lock that every tool entry point (BashTool, Topwater.AI, Topwater.Agents, the MCP server) takes, so their calls
+    /// on this shell run one at a time.
+    /// </summary>
+    private readonly SemaphoreSlim _gate = new(1, 1);
+
+    /// <summary>
+    /// The gates the current flow holds, innermost first.
+    /// </summary>
+    private static readonly AsyncLocal<GateHold?> s_gateHolds = new();
+
+    private sealed class GateHold(Shell shell, GateHold? outer)
+    {
+        public Shell Shell { get; } = shell;
+        public GateHold? Outer { get; } = outer;
+        public volatile bool Active = true;
+    }
+
+    /// <summary>
+    /// Runs <paramref name="work"/> while holding this shell's tool lock, after the calls already waiting for it.
+    /// </summary>
+    /// <remarks>
+    /// Re-entrant: work that already holds the lock (a command whose handler calls back into the same shell's tools) runs
+    /// at once instead of waiting for itself.
+    /// </remarks>
+    /// <param name="work">The work to run.</param>
+    /// <param name="cancellationToken">A token that cancels the wait for the lock.</param>
+    /// <returns>What <paramref name="work"/> returns.</returns>
+    internal async Task<T> RunGatedAsync<T>(Func<Task<T>> work, CancellationToken cancellationToken)
+    {
+        for (var hold = s_gateHolds.Value; hold is not null; hold = hold.Outer)
+        {
+            if (hold.Shell == this && hold.Active)
+            {
+                return await work().ConfigureAwait(false);
+            }
+        }
+
+        await this._gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var mine = new GateHold(this, s_gateHolds.Value);
+        s_gateHolds.Value = mine;
+        try
+        {
+            return await work().ConfigureAwait(false);
+        }
+        finally
+        {
+            // Inactive, so work this call started but left running can't pass the lock later.
+            mine.Active = false;
+            this._gate.Release();
+        }
+    }
+
+    /// <summary>
     /// Runs one command line, as the bash tool does.
     /// </summary>
     /// <remarks>
