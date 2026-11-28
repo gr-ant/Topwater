@@ -360,6 +360,7 @@ public sealed partial class Shell
     private readonly HashSet<string> _unexported = new(StringComparer.Ordinal);
 
     private int _arithDepth;
+    private int _paramDepth;
 
     private readonly Dictionary<(string, bool), Word> _paramWords = [];
 

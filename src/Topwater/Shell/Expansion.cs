@@ -204,6 +204,20 @@ public sealed partial class Shell
     /// </summary>
     private async Task<string> ExpandParameterAsync(string expr, Io io, CancellationToken ct, bool quoted = false)
     {
+        // Each level of ${x:-${x#${x/a/...}}} relexes what is inside it, so unbounded nesting would be quadratic work.
+        if (++this._paramDepth > 100) { this._paramDepth = 0; throw new LimitExceeded("parameter expansion is nested too deeply", "nesting"); }
+        try { return await this.ExpandParameterCoreAsync(expr, io, ct, quoted).ConfigureAwait(false); }
+        finally
+        {
+            if (this._paramDepth > 0)
+            {
+                this._paramDepth--;
+            }
+        }
+    }
+
+    private async Task<string> ExpandParameterCoreAsync(string expr, Io io, CancellationToken ct, bool quoted)
+    {
         if (expr.Length > 1 && expr[0] == '!')
         {
             if (s_prefixRe.Match(expr) is { Success: true } pm)
@@ -703,6 +717,7 @@ public sealed partial class Shell
     {
         var result = new List<string>();
         long total = 0; // Counts all the words together, so {1..10000}$big can't multiply a big value.
+        long relexed = 0; // Each level of ${x:-${x:-...}} is lexed again, so deep nesting would be quadratic.
         foreach (var word in words.SelectMany(Brace.Expand))
         {
             var fields = new List<Field>();
@@ -810,6 +825,11 @@ public sealed partial class Shell
                     }
                     if (!vp.Quoted && name.AsSpan().IndexOfAny('-', '+') >= 0 && await this.AlternativeWordAsync(name, io, ct).ConfigureAwait(false) is { } alternative)
                     {
+                        if ((relexed += name.Length) > this.Options.MaxStringBytes)
+                        {
+                            throw new LimitExceeded("parameter expansion is nested too deeply", "nesting");
+                        }
+
                         parts = [.. parts.Take(i), .. alternative, .. parts.Skip(i + 1)];
                         i--;
                         continue;
