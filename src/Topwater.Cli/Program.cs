@@ -14,10 +14,14 @@ using System.Threading.Tasks;
 
 namespace Topwater.Cli;
 
-/// <summary>Where a subcommand reads and writes; <see cref="Terminal"/> is false when stdin is a pipe or file.</summary>
+/// <summary>
+/// Where a subcommand reads and writes. <see cref="Terminal"/> is <see langword="false"/> when standard input is a pipe or a file.
+/// </summary>
 internal sealed record Io(TextReader In, TextWriter Out, TextWriter Err, bool Terminal);
 
-/// <summary>A subcommand. <see cref="Run"/> is null for one that exists in other builds only.</summary>
+/// <summary>
+/// A subcommand. <see cref="Run"/> is <see langword="null"/> for one that exists only in other builds.
+/// </summary>
 internal sealed record Command(string Usage, string Summary, Func<string[], Io, CancellationToken, Task<int>>? Run, string? Unavailable = null);
 
 internal static class Program
@@ -87,6 +91,10 @@ internal static class Cli
     /// Reads the shared options. Options may come anywhere, except that with <paramref name="stopAtCommand"/> the first word that
     /// is not an option starts the command, so <c>topwater run ls -la</c> passes <c>-la</c> to ls.
     /// </summary>
+    /// <param name="args">The subcommand's arguments.</param>
+    /// <param name="stopAtCommand">Whether the first word that is not an option starts a command.</param>
+    /// <returns>The options, the remaining words, and whether help was asked for.</returns>
+    /// <exception cref="CliException">An option is unknown or has a missing or invalid value.</exception>
     internal static (MachineOptions Options, List<string> Words, bool Help) Parse(string[] args, bool stopAtCommand = false)
     {
         var o = new MachineOptions();
@@ -105,7 +113,7 @@ internal static class Cli
                 case "--import":
                 {
                     var v = Value();
-                    var at = v.LastIndexOf(':');   // the host side may be C:\...; the machine path has no colon
+                    var at = v.LastIndexOf(':');   // The host side may be C:\..., but the machine path has no colon.
                     if (at <= 0 || at == v.Length - 1)
                     {
                         throw new CliException($"--import {v}: expected HOST:PATH, e.g. ./proj:/home/agent/proj");
@@ -171,7 +179,7 @@ internal static class Cli
         var machine = Machine.Open(o, io.Err);
         var shell = machine.Shell;
 
-        // piped input is a script: run it whole, so multi-line constructs work, and pass its exit code through
+        // Piped input is a script: run it whole, so multi-line constructs work, and pass its exit code through.
         if (!io.Terminal)
         {
             var script = await io.In.ReadToEndAsync(ct);
@@ -187,14 +195,14 @@ internal static class Cli
             {
                 continue;
             }
-            // shortcut: only a bare `exit [n]` ends the session (inside a compound command it ends that command); detect ExitSignal if that matters
+            // shortcut: Only a bare `exit [n]` ends the session (inside a compound command it ends that command); detect ExitSignal if that matters.
             if (s_exitLine.Match(line) is { Success: true } exit) { exitCode = exit.Groups["code"].Success ? int.Parse(exit.Groups["code"].Value) & 255 : 0; break; }
 
             using var cancel = CancellationTokenSource.CreateLinkedTokenSource(ct);
             ConsoleCancelEventHandler onCtrlC = (_, e) => { e.Cancel = true; cancel.Cancel(); };
             Console.CancelKeyPress += onCtrlC;
             string output;
-            // the same text the model gets and the web shell shows: stdout, stderr, [exit code N], a limit's trailer
+            // Print the same text the model gets and the web shell shows: stdout, stderr, [exit code N] and a limit's trailer.
             try { output = await BashTool.ExecuteAsync(shell, line, cancel.Token); }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { output = "^C\n"; }
             finally { Console.CancelKeyPress -= onCtrlC; }
@@ -207,7 +215,7 @@ internal static class Cli
         }
         if (!machine.Close() && exitCode == 0)
         {
-            exitCode = 1; // a save or an export that failed
+            exitCode = 1; // A save or an export failed.
         }
 
         return exitCode;
@@ -225,7 +233,7 @@ internal static class Cli
 
         if (!machine.Close() && result.ExitCode == 0)
         {
-            return 1; // a save or an export that failed
+            return 1; // A save or an export failed.
         }
 
         return result.ExitCode;
@@ -253,13 +261,13 @@ internal static class Cli
         }
 
         var machine = Machine.Open(o, io.Err);
-        // stdout carries the protocol, so everything for people goes to stderr (MCP clients show it in their logs)
+        // Standard output carries the protocol, so everything for people goes to standard error (MCP clients show it in their logs).
         io.Err.WriteLine($"topwater mcp {McpServerCommand.Version}: serving one simulated machine over stdio. " +
             (o.Imports.Count + o.Exports.Count == 0 ? "No host files are copied in or out" : $"{o.Imports.Count} import(s), {o.Exports.Count} export(s) on exit") +
             (o.State != null ? $"; the machine is saved to {o.State}." : "; the machine is discarded on exit."));
 
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        // a client stopping the server sends SIGTERM (or closes stdin); either way the state is saved and exports run
+        // A client stopping the server sends SIGTERM (or closes stdin); either way the state is saved and the exports run.
         using var onTerm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, c => { c.Cancel = true; stop.Cancel(); });
         using var onInt = PosixSignalRegistration.Create(PosixSignal.SIGINT, c => { c.Cancel = true; stop.Cancel(); });
         var ok = true;
@@ -270,7 +278,7 @@ internal static class Cli
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
         finally { ok = machine.Close(); }
-        return ok ? 0 : 1;   // a state file or an export that could not be written
+        return ok ? 0 : 1;   // 1 means a state file or an export could not be written.
     }
 
     private static async Task<int> SnapshotCommandAsync(string[] args, Io io, CancellationToken ct)
@@ -298,7 +306,7 @@ internal static class Cli
                 }
 
                 o.From = file;
-                o.State = null;   // a look at the file, never a change to it
+                o.State = null;   // Loading only looks at the file and never changes it.
                 return await ShellCommandAsync([], io, ct, o);
             case "info":
                 io.Out.Write(Describe(file, o.ToShellOptions()));
@@ -308,7 +316,10 @@ internal static class Cli
         }
     }
 
-    /// <summary>Loads a .topwater file, a snapshot or an older JSON Lines recording as a recording, mapping load errors to <see cref="CliException"/>.</summary>
+    /// <summary>
+    /// Loads a .topwater file, a snapshot or an older JSON Lines recording as a recording, turning load errors into
+    /// <see cref="CliException"/>.
+    /// </summary>
     private static Recording LoadRecording(string file, ShellOptions limits)
     {
         try { return Recording.Load(file, limits); }
@@ -318,7 +329,10 @@ internal static class Cli
         }
     }
 
-    /// <summary>The machine a file holds: a .topwater file's manifest, or for an older JSON Lines recording the machine after its last call.</summary>
+    /// <summary>
+    /// Gets the machine a file holds: a .topwater file's manifest, or for an older JSON Lines recording, the machine after its
+    /// last call.
+    /// </summary>
     private static async Task<ShellSnapshot> MachineOfAsync(string file, ShellOptions limits, CancellationToken ct)
     {
         var recording = LoadRecording(file, limits);
@@ -348,7 +362,7 @@ internal static class Cli
             File.Move(temp, path, overwrite: true);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new CliException($"{path}: {e.Message}"); }
-        catch (InvalidDataException e) // a recording's checkpoint is read when first used: here
+        catch (InvalidDataException e) // A recording's checkpoint is read when it is first used, which is here.
         {
             File.Delete(temp);
             throw new CliException(e.Message);
@@ -363,7 +377,7 @@ internal static class Cli
         {
             throw new CliException("export: expected one FILE, e.g. topwater export --state machine.topwater copy.topwater");
         }
-        // a source with history keeps it, which also turns an older .jsonl recording into a .topwater file
+        // A source with history keeps it, which also turns an older .jsonl recording into a .topwater file.
         var source = o.State is { } s && File.Exists(s) ? s : o.From;
         if (source != null && LoadRecording(source, o.ToShellOptions()) is { Calls.Count: > 0 } recording)
         {
@@ -427,13 +441,15 @@ internal static class Cli
         {
             throw new CliException($"replay: {file} holds a machine but no recorded calls");
         }
-        // a deterministic run must match exactly; another differs in times and random names, which are normalised away
+        // A deterministic run must match exactly; any other differs in times and random names, which are normalised away.
         var report = await recording.ReplayAsync(new ReplayOptions { Normalize = recording.IsDeterministic ? null : ReplayNormalizers.Volatile }, cancellationToken: ct);
         io.Out.Write(report.ToString());
         return report.Matches ? 0 : 1;
     }
 
-    /// <summary>Checks the file the way Load does, then summarises its manifest.</summary>
+    /// <summary>
+    /// Checks the file the way <see cref="ShellSnapshot.Load(Stream, ShellOptions)"/> does, then summarises its manifest.
+    /// </summary>
     internal static string Describe(string file, ShellOptions limits)
     {
         try
@@ -458,7 +474,7 @@ internal static class Cli
 
                 """ + (history == null ? "" : $"  history   {history.Calls.Count} calls, {1 + history.Calls.Count(c => c.SnapshotAfter != null)} checkpoints\n");
         }
-        // the summary reads fields Load does not require (a snapshot without "files" loads as an empty machine)
+        // The summary reads fields that Load does not require (a snapshot without "files" loads as an empty machine).
         catch (Exception e) when (e is InvalidDataException or NotSupportedException or IOException or UnauthorizedAccessException
             or JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
         {

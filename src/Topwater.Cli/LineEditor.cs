@@ -7,17 +7,24 @@ using System.Text;
 namespace Topwater.Cli;
 
 /// <summary>
-/// Reads one line at a terminal with editing and history: arrows, Home/End, Ctrl+A/E/U/K/W, Ctrl+C clears the line,
-/// Ctrl+D on an empty line ends input. .NET's Console.ReadLine has no history on Linux and macOS.
-/// shortcut: redraws a single row, so a line wider than the terminal displays badly; use a readline library if that matters.
+/// Reads one line at a terminal with editing and history: the arrow keys, Home and End, and Ctrl+A, E, U, K and W. Ctrl+C
+/// clears the line, and Ctrl+D on an empty line ends the input.
 /// </summary>
+/// <remarks>
+/// <para>
+/// This exists because .NET's <see cref="Console.ReadLine"/> has no history on Linux and macOS.
+/// </para>
+/// <para>
+/// shortcut: It redraws a single row, so a line wider than the terminal displays badly; use a readline library if that matters.
+/// </para>
+/// </remarks>
 internal sealed class LineEditor(List<string> history)
 {
     public string? ReadLine(string prompt)
     {
         var line = new StringBuilder();
         int pos = 0, index = history.Count;
-        string pending = "";   // what was typed before browsing history
+        string pending = "";   // What was typed before browsing the history.
         var wasTreated = Console.TreatControlCAsInput;
         Console.TreatControlCAsInput = true;
         try
@@ -129,10 +136,10 @@ internal sealed class LineEditor(List<string> history)
                         }
 
                         line.Insert(pos++, key.KeyChar);
-                        if (pos == line.Length) { Console.Write(key.KeyChar); continue; }   // typing at the end needs no redraw
+                        if (pos == line.Length) { Console.Write(key.KeyChar); continue; }   // Typing at the end needs no redraw.
                         break;
                 }
-                // redraw: carriage return, prompt and line, clear the rest, put the cursor back
+                // Redraw: write a carriage return, the prompt and the line, clear the rest, and put the cursor back.
                 Console.Write($"\r{prompt}{line}\x1b[K");
                 if (line.Length > pos)
                 {

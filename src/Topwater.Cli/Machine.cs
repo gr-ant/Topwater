@@ -8,7 +8,9 @@ using System.Text;
 
 namespace Topwater.Cli;
 
-/// <summary>What every subcommand accepts: limits, a state file, and copies in from and out to the host.</summary>
+/// <summary>
+/// Holds the options every subcommand accepts: limits, a state file, and copies in from and out to the host.
+/// </summary>
 internal sealed class MachineOptions
 {
     public string? State { get; set; }
@@ -30,11 +32,14 @@ internal sealed class MachineOptions
 }
 
 /// <summary>
-/// One simulated machine for the length of a command: loaded from <see cref="MachineOptions.State"/> if that file exists
-/// (else <see cref="MachineOptions.From"/>, else a fresh machine),
-/// with the <c>--import</c> copies applied, saved back after each call, and copied out by <c>--export</c> on <see cref="Close"/>.
-/// The host is only touched at those points, and only at the paths the user named.
+/// Represents one simulated machine for the length of a command.
 /// </summary>
+/// <remarks>
+/// The machine is loaded from <see cref="MachineOptions.State"/> if that file exists, otherwise from
+/// <see cref="MachineOptions.From"/>, otherwise it starts fresh. The <c>--import</c> copies are applied, the state is saved
+/// back after each call, and the <c>--export</c> paths are copied out on <see cref="Close"/>. The host is touched only at
+/// those points, and only at the paths the user named.
+/// </remarks>
 internal sealed class Machine
 {
     private readonly MachineOptions _options;
@@ -44,9 +49,16 @@ internal sealed class Machine
     private Machine(MachineOptions options, Shell shell, TextWriter log) { this._options = options; this.Shell = shell; this._log = log; }
 
     /// <summary>
-    /// Opens the machine. Throws <see cref="CliException"/> for a bad state file or import, or, unless the caller only
-    /// reads it (<paramref name="saves"/> false), a state file that cannot be written.
+    /// Opens the machine.
     /// </summary>
+    /// <param name="options">The machine options.</param>
+    /// <param name="log">The writer that receives diagnostics.</param>
+    /// <param name="saves">Whether the caller will save the state file; <see langword="false"/> when it only reads it.</param>
+    /// <returns>The opened machine.</returns>
+    /// <exception cref="CliException">
+    /// The state file or an import is bad, or, when <paramref name="saves"/> is <see langword="true"/>, the state file
+    /// cannot be written.
+    /// </exception>
     public static Machine Open(MachineOptions options, TextWriter log, bool saves = true)
     {
         var shell = new Shell(options.ToShellOptions());
@@ -78,9 +90,15 @@ internal sealed class Machine
     }
 
     /// <summary>
-    /// A state file is rewritten after every command as the machine alone, so a recording there would lose its history
-    /// and checkpoints: refused, pointing at the ways that leave it as it is.
+    /// Refuses a state file that holds a recording.
     /// </summary>
+    /// <remarks>
+    /// A state file is rewritten after every command with the machine alone, so a recording stored there would lose its
+    /// history and checkpoints. The error points at the ways to use it that leave it as it is.
+    /// </remarks>
+    /// <param name="state">The state file path, or <see langword="null"/> when there is none.</param>
+    /// <param name="limits">The limits that apply while reading the file.</param>
+    /// <exception cref="CliException">The file cannot be read or is a recording.</exception>
     public static void RefuseHistory(string? state, ShellOptions limits)
     {
         if (state == null || !File.Exists(state))
@@ -106,12 +124,14 @@ internal sealed class Machine
     }
 
     /// <summary>
-    /// Fails at start, not at the first save, when the state file cannot be written: in a container or under an MCP client
-    /// a failed save is easy to miss, and the machine would be gone at the next start.
+    /// Fails at start, not at the first save, when the state file cannot be written.
     /// </summary>
+    /// <remarks>
+    /// In a container or under an MCP client a failed save is easy to miss, and the machine would be gone at the next start.
+    /// </remarks>
     private static void CheckWritable(string state)
     {
-        var temp = state + ".tmp";   // the file SaveTo writes first
+        var temp = state + ".tmp";   // This is the file SaveTo writes first.
         try
         {
             using (File.Create(temp)) { }
@@ -123,7 +143,13 @@ internal sealed class Machine
         }
     }
 
-    /// <summary>Writes the state file, if there is one; false if that failed. Called after every command so a killed process loses at most one.</summary>
+    /// <summary>
+    /// Writes the state file, if there is one.
+    /// </summary>
+    /// <remarks>
+    /// This is called after every command, so a killed process loses at most one command's changes.
+    /// </remarks>
+    /// <returns><see langword="false"/> if writing failed; otherwise, <see langword="true"/>.</returns>
     public bool Save()
     {
         if (this._options.State is not { } state)
@@ -135,7 +161,10 @@ internal sealed class Machine
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { this._log.WriteLine($"topwater: could not save {state}: {e.Message}"); return false; }
     }
 
-    /// <summary>Saves the state, then copies each <c>--export</c> path out to the host; false if the save or an export failed.</summary>
+    /// <summary>
+    /// Saves the state, then copies each <c>--export</c> path out to the host.
+    /// </summary>
+    /// <returns><see langword="false"/> if the save or an export failed; otherwise, <see langword="true"/>.</returns>
     public bool Close()
     {
         bool ok = this.Save();
@@ -147,7 +176,11 @@ internal sealed class Machine
         return ok;
     }
 
-    /// <summary>Saves through a temporary file, so a crash mid-write never leaves a half-written state file.</summary>
+    /// <summary>
+    /// Saves the shell through a temporary file, so a crash in the middle of a write never leaves a half-written state file.
+    /// </summary>
+    /// <param name="shell">The shell to save.</param>
+    /// <param name="path">The state file path.</param>
     public static void SaveTo(Shell shell, string path)
     {
         var temp = path + ".tmp";
@@ -159,7 +192,13 @@ internal sealed class Machine
         File.Move(temp, path, overwrite: true);
     }
 
-    /// <summary>Copies a host file or directory into the virtual filesystem. Symlinks are skipped, never followed.</summary>
+    /// <summary>
+    /// Copies a host file or directory into the virtual file system. Symbolic links are skipped, never followed.
+    /// </summary>
+    /// <param name="shell">The shell whose file system receives the copy.</param>
+    /// <param name="host">The host file or directory.</param>
+    /// <param name="vfs">The destination path in the virtual file system.</param>
+    /// <exception cref="CliException">The host path does not exist, does not fit on the simulated disk, or cannot be written.</exception>
     public static void Import(Shell shell, string host, string vfs)
     {
         var fs = shell.Fs;
@@ -230,7 +269,7 @@ internal sealed class Machine
                     fs.Chmod(v, fs.Stat(v).Mode | 0b001_001_001);
                 }
             }
-            // the agent can edit what it was given
+            // The agent can edit what it was given.
             fs.SetOwner(vfs, shell.Options.User, recursive: true);
         }
         catch (ShellException e) { throw new CliException($"--import: {e.Message}"); }
@@ -238,21 +277,31 @@ internal sealed class Machine
 
     private static readonly UTF8Encoding s_strictUtf8 = new(false, throwOnInvalidBytes: true);
 
-    /// <summary>Text when it is valid UTF-8, exact bytes otherwise, the same as the host-program mirror does.</summary>
+    /// <summary>
+    /// Writes the data as text when it is valid UTF-8 and as exact bytes otherwise, as the host-program mirror does.
+    /// </summary>
     private static void WriteFile(VirtualFileSystem fs, string path, byte[] data)
     {
         try { fs.WriteAllText(path, s_strictUtf8.GetString(data)); }
         catch (DecoderFallbackException) { fs.WriteAllBytes(path, data); }
     }
 
-    // Windows and macOS file systems ignore case by default, so C:\Out and c:\out are the same folder there
+    // Windows and macOS file systems ignore case by default, so C:\Out and c:\out are the same folder there.
     private static readonly StringComparison s_hostPathComparison =
         OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
     /// <summary>
-    /// Copies a virtual file or directory out to the host. Existing host files at the same paths are overwritten, nothing else
-    /// is deleted, and nothing is written through a host symlink or outside <paramref name="host"/>.
+    /// Copies a virtual file or directory out to the host.
     /// </summary>
+    /// <remarks>
+    /// Existing host files at the same paths are overwritten, nothing else is deleted, and nothing is written through a host
+    /// symbolic link or outside <paramref name="host"/>.
+    /// </remarks>
+    /// <param name="shell">The shell whose file system is copied from.</param>
+    /// <param name="vfs">The virtual file or directory to copy.</param>
+    /// <param name="host">The host destination path.</param>
+    /// <param name="log">The writer that receives a line for each skipped path.</param>
+    /// <exception cref="CliException"><paramref name="vfs"/> does not exist in the machine.</exception>
     public static void Export(Shell shell, string vfs, string host, TextWriter log)
     {
         var fs = shell.Fs;
@@ -268,8 +317,8 @@ internal sealed class Machine
         void Copy(string v, string h)
         {
             if (h != root && (!Path.GetFullPath(h).StartsWith(root + Path.DirectorySeparatorChar, s_hostPathComparison) || IsLink(h))) { log.WriteLine($"topwater: export: skipped {v} (would write outside {root} or through a link)"); return; }
-            // a virtual link is never followed into a directory (it could loop, fan out or reach the whole machine), and
-            // goes out as a copy of its file only when that file is inside what is exported; no host link is made
+            // A virtual link is never followed into a directory, since it could loop, fan out or reach the whole machine.
+            // It goes out as a copy of its file only when that file is inside what is exported, and no host link is made.
             if (v != vfs && fs.IsSymlink(v) && !(fs.IsFile(v) && fs.RealPath(v, out _) is { } real && real.StartsWith(top + "/", StringComparison.Ordinal)))
             {
                 log.WriteLine($"topwater: export: skipped {v} (a symbolic link to {fs.ReadLink(v)}, not a file inside {vfs})");
@@ -292,5 +341,7 @@ internal sealed class Machine
     }
 }
 
-/// <summary>A user error: printed without a stack trace, exit code 2.</summary>
+/// <summary>
+/// Represents a user error, which is printed without a stack trace and ends with exit code 2.
+/// </summary>
 internal sealed class CliException(string message) : Exception(message);
