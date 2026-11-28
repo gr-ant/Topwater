@@ -13,7 +13,9 @@ namespace Topwater;
 
 // ---------- brace expansion ----------
 
-/// <summary>Brace expansion: a{b,c}d, {1..10}, {01..05}, {a..e}, {0..10..2}; a brace may span an expansion: {$x,y}.</summary>
+/// <summary>
+/// Brace expansion: a{b,c}d, {1..10}, {01..05}, {a..e} and {0..10..2}. A brace may span an expansion, as in {$x,y}.
+/// </summary>
 internal static class Brace
 {
     private const int MaxItems = 10_000;
@@ -25,7 +27,7 @@ internal static class Brace
         {
             return [w];
         }
-        // everything but unquoted text becomes one placeholder character, so braces work on plain text
+        // Everything but unquoted text becomes one placeholder character, so the braces work on plain text.
         var text = new StringBuilder();
         var opaque = new List<WordPart>();
         foreach (var p in w.Parts)
@@ -204,7 +206,10 @@ internal static class Glob
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<(string, RegexOptions), Regex> s_cache = new();
 
-    /// <summary>A compiled-once regex: patterns repeat (a case in a loop), so building one per match would dominate.</summary>
+    /// <summary>
+    /// Returns a regex that is built once per pattern. Patterns repeat (a case in a loop), so building one per match would
+    /// dominate the cost.
+    /// </summary>
     public static Regex Cached(string pattern, RegexOptions options, TimeSpan? timeout = null)
     {
         if (s_cache.TryGetValue((pattern, options), out var re))
@@ -220,7 +225,12 @@ internal static class Glob
         return s_cache[(pattern, options)] = new Regex(pattern, options, timeout ?? Shell.RegexTimeout);
     }
 
-    /// <param name="slashes">True for case/[[ ]]/${x%pat} matching, where * also matches '/'.</param>
+    /// <summary>
+    /// Converts a glob pattern to an anchored regex.
+    /// </summary>
+    /// <param name="pattern">The glob pattern.</param>
+    /// <param name="ignoreCase">Whether the match ignores case.</param>
+    /// <param name="slashes"><see langword="true"/> for case, [[ ]] and ${x%pat} matching, where * also matches '/'.</param>
     public static Regex ToRegex(string pattern, bool ignoreCase = false, bool slashes = false) =>
         Cached("^" + ToRegexBody(pattern, slashes) + @"\z", (ignoreCase ? RegexOptions.IgnoreCase : RegexOptions.None) | RegexOptions.Singleline);
 
@@ -232,7 +242,9 @@ internal static class Glob
         return sb.ToString();
     }
 
-    /// <summary>Translates pattern from i, stopping at an unescaped | or ) when inside an extglob group.</summary>
+    /// <summary>
+    /// Translates the pattern starting at <paramref name="i"/>, stopping at an unescaped | or ) when inside an extglob group.
+    /// </summary>
     private static void Body(string p, ref int i, StringBuilder sb, bool slashes, bool inGroup)
     {
         string any = slashes ? "." : "[^/]";
@@ -246,7 +258,7 @@ internal static class Glob
 
             if (c is '@' or '!' or '*' or '+' or '?' && i + 1 < p.Length && p[i + 1] == '(' && GroupEnd(p, i + 1) >= 0)
             {
-                // extglob: @(a|b) one of, *(..) any number, +(..) at least one, ?(..) optional, !(..) anything else
+                // Extglob: @(a|b) is one of, *(..) any number, +(..) at least one, ?(..) optional, and !(..) anything else.
                 i += 2;
                 var alternatives = new List<string>();
                 while (true)
@@ -259,10 +271,10 @@ internal static class Glob
                         break;
                     }
 
-                    i++; // past '|'
+                    i++; // Step past the '|'.
                 }
                 var group = "(?:" + string.Join('|', alternatives) + ")";
-                // shortcut: !(..) is exact only at the end of a pattern (rm !(*.txt)); make it a real complement if agents nest it
+                // shortcut: !(..) is exact only at the end of a pattern (rm !(*.txt)); make it a real complement if agents nest it.
                 sb.Append(c switch { '@' => group, '*' => group + "*", '+' => group + "+", '?' => group + "?", _ => $"(?:(?!{group}\\z){any}*)" });
                 continue;
             }
@@ -280,7 +292,10 @@ internal static class Glob
         }
     }
 
-    /// <summary>The ')' closing the extglob group that opens at i, or -1.</summary>
+    /// <summary>
+    /// Finds the ')' that closes the extglob group opening at <paramref name="i"/>.
+    /// </summary>
+    /// <returns>The index of the ')', or -1 when there is none.</returns>
     private static int GroupEnd(string p, int i)
     {
         int depth = 0;
@@ -299,7 +314,10 @@ internal static class Glob
         return -1;
     }
 
-    /// <summary>The ']' closing the bracket expression that opens at i (allowing []...] and [[:class:]]), or -1.</summary>
+    /// <summary>
+    /// Finds the ']' that closes the bracket expression opening at <paramref name="i"/>, allowing []...] and [[:class:]].
+    /// </summary>
+    /// <returns>The index of the ']', or -1 when there is none.</returns>
     private static int BracketEnd(string p, int i)
     {
         int k = i + 1;
@@ -364,7 +382,10 @@ internal static class Glob
         return sb.Append(']').ToString();
     }
 
-    /// <summary>Matches a glob pattern against the virtual filesystem; returns paths in the same form (relative/absolute) as the pattern.</summary>
+    /// <summary>
+    /// Matches a glob pattern against the virtual file system.
+    /// </summary>
+    /// <returns>The matching paths, in the same form (relative or absolute) as the pattern.</returns>
     public static List<string> Expand(Shell shell, string pattern)
     {
         bool absolute = pattern.StartsWith('/');
@@ -375,7 +396,7 @@ internal static class Glob
         {
             var seg = segs[k];
             var next = new List<(string, string)>();
-            if (seg == "**" && globstar) // zero or more directories; as the last segment, every file and directory below
+            if (seg == "**" && globstar) // Zero or more directories; as the last segment, every file and directory below.
             {
                 bool last = !pattern.EndsWith('/') && k == segs.Length - 1;
                 var queue = new Queue<(string Abs, string Display)>(current);
@@ -389,7 +410,7 @@ internal static class Glob
                     }
                     else if (display.Length > 0 && isBase)
                     {
-                        next.Add((abs, Join(display, ""))); // bash lists the base itself as "dir/"
+                        next.Add((abs, Join(display, ""))); // Bash lists the base itself as "dir/".
                     }
 
                     if (shell.Fs.IsDirectory(abs) && shell.Fs.CanRead(abs))
@@ -404,7 +425,7 @@ internal static class Glob
 
                             if (shell.Fs.IsDirectory(child, follow: false))
                             {
-                                queue.Enqueue((child, Join(display, name))); // like bash, ** does not follow links
+                                queue.Enqueue((child, Join(display, name))); // Like bash, ** does not follow links.
                             }
                             else if (last)
                             {
@@ -451,7 +472,7 @@ internal static class Glob
             }
             current = next;
         }
-        if (pattern.EndsWith('/')) // `echo */` lists directories only
+        if (pattern.EndsWith('/')) // `echo */` lists directories only.
         {
             return current.Where(c => c.Display.Length > 0 && shell.Fs.IsDirectory(c.Abs))
                 .Select(c => c.Display == "/" ? "/" : c.Display + "/").Order(StringComparer.Ordinal).ToList();

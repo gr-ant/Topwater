@@ -1,6 +1,7 @@
 // Copyright (c) Grant Miller. Licensed under the MIT License.
 
-// Binary and checksums: cmp, xxd, hexdump, od, strings, base64, md5sum, sha1sum, sha256sum, sha512sum. They read true bytes. See docs/architecture.md.
+// Binary and checksum commands: cmp, xxd, hexdump, od, strings, base64, md5sum, sha1sum, sha256sum and sha512sum. They read
+// true bytes. See docs/architecture.md.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -9,7 +10,10 @@ using System.Text;
 
 namespace Topwater;
 
-/// <summary>Binary inspection: xxd, hexdump, od, strings. All of them read true bytes (text files: their UTF-8).</summary>
+/// <summary>
+/// The binary inspection commands: xxd, hexdump, od and strings. All of them read true bytes; for a text file, that is its
+/// UTF-8 encoding.
+/// </summary>
 internal static partial class Builtins
 {
     private static int Num(string s)
@@ -18,7 +22,9 @@ internal static partial class Builtins
         catch (Exception e) when (e is FormatException or OverflowException or ArgumentException) { throw new ShellException(CommandSpec.Message("xxd", "invalidNumber", ("value", s))); }
     }
 
-    /// <summary>Python-style slice: a negative start counts from the end; out-of-range bounds are clamped.</summary>
+    /// <summary>
+    /// Slices like Python: a negative start counts from the end, and bounds out of range are clamped.
+    /// </summary>
     private static byte[] Slice(byte[] data, int start, int? length = null)
     {
         start = start < 0 ? Math.Max(0, data.Length + start) : Math.Min(start, data.Length);
@@ -30,7 +36,10 @@ internal static partial class Builtins
 
     private static string Printable(byte[] chunk) => new(chunk.Select(b => b is >= 32 and < 127 ? (char)b : '.').ToArray());
 
-    /// <summary>(offset, chunk) per line, with a null chunk for a "*" line where full lines repeat (hexdump/od style).</summary>
+    /// <summary>
+    /// Yields an (offset, chunk) pair for each output line, with a <see langword="null"/> chunk for the <c>*</c> line that
+    /// stands for repeated full lines, as hexdump and od show them.
+    /// </summary>
     private static IEnumerable<(int Offset, byte[]? Chunk)> Lines(byte[] data, int width, bool squeeze)
     {
         byte[]? prev = null;
@@ -51,7 +60,10 @@ internal static partial class Builtins
 
     private static string Octal(byte b) => Convert.ToString(b, 8);
 
-    /// <summary>A byte as cmp -b shows it: printable as itself, control bytes as ^X, high bytes as M- and the low byte's form.</summary>
+    /// <summary>
+    /// Formats a byte as <c>cmp -b</c> shows it: a printable byte as itself, a control byte as <c>^X</c>, and a high byte as
+    /// <c>M-</c> followed by the form of its low seven bits.
+    /// </summary>
     private static string Visible(byte b) => b >= 128 ? "M-" + Visible((byte)(b - 128)) : b < 32 ? "^" + (char)(b + 64) : b == 127 ? "^?" : ((char)b).ToString();
 
     private static readonly Dictionary<byte, string> s_odEscapes = new() { [0] = "\\0", [7] = "\\a", [8] = "\\b", [9] = "\\t", [10] = "\\n", [11] = "\\v", [12] = "\\f", [13] = "\\r" };
@@ -96,7 +108,7 @@ internal static partial class Builtins
             var x = Slice(data[0], (int)Math.Min(skip1, data[0].Length));
             var y = Slice(data[1], (int)Math.Min(skip2, data[1].Length));
             long common = Math.Min(x.Length, y.Length), end = limit is { } l ? Math.Min(common, l) : common;
-            // shortcut: -l pads positions to the digits of the compared length, which matches GNU for ordinary files
+            // shortcut: -l pads positions to the number of digits in the compared length, which matches GNU for ordinary files.
             int width = Math.Max(1, (limit is { } m ? Math.Min(Math.Max(x.Length, y.Length), m) : Math.Max(x.Length, y.Length)).ToString().Length);
             long line = 1;
             bool differ = false;
@@ -140,7 +152,7 @@ internal static partial class Builtins
         {
             var a = Args.Parse(ctx.Args, CommandSpec.Of("xxd"));
             int code = 0;
-            var data = ReadAll(ctx, a.Positional.Take(1).ToList(), () => code = 1); // a second operand is xxd's outfile; not supported
+            var data = ReadAll(ctx, a.Positional.Take(1).ToList(), () => code = 1); // A second operand is xxd's output file, which is not supported.
             int start = Num(a.Value('s') ?? "0");
             data = Slice(data, start, a.Value('l') is { } l ? Num(l) : null);
             start = Math.Max(0, start < 0 ? start + data.Length : start);
@@ -186,7 +198,7 @@ internal static partial class Builtins
             var data = Slice(ReadAll(ctx, a.Positional, () => { code = 1; failed++; }), Num(a.Value('j') ?? "0"), a.Value('N') is { } n ? Num(n) : null);
             if (failed > 0 && failed == a.Positional.Count)
             {
-                return 1; // no input could be read: GNU od prints no offset either
+                return 1; // No input could be read, and GNU od prints no offset in that case either.
             }
 
             var fmt = a.Value('t') ?? (a.Has('c') ? "c" : a.Has('x') ? "x2" : "o2");
@@ -201,7 +213,7 @@ internal static partial class Builtins
                 int size = fmt[1] - '0', digits = fmt[0] == 'x' ? size * 2 : (size * 8 + 2) / 3;
                 cells = chunk =>
                 {
-                    var padded = chunk.Concat(new byte[(size - chunk.Length % size) % size]).ToArray(); // od pads a partial last word with zero bytes
+                    var padded = chunk.Concat(new byte[(size - chunk.Length % size) % size]).ToArray(); // od pads a partial last word with zero bytes.
                     var sb = new StringBuilder();
                     for (int k = 0; k < padded.Length; k += size)
                     {

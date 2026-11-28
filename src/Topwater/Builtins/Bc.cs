@@ -10,26 +10,33 @@ using System.Threading;
 namespace Topwater;
 
 /// <summary>
-/// bc: the POSIX arbitrary-precision calculator language. Written clean-room from the POSIX spec, the bc(1) man
-/// page and the observed behaviour of GNU bc 1.07.1 on this machine.
-///
-/// Design (deliberately structurally independent of GNU bc): a number is a <see cref="BigInteger"/> mantissa with
-/// an int scale (the count of fractional digits), so its value is Mantissa / 10^Scale. Programs are tokenised,
-/// parsed into an AST and the AST is evaluated directly. There is no digit-array arithmetic and no bytecode VM.
-///
-/// Matches GNU bc digit-for-digit on + - * / % ^ and sqrt, bc's scale rules, ibase/obase (including obase &gt; 16
-/// space-separated digit groups and ibase up to 16), truncation (never rounding) and the 70-column line wrapping
-/// with a trailing backslash. The -l math library (s c a l e j, default scale 20) is computed here from Taylor
-/// series and argument-reduction identities, NOT ported from GNU's libmath.b; it is accurate to the requested
-/// scale and may differ from GNU in the last digit or two.
-///
-/// Limits (bc input can run for minutes or build enormous numbers): one bc invocation is capped at 5 s (a
-/// CancellationTokenSource linked to ctx.CancellationToken, checked in the eval loop) and any single number is
-/// capped at 100000 digits; hitting either stops with an error and a non-zero exit.
-///
-/// shortcut: a parse error aborts the whole program (GNU recovers statement-by-statement and runs the rest);
-/// read() is unsupported (runtime error). Upgrade either if agents need it.
+/// Implements bc, the POSIX arbitrary-precision calculator language. It was written clean-room from the POSIX
+/// specification, the bc(1) man page and the observed behaviour of GNU bc 1.07.1 on this machine.
 /// </summary>
+/// <remarks>
+/// <para>
+/// The design is deliberately independent of GNU bc's structure. A number is a <see cref="BigInteger"/> mantissa with
+/// an integer scale (the count of fractional digits), so its value is Mantissa / 10^Scale. Programs are tokenized,
+/// parsed into an AST, and the AST is evaluated directly. There is no digit-array arithmetic and no bytecode VM.
+/// </para>
+/// <para>
+/// It matches GNU bc digit for digit on + - * / % ^ and sqrt, bc's scale rules, ibase and obase (including the
+/// space-separated digit groups of obase &gt; 16, and ibase up to 16), truncation (never rounding), and the 70-column
+/// line wrapping with a trailing backslash. The -l math library (s, c, a, l, e and j, default scale 20) is computed
+/// here from Taylor series and argument-reduction identities; it is NOT ported from GNU's libmath.b. It is accurate
+/// to the requested scale and may differ from GNU in the last digit or two.
+/// </para>
+/// <para>
+/// bc input can run for minutes or build enormous numbers, so limits apply. One bc invocation is capped at 5 seconds
+/// (a <see cref="System.Threading.CancellationTokenSource"/> linked to the context's cancellation token and checked
+/// in the evaluation loop), and any single number is capped at 100,000 digits. Hitting either limit stops bc with an
+/// error and a non-zero exit code.
+/// </para>
+/// <para>
+/// shortcut: a parse error aborts the whole program, whereas GNU recovers statement by statement and runs the rest;
+/// read() is unsupported and is a runtime error. Upgrade either one if agents need it.
+/// </para>
+/// </remarks>
 internal static class Bc
 {
     private const int MaxDigits = 100000;
@@ -39,9 +46,14 @@ internal static class Bc
 
     // ---- errors and limits -------------------------------------------------
 
-    /// <summary>A bc runtime error (divide by zero, sqrt of a negative, ...): reported, then bc carries on.</summary>
+    /// <summary>
+    /// A bc runtime error, such as a division by zero or the square root of a negative number. It is reported, and then
+    /// bc carries on.
+    /// </summary>
     private sealed class BcError(string message) : Exception(message);
-    /// <summary>A safety limit was hit (time or digit cap): the whole invocation stops with a non-zero exit.</summary>
+    /// <summary>
+    /// A safety limit (the time or digit cap) was hit. The whole invocation stops with a non-zero exit code.
+    /// </summary>
     private sealed class BcLimit(string message) : Exception(message);
     private sealed class BcParse(string message) : Exception(message);
     private sealed class Halt : Exception;
@@ -80,7 +92,7 @@ internal static class Bc
 
     private static int Digits(BigInteger m) => m.IsZero ? 1 : (int)Math.Floor(BigInteger.Log10(BigInteger.Abs(m))) + 1;
 
-    private static Num Guard(Num x) // enforce the per-number digit cap
+    private static Num Guard(Num x) // Enforces the per-number digit cap.
     {
         if (!x.M.IsZero && BigInteger.Log10(BigInteger.Abs(x.M)) >= MaxDigits)
         {
@@ -90,7 +102,9 @@ internal static class Bc
         return x;
     }
 
-    /// <summary>Re-express x at a new scale, truncating extra fractional digits toward zero.</summary>
+    /// <summary>
+    /// Re-expresses <paramref name="x"/> at a new scale, truncating extra fractional digits toward zero.
+    /// </summary>
     private static Num Rescale(Num x, int newScale) =>
         newScale >= x.S ? new Num(x.M * Pow10(newScale - x.S), newScale)
                         : new Num(x.M / Pow10(x.S - newScale), newScale);
@@ -125,7 +139,7 @@ internal static class Bc
 
         BigInteger num = a.M * Pow10((long)b.S + scale);
         BigInteger den = b.M * Pow10(a.S);
-        return Guard(new Num(num / den, scale)); // BigInteger division truncates toward zero
+        return Guard(new Num(num / den, scale)); // BigInteger division truncates toward zero.
     }
 
     private static Num Mod(Num a, Num b, int scale)
@@ -140,7 +154,7 @@ internal static class Bc
 
     private static Num Pow(Num a, Num expo, int scale)
     {
-        BigInteger e = expo.M / Pow10(expo.S); // truncate the exponent toward zero
+        BigInteger e = expo.M / Pow10(expo.S); // Truncate the exponent toward zero.
         if (e.IsZero)
         {
             return Num.One;
@@ -159,7 +173,7 @@ internal static class Bc
             throw new BcLimit("bc: number too large");
         }
 
-        var p = new Num(BigInteger.Pow(a.M, ei), a.S * ei); // a^|e|, exact
+        var p = new Num(BigInteger.Pow(a.M, ei), a.S * ei); // This is a^|e|, computed exactly.
         if (neg)
         {
             return Div(Num.One, p, scale);
@@ -240,9 +254,10 @@ internal static class Bc
             foreach (char c in s)
             {
                 int d = DigitVal(c);
-                // A single-digit number keeps its full face value; in a multi-digit number a digit >= ibase clamps
-                // to ibase-1 (POSIX). shortcut: GNU is inconsistent for out-of-range letter digits in a fraction of
-                // a tiny base (e.g. ibase=2; A.8) and we don't reproduce that corner; normal digits in bases 2..16 match.
+                // A single-digit number keeps its full face value; in a multi-digit number, a digit >= ibase clamps
+                // to ibase-1 (POSIX). shortcut: GNU is inconsistent for out-of-range letter digits in the fraction of
+                // a tiny base (for example ibase=2; A.8), and that corner is not reproduced; normal digits in bases 2
+                // to 16 match.
                 if (totalDigits > 1 && d > ibase - 1)
                 {
                     d = ibase - 1;
@@ -257,7 +272,7 @@ internal static class Bc
         BigInteger mant = intVal * Pow10(k);
         if (k > 0)
         {
-            mant += IntOf(fp) * Pow10(k) / BigInteger.Pow(ibase, k); // truncate the fraction to k decimals
+            mant += IntOf(fp) * Pow10(k) / BigInteger.Pow(ibase, k); // Truncate the fraction to k decimals.
         }
 
         return new Num(mant, k);
@@ -278,13 +293,13 @@ internal static class Bc
         private void Char(char c)
         {
             if (c == '\n') { w.Write('\n'); this._col = 0; return; }
-            if (this._col >= 68) { w.Write("\\\n"); this._col = 0; } // wrap: 68 chars then a trailing backslash
+            if (this._col >= 68) { w.Write("\\\n"); this._col = 0; } // Wrap after 68 characters with a trailing backslash.
             w.Write(c);
             this._col++;
         }
     }
 
-    private static string ToBase(BigInteger n, int obase) // n >= 0, obase in [2,16]
+    private static string ToBase(BigInteger n, int obase) // Requires n >= 0 and obase in [2, 16].
     {
         if (n.IsZero)
         {
@@ -333,7 +348,7 @@ internal static class Bc
         if (x.S > 0)
         {
             sb.Append('.');
-            int n = 0; // digits needed so obase^n >= 10^scale
+            int n = 0; // The number of digits needed so that obase^n >= 10^scale.
             BigInteger p = BigInteger.One, limit = scalePow;
             while (p < limit) { p *= obase; n++; }
             BigInteger r = frac;
@@ -353,7 +368,7 @@ internal static class Bc
         return sb.ToString();
     }
 
-    private static List<BigInteger> Groups(BigInteger n, int obase) // most-significant first
+    private static List<BigInteger> Groups(BigInteger n, int obase) // The most significant group comes first.
     {
         var list = new List<BigInteger>();
         if (n.IsZero) { list.Add(BigInteger.Zero); return list; }
@@ -367,8 +382,8 @@ internal static class Bc
     private sealed record Lit(string Raw) : Node;
     private sealed record VarRef(string Name) : Node;
     private sealed record ArrRef(string Name, Node Index) : Node;
-    private sealed record Reg(string Name) : Node;              // ibase / obase / scale / last
-    private sealed record Paren(Node Inner) : Node;             // keeps (x=5) from being a top-level assignment
+    private sealed record Reg(string Name) : Node;              // One of ibase, obase, scale or last.
+    private sealed record Paren(Node Inner) : Node;             // Keeps (x=5) from being a top-level assignment.
     private sealed record UnOp(string Op, Node E) : Node;
     private sealed record BinOp(string Op, Node L, Node R) : Node;
     private sealed record Assign(Node Target, string Op, Node Rhs) : Node;
@@ -378,7 +393,7 @@ internal static class Bc
     private abstract record Stmt;
     private sealed record ExprStmt(Node E) : Stmt;
     private sealed record StrStmt(string S) : Stmt;
-    private sealed record PrintStmt(List<object> Items) : Stmt; // each item is a Node or a string
+    private sealed record PrintStmt(List<object> Items) : Stmt; // Each item is a Node or a string.
     private sealed record IfStmt(Node Cond, Stmt Then, Stmt? Else) : Stmt;
     private sealed record WhileStmt(Node Cond, Stmt Body) : Stmt;
     private sealed record ForStmt(Node? Init, Node? Cond, Node? Update, Stmt Body) : Stmt;
@@ -407,8 +422,8 @@ internal static class Bc
             char c = src[i];
             if (c == '\n') { toks.Add(new(T.NL, "\n")); i++; continue; }
             if (c is ' ' or '\t' or '\r') { i++; continue; }
-            if (c == '\\' && i + 1 < n && src[i + 1] == '\n') { i += 2; continue; } // line continuation
-            if (c == '#') { while (i < n && src[i] != '\n') { i++; } continue; }         // # comment
+            if (c == '\\' && i + 1 < n && src[i + 1] == '\n') { i += 2; continue; } // A line continuation.
+            if (c == '#') { while (i < n && src[i] != '\n') { i++; } continue; }         // A # comment.
             if (c == '/' && i + 1 < n && src[i + 1] == '*')
             {
                 i += 2;
@@ -465,7 +480,7 @@ internal static class Bc
                 toks.Add(new(T.Name, src[j..i]));
                 continue;
             }
-            // operators (greedy on the two-char forms)
+            // Operators, matched greedily on the two-character forms.
             string two = i + 1 < n ? src.Substring(i, 2) : "";
             if (two is "==" or "!=" or "<=" or ">=" or "&&" or "||" or "++" or "--"
                 or "+=" or "-=" or "*=" or "/=" or "%=" or "^=") { toks.Add(new(T.Op, two)); i += 2; continue; }
@@ -658,8 +673,8 @@ internal static class Bc
             return new FuncDef(name, ps, autos, body);
         }
 
-        // expression grammar (low to high precedence):
-        //   assign  ->  '=' and the op= forms, right-associative, lvalue on the left
+        // The expression grammar, from low to high precedence:
+        //   assign  ->  '=' and the op= forms, right-associative, with an lvalue on the left
         //   ||  ->  &&  ->  !  ->  relational  ->  + -  ->  * / %  ->  unary -  ->  ^  ->  ++/-- / primary
         private Node Expr()
         {
@@ -704,7 +719,7 @@ internal static class Bc
             return l;
         }
 
-        private Node Power() // right-associative; base and exponent are unary, so -2^2 == (-2)^2 and 2^-2 works
+        private Node Power() // Right-associative. The base and the exponent are unary expressions, so -2^2 == (-2)^2 and 2^-2 works.
         {
             var b = this.Unary();
             if (this.IsOp("^")) { this._p++; return new BinOp("^", b, this.Power()); }
@@ -745,7 +760,7 @@ internal static class Bc
                     var args = new List<Node>();
                     while (!this.IsOp(")"))
                     {
-                        // an array passed to a function: name[]
+                        // An array passed to a function, written name[].
                         if (this.Cur.Kind == T.Name && this.Next.Kind == T.Op && this.Next.Text == "[" && toks[Math.Min(this._p + 2, toks.Count - 1)].Text == "]")
                         { args.Add(new ArrRef(this.Eat().Text, null!)); this._p += 2; }
                         else
@@ -805,7 +820,7 @@ internal static class Bc
 
         public void Run(List<Stmt> prog)
         {
-            // functions first, so forward calls resolve
+            // Define the functions first, so forward calls resolve.
             foreach (var s in prog)
             {
                 if (s is FuncDef f)
@@ -898,7 +913,7 @@ internal static class Bc
                 case Reg r: return r.Name switch { "ibase" => Num.Int(this._ibase), "obase" => Num.Int(this._obase), "scale" => Num.Int(this._scale), _ => this._last };
                 case ArrRef a: return this.Arr(a.Name).GetValueOrDefault(this.Index(a.Index), Num.Zero);
                 case UnOp u when u.Op == "-": var e = this.EvalN(u.E); return new Num(-e.M, e.S);
-                case UnOp u: return this.EvalN(u.E).IsZero ? Num.One : Num.Zero; // "!"
+                case UnOp u: return this.EvalN(u.E).IsZero ? Num.One : Num.Zero; // The "!" operator.
                 case BinOp b: return this.Bin(b);
                 case Assign asn: return this.DoAssign(asn);
                 case IncDec id: return this.DoIncDec(id);
@@ -948,7 +963,7 @@ internal static class Bc
 
         private Num DoAssign(Assign a)
         {
-            Num cur = a.Op == "=" ? Num.Zero : this.EvalN(a.Target); // op= reads the target before the right-hand side
+            Num cur = a.Op == "=" ? Num.Zero : this.EvalN(a.Target); // An op= assignment reads the target before the right-hand side.
             Num val = this.Apply(a.Op, cur, this.EvalN(a.Rhs));
             return this.Store(a.Target, val);
         }
@@ -968,7 +983,7 @@ internal static class Bc
                 case VarRef v: this._vars[v.Name] = val; return val;
                 case ArrRef a: this.Arr(a.Name)[this.Index(a.Index)] = val; return val;
                 case Reg r:
-                    long iv = (long)(val.M / Pow10(val.S)); // registers take the integer part
+                    long iv = (long)(val.M / Pow10(val.S)); // Registers take the integer part.
                     switch (r.Name)
                     {
                         case "ibase": if (iv < 2) { this.Err.WriteLine("bc: ibase too small, set to 2"); iv = 2; } this._ibase = (int)Math.Min(iv, 16); return Num.Int(this._ibase);
@@ -1008,7 +1023,7 @@ internal static class Bc
         private Num CallUser(FuncDef fn, List<Node> args)
         {
             if (++this._depth > 2000) { this._depth--; throw new BcError("bc: recursion too deep"); }
-            // evaluate arguments in the caller's scope first
+            // Evaluate the arguments in the caller's scope first.
             var argVals = new List<Num>();
             var argArrays = new List<Dictionary<BigInteger, Num>?>();
             for (int k = 0; k < fn.Params.Count; k++)
@@ -1020,7 +1035,7 @@ internal static class Bc
                 }
                 else { argVals.Add(this.EvalN(args[k])); argArrays.Add(null); }
             }
-            // save, bind, run, restore (bc's dynamic scoping for params and autos)
+            // Save, bind, run and restore: bc's dynamic scoping for parameters and autos.
             var savedV = new List<(string, bool, Num)>();
             var savedA = new List<(string, bool, Dictionary<BigInteger, Num>?)>();
             void SaveV(string nm) { savedV.Add((nm, this._vars.TryGetValue(nm, out var old), old)); }
@@ -1077,11 +1092,11 @@ internal static class Bc
         }
 
         // ---- math library (-l): computed from series/identities, truncated to the requested scale ----
-        // These are not GNU's libmath.b. They match GNU digit-for-digit at scale 5 and above (verified by
-        // differential runs); at very low scales (1-4) they can differ by a last digit, where our value is the
-        // correct truncation and GNU's own guard-digit scheme makes it slightly less accurate.
+        // These are not GNU's libmath.b. They match GNU digit for digit at scale 5 and above (verified by
+        // differential runs). At very low scales (1-4) they can differ in the last digit; there, this value is the
+        // correct truncation, and GNU's own guard-digit scheme makes its result slightly less accurate.
 
-        private int Ws => this._scale + 20; // internal working scale: 20 guard digits
+        private int Ws => this._scale + 20; // The internal working scale: 20 guard digits.
 
         private Num MathFn(string name, List<Node> args)
         {
@@ -1101,11 +1116,11 @@ internal static class Bc
         private Num MulI(Num a, Num b) => Mul(a, b, this.Ws);
         private Num DivI(Num a, Num b) => Div(a, b, this.Ws);
 
-        private Num Pi() => this.MulI(Num.Int(4), this.Atan(Num.One)); // pi at working scale
+        private Num Pi() => this.MulI(Num.Int(4), this.Atan(Num.One)); // Pi at the working scale.
 
         private Num Exp(Num x)
         {
-            // range reduction: e^x = (e^(x/2^k))^(2^k) with |x/2^k| < 1, then Taylor
+            // Range reduction: e^x = (e^(x/2^k))^(2^k) with |x/2^k| < 1, then a Taylor series.
             int k = 0;
             Num t = x;
             while (Compare(new Num(BigInteger.Abs(t.M), t.S), Num.One) > 0) { t = this.DivI(t, Num.Int(2)); k++; }
@@ -1135,11 +1150,11 @@ internal static class Bc
             {
                 throw new BcError("bc: cannot take the logarithm of a non-positive number");
             }
-            // ln(x) = m*ln(2) + 2*(y + y^3/3 + y^5/5 + ...), y = (a-1)/(a+1), a = x/2^m in [2/3, 4/3]
+            // ln(x) = m*ln(2) + 2*(y + y^3/3 + y^5/5 + ...), where y = (a-1)/(a+1) and a = x/2^m is in [2/3, 4/3].
             int m = 0;
             Num a = x, three = Num.Int(3), two = Num.Int(2);
-            while (Compare(this.MulI(a, two), three) > 0) { a = this.DivI(a, two); m++; }      // a > 3/2
-            while (Compare(this.MulI(a, three), two) < 0) { a = this.MulI(a, two); m--; }       // a < 2/3
+            while (Compare(this.MulI(a, two), three) > 0) { a = this.DivI(a, two); m++; }      // While a > 3/2.
+            while (Compare(this.MulI(a, three), two) < 0) { a = this.MulI(a, two); m--; }       // While a < 2/3.
             Num y = this.DivI(Sub(a, Num.One), Add(a, Num.One));
             Num y2 = this.MulI(y, y), term = y, sum = y;
             for (int i = 3; i < 200000; i += 2)
@@ -1170,7 +1185,7 @@ internal static class Bc
             {
                 return this._ln2;
             }
-            // ln 2 = 2*(y + y^3/3 + ...), y = 1/3
+            // ln 2 = 2*(y + y^3/3 + ...), where y = 1/3.
             Num y = this.DivI(Num.One, Num.Int(3)), y2 = this.MulI(y, y), term = y, sum = y;
             for (int i = 3; i < 200000; i += 2)
             {
@@ -1189,9 +1204,9 @@ internal static class Bc
 
         private Num Sin(Num x)
         {
-            // reduce modulo 2*pi into [-pi, pi], then into [-pi/2, pi/2] using sin(pi - r) = sin(r)
+            // Reduce modulo 2*pi into [-pi, pi], then into [-pi/2, pi/2] using sin(pi - r) = sin(r).
             Num pi = this.Pi(), twoPi = this.MulI(Num.Int(2), pi), halfPi = this.DivI(pi, Num.Int(2));
-            Num q = Div(x, twoPi, 0);                 // nearest-ish integer number of turns (truncated)
+            Num q = Div(x, twoPi, 0);                 // The approximate whole number of turns (truncated).
             Num r = Sub(x, this.MulI(q, twoPi));
             while (Compare(r, pi) > 0)
             {
@@ -1227,7 +1242,7 @@ internal static class Bc
 
         private Num Cos(Num x)
         {
-            // reduce modulo 2*pi into [-pi, pi], then into [-pi/2, pi/2] using cos(pi - r) = -cos(r)
+            // Reduce modulo 2*pi into [-pi, pi], then into [-pi/2, pi/2] using cos(pi - r) = -cos(r).
             Num pi = this.Pi(), twoPi = this.MulI(Num.Int(2), pi), halfPi = this.DivI(pi, Num.Int(2));
             Num q = Div(x, twoPi, 0);
             Num r = Sub(x, this.MulI(q, twoPi));
@@ -1262,9 +1277,9 @@ internal static class Bc
 
         private Num Atan(Num x)
         {
-            // halving: atan(x) = 2*atan(x/(1+sqrt(1+x^2))), applied until |x| is small, then Taylor
+            // Halving: atan(x) = 2*atan(x/(1+sqrt(1+x^2))), applied until |x| is small, then a Taylor series.
             int k = 0;
-            Num t = x, tenth = new Num(1, 1); // 0.1
+            Num t = x, tenth = new Num(1, 1); // The value 0.1.
             while (Compare(new Num(BigInteger.Abs(t.M), t.S), tenth) > 0)
             {
                 Num s = Sqrt(Add(Num.One, this.MulI(t, t)), this.Ws);
@@ -1299,10 +1314,10 @@ internal static class Bc
                     sign = -1;
                 }
             }
-            // J_n(x) = sum_{m>=0} (-1)^m / (m! (m+n)!) * (x/2)^(2m+n)
+            // J_n(x) = sum_{m>=0} (-1)^m / (m! (m+n)!) * (x/2)^(2m+n).
             Num half = this.DivI(x, Num.Int(2));
             Num half2 = this.MulI(half, half);
-            Num powTerm = Num.One; // (x/2)^n
+            Num powTerm = Num.One; // The value (x/2)^n.
             for (long i = 0; i < n; i++)
             {
                 powTerm = this.MulI(powTerm, half);
@@ -1311,15 +1326,15 @@ internal static class Bc
             BigInteger fact = 1;
             for (long i = 2; i <= n; i++)
             {
-                fact *= i; // n!
+                fact *= i; // The value n!.
             }
 
-            Num term = this.DivI(powTerm, new Num(fact, 0)); // m=0 term
+            Num term = this.DivI(powTerm, new Num(fact, 0)); // The m=0 term.
             Num sum = term;
             for (int m = 1; m < 200000; m++)
             {
                 this.Tick();
-                // term_m = term_{m-1} * (-(x/2)^2) / (m * (m+n))
+                // term_m = term_{m-1} * (-(x/2)^2) / (m * (m+n)).
                 term = this.DivI(this.MulI(term, half2), Num.Int((long)m * (m + n)));
                 term = new Num(-term.M, term.S);
                 if (term.IsZero)
@@ -1401,7 +1416,7 @@ internal static class Bc
             return 0;
         }
         catch (Halt) { return 0; }
-        catch (BcParse e) { ctx.Stderr.WriteLine(e.Message); return 0; } // GNU prints a syntax error and exits 0 on a pipe
+        catch (BcParse e) { ctx.Stderr.WriteLine(e.Message); return 0; } // GNU prints a syntax error and exits with 0 when reading a pipe.
         catch (BcLimit e) { ctx.Stderr.WriteLine(e.Message); return 1; }
         catch (OperationCanceledException) when (!ctx.CancellationToken.IsCancellationRequested)
         {

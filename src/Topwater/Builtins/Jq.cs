@@ -12,15 +12,29 @@ using System.Threading.Tasks;
 namespace Topwater;
 
 /// <summary>
-/// jq: a parser and evaluator for the jq language as agents use it. Pipes, `,`, `//`, arithmetic, comparisons, and/or,
-/// object and array construction, string interpolation and @formats, variables (`as $x` with destructuring, --arg,
-/// --argjson, $ENV, $ARGS), if/elif/else, try/catch, `?`, reduce, foreach, path expressions with assignment
-/// (`=`, `|=`, `+=` ...) and del(), and the common builtins. Values are null, bool, double, string,
-/// List&lt;object?&gt; and Dictionary&lt;string, object?&gt; (insertion-ordered: entries are never removed in place).
-/// Mirrors python/src/topwater/commands/jq.py.
-/// shortcut: no `def`, `label`/`break`, `input`/`inputs`, or strftime-style date builtins (only now/todate/fromdate);
-/// add them if agents need them.
+/// Implements jq: a parser and evaluator for the jq language as agents use it.
 /// </summary>
+/// <remarks>
+/// <para>
+/// Supported are pipes, <c>,</c>, <c>//</c>, arithmetic, comparisons, <c>and</c>/<c>or</c>, object and array construction,
+/// string interpolation and <c>@</c> formats, variables (<c>as $x</c> with destructuring, <c>--arg</c>, <c>--argjson</c>,
+/// <c>$ENV</c>, <c>$ARGS</c>), <c>if</c>/<c>elif</c>/<c>else</c>, <c>try</c>/<c>catch</c>, <c>?</c>, <c>reduce</c>,
+/// <c>foreach</c>, path expressions with assignment (<c>=</c>, <c>|=</c>, <c>+=</c> and the rest) and <c>del()</c>, and the
+/// common builtins.
+/// </para>
+/// <para>
+/// Values are <see langword="null"/>, <see cref="bool"/>, <see cref="double"/>, <see cref="string"/>,
+/// <c>List&lt;object?&gt;</c> and <c>Dictionary&lt;string, object?&gt;</c>. Dictionaries keep insertion order, because
+/// entries are never removed in place.
+/// </para>
+/// <para>
+/// This mirrors python/src/topwater/commands/jq.py.
+/// </para>
+/// <para>
+/// shortcut: there is no <c>def</c>, <c>label</c>/<c>break</c>, <c>input</c>/<c>inputs</c>, or strftime-style date
+/// builtins (only <c>now</c>, <c>todate</c> and <c>fromdate</c>); add them if agents need them.
+/// </para>
+/// </remarks>
 internal static class Jq
 {
     public static void Register(Shell shell) => shell.Register("jq", Run);
@@ -50,7 +64,10 @@ internal static class Jq
 
     private static bool Truthy(object? v) => v is not (null or false);
 
-    /// <summary>Shortest round-trip digits, laid out like Python's repr (and jq): 1e+17, 1.5e-07, 0.0001.</summary>
+    /// <summary>
+    /// Formats a number with the shortest digits that round-trip, laid out like Python's repr and jq: <c>1e+17</c>,
+    /// <c>1.5e-07</c>, <c>0.0001</c>.
+    /// </summary>
     internal static string FormatNumber(double v)
     {
         if (double.IsNaN(v))
@@ -117,7 +134,10 @@ internal static class Jq
         return sb.Append('"').ToString();
     }
 
-    /// <summary>Serialises like jq. indent is the per-level indentation ("" = compact).</summary>
+    /// <summary>
+    /// Serializes a value as jq does. <paramref name="indent"/> is the indentation per level; an empty string means compact
+    /// output.
+    /// </summary>
     internal static string Dump(object? v, string indent = "", bool sortKeys = false, bool asciiOnly = false)
     {
         var sb = new StringBuilder();
@@ -127,7 +147,7 @@ internal static class Jq
 
     private static void Write(StringBuilder sb, object? v, string indent, bool sortKeys, bool asciiOnly, int level)
     {
-        Shell.CheckStack(); // a deep value or program must not overflow the host's stack
+        Shell.CheckStack(); // A deep value or program must not overflow the host's stack.
         switch (v)
         {
             case null: sb.Append("null"); return;
@@ -187,7 +207,10 @@ internal static class Jq
         _ => 6,
     };
 
-    /// <summary>jq's total order: null &lt; false &lt; true &lt; numbers &lt; strings &lt; arrays &lt; objects.</summary>
+    /// <summary>
+    /// Compares two values in jq's total order: null &lt; false &lt; true &lt; numbers &lt; strings &lt; arrays &lt;
+    /// objects.
+    /// </summary>
     internal static int Compare(object? a, object? b)
     {
         Shell.CheckStack();
@@ -237,7 +260,10 @@ internal static class Jq
 
     private static readonly IComparer<object?> s_order = Comparer<object?>.Create(Compare);
 
-    /// <summary>Sorts in jq's order. The sort wraps an exception from the comparer, which hid the depth limit on deep values.</summary>
+    /// <summary>
+    /// Sorts in jq's order. The framework's sort wraps any exception from the comparer, which used to hide the depth limit on
+    /// deep values.
+    /// </summary>
     private static List<T> SortedBy<T>(IEnumerable<T> items, Func<T, object?> key)
     {
         try { return items.OrderBy(key, s_order).ToList(); }
@@ -246,7 +272,9 @@ internal static class Jq
 
     // ---------- JSON input ----------
 
-    /// <summary>Parses whitespace-separated JSON values (jq accepts several documents in one input).</summary>
+    /// <summary>
+    /// Parses JSON values separated by whitespace, since jq accepts several documents in one input.
+    /// </summary>
     internal static List<object?> ParseStream(string text)
     {
         var p = new JsonParser(text);
@@ -292,7 +320,7 @@ internal static class Jq
 
         private int _depth;
 
-        // a fixed cap, so deep input fails the same way whatever stack the host gives the call
+        // A fixed cap, so deep input fails the same way whatever stack the host gives the call.
         public object? Value()
         {
             if (++this._depth > 10_000)
@@ -508,7 +536,10 @@ internal static class Jq
         return toks;
     }
 
-    /// <summary>A string literal body after the opening quote: parts are strings and (source of \(...)) interpolations.</summary>
+    /// <summary>
+    /// Lexes the body of a string literal after the opening quote. The parts are strings and interpolations, each held as the
+    /// source of its <c>\(...)</c>.
+    /// </summary>
     private static (List<object> Parts, int End) LexString(string src, int i)
     {
         var parts = new List<object>();
@@ -599,7 +630,7 @@ internal static class Jq
     private sealed record IterateN(Node Target) : Node;
     private sealed record ArrayN(Node? Body) : Node;
     private sealed record ObjectN(List<(Node Key, Node Value)> Entries) : Node;
-    private sealed record StringN(List<object> Parts, string? Fmt) : Node; // parts: string or Node
+    private sealed record StringN(List<object> Parts, string? Fmt) : Node; // Each part is a string or a Node.
     private sealed record FormatN(string Name) : Node;
     private sealed record NegN(Node X) : Node;
     private sealed record BinOp(string Op, Node L, Node R) : Node;
@@ -614,7 +645,7 @@ internal static class Jq
     private sealed record ForeachN(Node Source, Pat Pattern, Node Init, Node Update, Node? Extract) : Node;
     private sealed record AssignN(string Op, Node L, Node R) : Node;
     private sealed record CallN(string Name, List<Node> Args) : Node;
-    private sealed record DefN(string Key, List<string> Params, Node Body, Node Rest) : Node; // key: name/arity; a $param keeps its $
+    private sealed record DefN(string Key, List<string> Params, Node Body, Node Rest) : Node; // The key is name/arity, and a $param keeps its $.
 
     private abstract record Pat;
     private sealed record VarPat(string Name) : Pat;
@@ -623,8 +654,10 @@ internal static class Jq
 
     // ---------- parser ----------
 
-    /// <summary>Recursive descent over jq's precedence, lowest first: `|`, `,`, `//`, assignment, or, and, comparison,
-    /// + -, * / %, unary minus, postfix (.a [i] [] ?).</summary>
+    /// <summary>
+    /// Parses by recursive descent over jq's precedence levels, lowest first: <c>|</c>, <c>,</c>, <c>//</c>, assignment,
+    /// <c>or</c>, <c>and</c>, comparison, <c>+ -</c>, <c>* / %</c>, unary minus, and postfix (<c>.a [i] [] ?</c>).
+    /// </summary>
     private sealed class Parser(string src)
     {
         private readonly List<Token> _t = Lex(src);
@@ -1195,14 +1228,16 @@ internal static class Jq
         _ => throw new JqError($"Cannot iterate over {ErrType(v)}"),
     };
 
-    // jq runs synchronously on one thread, so the string limit can ride along with it instead of through every call
+    // jq runs synchronously on one thread, so the string limit can ride along with it instead of passing through every call.
     [ThreadStatic] private static long s_maxString;
     [ThreadStatic] private static DateTime s_now;
     [ThreadStatic] private static CancellationToken s_ct;
     [ThreadStatic] private static long s_work;
 
-    /// <summary>For the helpers that walk or copy a whole value outside the interpreter's steps (paths, ..): n elements of
-    /// work, bounded by the same 20M steps and the call's time limit.</summary>
+    /// <summary>
+    /// Counts <paramref name="n"/> elements of work for the helpers that walk or copy a whole value outside the interpreter's
+    /// steps (paths, <c>..</c>), bounded by the same 20 million steps and the call's time limit.
+    /// </summary>
     private static void Work(long n)
     {
         long before = s_work;
@@ -1254,7 +1289,7 @@ internal static class Jq
 
                 if (a is List<object?> l1 && b is List<object?> m1)
                 {
-                    return Sized(l1, 8L * (l1.Count + m1.Count)).Concat(m1).ToList(); // an element costs at least a reference
+                    return Sized(l1, 8L * (l1.Count + m1.Count)).Concat(m1).ToList(); // An element costs at least a reference.
                 }
 
                 if (a is Dictionary<string, object?> o1 && b is Dictionary<string, object?> p1)
@@ -1506,7 +1541,10 @@ internal static class Jq
     private static object? SetPath(object? v, object? path, object? value) =>
         path is List<object?> p ? SetPath(v, p, 0, value) : throw new JqError("Path must be specified as an array");
 
-    /// <summary>The path from <paramref name="at"/> on: by position, as copying the rest at every level is quadratic in its length.</summary>
+    /// <summary>
+    /// Sets the value at the path from <paramref name="at"/> on. It goes by position, because copying the rest of the path at
+    /// every level would be quadratic in its length.
+    /// </summary>
     private static object? SetPath(object? v, List<object?> p, int at, object? value)
     {
         Shell.CheckStack();
@@ -1875,19 +1913,25 @@ internal static class Jq
 
     // ---------- interpreter ----------
 
-    // nested calls of functions a filter defines; the same in every port, below any port's own stack limit
-    // shortcut: real jq recurses far deeper (and tail calls without limit); raise with an explicit stack per port if needed
+    // The most nested calls of functions a filter defines. It is the same in every port, below any port's own stack limit.
+    // shortcut: real jq recurses far deeper, and makes tail calls without limit; raise this with an explicit stack per port
+    // if needed.
     private const int MaxDefDepth = 100;
 
-    /// <summary>A def as its scope holds it (beside the $variables, keyed name/arity); the scope holds it too, for recursion.</summary>
+    /// <summary>
+    /// A def as its scope holds it, beside the $variables and keyed by name/arity. The scope holds the def too, so it can
+    /// recurse.
+    /// </summary>
     private sealed record Fn(List<string> Params, Node Body, Dictionary<string, object?> Scope);
 
-    /// <summary>A filter argument: runs where it was written.</summary>
+    /// <summary>
+    /// A filter argument, which runs in the scope where it was written.
+    /// </summary>
     private sealed record Closure(Node Body, Dictionary<string, object?> Scope);
 
     private sealed class Interpreter(IReadOnlyDictionary<string, string> env, CancellationToken ct)
     {
-        private int _depth; // def calls in progress
+        private int _depth; // The def calls in progress.
 
         private static Dictionary<string, object?> Define(DefN d, Dictionary<string, object?> vs)
         {
@@ -1896,8 +1940,10 @@ internal static class Jq
             return scope;
         }
 
-        /// <summary>Calls a def: filter parameters are closures over the caller's scope, $parameters bind each value in turn.
-        /// run is Ev, or Paths for a call used as a path expression.</summary>
+        /// <summary>
+        /// Calls a def. Filter parameters are closures over the caller's scope, and $parameters bind each value in turn.
+        /// <paramref name="run"/> is <c>Ev</c>, or <c>Paths</c> for a call used as a path expression.
+        /// </summary>
         private IEnumerable<T> Defined<T>(Fn fn, List<Node> args, object? v, Dictionary<string, object?> vs, Func<Node, object?, Dictionary<string, object?>, IEnumerable<T>> run)
         {
             if (this._depth >= MaxDefDepth)
@@ -1925,7 +1971,7 @@ internal static class Jq
             {
                 if (i == values.Count)
                 {
-                    // count only while the body runs: a body paused after a yield is not on the stack
+                    // Count only while the body runs, since a body paused after a yield is not on the stack.
                     using var it = run(fn.Body, v, scope).GetEnumerator();
                     while (true)
                     {
@@ -1956,10 +2002,11 @@ internal static class Jq
 
         private Dictionary<string, object?> EnvObject() => env.ToDictionary(p => p.Key, p => (object?)p.Value);
 
-        /// <summary>Yields every output of node applied to input v; vs holds the bound $variables.</summary>
         private long _steps;
 
-        /// <summary>Stops endless generators (range(1e10), recurse without a base case) and runaway nesting.</summary>
+        /// <summary>
+        /// Stops endless generators (<c>range(1e10)</c>, <c>recurse</c> without a base case) and runaway nesting.
+        /// </summary>
         private void Step()
         {
             if (++this._steps > 20_000_000)
@@ -1969,12 +2016,16 @@ internal static class Jq
 
             if ((this._steps & 1023) == 0)
             {
-                ct.ThrowIfCancellationRequested(); // the call's time limit, or `timeout`
+                ct.ThrowIfCancellationRequested(); // The call's time limit, or `timeout`.
             }
 
             System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
         }
 
+        /// <summary>
+        /// Yields every output of <paramref name="node"/> applied to the input <paramref name="v"/>; <paramref name="vs"/> holds
+        /// the bound $variables.
+        /// </summary>
         public IEnumerable<object?> Ev(Node node, object? v, Dictionary<string, object?> vs)
         {
             this.Step();
@@ -2350,7 +2401,7 @@ internal static class Jq
             }
         }
 
-        // -- paths: (path, value) pairs for the left side of =, |=, del(), path() --
+        // -- paths: (path, value) pairs for the left side of =, |=, del() and path(). --
 
         private static List<object?> Append(List<object?> p, object? k) => new(p) { k };
 
@@ -3187,7 +3238,7 @@ internal static class Jq
         string? filter = null;
         var files = new List<string>();
         var indent = "  ";
-        string? restMode = null; // --args / --jsonargs: remaining positionals are $ARGS.positional
+        string? restMode = null; // With --args or --jsonargs, the remaining positionals are $ARGS.positional.
         for (int i = 0; i < args.Count;)
         {
             var arg = args[i++];

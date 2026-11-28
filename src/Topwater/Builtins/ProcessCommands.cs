@@ -23,7 +23,10 @@ internal static partial class Builtins
         return m.Groups[2].Value switch { "m" => TimeSpan.FromMinutes(n), "h" => TimeSpan.FromHours(n), "d" => TimeSpan.FromDays(n), _ => TimeSpan.FromSeconds(n) };
     }
 
-    /// <summary>`umask 027`: octal digits up to 07777, of which the permission bits count; null when out of range.</summary>
+    /// <summary>
+    /// Parses an octal mask such as <c>umask 027</c>: digits up to 07777, of which only the permission bits count.
+    /// </summary>
+    /// <returns>The mask, or <see langword="null"/> when it is out of range.</returns>
     private static int? OctalMask(string mode)
     {
         int v = 0;
@@ -38,7 +41,10 @@ internal static partial class Builtins
         return v & 0x1FF;
     }
 
-    /// <summary>`umask u=rwx,g+w,o-r`: clauses change the permissions the mask leaves; null (and the offending character) when malformed.</summary>
+    /// <summary>
+    /// Parses a symbolic mask such as <c>umask u=rwx,g+w,o-r</c>, whose clauses change the permissions the mask leaves.
+    /// </summary>
+    /// <returns>The new mask, or <see langword="null"/> (with the offending character in <paramref name="bad"/>) when it is malformed.</returns>
     private static int? SymbolicMask(string mode, int mask, out char bad, out bool badOperator)
     {
         int allowed = ~mask & 0x1FF, i = 0;
@@ -89,7 +95,7 @@ internal static partial class Builtins
         });
         shell.Register("wait", ctx =>
         {
-            // background jobs ran to completion when they were started: wait just reports their status
+            // Background jobs ran to completion when they were started, so wait just reports their status.
             int code = 0;
             var ids = ctx.Args.Where(a => !a.StartsWith('-')).ToList();
             if (ctx.Args.Contains("-n") && ids.Count == 0)
@@ -141,7 +147,7 @@ internal static partial class Builtins
 
             foreach (var t in targets)
             {
-                if (t == "4242") { if (signal != 0) { throw new ExitSignal(128 + signal); } continue; } // the shell itself
+                if (t == "4242") { if (signal != 0) { throw new ExitSignal(128 + signal); } continue; } // The shell itself.
                 ctx.Stderr.WriteLine($"{ctx.Shell.ErrPrefix}kill: " + (t.StartsWith('%') ? CommandSpec.Message("kill", "noSuchJob", ("job", t)) : CommandSpec.Message("kill", "noSuchProcess", ("pid", t))));
                 code = 1;
             }
@@ -152,7 +158,7 @@ internal static partial class Builtins
         {
             if (ctx.Args.Any(a => !a.StartsWith('-')))
             {
-                return 0; // setting a limit: accepted
+                return 0; // Setting a limit is accepted.
             }
 
             ctx.Stdout.WriteLine(ctx.Args.Contains("-n") ? "1024" : ctx.Args.Contains("-s") ? "8192" : ctx.Args.Contains("-c") ? "0" : "unlimited");

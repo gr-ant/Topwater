@@ -1,6 +1,6 @@
 // Copyright (c) Grant Miller. Licensed under the MIT License.
 
-// The Shell class: state, constructor, clock, registration, Run and limits. See docs/architecture.md.
+// The Shell class: its state, constructor, clock, command registration, RunAsync and limits. See docs/architecture.md.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -16,9 +16,11 @@ using Topwater.Parsing;
 namespace Topwater;
 
 /// <summary>
-/// A simulated bash session. Give the model a single "bash" tool and pass its command to <see cref="RunAsync"/>.
-/// Shell state (cwd, environment, aliases, functions, files) persists between calls.
+/// A simulated bash session. Give the model a single "bash" tool and pass each of its commands to <see cref="RunAsync"/>.
 /// </summary>
+/// <remarks>
+/// The shell's state (working directory, environment, aliases, functions and files) persists from one call to the next.
+/// </remarks>
 public sealed partial class Shell
 {
     // ---------- state and constructor ----------
@@ -28,17 +30,24 @@ public sealed partial class Shell
     private readonly Stack<Dictionary<string, (string? Value, string? Attrs)>> _locals = new();
     private readonly Stack<Dictionary<string, ShellArray?>> _localArrays = new();
     internal Dictionary<string, ShellArray> Arrays = new(StringComparer.Ordinal);
-    // epochs are unique across all shells, so an array a snapshot or fork shares is never written in place (see Writable)
+    // Epochs are unique across all shells, so an array that a snapshot or fork shares is never written in place (see Writable).
     private static int s_epochs;
     private static int NextEpoch() => Interlocked.Increment(ref s_epochs);
     private int _epoch = NextEpoch();
     private string _cwd = "/";
     private int _condDepth;
 
-    /// <summary>Creates a fresh machine: a standard Linux filesystem, the built-in commands, and the user, host name and limits in <paramref name="options"/>.</summary>
+    /// <summary>
+    /// Initializes a new instance of the <see cref="Shell"/> class: a fresh machine with a standard Linux file system, the
+    /// built-in commands, and the user, host name and limits given in <paramref name="options"/>.
+    /// </summary>
+    /// <param name="options">The options for the new shell, or <see langword="null"/> for the defaults.</param>
     public Shell(ShellOptions? options = null) : this(options ?? new ShellOptions(), null) { }
 
-    /// <param name="forked">The fork's filesystem: when set, the machine isn't seeded and no built-ins are registered (see <see cref="Fork"/>).</param>
+    /// <param name="options">The options for the new shell.</param>
+    /// <param name="forked">
+    /// The fork's file system. When it is set, the machine is not seeded and no built-ins are registered (see <see cref="Fork"/>).
+    /// </param>
     private Shell(ShellOptions options, VirtualFileSystem? forked)
     {
         this.Options = options;
@@ -89,7 +98,7 @@ public sealed partial class Shell
 
         this.Fs.WriteAllText("/dev/null", "");
         this.SeedSystemFiles(user, home);
-        // a regular (non-root) account: the agent owns its home; system areas belong to root
+        // The agent has a regular (non-root) account: it owns its home directory, and the system areas belong to root.
         this.Fs.CreateDirectory("/root", parents: true);
         this.Fs.Chmod("/root", Oct("700"));
         this.Fs.SetOwner(home, user, recursive: true);
@@ -108,7 +117,7 @@ public sealed partial class Shell
         this.Cwd = home;
         Builtins.RegisterAll(this);
         this._builtinNames = [.. this._commands.Keys];
-        // the system was "installed" months ago; only the agent's home and the temp directories are fresh
+        // The system was "installed" months ago; only the agent's home and the temporary directories are new.
         foreach (var dir in new[] { "/bin", "/usr", "/etc", "/dev", "/opt", "/root", "/var/log", "/var/lib", "/var/cache", "/var/backups", "/var/local", "/var/mail", "/var/opt", "/var/spool", "/run", "/boot", "/lib", "/lib64", "/media", "/mnt", "/sbin", "/srv" })
         {
             this.Fs.SetModified(dir, this.InstalledAt, recursive: true);
@@ -129,16 +138,18 @@ public sealed partial class Shell
     }
 
     /// <summary>
-    /// The ordinary clutter of a Linux install. A model that looks around and finds four files in /etc, no dotfiles
+    /// Writes the ordinary clutter of a Linux install. A model that looks around and finds four files in /etc, no dotfiles
     /// and no /proc starts wondering what kind of machine it is on, and spends its turns investigating.
     /// </summary>
+    /// <param name="user">The agent's user name.</param>
+    /// <param name="home">The agent's home directory.</param>
     private void SeedSystemFiles(string user, string home)
     {
         foreach (var dir in s_systemDirs)
         {
             this.Fs.CreateDirectory(dir, parents: true);
         }
-        // what an ordinary user can't read, so `find /` reports "Permission denied" and exits 1 as on Ubuntu
+        // These are unreadable to an ordinary user, so `find /` reports "Permission denied" and exits 1, as it does on Ubuntu.
         foreach (var dir in new[] { "/var/cache/ldconfig", "/var/cache/apt/archives/partial", "/proc/tty/driver" })
         {
             this.Fs.Chmod(dir, Oct("700"));
@@ -164,7 +175,7 @@ public sealed partial class Shell
         Seed("/etc/lsb-release", "DISTRIB_ID=Ubuntu\nDISTRIB_RELEASE=24.04\nDISTRIB_CODENAME=noble\nDISTRIB_DESCRIPTION=\"Ubuntu 24.04.1 LTS\"\n");
         Seed("/etc/fstab", "# <file system> <mount point> <type> <options> <dump> <pass>\n/dev/sda1\t/\text4\tdefaults\t0 1\n");
 
-        // these agree with what uname, nproc, free, df and uptime print
+        // These files agree with what uname, nproc, free, df and uptime print.
         Seed("/proc/version", "Linux version 6.8.0-generic (buildd@lcy02-amd64-047) (x86_64-linux-gnu-gcc-13 (Ubuntu 13.2.0-23ubuntu4) 13.2.0, GNU ld (GNU Binutils for Ubuntu) 2.42) #1 SMP PREEMPT_DYNAMIC\n");
         Seed("/proc/cpuinfo", string.Concat(Enumerable.Range(0, 4).Select(i =>
             $"processor\t: {i}\nvendor_id\t: GenuineIntel\ncpu family\t: 6\nmodel\t\t: 85\nmodel name\t: Intel(R) Xeon(R) Platinum 8259CL CPU @ 2.50GHz\ncpu MHz\t\t: 2499.998\ncache size\t: 36608 KB\nphysical id\t: 0\nsiblings\t: 4\ncore id\t\t: {i / 2}\ncpu cores\t: 2\nbogomips\t: 4999.99\n\n")));
@@ -172,7 +183,7 @@ public sealed partial class Shell
         Seed("/proc/mounts", "/dev/sda1 / ext4 rw,relatime 0 0\nproc /proc proc rw,nosuid,nodev,noexec,relatime 0 0\nsysfs /sys sysfs rw,nosuid,nodev,noexec,relatime 0 0\ntmpfs /dev/shm tmpfs rw,nosuid,nodev 0 0\n");
         Seed("/proc/uptime", "274320.42 1082431.77\n");
         Seed("/proc/loadavg", "0.08 0.03 0.01 1/142 4242\n");
-        // the shell's own process: /proc/self points at it ($$ is 4242)
+        // The shell's own process: /proc/self points at it ($$ is 4242).
         var uid = user == "root" ? 0 : 1000;
         Seed("/proc/4242/comm", "bash\n");
         Seed("/proc/4242/cmdline", "bash\0");
@@ -198,8 +209,8 @@ public sealed partial class Shell
         "/var/local", "/var/mail", "/var/opt", "/var/spool",
     ];
 
-    // Ubuntu's files, rewritten in our own words with the same effect: a login shell reads /etc/profile, which runs
-    // /etc/profile.d/*.sh; an interactive one reads ~/.bashrc; a non-interactive one (every tool call) reads neither
+    // Ubuntu's files, rewritten in our own words with the same effect. A login shell reads /etc/profile, which runs
+    // /etc/profile.d/*.sh; an interactive shell reads ~/.bashrc; a non-interactive one (every tool call) reads neither.
     private const string OsRelease = "PRETTY_NAME=\"Ubuntu 24.04.1 LTS\"\nNAME=\"Ubuntu\"\nVERSION_ID=\"24.04\"\nVERSION=\"24.04.1 LTS (Noble Numbat)\"\nVERSION_CODENAME=noble\nID=ubuntu\nID_LIKE=debian\nHOME_URL=\"https://www.ubuntu.com/\"\nSUPPORT_URL=\"https://help.ubuntu.com/\"\nBUG_REPORT_URL=\"https://bugs.launchpad.net/ubuntu/\"\nPRIVACY_POLICY_URL=\"https://www.ubuntu.com/legal/terms-and-policies/privacy-policy\"\nUBUNTU_CODENAME=noble\nLOGO=ubuntu-logo\n";
     private const string EtcProfile = "# Read by every login shell (bash -l, sh -l).\n\n# interactive bash: the shared settings in /etc/bash.bashrc\nif [ \"${PS1-}\" ] && [ \"${BASH-}\" ] && [ -f /etc/bash.bashrc ]; then\n  . /etc/bash.bashrc\nfi\n\n# then each script in /etc/profile.d\nif [ -d /etc/profile.d ]; then\n  for i in /etc/profile.d/*.sh; do\n    [ -r \"$i\" ] && . \"$i\"\n  done\n  unset i\nfi\n";
     private const string EtcBashrc = "# Shared settings for interactive bash shells.\n\n# nothing to do for scripts and bash -c\n[ -z \"${PS1-}\" ] && return\n\nshopt -s checkwinsize\nPS1='\\u@\\h:\\w\\$ '\n";
@@ -209,31 +220,47 @@ public sealed partial class Shell
 
     private DateTime InstalledAt => (this._virtualNow is null ? DateTime.Today : this.Options.StartTime!.Value.UtcDateTime.Date).AddDays(-142).AddHours(9).AddMinutes(13);
 
-    // bash builtins that have no program file on a real system: listing them in /bin makes a model suspicious
+    // The bash builtins that have no program file on a real system. Listing them in /bin makes a model suspicious.
     private HashSet<string>? _builtinNames;
 
     internal static int Oct(string s) => Convert.ToInt32(s, 8);
     private int _procSubCount;
 
-    /// <summary>The options the shell was created with.</summary>
+    /// <summary>
+    /// Gets the options the shell was created with.
+    /// </summary>
     public ShellOptions Options { get; }
-    /// <summary>The machine's in-memory filesystem.</summary>
+    /// <summary>
+    /// Gets the machine's in-memory file system.
+    /// </summary>
     public VirtualFileSystem Fs { get; }
-    /// <summary>The shell's environment variables by name.</summary>
+    /// <summary>
+    /// Gets the shell's environment variables, by name.
+    /// </summary>
     public Dictionary<string, string> Environment { get; internal set; } = new(StringComparer.Ordinal);
-    /// <summary>The aliases defined with <c>alias</c>, by name.</summary>
+    /// <summary>
+    /// Gets the aliases defined with <c>alias</c>, by name.
+    /// </summary>
     public Dictionary<string, string> Aliases { get; private set; } = new(StringComparer.Ordinal);
-    /// <summary>The command lines run so far, oldest first.</summary>
+    /// <summary>
+    /// Gets the command lines run so far, oldest first.
+    /// </summary>
     public IReadOnlyList<string> History => this._history;
-    /// <summary>Every command the shell can run, built-in and registered, by name.</summary>
+    /// <summary>
+    /// Gets every command the shell can run, built-in and registered, by name.
+    /// </summary>
     public IReadOnlyDictionary<string, RegisteredCommand> Commands => this._commands;
-    /// <summary>The exit status of the last command line (<c>$?</c>).</summary>
+    /// <summary>
+    /// Gets the exit status of the last command line (<c>$?</c>).
+    /// </summary>
     public int LastExitCode { get; private set; }
 
     internal Dictionary<string, FunctionDef> Functions { get; private set; } = new(StringComparer.Ordinal);
-    /// <summary>bash's hash table: where a command name was found on PATH, and how often it was looked up since.</summary>
+    /// <summary>
+    /// Gets bash's hash table: where each command name was found on PATH, and how often it was looked up since.
+    /// </summary>
     internal Dictionary<string, (string Path, int Hits)> Hashed { get; private set; } = new(StringComparer.Ordinal);
-    private string? _hashedFor; // the PATH the table was filled from: any change to PATH empties it
+    private string? _hashedFor; // The PATH the table was filled from; any change to PATH empties the table.
     internal List<string> Positional { get; set; } = [];
     internal bool Errexit { get; set; }
     internal bool Pipefail { get; set; }
@@ -241,11 +268,17 @@ public sealed partial class Shell
     internal bool Noglob { get; set; }
     internal bool Xtrace { get; set; }
     internal bool Noclobber { get; set; }
-    /// <summary>declare attributes by variable name: i integer, r readonly, l/u lower/upper case, n nameref, x exported.</summary>
+    /// <summary>
+    /// Gets the <c>declare</c> attributes by variable name: i integer, r readonly, l/u lower/upper case, n nameref, x exported.
+    /// </summary>
     internal Dictionary<string, string> VarAttrs { get; set; } = new(StringComparer.Ordinal);
-    /// <summary>How many `source`/`.` files are running, so `return` knows whether it may end one.</summary>
+    /// <summary>
+    /// Gets how many <c>source</c> or <c>.</c> files are running, so <c>return</c> knows whether it may end one.
+    /// </summary>
     internal int SourceDepth { get; set; }
-    /// <summary>fds 3 and up opened by `exec 3&gt;file` / `exec 3&lt;file`: a TextWriter or a StdinBuffer.</summary>
+    /// <summary>
+    /// Gets the file descriptors 3 and up opened by <c>exec 3&gt;file</c> or <c>exec 3&lt;file</c>: each a TextWriter or a StdinBuffer.
+    /// </summary>
     internal Dictionary<int, object> Fds { get; } = [];
     internal List<string> DirStack { get; } = [];
     internal (int Optind, int Pos) GetoptsState;
@@ -255,43 +288,59 @@ public sealed partial class Shell
     private int[] _pipeStatus = [];
     private readonly List<string> _funcNames = [];
     private readonly List<string> _sources = [];
-    private readonly List<(string Name, bool File)> _errWhere = []; // whose name starts bash's own errors: a script file, bash -c, a function's origin
+    private readonly List<(string Name, bool File)> _errWhere = []; // Whose name starts bash's own errors: a script file, bash -c, or a function's origin.
     private readonly Dictionary<string, string> _funcWhere = [];
 
-    /// <summary>bash's prefix for its own errors: "bash: line 3: ", "./s.sh: line 2: ", or "environment: line 1: " in a
-    /// function defined in a bash -c string.</summary>
+    /// <summary>
+    /// Gets bash's prefix for its own errors: "bash: line 3: ", "./s.sh: line 2: ", or "environment: line 1: " in a
+    /// function defined in a bash -c string.
+    /// </summary>
     internal string ErrPrefix => $"{(this._errWhere.Count > 0 ? this._errWhere[^1].Name : "bash")}: line {Math.Max(this._lineno, 1)}: ";
     private string _arg0 = "bash";
-    /// <summary>`export -f name`: functions a child bash (bash -c, a script) also gets.</summary>
+    /// <summary>
+    /// Gets the functions marked with <c>export -f name</c>, which a child bash (bash -c, a script) also gets.
+    /// </summary>
     internal HashSet<string> ExportedFunctions { get; } = [];
     private readonly Dictionary<int, int> _jobs = [];
     private DateTime _secondsBase;
     private DateTime? _virtualNow, _virtualDeadline;
     private ulong? _random;
 
-    /// <summary>shopt -s names: nullglob, dotglob, globstar.</summary>
+    /// <summary>
+    /// Gets the names set with <c>shopt -s</c>, such as nullglob, dotglob and globstar.
+    /// </summary>
     internal HashSet<string> Shopts { get; private set; } =
         ["cmdhist", "complete_fullquote", "extquote", "force_fignore", "globasciiranges", "globskipdots", "hostcomplete", "interactive_comments", "patsub_replacement", "progcomp", "promptvars", "sourcepath"];
-    /// <summary>Only EXIT runs; it fires when the tool call (or script) ends.</summary>
+    /// <summary>
+    /// Gets the traps by signal name. Only EXIT runs; it fires when the tool call (or script) ends.
+    /// </summary>
     internal Dictionary<string, string> Traps { get; private set; } = [];
 
-    /// <summary>The recording in progress (<see cref="StartRecording"/>), which every <see cref="RunAsync"/> call is added to.</summary>
+    /// <summary>
+    /// Gets the recording in progress (<see cref="StartRecording"/>), to which every <see cref="RunAsync"/> call is added.
+    /// </summary>
     public ShellRecorder? Recorder { get; internal set; }
 
-    /// <summary>The web access in force (<see cref="AllowWeb(WebPolicy)"/>), or null: no network.</summary>
+    /// <summary>
+    /// Gets the web access in force (<see cref="AllowWeb(WebPolicy)"/>), or <see langword="null"/> for no network.
+    /// </summary>
     internal WebSession? Web { get; private set; }
 
-    /// <summary>Outside sources shown as directories (<see cref="MountAsync"/>).</summary>
+    /// <summary>
+    /// The outside sources shown as directories (<see cref="MountAsync"/>).
+    /// </summary>
     private readonly MountManager _mounts;
     internal MountManager MountTable => this._mounts;
 
-    // an upper bound on the characters variables, aliases and traps hold, recounted exactly whenever it passes the limit
+    // An upper bound on the characters that variables, aliases and traps hold, recounted exactly whenever it passes the limit.
     private long _variableChars;
     private long _historyChars;
 
     private bool _inErrTrap, _inDebugTrap;
 
-    /// <summary>How many loops are running; `break` outside any loop is a warning, not an error.</summary>
+    /// <summary>
+    /// Gets how many loops are running; <c>break</c> outside any loop is a warning, not an error.
+    /// </summary>
     internal int LoopDepth { get; private set; }
 
     private long _totalIterations;
@@ -299,14 +348,17 @@ public sealed partial class Shell
 
     private DateTime _callDeadline = DateTime.MaxValue;
 
-    // variables the shell itself created; anything else in Environment came from the host and is exported
+    // The variables the shell itself created. Anything else in Environment came from the host and is exported.
     private readonly HashSet<string> _unexported = new(StringComparer.Ordinal);
 
     private int _arithDepth;
 
     private readonly Dictionary<(string, bool), Word> _paramWords = [];
 
-    /// <summary>The current working directory. Setting it to a path that is not a directory throws <see cref="ShellException"/>.</summary>
+    /// <summary>
+    /// Gets or sets the current working directory.
+    /// </summary>
+    /// <exception cref="ShellException">The value set is not a directory.</exception>
     public string Cwd
     {
         get => this._cwd;
@@ -323,16 +375,28 @@ public sealed partial class Shell
         }
     }
 
-    /// <summary>An absolute path for <paramref name="path"/> from the cwd; ".." goes up from where the path really is, past symbolic links, as the kernel resolves it.</summary>
+    /// <summary>
+    /// Resolves <paramref name="path"/> against the current working directory.
+    /// </summary>
+    /// <remarks>
+    /// ".." goes up from where the path really is, past symbolic links, as the kernel resolves it.
+    /// </remarks>
+    /// <param name="path">The path to resolve, absolute or relative.</param>
+    /// <returns>The absolute path.</returns>
     public string ResolvePath(string path) => this.Fs.NormalizePhysical(this._cwd, path);
 
     // ---------- clock and random ----------
 
-    /// <summary>The machine's time (UTC): the virtual clock when <see cref="ShellOptions.StartTime"/> is set, else the host's.</summary>
+    /// <summary>
+    /// Gets the machine's time (UTC): the virtual clock when <see cref="ShellOptions.StartTime"/> is set, otherwise the host's.
+    /// </summary>
     internal DateTime Now => this._virtualNow ?? DateTime.UtcNow;
     internal DateTimeOffset NowUtc => new(DateTime.SpecifyKind(this.Now, DateTimeKind.Utc));
 
-    /// <summary>`sleep`: waits, or on the virtual clock just moves time on (to the deadline of an enclosing `timeout`, which then fires).</summary>
+    /// <summary>
+    /// Implements <c>sleep</c>: waits, or on the virtual clock just moves time on (up to the deadline of an enclosing
+    /// <c>timeout</c>, which then fires).
+    /// </summary>
     internal Task SleepAsync(TimeSpan duration, CancellationToken ct)
     {
         if (this._virtualNow is not { } now)
@@ -345,7 +409,10 @@ public sealed partial class Shell
         return Task.CompletedTask;
     }
 
-    /// <summary>`timeout`: runs <paramref name="body"/>; on the virtual clock its limit is measured in virtual time. Returns null if it timed out.</summary>
+    /// <summary>
+    /// Implements <c>timeout</c>: runs <paramref name="body"/>, measuring the limit in virtual time on the virtual clock.
+    /// </summary>
+    /// <returns>The body's exit code, or <see langword="null"/> if it timed out.</returns>
     internal async Task<int?> WithVirtualTimeoutAsync(TimeSpan limit, Func<Task<int>> body)
     {
         if (this._virtualNow is not { } now)
@@ -367,7 +434,10 @@ public sealed partial class Shell
 
     private sealed class VirtualTimeout : OperationCanceledException;
 
-    /// <summary>How long something took: on the virtual clock, the virtual time that passed (only `sleep` moves it).</summary>
+    /// <summary>
+    /// Starts measuring how long something takes. On the virtual clock it measures the virtual time that passed (only
+    /// <c>sleep</c> moves it).
+    /// </summary>
     internal Func<TimeSpan> StartTimer()
     {
         if (this._virtualNow is null) { var sw = System.Diagnostics.Stopwatch.StartNew(); return () => sw.Elapsed; }
@@ -375,7 +445,10 @@ public sealed partial class Shell
         return () => this.Now - start;
     }
 
-    /// <summary>A random number in [0, max): from the seeded generator (splitmix64, so its state fits in a snapshot) or the shared one.</summary>
+    /// <summary>
+    /// Returns a random number in [0, max), from the seeded generator (splitmix64, so its state fits in a snapshot) or the
+    /// shared one.
+    /// </summary>
     internal int NextRandom(int max)
     {
         if (this._random is not { } state)
@@ -393,18 +466,24 @@ public sealed partial class Shell
 
     // ---------- registration ----------
 
-    /// <summary>Adds a command, or replaces the one with the same name, and gives it a program file in /usr/bin and /bin.</summary>
+    /// <summary>
+    /// Adds a command, or replaces the one with the same name, and gives it a program file in /usr/bin and /bin.
+    /// </summary>
+    /// <param name="name">The command's name.</param>
+    /// <param name="handler">The code that runs the command.</param>
+    /// <param name="description">The one-line summary that <c>help</c> shows.</param>
+    /// <param name="usage">The text <c>--help</c> prints, or <see langword="null"/> for a default made from the summary.</param>
     /// <returns>This shell, for chaining.</returns>
     public Shell Register(string name, CommandHandler handler, string description = "", string? usage = null)
     {
-        // built-ins take their summary and help from spec/ (Generated/CommandSpec.g.cs)
+        // Built-ins take their summary and help from spec/ (Generated/CommandSpec.g.cs).
         if (this._builtinNames is null && description == "" && usage is null && CommandSpec.Commands.TryGetValue(name, out var spec))
         {
             (description, usage) = (spec.Summary, spec.Help);
         }
 
         this._commands[name] = new RegisteredCommand(name, description, usage, handler);
-        this._builtinNames?.Remove(name); // an app command replacing a built-in owns its own --help/--version
+        this._builtinNames?.Remove(name); // An app command that replaces a built-in handles its own --help and --version.
         this.WriteProgramFile(name);
         return this;
     }
@@ -428,13 +507,16 @@ public sealed partial class Shell
             this.Fs.WriteAllText(dir + name, ExecutableStub);
             this.Fs.Chmod(dir + name, Oct("755"));
             this.Fs.SetModified(dir + name, this.InstalledAt);
-            // shortcut: a stub is 16 bytes but reports a plausible program size; `wc -c` on it would disagree
+            // shortcut: a stub is 16 bytes but reports a plausible program size, so `wc -c` on it would disagree.
             this.Fs.SetReportedSize(dir + name, 14_000 + (uint)name.Aggregate(17, (h, c) => h * 31 + c) % 180_000 / 8 * 8);
             this.Fs.SetModified(dir, this.InstalledAt);
         }
     }
 
-    /// <summary>After a restore, program files for exactly this shell's commands: the snapshot may come from a shell with others.</summary>
+    /// <summary>
+    /// After a restore, makes the program files match exactly this shell's commands, since the snapshot may come from a
+    /// shell with other commands.
+    /// </summary>
     private void SyncProgramFiles()
     {
         using var _ = this.Fs.AsRoot();
@@ -461,20 +543,32 @@ public sealed partial class Shell
         }
     }
 
-    /// <summary>Adds a synchronous command; see <see cref="Register(string, CommandHandler, string, string?)"/>.</summary>
+    /// <summary>
+    /// Adds a synchronous command; see <see cref="Register(string, CommandHandler, string, string?)"/>.
+    /// </summary>
+    /// <param name="name">The command's name.</param>
+    /// <param name="handler">The code that runs the command and returns its exit code.</param>
+    /// <param name="description">The one-line summary that <c>help</c> shows.</param>
+    /// <param name="usage">The text <c>--help</c> prints, or <see langword="null"/> for a default made from the summary.</param>
     /// <returns>This shell, for chaining.</returns>
     public Shell Register(string name, Func<CommandContext, int> handler, string description = "", string? usage = null) =>
         this.Register(name, ctx => Task.FromResult(handler(ctx)), description, usage);
 
-    /// <summary>Registers every [Command] method on <paramref name="target"/>. Pass a Type to register its static methods.</summary>
+    /// <summary>
+    /// Registers every <c>[Command]</c> method on <paramref name="target"/>.
+    /// </summary>
+    /// <param name="target">The object whose instance methods to register, or a <see cref="Type"/> to register its static methods.</param>
+    /// <returns>This shell, for chaining.</returns>
     public Shell Register(object target)
     {
         AttributeBinder.Register(this, target);
         return this;
     }
 
-    /// <summary>Registers <paramref name="handler"/> and returns what puts back the command it replaced (none: unregisters),
-    /// unless something else has been registered under the name since. HostCommand.Dispose uses it.</summary>
+    /// <summary>
+    /// Registers <paramref name="handler"/> and returns an action that puts back the command it replaced (or unregisters the
+    /// name when there was none), unless something else has been registered under the name since. HostCommand.Dispose uses it.
+    /// </summary>
     internal Action RegisterReplacing(string name, CommandHandler handler, string description)
     {
         this._commands.TryGetValue(name, out var previous);
@@ -498,9 +592,13 @@ public sealed partial class Shell
 
     /// <summary>
     /// Lets the agent's <c>curl</c> and <c>wget</c> reach the hosts in <paramref name="policy"/>, over https unless it allows http.
-    /// Every URL and redirect is checked against it; names are resolved once, private, loopback, link-local and other
-    /// internal addresses are refused, and the connection goes to the address that was checked. A fork does not inherit it.
     /// </summary>
+    /// <remarks>
+    /// Every URL and redirect is checked against the policy. Names are resolved once; private, loopback, link-local and other
+    /// internal addresses are refused; and the connection goes to the address that was checked. A fork does not inherit it.
+    /// </remarks>
+    /// <param name="policy">The hosts and schemes the agent may reach.</param>
+    /// <returns>This shell, for chaining.</returns>
     public Shell AllowWeb(WebPolicy policy)
     {
         this.Web = new WebSession(policy);
@@ -510,43 +608,93 @@ public sealed partial class Shell
     internal void AllowWeb(WebSession session) => this.Web = session;
 
     /// <summary>
-    /// Shows <paramref name="source"/> as the directory <paramref name="path"/> (docs/mounts.md): read-only, staged (a change set
-    /// you apply) or live (changes applied after every command). The mount point must be missing or an empty directory, outside
-    /// any other mount. Lists the source before it returns, so a bad credential fails here, in your code.
+    /// Shows <paramref name="source"/> as the directory <paramref name="path"/> (docs/mounts.md).
     /// </summary>
+    /// <remarks>
+    /// The mount point must be missing or an empty directory, outside any other mount. The source is listed before the method
+    /// returns, so a bad credential fails here, in your code.
+    /// </remarks>
+    /// <param name="path">The mount point.</param>
+    /// <param name="source">The outside source to show.</param>
+    /// <param name="mode">
+    /// Read-only, staged (a change set you apply) or live (changes applied after every command).
+    /// </param>
+    /// <param name="cancellationToken">A token that cancels the first listing.</param>
+    /// <returns>A task that completes when the source is mounted.</returns>
     public Task MountAsync(string path, IMountSource source, MountMode mode = MountMode.ReadOnly, CancellationToken cancellationToken = default) =>
         OffContext.Run(() => this._mounts.MountAsync(path, source, mode, cancellationToken));
 
-    /// <summary>Removes a mount and its pending changes; the mount point stays as an empty directory.</summary>
+    /// <summary>
+    /// Removes a mount and its pending changes. The mount point stays as an empty directory.
+    /// </summary>
+    /// <param name="path">The mount point.</param>
     public void Unmount(string path) => this._mounts.Unmount(path);
 
-    /// <summary>Every mount: path, mode, source type and id, and why it is unavailable.</summary>
+    /// <summary>
+    /// Gets every mount: its path, mode, source type and id, and why it is unavailable.
+    /// </summary>
     public IReadOnlyList<MountInfo> Mounts => [.. this._mounts.Items.Select(m => m.Info())];
 
-    /// <summary>The changes that would make a staged or live mount's source match its files, in an order that applies one after
-    /// another, each with the source's <see cref="MountChange.Note"/> for you (never shown to the agent).</summary>
+    /// <summary>
+    /// Gets the changes that would make a staged or live mount's source match its files.
+    /// </summary>
+    /// <param name="path">The mount point.</param>
+    /// <returns>
+    /// The changes in an order that applies one after another, each with the source's <see cref="MountChange.Note"/> for you
+    /// (never shown to the agent).
+    /// </returns>
     public IReadOnlyList<MountChange> PendingChanges(string path) => this._mounts.Pending(path);
 
-    /// <summary>Applies the pending changes, or the ones given (from <see cref="PendingChanges"/>), in order, stopping at the first
-    /// conflict or failure. Not bounded by the call time limit; <paramref name="cancellationToken"/> stops it between changes and
-    /// cancels the source call in progress (the changes applied before stay applied).</summary>
+    /// <summary>
+    /// Applies the pending changes, or the ones given (from <see cref="PendingChanges"/>), in order, stopping at the first
+    /// conflict or failure.
+    /// </summary>
+    /// <remarks>
+    /// The call time limit does not bound this method. <paramref name="cancellationToken"/> stops it between changes and
+    /// cancels the source call in progress; the changes applied before that stay applied.
+    /// </remarks>
+    /// <param name="path">The mount point.</param>
+    /// <param name="changes">The changes to apply, or <see langword="null"/> for all the pending ones.</param>
+    /// <param name="cancellationToken">A token that stops the work between changes.</param>
+    /// <returns>What was applied, and the change that failed, if any.</returns>
     public Task<MountApplyResult> ApplyChangesAsync(string path, IEnumerable<MountChange>? changes = null, CancellationToken cancellationToken = default) =>
         OffContext.Run(() => this._mounts.ApplyAsync(path, changes, cancellationToken));
 
-    /// <summary>Drops a mount's pending changes, and the ones a loaded snapshot brought: its files are the source's again.</summary>
+    /// <summary>
+    /// Drops a mount's pending changes, and the ones a loaded snapshot brought, so its files are the source's again.
+    /// </summary>
+    /// <param name="path">The mount point.</param>
     public void DiscardChanges(string path) => this._mounts.Discard(path);
 
-    /// <summary>The changes a snapshot loaded from a file brought for this mount (as untrusted as the file): not in the files,
-    /// never applied, until <see cref="AcceptSnapshotChangesAsync"/>.</summary>
+    /// <summary>
+    /// Gets the changes that a snapshot loaded from a file brought for this mount. They are as untrusted as the file: they are
+    /// not in the files and are never applied until <see cref="AcceptSnapshotChangesAsync"/> is called.
+    /// </summary>
+    /// <param name="path">The mount point.</param>
+    /// <returns>The changes the snapshot brought.</returns>
     public IReadOnlyList<MountChange> SnapshotChanges(string path) => [.. this._mounts.Get(path).Held];
 
-    /// <summary>Puts a loaded snapshot's changes into the mount's files, where they become pending changes like the agent's.</summary>
+    /// <summary>
+    /// Puts a loaded snapshot's changes into the mount's files, where they become pending changes like the agent's.
+    /// </summary>
+    /// <param name="path">The mount point.</param>
+    /// <param name="cancellationToken">A token that cancels the work.</param>
+    /// <returns>A task that completes when the changes are in the files.</returns>
     public Task AcceptSnapshotChangesAsync(string path, CancellationToken cancellationToken = default) => OffContext.Run(() => this._mounts.AcceptAsync(path, cancellationToken));
 
-    /// <summary>Lists the source again, keeping the pending changes.</summary>
+    /// <summary>
+    /// Lists the source again, keeping the pending changes.
+    /// </summary>
+    /// <param name="path">The mount point.</param>
+    /// <param name="cancellationToken">A token that cancels the listing.</param>
+    /// <returns>A task that completes when the listing is done.</returns>
     public Task RefreshMountAsync(string path, CancellationToken cancellationToken = default) => OffContext.Run(() => this._mounts.RefreshAsync(path, cancellationToken));
 
-    /// <summary>Removes a command and its program file; false when there was no such command.</summary>
+    /// <summary>
+    /// Removes a command and its program file.
+    /// </summary>
+    /// <param name="name">The command's name.</param>
+    /// <returns><see langword="true"/> if the command was removed; <see langword="false"/> if there was no such command.</returns>
     public bool Unregister(string name)
     {
         using (this.Fs.AsRoot())
@@ -565,14 +713,26 @@ public sealed partial class Shell
 
     // ---------- run ----------
 
-    /// <summary>Runs one command line, as the bash tool does. Files, variables and the working directory carry over to the next call.</summary>
+    /// <summary>
+    /// Runs one command line, as the bash tool does.
+    /// </summary>
+    /// <remarks>
+    /// Files, variables and the working directory carry over to the next call. A command that hits a limit ends with a result,
+    /// not an exception.
+    /// </remarks>
+    /// <param name="commandLine">The command line to run.</param>
+    /// <param name="cancellationToken">A token that cancels the call.</param>
+    /// <returns>The call's standard output, standard error and exit code.</returns>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
     public Task<ShellResult> RunAsync(string commandLine, CancellationToken cancellationToken = default) =>
         OffContext.Run(() => TelemetryEnabled ? this.RunObservedAsync(commandLine, cancellationToken) : this.RunRecordedAsync(commandLine, cancellationToken));
 
-    /// <summary>All a call costs telemetry when nobody listens.</summary>
+    /// <summary>
+    /// Gets whether anyone listens; this check is all that telemetry costs a call when nobody does.
+    /// </summary>
     internal static bool TelemetryEnabled => s_activitySource.HasListeners() || s_callDuration.Enabled || s_limitHits.Enabled;
 
-    // Telemetry: the span and metric names follow the OpenTelemetry GenAI conventions for executing a tool; the rest is
+    // Telemetry: the span and metric names follow the OpenTelemetry GenAI conventions for executing a tool, and the rest are
     // under topwater.shell. Nothing here runs unless a listener is attached (docs/telemetry.md).
     private const string TelemetryName = "Topwater";
     private static readonly string? s_version = typeof(Shell).Assembly.GetName().Version?.ToString();
@@ -589,11 +749,17 @@ public sealed partial class Shell
     private static readonly KeyValuePair<string, object?>[] s_spanTags =
         [new("gen_ai.operation.name", "execute_tool"), new("gen_ai.tool.name", BashTool.Name), new("gen_ai.tool.type", "function")];
 
-    /// <summary>The running call's span, while a listener wants it.</summary>
+    /// <summary>
+    /// The running call's span, while a listener wants it.
+    /// </summary>
     private Activity? _callActivity;
-    /// <summary>Which limit stopped the running call.</summary>
+    /// <summary>
+    /// Which limit stopped the running call.
+    /// </summary>
     private string? _callLimit;
-    /// <summary>The type of the interpreter bug that ended the running call.</summary>
+    /// <summary>
+    /// The type of the interpreter bug that ended the running call.
+    /// </summary>
     private string? _callFault;
 
     private async Task<ShellResult> RunObservedAsync(string commandLine, CancellationToken cancellationToken)
@@ -668,11 +834,15 @@ public sealed partial class Shell
         }
     }
 
-    /// <summary>Adds a topwater.shell.truncated event to the running call's span: <paramref name="by"/> cut something short.</summary>
+    /// <summary>
+    /// Adds a topwater.shell.truncated event to the running call's span, saying that <paramref name="by"/> cut something short.
+    /// </summary>
     internal void NoteTruncated(string by) =>
         this._callActivity?.AddEvent(new("topwater.shell.truncated", tags: new() { ["topwater.shell.truncated.by"] = by }));
 
-    /// <summary>Hands the host what the model was only told in general terms (<see cref="ShellOptions.OnHostError"/>).</summary>
+    /// <summary>
+    /// Hands the host the error that the model was only told about in general terms (<see cref="ShellOptions.OnHostError"/>).
+    /// </summary>
     internal void ReportHostError(Exception e)
     {
         try
@@ -681,7 +851,7 @@ public sealed partial class Shell
         }
         catch (Exception)
         {
-            // the host's handler must not change what the agent sees
+            // The host's handler must not change what the agent sees.
         }
     }
 
@@ -707,17 +877,17 @@ public sealed partial class Shell
         int code;
         string? trailer = null;
         var previousUser = this.Fs.RunAs;
-        this._totalIterations = this._scriptDepth = this._lineno = 0; // each call is a new bash -c: its lines count from 1
+        this._totalIterations = this._scriptDepth = this._lineno = 0; // Each call is a new bash -c, so its lines count from 1.
         this.Web?.BeginCall();
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         budget.CancelAfter(this.Options.MaxCallDuration);
         this._callDeadline = this.Options.MaxCallDuration < TimeSpan.FromDays(365) ? DateTime.UtcNow + this.Options.MaxCallDuration : DateTime.MaxValue;
-        var callToken = budget.Token; // everything below, built-ins included, sees the call's time limit
-        this.Fs.RunAs = this.Options.User; // the agent's commands run as a regular user
+        var callToken = budget.Token; // Everything below, built-ins included, sees the call's time limit.
+        this.Fs.RunAs = this.Options.User; // The agent's commands run as a regular user.
         var io = new Io(new StdinBuffer(""), new SwitchWriter(stdout), new SwitchWriter(stderr));
         try
         {
-            // shortcut: EXIT traps fire when the tool call ends (like `set -e`, they last one call), not at logout
+            // shortcut: EXIT traps fire when the tool call ends (like `set -e`, they last one call), not at logout.
             try
             {
                 if (this._mounts.Items.Count > 0)
@@ -744,11 +914,11 @@ public sealed partial class Shell
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             this._callLimit = "call_duration";
-            code = 124; // what `timeout` exits with
+            code = 124; // The code `timeout` exits with.
             trailer = Stopped($"this call exceeded the {Seconds(this.Options.MaxCallDuration)} time limit; split the work into shorter calls");
         }
         catch (OperationCanceledException) { throw; }
-        catch (Exception e) // an interpreter bug must not take down the host's agent loop
+        catch (Exception e) // An interpreter bug must not take down the host's agent loop.
         {
             stderr.GetStringBuilder().AppendLine($"bash: internal error: {e.GetType().Name}: {e.Message}");
             code = 1;
@@ -757,7 +927,7 @@ public sealed partial class Shell
         }
         finally
         {
-            // shortcut: `set -e` / `set -o pipefail` last for one tool call, so a stray `set -e` can't poison the session.
+            // shortcut: `set -e` and `set -o pipefail` last for one tool call, so a stray `set -e` can't poison the session.
             this.Errexit = this.Pipefail = this.Nounset = this.Noglob = this.Xtrace = this.Noclobber = false;
             this._callDeadline = DateTime.MaxValue;
             this.Fds.Clear();
@@ -781,13 +951,18 @@ public sealed partial class Shell
 
     // ---------- limits ----------
 
-    /// <summary>"32 MB", "512 KB" or "1000 bytes": a limit as messages print it.</summary>
+    /// <summary>
+    /// Formats a limit as messages print it: "32 MB", "512 KB" or "1000 bytes".
+    /// </summary>
     internal static string Size(long bytes) => bytes % (1 << 20) == 0 ? $"{bytes >> 20} MB" : bytes % 1024 == 0 ? $"{bytes >> 10} KB" : $"{bytes} bytes";
 
     internal static LimitExceeded TooLarge(string what, long limit, string instead) => new($"{what} too large (limit {Size(limit)}); {instead}", "string_size");
     internal LimitExceeded TooLarge(string what, string instead) => TooLarge(what, this.Options.MaxStringBytes, instead);
 
-    /// <summary>Called before a variable or element takes a value of <paramref name="adding"/> characters in place of <paramref name="replacing"/>.</summary>
+    /// <summary>
+    /// Charges the variable limit; called before a variable or element takes a value of <paramref name="adding"/> characters
+    /// in place of one of <paramref name="replacing"/> characters.
+    /// </summary>
     internal void ChargeVariable(string name, long adding, long replacing)
     {
         long max = this.Options.MaxStringBytes;
@@ -808,14 +983,18 @@ public sealed partial class Shell
         }
     }
 
-    /// <summary>What variables, aliases and traps hold: they last the whole session, so they share one limit.</summary>
+    /// <summary>
+    /// Counts the characters that variables, aliases and traps hold. They last the whole session, so they share one limit.
+    /// </summary>
     private long StoredChars() =>
         this.Environment.Sum(e => (long)e.Key.Length + e.Value.Length)
         + this.Arrays.Values.Sum(a => a.Items.Sum(e => (long)e.Key.Length + e.Value.Length))
         + this.Aliases.Sum(e => (long)e.Key.Length + e.Value.Length)
         + this.Traps.Sum(e => (long)e.Key.Length + e.Value.Length);
 
-    /// <summary>History keeps the newest lines within the string limit, as HISTSIZE drops the oldest in bash.</summary>
+    /// <summary>
+    /// Adds a line to the history, which keeps the newest lines within the string limit, as HISTSIZE drops the oldest in bash.
+    /// </summary>
     private void AddHistory(string line)
     {
         this._history.Add(line);
@@ -829,11 +1008,15 @@ public sealed partial class Shell
         this._history.RemoveRange(0, drop);
     }
 
-    /// <summary>When the running call must end (DateTime.MaxValue between calls): what bounds a mounted source's answers.</summary>
+    /// <summary>
+    /// Gets when the running call must end (<see cref="DateTime.MaxValue"/> between calls); this bounds a mounted source's answers.
+    /// </summary>
     internal DateTime CallDeadline => this._callDeadline;
 
-    /// <summary>For recursion on what the agent wrote ([[ ]], test, find, awk, bc): a stack overflow can't be caught in .NET and
-    /// would take the host process down, so this ends the call first.</summary>
+    /// <summary>
+    /// Guards recursion over what the agent wrote ([[ ]], test, find, awk, bc). A stack overflow can't be caught in .NET and
+    /// would take the host process down, so this ends the call first.
+    /// </summary>
     internal static void CheckStack()
     {
         if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
@@ -855,11 +1038,16 @@ public sealed partial class Shell
 
     internal static string Seconds(TimeSpan t) => $"{t.TotalSeconds.ToString("0.###", CultureInfo.InvariantCulture)} s";
 
-    /// <summary>User-supplied patterns can backtrack exponentially, and a regex match ignores cancellation.</summary>
+    /// <summary>
+    /// The match timeout for regular expressions: user-supplied patterns can backtrack exponentially, and a match ignores
+    /// cancellation.
+    /// </summary>
     internal static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(5);
 
-    /// <summary>re, or a copy whose match timeout is what the call has left when that is shorter, so one slow match cannot
-    /// outlast the call's time limit.</summary>
+    /// <summary>
+    /// Returns <paramref name="re"/>, or a copy whose match timeout is the time the call has left when that is shorter, so one
+    /// slow match cannot outlast the call's time limit.
+    /// </summary>
     internal Regex Timed(Regex re)
     {
         var left = this._callDeadline - DateTime.UtcNow;
@@ -873,5 +1061,5 @@ public sealed partial class Shell
 
     // ---------- re-exports ----------
 
-    // nothing: C# has no module paths to keep working
+    // Nothing goes here: C# has no module paths to keep working.
 }

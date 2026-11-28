@@ -9,7 +9,9 @@ using System.Text.RegularExpressions;
 
 namespace Topwater;
 
-/// <summary>Small getopt-style parser shared by the built-ins.</summary>
+/// <summary>
+/// A small getopt-style argument parser shared by the built-ins.
+/// </summary>
 internal sealed class Args
 {
     public readonly HashSet<char> Flags = [];
@@ -18,7 +20,7 @@ internal sealed class Args
 
     public bool Has(char c) => this.Flags.Contains(c);
     public string? Value(char c) => this.Values.GetValueOrDefault(c);
-    public readonly Dictionary<char, List<string>> Every = [];  // each value of a repeated option, in order
+    public readonly Dictionary<char, List<string>> Every = [];  // Each value of a repeated option, in order.
     public IReadOnlyList<string> All(char c) => this.Every.TryGetValue(c, out var l) ? l : [];
 
     private void Put(char c, string v)
@@ -32,9 +34,15 @@ internal sealed class Args
         l.Add(v);
     }
 
-    /// <param name="flags">Allowed boolean short flags, e.g. "rfi".</param>
-    /// <param name="valued">Short options that take a value, e.g. "n".</param>
-    /// <param name="longs">Long-option aliases, e.g. "recursive=r,ignore-case=i".</param>
+    /// <summary>
+    /// Parses a command's arguments.
+    /// </summary>
+    /// <param name="args">The arguments to parse.</param>
+    /// <param name="flags">The allowed boolean short flags, for example <c>"rfi"</c>.</param>
+    /// <param name="valued">The short options that take a value, for example <c>"n"</c>.</param>
+    /// <param name="longs">The long-option aliases, for example <c>"recursive=r,ignore-case=i"</c>.</param>
+    /// <returns>The parsed flags, option values and positional arguments.</returns>
+    /// <exception cref="UsageException">An option is unknown or is missing its value.</exception>
     public static Args Parse(IReadOnlyList<string> args, string flags = "", string valued = "", string longs = "")
     {
         var map = longs.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(x => x.Split('=')).ToDictionary(x => x[0], x => x[1][0]);
@@ -84,14 +92,25 @@ internal sealed class Args
         return r;
     }
 
-    /// <summary>Parses with the command's option table from spec/.</summary>
+    /// <summary>
+    /// Parses with the command's option table from spec/.
+    /// </summary>
+    /// <param name="args">The arguments to parse.</param>
+    /// <param name="spec">The command's spec entry, which supplies the option table.</param>
+    /// <returns>The parsed flags, option values and positional arguments.</returns>
+    /// <exception cref="InvalidOperationException">The command parses its own arguments and has no option table.</exception>
+    /// <exception cref="UsageException">An option is unknown or is missing its value.</exception>
     public static Args Parse(IReadOnlyList<string> args, CommandSpec.Entry spec)
     {
         var (flags, valued, longs) = spec.Options ?? throw new InvalidOperationException($"{spec.Name} parses its own arguments");
         return Parse(args, flags, valued, longs);
     }
 
-    /// <summary>Rewrites "-5" into "-n 5" (head/tail/xargs style).</summary>
+    /// <summary>
+    /// Rewrites <c>-5</c> into <c>-n 5</c>, as head, tail and xargs accept.
+    /// </summary>
+    /// <param name="args">The arguments to rewrite.</param>
+    /// <returns>The arguments with numeric shorthands expanded.</returns>
     public static List<string> NumericShorthand(IReadOnlyList<string> args)
     {
         var result = new List<string>();
@@ -133,7 +152,10 @@ internal static partial class Builtins
         RegisterMountCommands(shell);
     }
 
-    /// <summary>`tool --version` / `tool --help` for built-ins, so probing them looks like a real system.</summary>
+    /// <summary>
+    /// Handles <c>tool --version</c> and <c>tool --help</c> for built-ins, so probing them looks like a real system.
+    /// </summary>
+    /// <returns><see langword="true"/> when <paramref name="arg"/> was a standard option and was answered.</returns>
     internal static bool StandardOption(CommandContext ctx, RegisteredCommand cmd, string arg)
     {
         if (arg is not ("--version" or "--help") || !CommandSpec.Commands.TryGetValue(cmd.Name, out var spec) || !spec.StandardOptions)
@@ -172,11 +194,16 @@ internal static partial class Builtins
         }
     }
 
-    /// <summary>Reads each file argument (or stdin when there are none / "-"), reporting missing files to stderr.</summary>
+    /// <summary>
+    /// Reads each file argument, or standard input when there are none or for <c>-</c>, reporting missing files to standard error.
+    /// </summary>
     internal static IEnumerable<(string Name, string Text)> Inputs(CommandContext ctx, IReadOnlyList<string> files, Action onError, bool quiet = false) =>
         Inputs(ctx, files, onError, ctx.Fs.ReadPipeText, () => ctx.StdinText, quiet);
 
-    /// <summary>Like <see cref="Inputs(CommandContext, IReadOnlyList{string}, Action, bool)"/>, but the exact bytes (stdin's too: see <see cref="ByteText"/>).</summary>
+    /// <summary>
+    /// Works like <see cref="Inputs(CommandContext, IReadOnlyList{string}, Action, bool)"/>, but yields the exact bytes,
+    /// standard input's too (see <see cref="ByteText"/>).
+    /// </summary>
     internal static IEnumerable<(string Name, byte[] Text)> InputBytes(CommandContext ctx, IReadOnlyList<string> files, Action onError) =>
         Inputs(ctx, files, onError, ctx.Fs.ReadAllBytes, () => ByteText.Encode(ctx.StdinText), false);
 
@@ -202,27 +229,35 @@ internal static partial class Builtins
         }
     }
 
-    /// <summary>A bad command line the way GNU tools report one: the problem, then a pointer to --help.</summary>
+    /// <summary>
+    /// Formats a bad command line the way GNU tools report one: the problem, then a pointer to <c>--help</c>.
+    /// </summary>
     internal static string UsageError(string cmd, string message)
     {
         var (shown, tryHelp) = CommandSpec.Commands.TryGetValue(cmd, out var spec) ? (spec.ReportsAs, spec.TryHelp) : (cmd, $"Try '{cmd} --help' for more information.\n");
         return (message.Length > 0 ? $"{shown}: {message}\n" : "") + tryHelp;
     }
 
-    /// <summary>The message after "NAME: " when an input file can't be read, worded the way each GNU tool words it.</summary>
+    /// <summary>
+    /// Gets the message that follows <c>NAME: </c> when an input file can't be read, worded the way each GNU tool words it.
+    /// </summary>
     internal static string CannotRead(string cmd, string f, string why) =>
         CommandSpec.Message(cmd, why == "Is a directory" && CommandSpec.Of(cmd).Messages.ContainsKey("readDirectory") ? "readDirectory" : "openFailed", ("file", f), ("errno", why));
 
-    /// <summary>A file name in a GNU message: as is when plain, else shell-quoted like <see cref="QuoteAlways"/>.</summary>
+    /// <summary>
+    /// Quotes a file name for a GNU message: as it is when plain, otherwise shell-quoted like <see cref="QuoteAlways"/>.
+    /// </summary>
     internal static string Quote(string s) =>
         s.Length > 0 && s[0] is not ('~' or '#') && !s.Any(c => c < 32 || c == 127 || " !\"$&'()*;<>?[\\^`|=:".Contains(c)) ? s : QuoteAlways(s);
 
-    /// <summary>A file name shell-quoted even when plain: 'nope', "it's", 'a'$'\t''b'.</summary>
+    /// <summary>
+    /// Shell-quotes a file name even when it is plain, as in <c>'nope'</c>, <c>"it's"</c> and <c>'a'$'\t''b'</c>.
+    /// </summary>
     internal static string QuoteAlways(string s)
     {
         if (s.Any(c => c < 32 || c == 127))
         {
-            // each control character becomes its own $'\t' piece between quoted runs
+            // Each control character becomes its own $'\t' piece between the quoted runs.
             var sb = new StringBuilder();
             foreach (var run in Regex.Split(s, @"([\x00-\x1f\x7f])"))
             {
@@ -241,11 +276,22 @@ internal static partial class Builtins
         return s.Contains('\'') && !s.Any(c => c is '"' or '$' or '`' or '\\' or '!') ? $"\"{s}\"" : "'" + s.Replace("'", "'\\''") + "'";
     }
 
-    /// <summary>A value quoted the way GNU tools quote one in a UTF-8 locale: ‘x’.</summary>
+    /// <summary>
+    /// Quotes a value the way GNU tools quote one in a UTF-8 locale: ‘x’.
+    /// </summary>
     internal static string QuoteL(string s) => $"‘{s}’";
 
-    /// <summary>Why a program-running command (env, timeout) can't exec <paramref name="cmd"/>, or null: it runs programs only, so
-    /// a name must be a file on PATH (with no PATH, /bin and /usr/bin, as execvp does). <paramref name="path"/> is where it was found.</summary>
+    /// <summary>
+    /// Gets why a program-running command (env, timeout) can't execute <paramref name="cmd"/>, or <see langword="null"/> when it can.
+    /// </summary>
+    /// <remarks>
+    /// Such a command runs programs only, so a name must be a file on PATH; with no PATH set, /bin and /usr/bin are searched,
+    /// as execvp does.
+    /// </remarks>
+    /// <param name="ctx">The calling command's context.</param>
+    /// <param name="cmd">The program name or path to run.</param>
+    /// <param name="path">Set to where the program was found, or <see langword="null"/>.</param>
+    /// <returns>The error text, or <see langword="null"/> when the program can run.</returns>
     internal static string? ExecFailure(CommandContext ctx, string cmd, out string? path)
     {
         var sh = ctx.Shell;

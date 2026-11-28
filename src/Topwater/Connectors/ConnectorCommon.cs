@@ -1,7 +1,7 @@
 // Copyright (c) Grant Miller. Licensed under the MIT License.
 
-// What the connectors share (docs/connectors/README.md): one HTTP client with backoff and bounds for a web API, record
-// fields shown as front matter (a SharePoint list item), and names made safe for a file system.
+// The pieces the connectors share (see docs/connectors/README.md): one HTTP client with backoff and bounds for a web API,
+// record fields shown as front matter (as for a SharePoint list item), and names made safe for a file system.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -18,7 +18,9 @@ using System.Threading.Tasks;
 
 namespace Topwater.Connectors;
 
-/// <summary>An answer with an error status: the status, the service's error code and message (both cut short).</summary>
+/// <summary>
+/// An answer with an error status. It carries the status and the service's error code and message, both cut short.
+/// </summary>
 internal sealed class ApiError(int status, string code, string message) : Exception($"HTTP {status} {code}: {message}")
 {
     public int Status { get; } = status;
@@ -28,14 +30,14 @@ internal sealed class ApiError(int status, string code, string message) : Except
 
 internal static partial class ConnectorCommon
 {
-    public const int MaxRetries = 4; // tries after the first, for a rate limit or a server that asks to retry
-    public const double MaxRetryAfter = 60; // seconds; a longer Retry-After fails the request instead of holding the call
-    public const int MaxResponse = 32_000_000; // bytes of one JSON response
+    public const int MaxRetries = 4; // The tries after the first, for a rate limit or a server that asks to retry.
+    public const double MaxRetryAfter = 60; // In seconds. A longer Retry-After fails the request instead of holding up the call.
+    public const int MaxResponse = 32_000_000; // The most bytes of one JSON response.
     public const int MaxJsonDepth = 64;
-    public const string Slash = "∕"; // DIVISION SLASH stands for "/" in a name made from a title
-    public const int NameBytes = 200; // a name made from a title is cut to this, leaving room for " (2)" and an extension
+    public const string Slash = "∕"; // DIVISION SLASH stands in for "/" in a name made from a title.
+    public const int NameBytes = 200; // A name made from a title is cut to this, leaving room for " (2)" and an extension.
 
-    // What the shared pieces say; {service} is the connector's name for its service.
+    // The messages the shared pieces print. {service} is the connector's name for its service.
     public static readonly Dictionary<string, string> Messages = new()
     {
         ["noAnswer"] = "{service} did not answer",
@@ -48,7 +50,9 @@ internal static partial class ConnectorCommon
         ["frontMatterLine"] = "{path}: front matter: one `name: value` per line",
     };
 
-    /// <summary>A message template with its {names} filled in.</summary>
+    /// <summary>
+    /// Fills in the <c>{name}</c> placeholders of a message template.
+    /// </summary>
     public static string Fill(string template, params (string Name, object Value)[] values)
     {
         foreach (var (n, v) in values)
@@ -65,10 +69,15 @@ internal static partial class ConnectorCommon
 
     private static readonly JsonSerializerOptions s_relaxed = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
-    /// <summary>A value as compact JSON, non-ASCII text kept as it is.</summary>
+    /// <summary>
+    /// Writes a value as compact JSON, keeping non-ASCII text as it is.
+    /// </summary>
     public static string Json(JsonNode? v) => v is null ? "null" : v.ToJsonString(s_relaxed);
 
-    /// <summary>Parses JSON text; ok false when it isn't JSON (a JSON null is ok with a null value).</summary>
+    /// <summary>
+    /// Parses JSON text. Returns <see langword="false"/> when the text isn't JSON; a JSON null returns
+    /// <see langword="true"/> with a <see langword="null"/> value.
+    /// </summary>
     public static bool TryParse(string text, out JsonNode? value)
     {
         try { value = JsonNode.Parse(text, documentOptions: new JsonDocumentOptions { MaxDepth = MaxJsonDepth }); return true; }
@@ -79,11 +88,15 @@ internal static partial class ConnectorCommon
     public static JsonObject? Obj(JsonNode? n) => n as JsonObject;
     public static JsonValueKind Kind(JsonNode? n) => n is null ? JsonValueKind.Null : n.GetValueKind();
     public static bool IsNumber(JsonNode? n) => Kind(n) == JsonValueKind.Number;
-    /// <summary>A JSON number's value (however the node holds it).</summary>
+    /// <summary>
+    /// Gets a JSON number's value, however the node holds it.
+    /// </summary>
     public static double Num(JsonNode n) => double.Parse(n.ToJsonString(), NumberStyles.Float, CultureInfo.InvariantCulture);
     public static bool IsBool(JsonNode? n) => Kind(n) is JsonValueKind.True or JsonValueKind.False;
 
-    /// <summary>Equality of JSON values the way Python compares them after json.loads (1 equals 1.0).</summary>
+    /// <summary>
+    /// Compares JSON values the way Python compares them after <c>json.loads</c>, so 1 equals 1.0.
+    /// </summary>
     public static bool Same(JsonNode? a, JsonNode? b)
     {
         var (ka, kb) = (Kind(a), Kind(b));
@@ -106,7 +119,9 @@ internal static partial class ConnectorCommon
         }
     }
 
-    /// <summary>A copy of a value that can go into another JSON tree.</summary>
+    /// <summary>
+    /// Copies a value so the copy can go into another JSON tree.
+    /// </summary>
     public static JsonNode? Copy(JsonNode? n) => n?.DeepClone();
 
     // ---------- front matter ----------
@@ -114,8 +129,10 @@ internal static partial class ConnectorCommon
     [GeneratedRegex(@"^[A-Za-z0-9_][A-Za-z0-9_ .()/-]*$")]
     private static partial Regex PlainKey();
 
-    /// <summary>Fields as front matter: `---`, one `name: JSON value` a line in name order, an optional `# comment` line, `---`.
-    /// A name that isn't plain is written as a JSON string.</summary>
+    /// <summary>
+    /// Writes fields as front matter: a <c>---</c> line, one <c>name: JSON value</c> line per field in name order, an
+    /// optional <c># comment</c> line, and a closing <c>---</c> line. A name that isn't plain is written as a JSON string.
+    /// </summary>
     public static string FrontMatter(IReadOnlyDictionary<string, JsonNode?> values, string? comment = null)
     {
         var sb = new StringBuilder("---\n");
@@ -132,8 +149,11 @@ internal static partial class ConnectorCommon
         return sb.Append("---\n").ToString();
     }
 
-    /// <summary>(the front matter's values, or null without one; the text after it). Values are JSON, or the YAML an agent may
-    /// write instead (plain text, [a, b], true, ~); `#` lines are comments; `name:` followed by `- item` lines is a list.</summary>
+    /// <summary>
+    /// Splits text into its front matter's values (<see langword="null"/> when it has none) and the text after it.
+    /// Values are JSON, or the YAML an agent may write instead (plain text, <c>[a, b]</c>, <c>true</c>, <c>~</c>). Lines that start
+    /// with <c>#</c> are comments, and <c>name:</c> followed by <c>- item</c> lines is a list.
+    /// </summary>
     public static (Dictionary<string, JsonNode?>? Values, string Body) SplitFrontMatter(string path, string text)
     {
         if (!text.StartsWith("---\n", StringComparison.Ordinal))
@@ -230,8 +250,11 @@ internal static partial class ConnectorCommon
 
     // ---------- names ----------
 
-    /// <summary>A title as one file name: control characters become spaces, "/" becomes <see cref="Slash"/>, spaces at both ends
-    /// go, "." and ".." become "(.)" and "(..)", cut to <see cref="NameBytes"/> of UTF-8; the fallback when nothing is left.</summary>
+    /// <summary>
+    /// Turns a title into one file name. Control characters become spaces, "/" becomes <see cref="Slash"/>, spaces at
+    /// both ends are removed, "." and ".." become "(.)" and "(..)", and the result is cut to <see cref="NameBytes"/> bytes of
+    /// UTF-8. Returns the fallback when nothing is left.
+    /// </summary>
     public static string SafeName(string? title, string fallback)
     {
         var s = new string([.. (title ?? "").Select(c => c < ' ' || c == '\x7f' ? ' ' : c)]).Replace("/", Slash).Trim();
@@ -254,13 +277,16 @@ internal static partial class ConnectorCommon
         int n = NameBytes;
         while (n > 0 && (b[n] & 0xC0) == 0x80)
         {
-            n--; // never cut a character in two
+            n--; // Never cut a character in two.
         }
 
         return Encoding.UTF8.GetString(b, 0, n).TrimEnd();
     }
 
-    /// <summary>The names, made unique in order: a later duplicate becomes "name (2)" (before an extension: "a (2).md").</summary>
+    /// <summary>
+    /// Makes the names unique, in order. A later duplicate becomes "name (2)", placed before an extension, as in
+    /// "a (2).md".
+    /// </summary>
     public static List<string> Unique(IEnumerable<string> names)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -280,8 +306,10 @@ internal static partial class ConnectorCommon
         return output;
     }
 
-    /// <summary>Percent-encodes text for a URL the way Python's urllib quote does: letters, digits, _.-~ and <paramref name="safe"/>
-    /// stay; everything else is its UTF-8 bytes as %XX.</summary>
+    /// <summary>
+    /// Percent-encodes text for a URL the way Python's <c>urllib</c> quote does. Letters, digits, <c>_.-~</c> and
+    /// <paramref name="safe"/> stay as they are; everything else becomes its UTF-8 bytes as <c>%XX</c>.
+    /// </summary>
     public static string Quote(string s, string safe = "/")
     {
         var sb = new StringBuilder();
@@ -302,11 +330,19 @@ internal static partial class ConnectorCommon
 }
 
 /// <summary>
-/// Sends requests to one service. The token comes from the host's function, asked before every attempt, so a host that
-/// refreshes tokens returns the current one. A 429 or 503 is retried for any method (the service did nothing), another 5xx
-/// and no answer only for GET; Retry-After holds every later request of this client, up to <see cref="ConnectorCommon.MaxRetryAfter"/>.
-/// Every request and every wait honours the caller's cancellation token.
+/// Sends requests to one service.
 /// </summary>
+/// <remarks>
+/// <para>
+/// The token comes from the host's function, which is asked before every attempt, so a host that refreshes tokens returns the
+/// current one.
+/// </para>
+/// <para>
+/// A 429 or 503 is retried for any method, since the service did nothing. Another 5xx, or no answer at all, is retried only for
+/// GET. A Retry-After header holds every later request of this client, up to <see cref="ConnectorCommon.MaxRetryAfter"/>. Every
+/// request and every wait honours the caller's cancellation token.
+/// </para>
+/// </remarks>
 internal sealed class ConnectorApi
 {
     private static readonly HttpMessageHandler s_pinned = WebSession.PinnedHandler();
@@ -318,9 +354,13 @@ internal sealed class ConnectorApi
     private readonly object _gate = new();
     private DateTime _next = DateTime.MinValue;
 
-    /// <summary>How the client waits (between tries, for Retry-After, for the rate); tests replace it.</summary>
+    /// <summary>
+    /// How the client waits (between tries, for Retry-After, and for the rate). Tests replace it.
+    /// </summary>
     internal Func<TimeSpan, CancellationToken, Task> Delay = Task.Delay;
-    /// <summary>The clock the waits are measured on; tests replace it.</summary>
+    /// <summary>
+    /// The clock the waits are measured on. Tests replace it.
+    /// </summary>
     internal Func<DateTime> Now = () => DateTime.UtcNow;
 
     public ConnectorApi(string service, Func<CancellationToken, ValueTask<string>> token, HttpMessageHandler? handler, TimeSpan timeout, double? rate)
@@ -350,8 +390,10 @@ internal sealed class ConnectorApi
         }
     }
 
-    /// <summary>One request: (status, headers, body cut at <paramref name="limit"/> + 1 bytes). <paramref name="auth"/> false sends
-    /// no Authorization header (a pre-signed URL).</summary>
+    /// <summary>
+    /// Sends one request and returns its status, headers, and body cut at <paramref name="limit"/> + 1 bytes. When
+    /// <paramref name="auth"/> is <see langword="false"/>, no Authorization header is sent (for a pre-signed URL).
+    /// </summary>
     public async Task<(int Status, List<KeyValuePair<string, string>> Headers, byte[] Body)> SendAsync(string method, string url, byte[]? body,
         IEnumerable<KeyValuePair<string, string>>? headers, CancellationToken ct, bool auth = true, long limit = ConnectorCommon.MaxResponse)
     {
@@ -427,7 +469,7 @@ internal sealed class ConnectorApi
                     {
                         this._next = until;
                     }
-                } // every request waits, not only this one
+                } // Every request waits, not only this one.
                 await this.WaitAsync(pause, ct).ConfigureAwait(false);
                 continue;
             }
@@ -465,7 +507,10 @@ internal sealed class ConnectorApi
     public static string? Header(IEnumerable<KeyValuePair<string, string>> headers, string name) =>
         headers.Where(h => h.Key.Equals(name, StringComparison.OrdinalIgnoreCase)).Select(h => h.Value).FirstOrDefault();
 
-    /// <summary>(code, message) from {"error": {"code", "message"}} or {"code", "message"}, cut at 100 and 1,000 characters.</summary>
+    /// <summary>
+    /// Reads the error code and message from <c>{"error": {"code", "message"}}</c> or <c>{"code", "message"}</c>, cut at
+    /// 100 and 1,000 characters.
+    /// </summary>
     public static (string Code, string Message) ErrorFields(JsonNode? answer)
     {
         var e = ConnectorCommon.Obj(answer?["error"] is JsonObject inner ? inner : answer);
@@ -474,7 +519,9 @@ internal sealed class ConnectorApi
         return (code.Length > 100 ? code[..100] : code, message.Length > 1000 ? message[..1000] : message);
     }
 
-    /// <summary>A JSON request whose answer must be a JSON object; an error status throws <see cref="ApiError"/>.</summary>
+    /// <summary>
+    /// Sends a JSON request whose answer must be a JSON object. An error status throws <see cref="ApiError"/>.
+    /// </summary>
     public async Task<JsonObject> JsonAsync(string method, string url, JsonObject? body, IEnumerable<KeyValuePair<string, string>>? headers, CancellationToken ct)
     {
         var hs = new List<KeyValuePair<string, string>> { new("Accept", "application/json") };
@@ -484,12 +531,14 @@ internal sealed class ConnectorApi
             hs.Add(new("Content-Type", "application/json"));
         }
 
-        byte[]? data = body != null ? Encoding.UTF8.GetBytes(body.ToJsonString()) : method is "POST" or "PUT" or "PATCH" ? [] : null; // 411 without a length
+        byte[]? data = body != null ? Encoding.UTF8.GetBytes(body.ToJsonString()) : method is "POST" or "PUT" or "PATCH" ? [] : null; // Without a length, the server answers 411.
         var (status, _, raw) = await this.SendAsync(method, url, data, hs, ct).ConfigureAwait(false);
         return this.Answer(status, raw);
     }
 
-    /// <summary>A response body as a JSON object; an error status throws <see cref="ApiError"/>.</summary>
+    /// <summary>
+    /// Reads a response body as a JSON object. An error status throws <see cref="ApiError"/>.
+    /// </summary>
     public JsonObject Answer(int status, byte[] raw)
     {
         if (raw.Length > ConnectorCommon.MaxResponse)

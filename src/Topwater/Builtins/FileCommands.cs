@@ -1,6 +1,7 @@
 // Copyright (c) Grant Miller. Licensed under the MIT License.
 
-// Files: ls, cat, mkdir, touch, rm, rmdir, cp, mv, ln, find, tree, stat, du, df, chmod, chown, chgrp, less, more, file. See docs/architecture.md.
+// The file commands: ls, cat, mkdir, touch, rm, rmdir, cp, mv, ln, find, tree, stat, du, df, chmod, chown, chgrp, less, more
+// and file. See docs/architecture.md.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -13,7 +14,10 @@ namespace Topwater;
 
 internal static partial class Builtins
 {
-    /// <summary>A filesystem error "/abs/dir/x: reason" as ("arg/x", reason): the path shown the way the user typed it.</summary>
+    /// <summary>
+    /// Turns a file system error of the form "/abs/dir/x: reason" into ("arg/x", reason), so the path reads the way the user
+    /// typed it.
+    /// </summary>
     private static (string Path, string Reason) Typed(ShellException e, string arg, string abs)
     {
         int i = e.Message.LastIndexOf(": ", StringComparison.Ordinal);
@@ -21,7 +25,9 @@ internal static partial class Builtins
         return (path == abs ? arg : path.StartsWith(abs.TrimEnd('/') + "/") ? arg.TrimEnd('/') + path[abs.TrimEnd('/').Length..] : path, e.Message[(i + 2)..]);
     }
 
-    /// <summary>touch -t [[CC]YY]MMDDhhmm[.ss]; a two-digit year 69-99 is 19YY, else 20YY.</summary>
+    /// <summary>
+    /// Parses the time for <c>touch -t [[CC]YY]MMDDhhmm[.ss]</c>. A two-digit year from 69 to 99 means 19YY; any other means 20YY.
+    /// </summary>
     private static DateTime? TouchStamp(string t, DateTime now)
     {
         var m = System.Text.RegularExpressions.Regex.Match(t, @"^(\d{2}|\d{4})?(\d{2})(\d{2})(\d{2})(\d{2})(?:\.(\d{2}))?$");
@@ -40,7 +46,10 @@ internal static partial class Builtins
         catch (ArgumentOutOfRangeException) { return null; }
     }
 
-    /// <summary>ls -h: powers of 1024, rounded up; one decimal below 10 (4.0K, 1.1M), whole numbers above (121K).</summary>
+    /// <summary>
+    /// Formats a size for <c>ls -h</c>: in powers of 1024, rounded up, with one decimal below 10 (4.0K, 1.1M) and whole numbers
+    /// above (121K).
+    /// </summary>
     private static string HumanSize(long n)
     {
         if (n < 1024)
@@ -60,8 +69,11 @@ internal static partial class Builtins
         return v >= 1024 && u < 5 ? "1.0" + "KMGTPE"[u + 1] : v.ToString("0", CultureInfo.InvariantCulture) + "KMGTPE"[u];
     }
 
-    /// <summary>ls -l's date: "Nov 25 16:52" within the last six months, else "Jan  2  2020" (also for future times);
-    /// or in a --time-style: full-iso, long-iso, iso, or +FORMAT (FORMAT for old times, NEWLINE FORMAT for recent ones).</summary>
+    /// <summary>
+    /// Formats the date that <c>ls -l</c> shows: "Nov 25 16:52" within the last six months, otherwise "Jan  2  2020" (future
+    /// times included). With a <c>--time-style</c> it uses that style instead: full-iso, long-iso, iso, or +FORMAT (where FORMAT is
+    /// for old times and NEWLINE FORMAT for recent ones).
+    /// </summary>
     private static string LsDate(DateTime t, DateTime now, string? style = null)
     {
         bool recent = t <= now && (now - t).TotalSeconds < 15778476;
@@ -77,8 +89,10 @@ internal static partial class Builtins
 
     private static readonly string[] s_timeStyles = ["full-iso", "long-iso", "iso", "locale", "posix-full-iso", "posix-long-iso", "posix-iso", "posix-locale"];
 
-    /// <summary>ls --time-style: a style name, a unique abbreviation of one, or +FORMAT; posix- styles act as the plain
-    /// ones, since the locale is not POSIX.</summary>
+    /// <summary>
+    /// Resolves the argument of <c>ls --time-style</c>: a style name, a unique abbreviation of one, or +FORMAT. The posix- styles
+    /// act as the plain ones, since the locale is not POSIX.
+    /// </summary>
     private static string TimeStyle(string arg)
     {
         if (arg.StartsWith('+'))
@@ -95,18 +109,24 @@ internal static partial class Builtins
         return hits[0].StartsWith("posix-", StringComparison.Ordinal) ? hits[0][6..] : hits[0];
     }
 
-    /// <summary>ls -s: the space a file takes, in KiB (or -h units).</summary>
+    /// <summary>
+    /// Formats the space a file takes for <c>ls -s</c>, in KiB (or in <c>-h</c> units).
+    /// </summary>
     private static string BlockSize(FileStat st, bool human) => human ? HumanSize(st.Blocks * 512) : (st.Blocks / 2).ToString(CultureInfo.InvariantCulture);
 
-    /// <summary>ls -l rows, each column as wide as its widest entry (owners left-aligned, numbers right-aligned).</summary>
-    /// <param name="widthFrom">More entries that count toward the widths: ls sizes the columns for its file operands
-    /// over all operands, directories included.</param>
+    /// <summary>
+    /// Builds the rows of <c>ls -l</c>, each column as wide as its widest entry (owners aligned left, numbers aligned right).
+    /// </summary>
+    /// <param name="widthFrom">
+    /// More entries that count toward the widths. ls sizes the columns for its file operands over all operands, directories
+    /// included.
+    /// </param>
     private static IEnumerable<string> LongEntries(CommandContext ctx, IEnumerable<(string Abs, string Name)> entries, bool human, IEnumerable<string>? widthFrom = null,
         string? style = null, bool blocks = false, bool follow = false, Func<FileStat, string>? classify = null)
     {
         var now = ctx.Fs.Clock();
         string Size(FileStat st) => human ? HumanSize(st.Size) : st.Size.ToString(CultureInfo.InvariantCulture);
-        // Broken: -L meets a link leading nowhere, shown as a row of question marks
+        // An entry is broken when -L meets a link that leads nowhere; it shows as a row of question marks.
         var rows = entries.Select(e => (Broken: follow && !ctx.Fs.Exists(e.Abs), e.Name, e.Abs))
             .Select(e => (St: ctx.Fs.Stat(e.Abs, follow && !e.Broken), e.Broken, e.Name, e.Abs)).Select(r => (r.St, r.Broken, r.Name, r.Abs,
             Links: r.St.Links.ToString(CultureInfo.InvariantCulture), Size: Size(r.St))).ToList();
@@ -126,7 +146,7 @@ internal static partial class Builtins
                 yield return (blocks ? "?".PadLeft(bw) + " " : "") + $"l????????? {"?".PadLeft(lw)} {"?".PadRight(ow)} {"?".PadRight(ow)} {"?".PadLeft(sw)} {"?".PadLeft(dw)} {r.Name}";
                 continue;
             }
-            // a link shows where it points; -F marks that target's type
+            // A link shows where it points, and -F marks the type of that target.
             var name = r.St.LinkTarget is { } t ? r.Name + " -> " + t + (classify != null && ctx.Fs.Exists(r.Abs) ? classify(ctx.Fs.Stat(r.Abs)) : "")
                 : r.Name + (classify?.Invoke(r.St) ?? "");
             yield return (blocks ? BlockSize(r.St, human).PadLeft(bw) + " " : "")
@@ -152,14 +172,14 @@ internal static partial class Builtins
     {
         shell.Register("ls", ctx =>
         {
-            // \u0001: --time-style=STYLE, \u0002: --full-time
+            // The option \u0001 stands for --time-style=STYLE and \u0002 for --full-time.
             var a = Args.Parse(ctx.Args, CommandSpec.Of("ls"));
             var paths = a.Positional.Count > 0 ? a.Positional : ["."];
             bool lng = a.Has('l') || a.Has('\u0002'), human = a.Has('h'), blocks = a.Has('s'), deref = a.Has('L');
             var style = a.Has('\u0002') ? "full-iso" : lng && a.Value('\u0001') is { } ts ? TimeStyle(ts) : null;
             var fs = ctx.Fs;
             int code = 0;
-            // -F: what each kind of entry gets; a link itself gets @ (unless -L follows it)
+            // The mark -F gives each kind of entry. A link itself gets @, unless -L follows it.
             string Classify(FileStat st) => st.IsDirectory ? "/" : st.IsSymlink ? "@" : (st.Mode & 0x49) != 0 ? "*" : "";
             void Show(IEnumerable<(string Abs, string Name)> entries, bool follow, IEnumerable<string>? widthFrom = null)
             {
@@ -171,12 +191,12 @@ internal static partial class Builtins
                 WriteLines(ctx.Stdout, named.Select((e, k) => sizes[k].PadLeft(w) + " " + e.Name));
             }
 
-            // a link named on the command line is followed to a directory, unless -l, -d or -F shows the link itself
+            // A link named on the command line is followed to a directory, unless -l, -d or -F shows the link itself.
             bool FollowOperand(string p) => deref || a.Has('H') || p.EndsWith('/') || !(lng || a.Has('d') || a.Has('F'));
             bool Exists(string p) => fs.Exists(ctx.ResolvePath(p), deref || p.EndsWith('/'));
             FileStat StatOf(string p) => fs.Stat(ctx.ResolvePath(p), deref || a.Has('H') || p.EndsWith('/'));
 
-            // operands are listed like directory entries: byte order (the C locale), or by -t / -S, reversed by -r
+            // Operands are listed like directory entries: in byte order (the C locale) or by -t or -S, and reversed by -r.
             List<string> Ordered(IEnumerable<string> ps)
             {
                 var list = ps.OrderBy(p => p, StringComparer.Ordinal).ToList();
@@ -206,10 +226,10 @@ internal static partial class Builtins
 
             var dirs = Ordered(paths.Except(files).Where(p => fs.IsDirectory(ctx.ResolvePath(p))));
             bool first = files.Count == 0;
-            var listed = new HashSet<string>(StringComparer.Ordinal); // real paths, so -RL stops at a link back up the tree
+            var listed = new HashSet<string>(StringComparer.Ordinal); // Real paths, so -RL stops at a link back up the tree.
             void ListDir(string abs, string label)
             {
-                abs = fs.RealPath(abs, out _) ?? abs; // where it really is, so "." and ".." are the directories themselves
+                abs = fs.RealPath(abs, out _) ?? abs; // Where it really is, so "." and ".." are the directories themselves.
                 if (a.Has('R') && deref && !listed.Add(abs))
                 {
                     ctx.Stderr.WriteLine("ls: " + CommandSpec.Message("ls", "alreadyListed", ("file", label)));
@@ -224,7 +244,7 @@ internal static partial class Builtins
                 first = false;
                 if (!fs.CanRead(abs)) { ctx.Stderr.WriteLine("ls: " + CommandSpec.Message("ls", "cannotOpenDirectory", ("file", label), ("errno", "Permission denied"))); code = 2; return; }
                 var entries = fs.List(abs).Where(n => a.Has('a') || a.Has('A') || !n.StartsWith('.')).ToList();
-                if (deref && (lng || blocks)) // a link leading nowhere: an error, then a row of question marks
+                if (deref && (lng || blocks)) // A link that leads nowhere gets an error, then a row of question marks.
                 {
                     foreach (var n in entries.Where(n => !fs.Exists(VirtualFileSystem.Normalize(abs, n))))
                     {
@@ -321,7 +341,7 @@ internal static partial class Builtins
                 }
                 if (sb.Length > 0 && !text.EndsWith('\n'))
                 {
-                    sb.Length -= ends ? 2 : 1; // an unterminated last line gets neither a newline nor a $
+                    sb.Length -= ends ? 2 : 1; // An unterminated last line gets neither a newline nor a $.
                 }
 
                 ctx.Stdout.Write(sb.ToString());
@@ -348,7 +368,7 @@ internal static partial class Builtins
 
         shell.Register("touch", ctx =>
         {
-            // shortcut: one modification time per file; -a and -m both set it
+            // shortcut: A file has one modification time, and -a and -m both set it.
             var a = Args.Parse(ctx.Args, CommandSpec.Of("touch"));
             if (a.Positional.Count == 0)
             {
@@ -385,7 +405,7 @@ internal static partial class Builtins
                 {
                     continue;
                 }
-                // the owner may set any time; others need write access, which only lets them set the current time
+                // The owner may set any time. Others need write access, which only lets them set the current time.
                 try
                 {
                     if (a.Has('h') && ctx.Fs.IsSymlink(path))
@@ -429,14 +449,14 @@ internal static partial class Builtins
                     continue;
                 }
                 if (ctx.Fs.IsDirectory(abs, follow: p.EndsWith('/')) && !recursive && !a.Has('d')) { ctx.Stderr.WriteLine("rm: " + CommandSpec.Message("rm", "cannotRemove", ("file", p), ("reason", "Is a directory"))); code = 1; continue; }
-                if (p.EndsWith('/') && ctx.Fs.IsSymlink(abs) && !ctx.Fs.IsDirectory(abs)) // "link/" names what it leads to, which is no directory
+                if (p.EndsWith('/') && ctx.Fs.IsSymlink(abs) && !ctx.Fs.IsDirectory(abs)) // "link/" names what the link leads to, which is not a directory.
                 {
                     if (!a.Has('f')) { ctx.Stderr.WriteLine("rm: " + CommandSpec.Message("rm", "cannotRemove", ("file", p), ("reason", "Not a directory"))); code = 1; }
                     continue;
                 }
                 if (recursive && p.EndsWith('/') && ctx.Fs.IsSymlink(abs) && ctx.Fs.IsDirectory(abs))
                 {
-                    // like GNU rm: "link/" is the directory it leads to, which is emptied; the link itself is no directory to remove
+                    // As in GNU rm, "link/" is the directory the link leads to, which is emptied; the link itself is not a directory to remove.
                     foreach (var n in ctx.Fs.List(abs))
                     {
                         try { ctx.Fs.Delete(abs + "/" + n, recursive: true); }
@@ -464,7 +484,7 @@ internal static partial class Builtins
             foreach (var arg in a.Positional)
             {
                 if (arg.EndsWith('/') && ctx.Fs.IsSymlink(ctx.ResolvePath(arg))) { ctx.Stderr.WriteLine("rmdir: " + CommandSpec.Message("rmdir", "failedToRemove", ("file", arg), ("reason", "Symbolic link not followed"))); code = 1; continue; }
-                // -p: a/b/c, then a/b, then a
+                // With -p, remove a/b/c, then a/b, then a.
                 for (var p = arg.TrimEnd('/'); p.Length > 0; p = a.Has('p') && p.LastIndexOf('/') is var i and > 0 ? p[..i].TrimEnd('/') : "")
                 {
                     var abs = ctx.ResolvePath(p);
@@ -490,7 +510,7 @@ internal static partial class Builtins
         CommandHandler copyOrMove = ctx =>
         {
             bool move = ctx.Name == "mv";
-            // cp --backup[=CONTROL] takes an optional value, so it is read here, before the shared parser
+            // cp --backup[=CONTROL] takes an optional value, so it is read here, before the shared parser runs.
             string? control = null;
             var args = ctx.Args.Where(x =>
             {
@@ -522,7 +542,7 @@ internal static partial class Builtins
                 _ => throw new UsageException(CommandSpec.Message("cp", "invalidBackupType", ("value", control))),
             };
             var suffix = a.Value('S') ?? ctx.Shell.Environment.GetValueOrDefault("SIMPLE_BACKUP_SUFFIX", "~");
-            // cp follows a symbolic link it is given unless copying recursively (-r, -a) or told not to; -L follows them all
+            // cp follows a symbolic link it is given unless it copies recursively (-r, -a) or is told not to; -L follows them all.
             bool followTop = !move && !(a.Has('P') || a.Has('d') || a.Has('a')) && (a.Has('L') || a.Has('H') || !(a.Has('r') || a.Has('R')));
             if (a.Positional.Count < 2)
             {
@@ -555,18 +575,18 @@ internal static partial class Builtins
                 if (!move && ctx.Fs.IsDirectory(src, followTop) && !(a.Has('r') || a.Has('R') || a.Has('a')))
                 { ctx.Stderr.WriteLine("cp: " + CommandSpec.Message("cp", "omittingDirectory", ("file", s))); code = 1; continue; }
                 var target = destIsDir ? VirtualFileSystem.Normalize(dest, VirtualFileSystem.GetName(src)) : dest;
-                if (target != src && !move && followTop && ctx.Fs.SameFile(src, target)) // through a link or another hard link; the plain case is a clash below
+                if (target != src && !move && followTop && ctx.Fs.SameFile(src, target)) // The same file through a link or another hard link; the plain case is a clash below.
                 { ctx.Stderr.WriteLine("cp: " + CommandSpec.Message("cp", "sameFile", ("source", s), ("dest", destIsDir ? destArg.TrimEnd('/') + "/" + VirtualFileSystem.GetName(src) : destArg))); code = 1; continue; }
                 if (!move && ctx.Fs.IsFile(src, followTop) && ctx.Fs.IsSymlink(target) && !ctx.Fs.Exists(target))
                 { ctx.Stderr.WriteLine("cp: " + CommandSpec.Message("cp", "danglingSymlink", ("file", destIsDir ? destArg.TrimEnd('/') + "/" + VirtualFileSystem.GetName(src) : destArg))); code = 1; continue; }
                 if (target == "/dev/null" && !move)
                 {
-                    continue; // copying to /dev/null discards the data
+                    continue; // Copying to /dev/null discards the data.
                 }
 
                 var shown = destIsDir ? destArg.TrimEnd('/') + "/" + VirtualFileSystem.GetName(src) : destArg;
                 bool srcDir = ctx.Fs.IsDirectory(src, followTop);
-                // mv onto another name of the same file, or onto the file a link names, loses it; mv refuses as GNU mv does
+                // A move onto another name of the same file, or onto the file a link names, would lose it, so mv refuses as GNU mv does.
                 bool sameFile = target == src || move && (ctx.Fs.SameFile(src, target, follow: false) || ctx.Fs.IsSymlink(src) && !ctx.Fs.IsSymlink(target) && ctx.Fs.SameFile(src, target));
                 string? clashKey = sameFile ? "sameFile"
                     : srcDir && target.StartsWith(src + "/", StringComparison.Ordinal) ? "intoItself"
@@ -580,7 +600,7 @@ internal static partial class Builtins
                 {
                     ctx.Stderr.WriteLine($"{ctx.Name}: {clash}");
                     code = 1;
-                    // cp creates the copy and fills it until it reaches the copy itself
+                    // cp creates the copy and fills it until it reaches the copy itself.
                     if (!move && clashKey == "intoItself")
                     {
                         CopyIntoItself(ctx, src, target, []);
@@ -595,7 +615,7 @@ internal static partial class Builtins
 
                 if (move && srcDir && ctx.Fs.IsDirectory(target))
                 {
-                    ctx.Fs.Delete(target); // an empty directory is replaced
+                    ctx.Fs.Delete(target); // An empty directory is replaced.
                 }
 
                 try
@@ -648,8 +668,9 @@ internal static partial class Builtins
         };
         shell.Register("cp", copyOrMove);
 
-        // FILE~ (simple), FILE.~N~ one past the highest (numbered), or numbered only when FILE already has numbered backups (existing)
-        // shortcut: files inside a directory that cp -r merges into are overwritten without a backup
+        // Names the backup: FILE~ for simple, FILE.~N~ one past the highest for numbered, and for existing, numbered only when
+        // FILE already has numbered backups.
+        // shortcut: Files inside a directory that cp -r merges into are overwritten without a backup.
         static string BackupName(VirtualFileSystem fs, string target, string mode, string suffix)
         {
             var name = VirtualFileSystem.GetName(target);
@@ -659,8 +680,9 @@ internal static partial class Builtins
             return mode == "simple" || (mode == "existing" && numbers == 0) ? target + suffix : $"{target}.~{numbers + 1}~";
         }
 
-        // cp -r d d/x copies d into d/x, entry by entry, until it meets a directory this copy created; there it stops.
-        // Returns false once stopped. shortcut: entries go in name order, where GNU goes in the directory's own order.
+        // cp -r d d/x copies d into d/x, entry by entry, until it meets a directory this copy created, where it stops.
+        // Returns false once stopped.
+        // shortcut: Entries go in name order, where GNU goes in the directory's own order.
         static bool CopyIntoItself(CommandContext ctx, string from, string to, HashSet<string> created)
         {
             if (!ctx.Fs.Exists(to)) { ctx.Fs.CreateDirectory(to); created.Add(to); }
@@ -712,7 +734,7 @@ internal static partial class Builtins
                 throw new ShellException(a.Value('t') != null && !fs.Exists(ctx.ResolvePath(into)) ? CommandSpec.Message("ln", "failedToAccess", ("file", into), ("errno", fs.WhyMissing(ctx.ResolvePath(into))))
                     : fs.Exists(ctx.ResolvePath(into)) ? CommandSpec.Message("ln", "targetNotDirectory", ("file", into)) : CommandSpec.Message("ln", "targetFailed", ("file", into), ("errno", "No such file or directory")));
             }
-            // (what the link points to, the link's name): `ln f` links into ".", `ln f d` into d when it is a directory
+            // Pairs of (what the link points to, the link's name). `ln f` links into ".", and `ln f d` into d when d is a directory.
             var pairs = into != null || ops.Count == 1
                 ? ops.Select(t => (t, (into == null ? "" : into.TrimEnd('/') + "/") + VirtualFileSystem.GetName(t))).ToList()
                 : [(ops[0], ops[1])];
@@ -745,7 +767,7 @@ internal static partial class Builtins
                         var stored = target;
                         if (a.Has('r') && target.Length > 0)
                         {
-                            // -r: from the link's real directory to the target's real path
+                            // With -r, the path runs from the link's real directory to the target's real path.
                             var to = (fs.RealPath(src, out _, existing: false) ?? src).Split('/', StringSplitOptions.RemoveEmptyEntries);
                             var dir = VirtualFileSystem.GetParent(abs);
                             var from = (fs.RealPath(dir, out _) ?? dir).Split('/', StringSplitOptions.RemoveEmptyEntries);
@@ -923,7 +945,7 @@ internal static partial class Builtins
         shell.Register("df", ctx =>
         {
             bool h = ctx.Args.Any(x => x.StartsWith('-') && x.Contains('h'));
-            // the disk is the filesystem's capacity and what its files really hold
+            // The disk is the file system's capacity and what its files really hold.
             long size = ctx.Fs.Capacity, used = ctx.Fs.UsedBytes, avail = Math.Max(0, size - used);
             int pct = size == 0 ? 0 : (int)Math.Ceiling(used * 100.0 / size);
             static string H(long b)
@@ -935,7 +957,7 @@ internal static partial class Builtins
 
                 double v = b; int u = 0;
                 do { v /= 1024; u++; } while (Math.Ceiling(v) >= 1024 && u < 4);
-                return (v < 10 ? (Math.Ceiling(v * 10) / 10).ToString("0.0") : Math.Ceiling(v).ToString("0")) + "KMGT"[u - 1]; // df -h rounds up
+                return (v < 10 ? (Math.Ceiling(v * 10) / 10).ToString("0.0") : Math.Ceiling(v).ToString("0")) + "KMGT"[u - 1]; // df -h rounds up.
             }
             ctx.Stdout.Write(h
                 ? $"Filesystem      Size  Used Avail Use% Mounted on\n/dev/sda1      {H(size),5} {H(used),5} {H(avail),5} {pct,3}% /\ntmpfs           3.9G     0  3.9G   0% /dev/shm\n"
@@ -947,7 +969,7 @@ internal static partial class Builtins
 
         CommandHandler chown = ctx =>
         {
-            var files = ctx.Args.Where(x => !x.StartsWith('-')).Skip(1).ToList(); // first operand is the owner
+            var files = ctx.Args.Where(x => !x.StartsWith('-')).Skip(1).ToList(); // The first operand is the owner.
             if (files.Count == 0)
             {
                 throw new UsageException(CommandSpec.Message(ctx.Name, "missingOperand"));
@@ -1001,7 +1023,7 @@ internal static partial class Builtins
                         : t.StartsWith("\u007fELF") ? "ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, stripped"
                         : t.StartsWith("#!") ? (t.Contains("python") ? "Python script" : "Bourne-Again shell script") + ", ASCII text executable"
                         : LooksJson(t) ? "JSON text data"
-                        : t.Contains('\0') || !Encoding.UTF8.GetBytes(t).AsSpan().SequenceEqual(data) ? "data" // NUL bytes or invalid UTF-8
+                        : t.Contains('\0') || !Encoding.UTF8.GetBytes(t).AsSpan().SequenceEqual(data) ? "data" // NUL bytes or invalid UTF-8 make it data.
                         : t.Any(c => c > 127) ? "Unicode text, UTF-8 text" : "ASCII text";
                 }
                 ctx.Stdout.WriteLine($"{p}: {desc}");
@@ -1011,7 +1033,9 @@ internal static partial class Builtins
     }
 }
 
-/// <summary>chmod with octal (755) and symbolic (u+x, go-w, a=r, +x) modes, -R, -v and -c.</summary>
+/// <summary>
+/// Implements <c>chmod</c> with octal (755) and symbolic (u+x, go-w, a=r, +x) modes, and the options -R, -v and -c.
+/// </summary>
 internal static class Chmod
 {
     public static Task<int> Run(CommandContext ctx)
@@ -1057,7 +1081,7 @@ internal static class Chmod
             }
             else if (spec == null && reference == null)
             {
-                spec = arg; // may look like an option, e.g. -x or -w
+                spec = arg; // The mode may look like an option, such as -x or -w.
             }
             else
             {
@@ -1066,7 +1090,7 @@ internal static class Chmod
         }
         if (reference != null)
         {
-            // --reference: the mode bits of that file instead of a mode
+            // With --reference, the mode bits come from that file instead of a mode argument.
             var rpath = ctx.ResolvePath(reference);
             if (!ctx.Fs.Exists(rpath))
             {
@@ -1106,7 +1130,7 @@ internal static class Chmod
                 foreach (var n in ctx.Fs.List(path))
                 {
                     var shown = display.TrimEnd('/') + "/" + n;
-                    // like chmod -R, links met on the way are left alone
+                    // As in chmod -R, links met on the way are left alone.
                     if (!ctx.Fs.IsSymlink(VirtualFileSystem.Normalize(path, n)))
                     {
                         Apply(shown, VirtualFileSystem.Normalize(path, n));
@@ -1127,7 +1151,15 @@ internal static class Chmod
         return Task.FromResult(code);
     }
 
-    /// <param name="umask">With no u, g, o or a, the bits the umask covers are left alone.</param>
+    /// <summary>
+    /// Applies an octal or symbolic mode to a file's mode bits.
+    /// </summary>
+    /// <param name="spec">The mode: octal, or comma-separated symbolic clauses.</param>
+    /// <param name="mode">The current mode bits.</param>
+    /// <param name="isDir">Whether the file is a directory, which X needs.</param>
+    /// <param name="umask">The umask. With no u, g, o or a, the bits the umask covers are left alone.</param>
+    /// <returns>The new mode bits.</returns>
+    /// <exception cref="ShellException"><paramref name="spec"/> is not a valid mode.</exception>
     public static int Parse(string spec, int mode, bool isDir, int umask = 0)
     {
         if (System.Text.RegularExpressions.Regex.IsMatch(spec, "^[0-7]{1,4}$"))

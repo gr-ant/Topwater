@@ -7,10 +7,14 @@ using System.Text;
 namespace Topwater;
 
 /// <summary>
-/// Carries arbitrary bytes through the shell's string pipes and redirects without loss (Python's "surrogateescape"):
-/// valid UTF-8 decodes as usual, and each byte that isn't valid UTF-8 becomes the lone surrogate U+DC80..U+DCFF.
-/// Text is unaffected; binary output (gzip -c, tar cf -) survives `|` and `>`, and files store the original bytes.
+/// Carries arbitrary bytes through the shell's string pipes and redirections without loss, in the manner of Python's
+/// "surrogateescape" error handler.
 /// </summary>
+/// <remarks>
+/// Valid UTF-8 decodes as usual, and each byte that is not valid UTF-8 becomes a lone surrogate in the range
+/// U+DC80..U+DCFF. Text is unaffected, binary output (<c>gzip -c</c>, <c>tar cf -</c>) survives <c>|</c> and
+/// <c>&gt;</c>, and files store the original bytes.
+/// </remarks>
 internal static class ByteText
 {
     private const char First = '\uDC80', Last = '\uDCFF';
@@ -30,7 +34,7 @@ internal static class ByteText
             {
                 sb.Append(rune.ToString());
             }
-            else { sb.Append((char)(First + rest[0] - 0x80)); used = 1; } // only bytes >= 0x80 can be invalid
+            else { sb.Append((char)(First + rest[0] - 0x80)); used = 1; } // Only bytes of 0x80 and above can be invalid.
             rest = rest[used..];
         }
         return sb.ToString();
@@ -38,7 +42,11 @@ internal static class ByteText
 
     public static bool HasEscapes(string? text) => text != null && text.AsSpan().IndexOfAnyInRange(First, Last) >= 0;
 
-    /// <summary>The bytes <paramref name="text"/> stands for: UTF-8, with escaped bytes restored.</summary>
+    /// <summary>
+    /// Gets the bytes that <paramref name="text"/> stands for: its UTF-8 encoding, with escaped bytes restored.
+    /// </summary>
+    /// <param name="text">The text to encode.</param>
+    /// <returns>The encoded bytes.</returns>
     public static byte[] Encode(string text)
     {
         if (!HasEscapes(text))
@@ -64,7 +72,7 @@ internal static class ByteText
             }
             else
             {
-                bytes.AddRange([0xEF, 0xBF, 0xBD]); // any other lone surrogate: U+FFFD, as UTF-8 encoding would
+                bytes.AddRange([0xEF, 0xBF, 0xBD]); // Any other lone surrogate becomes U+FFFD, as a UTF-8 encoder would write it.
             }
 
             rest = rest[used..];
@@ -72,18 +80,30 @@ internal static class ByteText
         return [.. bytes];
     }
 
-    /// <summary>Escaped bytes that together spell valid UTF-8 become those characters (<c>printf '\xc3\xa9'</c> is é); the rest stay escaped.</summary>
+    /// <summary>
+    /// Turns escaped bytes that together spell valid UTF-8 into those characters (<c>printf '\xc3\xa9'</c> is é); the
+    /// rest stay escaped.
+    /// </summary>
+    /// <param name="text">The text to rejoin.</param>
+    /// <returns>The text with valid UTF-8 sequences decoded.</returns>
     public static string Rejoin(string text) => HasEscapes(text) ? Decode(Encode(text)) : text;
 
-    /// <summary>For text leaving the shell: escaped bytes show as U+FFFD, as a lossy UTF-8 decode would.</summary>
+    /// <summary>
+    /// Prepares text that leaves the shell: escaped bytes show as U+FFFD, as a lossy UTF-8 decode would show them.
+    /// </summary>
+    /// <param name="text">The text to convert.</param>
+    /// <returns>The text with every escaped byte replaced by U+FFFD.</returns>
     public static string Printable(string text) => HasEscapes(text) ? Encoding.UTF8.GetString(Encode(text)) : text;
 }
 
 /// <summary>
-/// Strings in .topwater JSON as Python and TypeScript write them: an escaped byte (a lone surrogate) is the JSON escape
-/// <c>\udcXX</c>, which System.Text.Json would otherwise write as U+FFFD and refuse to read.
-/// shortcut: object keys still go through the default writer (U+FFFD); only array keys could hold such a byte.
+/// Reads and writes strings in .topwater JSON the way the Python and TypeScript ports write them: an escaped byte (a lone
+/// surrogate) is the JSON escape <c>\udcXX</c>, which System.Text.Json would otherwise write as U+FFFD and refuse to read.
 /// </summary>
+/// <remarks>
+/// shortcut: object keys still go through the default writer and come out as U+FFFD, which is acceptable while only
+/// array keys can hold such a byte; handle keys here too if that changes.
+/// </remarks>
 internal sealed class EscapedStringConverter : System.Text.Json.Serialization.JsonConverter<string>
 {
     public override string Read(ref System.Text.Json.Utf8JsonReader r, Type type, System.Text.Json.JsonSerializerOptions o) => ReadString(ref r);
@@ -127,7 +147,7 @@ internal sealed class EscapedStringConverter : System.Text.Json.Serialization.Js
         try { return r.GetString()!; }
         catch (InvalidOperationException)
         {
-            // a lone surrogate escape: the reader has checked the syntax, so undo the escapes by hand
+            // The string holds a lone surrogate escape. The reader has already checked the syntax, so undo the escapes by hand.
             ReadOnlySpan<byte> raw = r.HasValueSequence ? System.Buffers.BuffersExtensions.ToArray(r.ValueSequence) : r.ValueSpan;
             var sb = new StringBuilder(raw.Length);
             int i = 0;

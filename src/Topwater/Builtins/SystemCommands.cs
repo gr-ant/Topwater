@@ -1,6 +1,6 @@
 // Copyright (c) Grant Miller. Licensed under the MIT License.
 
-// System identity and packages: whoami, hostname, uname, date, sudo, apt, id, uptime, free, nproc. See docs/architecture.md.
+// System identity and packages: whoami, hostname, uname, date, sudo, apt, id, uptime, free and nproc. See docs/architecture.md.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -28,14 +28,26 @@ internal static partial class Builtins
     };
 
     /// <summary>
-    /// date -d, from GNU date's documented input formats: items in any order, each optional. Calendar dates
-    /// (2026-11-20, 11/20/2026, 20 Nov 2026, Nov 20, 2026, 20261120), times (13:30[:00[.5]], 1pm), zones
-    /// (UTC, Z, EST..., +0100, +01:00), a day of the week, today/now/yesterday/tomorrow, @EPOCH, and relative items
-    /// ("3 days ago", "next week", "+2 hours") applied last. Results are UTC, the simulated machine's zone.
+    /// Parses the text given to <c>date -d</c>, following GNU date's documented input formats.
     /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The items may come in any order, and each is optional: calendar dates (2026-11-20, 11/20/2026, 20 Nov 2026,
+    /// Nov 20, 2026, 20261120), times (13:30[:00[.5]], 1pm), zones (UTC, Z, EST..., +0100, +01:00), a day of the week,
+    /// today, now, yesterday or tomorrow, @EPOCH, and relative items ("3 days ago", "next week", "+2 hours"), which are
+    /// applied last.
+    /// </para>
+    /// <para>
+    /// Results are in UTC, the simulated machine's zone.
+    /// </para>
+    /// </remarks>
+    /// <param name="text">The date text to parse.</param>
+    /// <param name="now">The current time, which fills in the items the text leaves out.</param>
+    /// <returns>The parsed time, in UTC.</returns>
+    /// <exception cref="ShellException">The text is not a valid date.</exception>
     internal static DateTime ParseDate(string text, DateTime now)
     {
-        // a date past what DateTime holds (year 9999; GNU goes much further) is refused like any other bad date
+        // A date past what DateTime can hold (year 9999; GNU goes much further) is refused like any other bad date.
         try { return ParseDateOrThrow(text, now); }
         catch (Exception e) when (e is ArgumentOutOfRangeException or OverflowException)
         {
@@ -54,7 +66,7 @@ internal static partial class Builtins
             return DateTime.UnixEpoch.AddSeconds(double.Parse(epoch.Groups[1].Value, inv));
         }
 
-        int? year = null, month = null, day = null, zone = null; // zone in minutes east of UTC
+        int? year = null, month = null, day = null, zone = null; // The zone is in minutes east of UTC.
         TimeSpan? time = null;
         int? weekday = null, dayShift = null;
         var relative = new List<(int N, string Unit)>();
@@ -80,7 +92,7 @@ internal static partial class Builtins
         bool afterTime = false;
         while (s.Length > 0)
         {
-            // a signed number right after a time of day is its zone ("10:00 +2" is UTC+2), anywhere else it's relative
+            // A signed number right after a time of day is its zone ("10:00 +2" is UTC+2); anywhere else it's a relative item.
             if (afterTime && Eat(@"([+-])\s*(\d{1,2}:\d{2}|\d{1,4})\b"))
             {
                 afterTime = false;
@@ -178,7 +190,7 @@ internal static partial class Builtins
             }
             else if (year == null && day != null && Eat(@"(\d{4})\b"))
             {
-                year = G(1); // "Fri Nov 20 13:30:00 UTC 2026", date's own output
+                year = G(1); // "Fri Nov 20 13:30:00 UTC 2026", the format of date's own output.
             }
             else
             {
@@ -188,7 +200,7 @@ internal static partial class Builtins
             afterTime = wasTime;
         }
 
-        // absolute items set the date and time; anything not given comes from now, and a date alone means midnight
+        // Absolute items set the date and time. Anything not given comes from now, and a date alone means midnight.
         bool absolute = day != null || time != null || weekday != null;
         DateTime t;
         try { t = new DateTime(year ?? now.Year, month ?? now.Month, day ?? now.Day, 0, 0, 0, DateTimeKind.Utc); }
@@ -213,7 +225,7 @@ internal static partial class Builtins
         {
             if (unit is "month" or "year")
             {
-                // like GNU date, a day past the end of the month rolls over (Jan 31 + 1 month = Mar 2 or 3)
+                // As in GNU date, a day past the end of the month rolls over (Jan 31 + 1 month = Mar 2 or 3).
                 int months = t.Month - 1 + n * (unit == "year" ? 12 : 1);
                 int y = t.Year + (int)Math.Floor(months / 12.0), mo = ((months % 12) + 12) % 12 + 1;
                 t = new DateTime(y, mo, 1, t.Hour, t.Minute, t.Second, DateTimeKind.Utc).AddTicks(t.Ticks % TimeSpan.TicksPerSecond).AddDays(t.Day - 1);
@@ -273,8 +285,8 @@ internal static partial class Builtins
 
         shell.Register("date", ctx =>
         {
-            // the simulated machine's clock is UTC (TZ is unset), so output never depends on the host's time zone
-            // -I[UNIT] / --iso-8601[=UNIT] take an optional value, so they are read here, before the shared parser
+            // The simulated machine's clock is UTC (TZ is unset), so the output never depends on the host's time zone.
+            // -I[UNIT] and --iso-8601[=UNIT] take an optional value, so they are read here, before the shared parser.
             string? iso = null;
             var args = ctx.Args.Where(x =>
             {
@@ -305,14 +317,14 @@ internal static partial class Builtins
         });
 
         shell.Register("clear", _ => 0);
-        // the agent is a regular user: privilege escalation fails the way it does on a real server
+        // The agent is a regular user, so privilege escalation fails the way it does on a real server.
         shell.Register("sudo", ctx =>
         {
             var user = ctx.Shell.Options.User;
             if (ctx.Args is ["-V"] or ["--version"]) { ctx.Stdout.WriteLine("Sudo version 1.9.15p5"); return Task.FromResult(0); }
             if (ctx.Args.Count == 0) { ctx.Stderr.WriteLine(CommandSpec.Message("sudo", "usage")); return Task.FromResult(1); }
             if (ctx.Args[0] is "-l" or "--list") { ctx.Stderr.WriteLine(CommandSpec.Message("sudo", "listDenied", ("user", user), ("host", ctx.Shell.Options.Hostname))); return Task.FromResult(1); }
-            // `sudo apt install x`: the package manager's own answer (nothing can be installed) says more than a refusal
+            // For `sudo apt install x`, the package manager's own answer (nothing can be installed) says more than a refusal.
             var target = ctx.Args.SkipWhile(a => a.StartsWith('-')).ToList();
             if (target is ["apt" or "apt-get" or "apt-cache" or "dpkg", ..])
             {
@@ -323,7 +335,7 @@ internal static partial class Builtins
             return Task.FromResult(1);
         });
 
-        // no package sources and no network: package managers say so, with their usual failure status
+        // There are no package sources and no network, so package managers say so, with their usual failure status.
         foreach (var name in new[] { "apt", "apt-get", "apt-cache" })
         {
             shell.Register(name, ctx => { ctx.Stderr.WriteLine(CommandSpec.Message(name, "unavailable")); return 100; });
@@ -352,9 +364,9 @@ internal static partial class Builtins
         shell.Register("free", ctx =>
         {
             var a = Args.Parse(ctx.Args, CommandSpec.Of("free"));
-            const string Binary = "bkmg\u0001\u0002", DecimalUnits = "_\u0003\u0004\u0005\u0006\u0007"; // option keys by power: --tebi is \u0001, --kilo \u0003
+            const string Binary = "bkmg\u0001\u0002", DecimalUnits = "_\u0003\u0004\u0005\u0006\u0007"; // Option keys ordered by power: --tebi is \u0001 and --kilo is \u0003.
             var units = (Binary + DecimalUnits[1..]).Where(a.Has).ToList();
-            // shortcut: a repeated flag (-m -m) is counted once, real free rejects it too
+            // shortcut: a repeated flag (-m -m) is counted once. Real free rejects it too.
             if (units.Count > 1)
             {
                 throw new ShellException(CommandSpec.Message("free", "multipleUnits"));
@@ -393,7 +405,7 @@ internal static partial class Builtins
                 }
             }
             string Row(string label, IEnumerable<string> cells) => label.PadRight(8) + string.Concat(cells.Select(c => c.PadLeft(12))) + "\n";
-            long[] mem = [8014880, 1992344, 3984512, 12288, 180224, 2020800, 5748660], swap = [2097148, 0, 2097148]; // kB: total used free shared buffers cache available
+            long[] mem = [8014880, 1992344, 3984512, 12288, 180224, 2020800, 5748660], swap = [2097148, 0, 2097148]; // In kB: total, used, free, shared, buffers, cache, available.
             long[] shown = wide ? mem : [mem[0], mem[1], mem[2], mem[3], mem[4] + mem[5], mem[6]];
             ctx.Stdout.Write(Row("", wide ? ["total", "used", "free", "shared", "buffers", "cache", "available"] : ["total", "used", "free", "shared", "buff/cache", "available"])
                 + Row("Mem:", shown.Select(Size)) + Row("Swap:", swap.Select(Size))

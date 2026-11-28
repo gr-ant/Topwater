@@ -6,7 +6,10 @@ namespace Topwater;
 
 internal static partial class Builtins
 {
-    /// <summary>to-markdown: converts documents in the virtual filesystem to Markdown (see <see cref="MarkdownConverter"/>).</summary>
+    /// <summary>
+    /// Registers <c>to-markdown</c>, which converts documents in the virtual file system to Markdown (see
+    /// <see cref="MarkdownConverter"/>).
+    /// </summary>
     private static void RegisterDocumentCommands(Shell shell)
     {
         shell.Register("to-markdown", ctx =>
@@ -25,7 +28,7 @@ internal static partial class Builtins
                 try { md = MarkdownConverter.ToMarkdown(ctx.Fs.ReadAllBytes(ctx.ResolvePath(f)), f); }
                 catch (ShellException e)
                 {
-                    // filesystem errors carry the path ("/abs/x: No such file..."); show the name as typed instead
+                    // File system errors carry the absolute path ("/abs/x: No such file..."), so show the name as typed instead.
                     var msg = e.Message.StartsWith('/') ? e.Message[(e.Message.LastIndexOf(": ") + 2)..] : e.Message;
                     ctx.Stderr.WriteLine($"{ctx.Name}: " + CommandSpec.Message("to-markdown", "convertFailed", ("file", f), ("reason", msg)));
                     code = 1;

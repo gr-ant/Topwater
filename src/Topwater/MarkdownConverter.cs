@@ -17,18 +17,32 @@ using System.Xml.Linq;
 namespace Topwater;
 
 /// <summary>
-/// Document-to-Markdown conversion (docx, xlsx, pptx, html, csv/tsv, json, md/txt) with no dependencies, all in-process.
-/// PDF is not converted: that needs a native parser, so a host that wants it attaches the real program
-/// (<c>shell.RegisterHostCommand("pdftotext")</c>). Malformed input throws <see cref="ShellException"/>, never anything else.
-/// Mirrors python/src/topwater/convert.py.
+/// Converts documents (docx, xlsx, pptx, html, csv/tsv, json, md/txt) to Markdown, in-process and with no dependencies.
 /// </summary>
+/// <remarks>
+/// <para>
+/// PDF is not converted: that needs a native parser, so a host that wants it attaches the real program
+/// (<c>shell.RegisterHostCommand("pdftotext")</c>).
+/// </para>
+/// <para>
+/// Malformed input throws <see cref="ShellException"/>, never any other exception. This class mirrors
+/// python/src/topwater/convert.py.
+/// </para>
+/// </remarks>
 public static class MarkdownConverter
 {
-    /// <summary>Zip-bomb guard: total bytes read out of one archive.</summary>
+    /// <summary>
+    /// Gets or sets the most bytes read out of one archive in total, as a guard against zip bombs.
+    /// </summary>
     public static long MaxUncompressedBytes { get; set; } = 100L * 1024 * 1024;
-    /// <summary>An OOXML package has a few hundred parts; <see cref="ZipArchive"/> builds an object for every entry.</summary>
+    /// <summary>
+    /// The most entries an archive may have. An OOXML package has a few hundred parts, and <see cref="ZipArchive"/> builds an
+    /// object for every entry.
+    /// </summary>
     private const int MaxZipEntries = 10_000;
-    /// <summary>Real documents nest a few dozen elements deep.</summary>
+    /// <summary>
+    /// The deepest XML nesting accepted. Real documents nest a few dozen elements deep.
+    /// </summary>
     private const int MaxXmlDepth = 256;
     private const string Supported = ".docx, .xlsx, .pptx, .html, .htm, .csv, .tsv, .json, .md, .txt";
 
@@ -45,7 +59,16 @@ public static class MarkdownConverter
         [".md"] = Encoding.UTF8.GetString, [".txt"] = Encoding.UTF8.GetString,
     };
 
-    /// <summary>Converts a document to Markdown. The format comes from the file name's extension, falling back to magic bytes.</summary>
+    /// <summary>
+    /// Converts a document to Markdown.
+    /// </summary>
+    /// <remarks>
+    /// The format comes from the file name's extension, falling back to the data's magic bytes.
+    /// </remarks>
+    /// <param name="data">The document's bytes.</param>
+    /// <param name="fileName">The document's file name, whose extension selects the format.</param>
+    /// <returns>The document as Markdown.</returns>
+    /// <exception cref="ShellException">The format is not supported, or the document is malformed or too large.</exception>
     public static string ToMarkdown(byte[] data, string fileName)
     {
         var ext = Path.GetExtension(fileName.ToLowerInvariant());
@@ -56,13 +79,17 @@ public static class MarkdownConverter
         }
 
         try { return s_converters[fmt](data); }
-        catch (Exception e) when (e is not ShellException) // corrupt zip/XML/encoding: report, never crash the host
+        catch (Exception e) when (e is not ShellException) // Corrupt zip, XML or encoding: report it, never crash the host.
         {
             throw new ShellException(CommandSpec.Message("to-markdown", "invalidFile", ("format", fmt[1..]), ("detail", e.Message)));
         }
     }
 
-    /// <summary><c>file</c>-style description of common binary formats, or null if data isn't one of them.</summary>
+    /// <summary>
+    /// Describes common binary formats the way <c>file</c> does.
+    /// </summary>
+    /// <param name="data">The bytes to identify.</param>
+    /// <returns>The description, or <see langword="null"/> when <paramref name="data"/> is not one of the known formats.</returns>
     public static string? FileType(byte[] data)
     {
         if (StartsWith(data, "%PDF-"))
@@ -150,7 +177,9 @@ public static class MarkdownConverter
 
     // ---------- shared helpers ----------
 
-    /// <summary>A zip (OOXML package) read with a cap on total uncompressed bytes and no DTDs/entities in XML parts.</summary>
+    /// <summary>
+    /// Reads a zip (an OOXML package) with a cap on the total uncompressed bytes, allowing no DTDs or entities in XML parts.
+    /// </summary>
     private sealed class Package(byte[] data)
     {
         private readonly ZipArchive _zip = OpenZip(data);
@@ -190,7 +219,7 @@ public static class MarkdownConverter
             var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null };
             try
             {
-                // XDocument.Load is quadratic in nesting depth and can't be cancelled: a plain read checks the depth first
+                // XDocument.Load is quadratic in nesting depth and can't be cancelled, so a plain read checks the depth first.
                 using (var probe = XmlReader.Create(new MemoryStream(bytes), settings))
                 {
                     while (probe.Read())
@@ -208,7 +237,9 @@ public static class MarkdownConverter
             catch (XmlException e) when (e.Message.Contains("DTD")) { throw new ShellException(CommandSpec.Message("to-markdown", "dtdNotAllowed", ("name", name))); }
         }
 
-        /// <summary>Relationship id -> absolute part name (or external URL) for a part.</summary>
+        /// <summary>
+        /// Maps each relationship id of a part to its absolute part name, or to its external URL.
+        /// </summary>
         public Dictionary<string, string> Rels(string part)
         {
             int slash = part.LastIndexOf('/');
@@ -260,7 +291,9 @@ public static class MarkdownConverter
 
     private static string Squash(string s) => string.Join(' ', s.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
-    /// <summary>Pipe table; the first row is the header.</summary>
+    /// <summary>
+    /// Renders a pipe table whose first row is the header.
+    /// </summary>
     private static string Table(List<List<string>> rows)
     {
         var cells = rows.Select(r => r.Select(c => Squash(c).Replace("|", "\\|")).ToList()).ToList();
@@ -275,7 +308,9 @@ public static class MarkdownConverter
         return string.Join('\n', lines);
     }
 
-    /// <summary>Wraps text in an emphasis marker, keeping surrounding whitespace outside it.</summary>
+    /// <summary>
+    /// Wraps text in an emphasis marker, keeping the surrounding whitespace outside it.
+    /// </summary>
     private static string Wrap(string text, string marker)
     {
         var core = text.Trim();
@@ -288,7 +323,12 @@ public static class MarkdownConverter
         return text[..start] + marker + core + marker + text[(start + core.Length)..];
     }
 
-    /// <summary>Blocks are (markdown, list id or null); consecutive items of one list stay tight, all else gets a blank line.</summary>
+    /// <summary>
+    /// Joins blocks, each a pair of Markdown text and a list id (or <see langword="null"/>).
+    /// </summary>
+    /// <remarks>
+    /// Consecutive items of one list stay tight; everything else is separated by a blank line.
+    /// </remarks>
     private static string JoinBlocks(List<(string Text, string? List)> blocks)
     {
         var kept = blocks.Where(b => b.Text.Length > 0).ToList();
@@ -325,7 +365,7 @@ public static class MarkdownConverter
             styles[(string?)s.Attribute(s_w + "styleId") ?? ""] = (((string?)s.Element(s_w + "name")?.Attribute(s_w + "val") ?? "").ToLowerInvariant(),
                 num == null ? null : (Val(num, "numId", "0"), Val(num, "ilvl", "0")));
         }
-        var formats = new Dictionary<(string, string), string>(); // (numId, ilvl) -> numFmt
+        var formats = new Dictionary<(string, string), string>(); // Maps (numId, ilvl) to numFmt.
         if (pkg.Xml("word/numbering.xml") is { } numbering)
         {
             var abstracts = new Dictionary<string, XElement>();
@@ -404,11 +444,15 @@ public static class MarkdownConverter
 
     private static string Indent(int level) => new(' ', 3 * level);
 
-    /// <summary>w:val of el's child element (e.g. &lt;w:pStyle w:val="Heading1"/&gt;).</summary>
+    /// <summary>
+    /// Gets the <c>w:val</c> of a child element of <paramref name="el"/>, as in <c>&lt;w:pStyle w:val="Heading1"/&gt;</c>.
+    /// </summary>
     private static string Val(XElement? el, string child, string fallback) =>
         el?.Element(s_w + child) is { } c ? (string?)c.Attribute(s_w + "val") ?? fallback : fallback;
 
-    /// <summary>Expands content controls (w:sdt) into their block content, keeping document order.</summary>
+    /// <summary>
+    /// Expands content controls (<c>w:sdt</c>) into their block content, keeping the document order.
+    /// </summary>
     private static List<XElement> FlattenSdt(IEnumerable<XElement> elements)
     {
         var result = new List<XElement>();
@@ -436,7 +480,7 @@ public static class MarkdownConverter
 
     private static string DocxInline(XElement container, Dictionary<string, string> rels, int depth)
     {
-        var segments = new List<(string Text, bool? Bold, bool? Italic)>(); // links etc. are pre-rendered with null formatting
+        var segments = new List<(string Text, bool? Bold, bool? Italic)>(); // Links and the like are rendered beforehand, with null formatting.
         void Add(string text, bool? b, bool? i)
         {
             if (segments.Count > 0 && b != null && segments[^1].Bold == b && segments[^1].Italic == i)
@@ -528,7 +572,7 @@ public static class MarkdownConverter
                     var m = Regex.Match((string?)c.Attribute("r") ?? "", "^([A-Z]+)");
                     if (m.Success && m.Length > 3)
                     {
-                        continue; // past Excel's last column
+                        continue; // The cell is past Excel's last column.
                     }
 
                     if (m.Success)
@@ -570,7 +614,7 @@ public static class MarkdownConverter
 
         if (v == null)
         {
-            return c.Element(s_s + "f") is { Value.Length: > 0 } f ? "=" + f.Value : ""; // formula without a cached value
+            return c.Element(s_s + "f") is { Value.Length: > 0 } f ? "=" + f.Value : ""; // A formula without a cached value.
         }
 
         if (t == "s")
@@ -624,7 +668,10 @@ public static class MarkdownConverter
         return parts.Count > 0 ? string.Join("\n\n", parts) + "\n" : "";
     }
 
-    /// <summary>Returns (title text or null, blocks) for a slide or a notes page, skipping slide numbers, footers and dates.</summary>
+    /// <summary>
+    /// Gets the title text (or <see langword="null"/>) and the blocks of a slide or a notes page, skipping slide numbers,
+    /// footers and dates.
+    /// </summary>
     private static (string? Title, List<(string, string?)> Blocks) PptxShapes(XElement slide, bool notes)
     {
         string? title = null;
@@ -712,7 +759,7 @@ public static class MarkdownConverter
                 {
                     h.End(tag);
                 }
-                else if (tag is "script" or "style") // raw text: skip to the closing tag
+                else if (tag is "script" or "style") // Raw text: skip to the closing tag.
                 {
                     int close = text.IndexOf("</" + tag, pos, StringComparison.OrdinalIgnoreCase);
                     pos = close < 0 ? text.Length : close;
@@ -733,21 +780,23 @@ public static class MarkdownConverter
         return JoinBlocks(h.Blocks);
     }
 
-    /// <summary>Streams tags into Markdown without recursion (so deeply nested input can't overflow the stack).</summary>
+    /// <summary>
+    /// Streams tags into Markdown without recursion, so deeply nested input can't overflow the stack.
+    /// </summary>
     private sealed class HtmlState
     {
         private static readonly HashSet<string> s_skip = ["script", "style", "noscript", "template", "head", "nav", "svg", "iframe"];
         private static readonly HashSet<string> s_block = ["p", "div", "section", "article", "main", "header", "footer", "aside", "blockquote", "figure", "figcaption",
             "dl", "dt", "dd", "address", "form", "fieldset", "details", "summary", "body", "html", "tr", "table", "caption"];
         private static readonly HashSet<string> s_inline = ["a", "strong", "b", "em", "i", "code"];
-        private const char Br = '\0'; // placeholder for <br> that survives whitespace collapsing
+        private const char Br = '\0'; // A placeholder for <br> that survives whitespace collapsing.
 
         public readonly List<(string, string?)> Blocks = [];
         private List<string> _buf = [];
         private List<(string Tag, int Pos, string Href)> _inline = [];
         private readonly List<(string Tag, int Count)> _lists = [];
-        private int _listId; // numbers top-level lists so two adjacent lists don't run together
-        private string? _prefix; // list marker waiting for the current <li>'s first text
+        private int _listId; // Numbers the top-level lists so two adjacent lists don't run together.
+        private string? _prefix; // The list marker waiting for the current <li>'s first text.
         private int _skip;
         public List<string>? PreBuf;
         public List<List<string>>? TableRows;
@@ -1018,7 +1067,7 @@ public static class MarkdownConverter
         catch (JsonException e) { throw new ShellException(CommandSpec.Message("to-markdown", "invalidFile", ("format", "json"), ("detail", e.Message))); }
     }
 
-    // no in-process PDF parser; running a native one on agent-supplied bytes would reach the host
+    // There is no in-process PDF parser, and running a native one on agent-supplied bytes would reach the host.
     private static string Pdf(byte[] data) => throw new ShellException(
         "PDF is not supported by to-markdown; if a `pdftotext` program is listed in `help`, run: pdftotext -layout FILE.pdf -");
 }

@@ -321,7 +321,7 @@ internal static partial class Git
         var idx = repo.Stage0(entries);
         var unmerged = repo.Unmerged(entries);
         var tracked = idx.Keys.Union(unmerged.Keys).ToHashSet(StringComparer.Ordinal);
-        // every spec must match something: a tracked path or a work tree file
+        // Every spec must match something: a tracked path or a file in the work tree.
         var ignoredHits = new List<string>();
         var raws = items.Count > 0 ? items : ["."];
         for (int k = 0; k < specs.Count; k++)
@@ -364,7 +364,7 @@ internal static partial class Git
             return 1;
         }
         var changed = new List<(string What, string Path)>();
-        // tracked paths: update or remove
+        // Tracked paths are updated or removed.
         foreach (var p in tracked.Order(GitCore.Ordinal))
         {
             if (!PathspecMatch(specs, p))
@@ -501,7 +501,7 @@ internal static partial class Git
                 var inHead = Get(head, p);
                 bool stagedChange = inHead != e.Id;
                 bool localChange = w != null && w != e.Id;
-                if (o.Has("\x01"))  // --cached: only refuses when the file matches neither HEAD nor the work tree
+                if (o.Has("\x01"))  // With --cached, it refuses only when the file matches neither HEAD nor the work tree.
                 {
                     if (stagedChange && localChange && inHead != null)
                     {
@@ -780,7 +780,7 @@ internal static partial class Git
                 }
             }
         }
-        // the message
+        // The message.
         var mergeHeads = (repo.GText("MERGE_HEAD") ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Where(x => Sha.IsMatch(x)).ToList();
         var old = amend ? repo.Commit(head!) : null;
         string message;
@@ -823,7 +823,7 @@ internal static partial class Git
                 return 1;
             }
         }
-        // identities
+        // The identities.
         string? aName = null, aEmail = null;
         if (o.Val("\x05") is { } given)
         {
@@ -997,7 +997,10 @@ internal static partial class Git
 
     private static readonly string[] s_pretty = ["oneline", "short", "medium", "full", "fuller", "raw"];
 
-    /// <summary>The commit as log prints it, ending in a newline (except a separator-style format). parents: --parents.</summary>
+    /// <summary>
+    /// Formats the commit as log prints it, ending in a newline (except for a separator-style format).
+    /// <paramref name="parents"/> is <c>--parents</c>.
+    /// </summary>
     private static string CommitHeader(Cmd g, Repo repo, Commit c, string pretty, string? fmt, Dictionary<string, List<string>>? decor, string dateStyle, bool abbrevCommit,
         bool parents = false)
     {
@@ -1099,8 +1102,10 @@ internal static partial class Git
         return defaultPatch || o.Has("p") || o.Has("u") || s_diffKeys.Any(o.Has);
     }
 
-    /// <summary>The commit's changes against its first parent, as text, in the format the options ask for (patch by default).
-    /// A merge shows nothing, except to show, which lists its stat or names against the first parent (never a patch).</summary>
+    /// <summary>
+    /// Formats the commit's changes against its first parent as text, in the format the options ask for (a patch by
+    /// default). A merge shows nothing, except to show, which lists its stat or names against the first parent (never a patch).
+    /// </summary>
     private static string CommitDiff(Cmd g, Repo repo, Commit c, Opts o, IReadOnlyList<string>? specs, bool merges = false)
     {
         if (c.Parents.Count > 1 && !(merges && s_diffKeys.Any(o.Has)))
@@ -1111,7 +1116,7 @@ internal static partial class Git
         var a = c.Parents.Count > 0 ? TreeFiles(repo, c.Parents[0]) : new FileMap(StringComparer.Ordinal);
         var b = repo.Flatten(c.Tree);
         var buf = new StringBuilder();
-        // held whole before it is written: within what one output may hold, and the call's time
+        // The diff is held whole before it is written, so keep it within what one output may hold and within the call's time.
         WriteDiff(g, repo, a, b, o, specs, output: x =>
         {
             if (buf.Append(x).Length > g.Ctx.Shell.Options.MaxStringBytes)
@@ -1124,7 +1129,10 @@ internal static partial class Git
         return buf.ToString();
     }
 
-    /// <summary>Splits operands into revisions (with ^x / a..b exclusions) and paths, the way log and diff tell them apart.</summary>
+    /// <summary>
+    /// Splits operands into revisions (with <c>^x</c> and <c>a..b</c> exclusions) and paths, the way log and diff tell them
+    /// apart.
+    /// </summary>
     private static (List<string> Include, List<string> Exclude, List<string> Paths) RevisionsAndPaths(Repo repo, Opts o)
     {
         List<string> include = [], exclude = [], paths = [.. o.Paths];
@@ -1221,7 +1229,7 @@ internal static partial class Git
         long skip = Regex.IsMatch(sv, @"^[0-9]+\z") ? (long.TryParse(sv, out var skv) ? skv : long.MaxValue) : 0;
         var (pretty, fmt) = PrettyChoice(o);
         var dateStyle = o.Val("\x19", "default")!;
-        FormatDate(0, "+0000", dateStyle, g.Now);  // rejects an unknown style before any output
+        FormatDate(0, "+0000", dateStyle, g.Now);  // Rejects an unknown style before any output.
         var decor = o.Has("\x11") ? Decorations(repo) : null;
         bool abbrevCommit = o.Has("\x1a") || o.Has("\x0e");
         var excluded = exclude.Count > 0 ? Ancestors(repo, exclude) : [];
@@ -1273,7 +1281,7 @@ internal static partial class Git
             pickaxeRx = new Regex(Builtins.PosixToNet(gv, true), RegexOptions.Multiline | RegexOptions.CultureInvariant, Shell.RegexTimeout);
         }
         var shown = new List<Commit>();
-        var hits = new Dictionary<string, List<string>>(StringComparer.Ordinal);  // commit -> the paths the pickaxe found, which its diff is limited to
+        var hits = new Dictionary<string, List<string>>(StringComparer.Ordinal);  // Maps a commit to the paths the pickaxe found, which its diff is limited to.
         foreach (var sha in order)
         {
             var c = repo.Commit(sha);
@@ -1312,7 +1320,7 @@ internal static partial class Git
             {
                 if (c.Parents.Count > 1)
                 {
-                    continue;  // a merge has no diff of its own to search
+                    continue;  // A merge has no diff of its own to search.
                 }
 
                 var found = PickaxePaths(g, repo, c, specs, pickaxe, pickaxeRx);
@@ -1340,7 +1348,10 @@ internal static partial class Git
         return 0;
     }
 
-    /// <summary>The files whose change in c alters the count of needle (-S), or adds or removes a line rx matches (-G).</summary>
+    /// <summary>
+    /// Finds the files whose change in <paramref name="c"/> alters the count of <paramref name="needle"/> (<c>-S</c>), or
+    /// adds or removes a line that <paramref name="rx"/> matches (<c>-G</c>).
+    /// </summary>
     private static List<string> PickaxePaths(Cmd g, Repo repo, Commit c, IReadOnlyList<string>? specs, string? needle, Regex? rx)
     {
         var a = c.Parents.Count > 0 ? TreeFiles(repo, c.Parents[0]) : new FileMap(StringComparer.Ordinal);
@@ -1386,7 +1397,10 @@ internal static partial class Git
         return output;
     }
 
-    /// <summary>Non-overlapping occurrences of needle in data, as Python's bytes.count counts them.</summary>
+    /// <summary>
+    /// Counts the non-overlapping occurrences of <paramref name="needle"/> in <paramref name="data"/>, as Python's
+    /// <c>bytes.count</c> counts them.
+    /// </summary>
     private static int Count(byte[] data, byte[] needle)
     {
         int n = 0;
@@ -1408,7 +1422,7 @@ internal static partial class Git
             {
                 if (commits[i].Parents.Count > 1 || (i + 1 < commits.Count && !(commits[i].Parents.Count == 1 && commits[i].Parents[0] == commits[i + 1].Sha)))
                 {
-                    throw Fatal("graphNotLinear");  // a straight line would misdraw it
+                    throw Fatal("graphNotLinear");  // A straight line would misdraw it.
                 }
             }
         }
@@ -1418,7 +1432,7 @@ internal static partial class Git
         {
             g.Check();
             var c = commits[i];
-            // shortcut: with paths, --parents prints the real parents, not git's rewritten (simplified) ones
+            // shortcut: With paths, --parents prints the real parents, not git's rewritten (simplified) ones.
             var head = CommitHeader(g, repo, c, pretty, fmt, decor, dateStyle, abbrevCommit, parents: o.Has("\x05"));
             var diff = wantsDiff ? CommitDiff(g, repo, c, o, hits is { Count: > 0 } ? hits[c.Sha] : specs, merges) : "";
             bool multiLine = pretty is not ("oneline" or "format" or "tformat");
@@ -1634,7 +1648,10 @@ internal static partial class Git
         return changed && (o.Has("\x07") || o.Has("\x05")) ? 1 : 0;
     }
 
-    /// <summary>diff --check: prints added lines with whitespace problems (git's default core.whitespace); true when any.</summary>
+    /// <summary>
+    /// Runs <c>diff --check</c>: prints added lines with whitespace problems (by git's default <c>core.whitespace</c>).
+    /// Returns <see langword="true"/> when there are any.
+    /// </summary>
     private static bool WhitespaceCheck(Cmd g, Repo repo, FileMap a, FileMap b, List<Change> changes, bool bWorktree)
     {
         static bool Blank(string line) => line.Trim(' ', '\t', '\r', '\n', '\v', '\f').Length == 0;

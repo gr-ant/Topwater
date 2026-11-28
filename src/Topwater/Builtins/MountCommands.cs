@@ -1,6 +1,7 @@
 // Copyright (c) Grant Miller. Licensed under the MIT License.
 
-// mount: the sources the host mounted (docs/mounts.md), the changes waiting in them, listing them again, dropping changes. See docs/architecture.md.
+// mount: lists the sources the host mounted (docs/mounts.md) and the changes waiting in them, lists a source again, and drops
+// changes. See docs/architecture.md.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -12,7 +13,10 @@ internal static partial class Builtins
 {
     private static void RegisterMountCommands(Shell shell) => shell.Register("mount", MountAsync);
 
-    /// <summary>`TYPE:ID on DIR type TYPE (OPTIONS)`, the options naming what a writable mount's source can't do.</summary>
+    /// <summary>
+    /// Formats a mount as <c>TYPE:ID on DIR type TYPE (OPTIONS)</c>, where the options name what a writable mount's source
+    /// can't do.
+    /// </summary>
     private static string MountLine(MountPoint m)
     {
         var caps = m.Capabilities();

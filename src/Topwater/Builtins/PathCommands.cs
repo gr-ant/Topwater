@@ -1,6 +1,6 @@
 // Copyright (c) Grant Miller. Licensed under the MIT License.
 
-// Directories and path names: cd, pwd, pushd, popd, dirs, basename, dirname, realpath, readlink, mktemp. See docs/architecture.md.
+// Directories and path names: cd, pwd, pushd, popd, dirs, basename, dirname, realpath, readlink and mktemp. See docs/architecture.md.
 
 using System;
 using System.Collections.Generic;
@@ -29,8 +29,8 @@ internal static partial class Builtins
 
             var target = args.Count == 0 ? ctx.Shell.Environment.GetValueOrDefault("HOME", "/")
                 : args[0] == "-" ? ctx.Shell.Environment.GetValueOrDefault("OLDPWD", ctx.Shell.Cwd) : args[0];
-            // like bash: the new directory is the old one's logical path plus the operand, ".." removing a name (-L, the
-            // default); if that isn't a directory, or with -P, the physical path, every symbolic link resolved
+            // As in bash, the new directory is the old one's logical path plus the operand, with ".." removing a name (-L, the
+            // default). If that is not a directory, or with -P, it is the physical path, with every symbolic link resolved.
             bool physical = flags.LastOrDefault(f => f is "-L" or "-P") == "-P";
             var abs = VirtualFileSystem.Normalize(ctx.Shell.Cwd, target);
             if (physical || !ctx.Fs.IsDirectory(abs))
@@ -70,7 +70,7 @@ internal static partial class Builtins
 
         shell.Register("pwd", ctx =>
         {
-            // -P: the physical path, symbolic links resolved; -L (the default): the logical one cd kept
+            // -P prints the physical path, with symbolic links resolved; -L (the default) prints the logical path that cd kept.
             bool physical = ctx.Args.LastOrDefault(x => x is "-L" or "-P") == "-P";
             ctx.Stdout.WriteLine(physical ? ctx.Fs.RealPath(ctx.Shell.Cwd, out _) ?? ctx.Shell.Cwd : ctx.Shell.Cwd);
             return 0;
@@ -190,7 +190,7 @@ internal static partial class Builtins
         {
             var a = Args.Parse(ctx.Args, CommandSpec.Of(ctx.Name));
             bool readlink = ctx.Name == "readlink", plain = readlink && !a.Has('f') && !a.Has('e') && !a.Has('m');
-            // readlink is silent about failures unless -v; realpath reports them unless -q
+            // readlink is silent about failures unless given -v; realpath reports them unless given -q.
             bool report = readlink ? a.Has('v') : !a.Has('q');
             if (a.Positional.Count == 0 && readlink)
             {
@@ -209,7 +209,7 @@ internal static partial class Builtins
                     try { result = fs.ReadLink(abs); why = null; }
                     catch (ShellException e) { result = null; why = Reason(e); }
                 }
-                else if (!readlink && a.Has('s')) { result = VirtualFileSystem.Normalize(ctx.Shell.Cwd, p); why = null; } // -s: no links resolved
+                else if (!readlink && a.Has('s')) { result = VirtualFileSystem.Normalize(ctx.Shell.Cwd, p); why = null; } // With -s, no links are resolved.
                 else
                 {
                     result = fs.RealPath(abs, out why, existing: a.Has('e')) ?? (a.Has('m') ? abs : null);

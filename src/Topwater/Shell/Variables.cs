@@ -1,6 +1,6 @@
 // Copyright (c) Grant Miller. Licensed under the MIT License.
 
-// Shell: options, scalar variables and their attributes, arrays. See docs/architecture.md.
+// The Shell members for options, scalar variables and their attributes, and arrays. See docs/architecture.md.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -15,7 +15,9 @@ public sealed partial class Shell
 {
     // ---------- options ----------
 
-    /// <summary>[[ -v name ]], [[ -v a[k] ]]: whether the variable or element is set.</summary>
+    /// <summary>
+    /// Returns whether the variable or element is set, for <c>[[ -v name ]]</c> and <c>[[ -v a[k] ]]</c>.
+    /// </summary>
     internal bool IsVariableSet(string expr)
     {
         if (ArrayRef(expr) is { Keys: false, Tail: "" } r)
@@ -26,7 +28,9 @@ public sealed partial class Shell
         return Parser.IsName(expr) || expr.All(char.IsDigit) ? this.IsSet(expr) : false;
     }
 
-    /// <summary>The set -o options this shell has, and whether each is on.</summary>
+    /// <summary>
+    /// Gets the <c>set -o</c> options this shell has, and whether each is on.
+    /// </summary>
     internal IEnumerable<(string Name, bool On)> OptionList => [
         ("allexport", false), ("braceexpand", true), ("emacs", false), ("errexit", this.Errexit), ("errtrace", false), ("functrace", false),
         ("hashall", true), ("histexpand", false), ("history", false), ("ignoreeof", false), ("interactive-comments", true), ("keyword", false),
@@ -34,7 +38,9 @@ public sealed partial class Shell
         ("nounset", this.Nounset), ("onecmd", false), ("physical", false), ("pipefail", this.Pipefail), ("posix", false), ("privileged", false),
         ("verbose", false), ("vi", false), ("xtrace", this.Xtrace)];
 
-    /// <summary>set -o NAME / set +o NAME; false for an unknown name.</summary>
+    /// <summary>
+    /// Turns an option on or off, for <c>set -o NAME</c> and <c>set +o NAME</c>. Returns <see langword="false"/> for an unknown name.
+    /// </summary>
     internal bool SetOption(string name, bool on)
     {
         switch (name)
@@ -45,11 +51,14 @@ public sealed partial class Shell
             case "xtrace": this.Xtrace = on; return true;
             case "noglob": this.Noglob = on; return true;
             case "noclobber": this.Noclobber = on; return true;
-            default: return this.OptionList.Any(o => o.Name == name); // accepted, no effect here
+            default: return this.OptionList.Any(o => o.Name == name); // Accepted, but it has no effect here.
         }
     }
 
-    /// <summary>`local NAME[=VALUE]`: remembers the outer value and attributes so they are restored when the function returns.</summary>
+    /// <summary>
+    /// Declares a local variable, for <c>local NAME[=VALUE]</c>. It remembers the outer value and attributes, so that they are
+    /// restored when the function returns.
+    /// </summary>
     internal void DeclareLocal(string name, string? value)
     {
         if (this._locals.Count == 0)
@@ -66,17 +75,25 @@ public sealed partial class Shell
         this.Environment[name] = value ?? "";
     }
 
-    /// <summary>$-: the single-letter options that are on.</summary>
+    /// <summary>
+    /// Gets the single-letter options that are on, for <c>$-</c>.
+    /// </summary>
     private string OptionFlags => (this.Errexit ? "e" : "") + (this.Noglob ? "f" : "") + "h" + (this.Nounset ? "u" : "") + (this.Xtrace ? "x" : "") + "B" + (this.Noclobber ? "C" : "") + "c";
 
     // ---------- scalars ----------
 
     internal bool HasAttr(string name, char attr) => this.VarAttrs.Count > 0 && this.VarAttrs.TryGetValue(name, out var f) && f.Contains(attr);
 
-    /// <summary>Whether a child bash (bash -c, a script) sees the variable: declared -x, or put in Environment by the host.</summary>
+    /// <summary>
+    /// Returns whether a child bash (<c>bash -c</c> or a script) sees the variable: it was declared with <c>-x</c>, or the host
+    /// put it in <see cref="Environment"/>.
+    /// </summary>
     internal bool IsExported(string name) => this.HasAttr(name, 'x') || this.Environment.ContainsKey(name) && !this._unexported.Contains(name);
 
-    /// <summary>Records that the shell (not the host) is about to create name, so it is not exported until `export`.</summary>
+    /// <summary>
+    /// Records that the shell, not the host, is about to create <paramref name="name"/>, so that it is not exported until
+    /// <c>export</c>.
+    /// </summary>
     internal void MarkShellVariable(string name)
     {
         if (!this.Environment.ContainsKey(name))
@@ -127,7 +144,9 @@ public sealed partial class Shell
         }
     }
 
-    /// <summary>Follows namerefs (declare -n ref=name) to the variable they stand for.</summary>
+    /// <summary>
+    /// Follows namerefs (<c>declare -n ref=name</c>) to the variable they stand for.
+    /// </summary>
     internal string Resolve(string name)
     {
         for (int i = 0; i < 10 && this.HasAttr(name, 'n') && this.Environment.TryGetValue(name, out var target) && target.Length > 0; i++)
@@ -139,8 +158,8 @@ public sealed partial class Shell
     }
 
     /// <summary>
-    /// Assigns a variable the way bash does: through namerefs, refusing readonly ones, and applying -i (arithmetic),
-    /// -l and -u. name[sub] sets an element; a plain assignment to an array sets element 0.
+    /// Assigns a variable the way bash does: through namerefs, refusing readonly ones, and applying <c>-i</c> (arithmetic),
+    /// <c>-l</c> and <c>-u</c>. <c>name[sub]</c> sets an element, and a plain assignment to an array sets element 0.
     /// </summary>
     internal void SetVar(string name, string value, bool append = false)
     {
@@ -161,7 +180,7 @@ public sealed partial class Shell
         if (name == "RANDOM") { this._random = (ulong)(long.TryParse(value, out var seed) ? seed : 0); return; }
         if (name == "PATH")
         {
-            this.Hashed.Clear(); // even to the same value
+            this.Hashed.Clear(); // Even when it is set to the same value.
         }
 
         var array = this.Arrays.ContainsKey(name);
@@ -204,7 +223,10 @@ public sealed partial class Shell
 
     private static readonly string[] s_bashVersInfo = ["5", "2", "21", "1", "release", "x86_64-pc-linux-gnu"];
 
-    /// <summary>The array called name (through namerefs), including the shell's own FUNCNAME, PIPESTATUS and BASH_VERSINFO.</summary>
+    /// <summary>
+    /// Gets the array called <paramref name="name"/>, following namerefs, including the shell's own FUNCNAME, PIPESTATUS and
+    /// BASH_VERSINFO.
+    /// </summary>
     internal ShellArray? GetArray(string name)
     {
         name = this.Resolve(name);
@@ -235,7 +257,9 @@ public sealed partial class Shell
         return built;
     }
 
-    /// <summary>Shell variables bash sets itself; they are not in the environment `env` prints.</summary>
+    /// <summary>
+    /// Gets a shell variable that bash sets itself. These are not in the environment that <c>env</c> prints.
+    /// </summary>
     private string? ShellVariable(string name) => name switch
     {
         "IFS" => this._ifsUnset ? null : " \t\n",
@@ -279,7 +303,9 @@ public sealed partial class Shell
         };
     }
 
-    /// <summary>A named variable's value (element 0 of an array), or null when it is unset.</summary>
+    /// <summary>
+    /// Gets a named variable's value (element 0 of an array), or <see langword="null"/> when it is unset.
+    /// </summary>
     private string? LookUp(string name)
     {
         name = this.Resolve(name);
@@ -291,10 +317,14 @@ public sealed partial class Shell
         return this.Environment.TryGetValue(name, out var v) ? v : this.ShellVariable(name);
     }
 
-    /// <summary>The IFS that splitting uses: the default when it is unset.</summary>
+    /// <summary>
+    /// Gets the IFS that word splitting uses, which is the default when IFS is unset.
+    /// </summary>
     internal string Ifs => this.Environment.GetValueOrDefault("IFS", " \t\n");
 
-    /// <summary>"$*" and "${a[*]}" join with the first character of IFS (a space when IFS is unset).</summary>
+    /// <summary>
+    /// Gets the separator that <c>"$*"</c> and <c>"${a[*]}"</c> join with: the first character of IFS, or a space when IFS is unset.
+    /// </summary>
     private string IfsJoiner => this.Environment.TryGetValue("IFS", out var ifs) ? (ifs.Length > 0 ? ifs[..1] : "") : " ";
 
     private bool IsSet(string name) =>
@@ -305,7 +335,9 @@ public sealed partial class Shell
 
     // ---------- arrays ----------
 
-    /// <summary>The array to change: created if missing, copied first if a saved state still shares it.</summary>
+    /// <summary>
+    /// Gets the array to change. It is created if missing, and copied first if a saved state still shares it.
+    /// </summary>
     internal ShellArray Writable(string name, bool assoc = false)
     {
         name = this.Resolve(name);
@@ -315,7 +347,7 @@ public sealed partial class Shell
             a = new ShellArray(assoc) { Epoch = this._epoch };
             if (this.Environment.Remove(name, out var scalar))
             {
-                a.Set("0", scalar); // a plain variable becomes element 0
+                a.Set("0", scalar); // A plain variable becomes element 0.
             }
 
             return this.Arrays[name] = a;
@@ -323,7 +355,10 @@ public sealed partial class Shell
         return a.Epoch == this._epoch ? a : this.Arrays[name] = a.Clone(this._epoch);
     }
 
-    /// <summary>`local arr` / `declare -A m`: a fresh array, restored to the caller's when the function returns.</summary>
+    /// <summary>
+    /// Declares a fresh array, for <c>local arr</c> and <c>declare -A m</c>. A local one is restored to the caller's when the
+    /// function returns.
+    /// </summary>
     internal void DeclareArray(string name, bool assoc, bool local)
     {
         this.CheckWritable(name);
@@ -345,7 +380,9 @@ public sealed partial class Shell
         this.Arrays[name] = new ShellArray(assoc) { Epoch = this._epoch };
     }
 
-    /// <summary>The storage key for a subscript: the text itself for an associative array, else its arithmetic value.</summary>
+    /// <summary>
+    /// Gets the storage key for a subscript: the text itself for an associative array, and its arithmetic value otherwise.
+    /// </summary>
     internal string ArrayKey(ShellArray? array, string subscript, string name = "")
     {
         if (array is { Assoc: true })
@@ -364,7 +401,9 @@ public sealed partial class Shell
         return i >= 0 ? i.ToString(CultureInfo.InvariantCulture) : throw new ShellException(CommandSpec.Format(CommandSpec.Diagnostics.BadArraySubscript, ("name", name)));
     }
 
-    /// <summary>One element, or null if unset. A plain variable answers as element 0.</summary>
+    /// <summary>
+    /// Gets one element, or <see langword="null"/> if it is unset. A plain variable answers as element 0.
+    /// </summary>
     internal string? GetElement(string name, string subscript)
     {
         name = this.Resolve(name);
@@ -384,7 +423,10 @@ public sealed partial class Shell
         a.Set(key, value);
     }
 
-    /// <summary>unset NAME or unset 'NAME[sub]'; -n (<paramref name="nameref"/>) unsets a nameref itself, not what it names.</summary>
+    /// <summary>
+    /// Unsets a variable or element, for <c>unset NAME</c> and <c>unset 'NAME[sub]'</c>. With <c>-n</c>
+    /// (<paramref name="nameref"/>), it unsets a nameref itself, not what the nameref names.
+    /// </summary>
     internal void Unset(string target, bool nameref = false)
     {
         if (!nameref)
@@ -414,7 +456,10 @@ public sealed partial class Shell
         }
     }
 
-    /// <summary>The elements ${name[@]...} stands for (keys for ${!name[@]}); null if expr is not a whole-array expansion.</summary>
+    /// <summary>
+    /// Gets the elements that <c>${name[@]...}</c> stands for (the keys, for <c>${!name[@]}</c>), or <see langword="null"/> if
+    /// <paramref name="expr"/> is not a whole-array expansion.
+    /// </summary>
     private async Task<List<string>?> ArrayElementsAsync(string expr, Io io, CancellationToken ct, bool quoted = false)
     {
         if (ArrayRef(expr) is not { Sub: "@" or "*" } r)
@@ -433,7 +478,7 @@ public sealed partial class Shell
 
         if (DefaultOp(r.Tail) is var (op, word))
         {
-            // ${a[@]:-word}: the array as a whole is tested; empty means no elements (or, with ':', nothing but empty text)
+            // For ${a[@]:-word}, the array as a whole is tested: empty means no elements (or, with ':', nothing but empty text).
             bool missing = items.Count == 0 || op[0] == ':' && string.Join(r.Sub == "*" ? this.IfsJoiner : " ", items).Length == 0;
             if (op.EndsWith('?') && missing)
             {
@@ -466,7 +511,7 @@ public sealed partial class Shell
             {
                 throw new ShellException(CommandSpec.Format(CommandSpec.Diagnostics.SubstringNegative, ("expression", spec[1].Trim())));
             }
-            // an indexed array is sliced by index, so a sparse array skips its gaps: offsets count from the first index >= from
+            // An indexed array is sliced by index, so a sparse array skips its gaps: offsets count from the first index >= from.
             if (a is { Assoc: false } && !r.Keys)
             {
                 var keys = a.Items.Keys.Select(long.Parse).ToList();
@@ -495,7 +540,7 @@ public sealed partial class Shell
 
             return items.Skip((int)from).Take((int)Math.Min(count, int.MaxValue)).ToList();
         }
-        // any other operator applies to each element: ${files[@]%.txt}, ${names[@]^^}
+        // Any other operator applies to each element, as in ${files[@]%.txt} and ${names[@]^^}.
         var result = new List<string>();
         foreach (var item in items)
         {
@@ -507,7 +552,9 @@ public sealed partial class Shell
 
     private const string ScratchVariable = "__topwater_element";
 
-    /// <summary>Applies a ${...} operator to one value by expanding it through a scratch variable.</summary>
+    /// <summary>
+    /// Applies a <c>${...}</c> operator to one value by expanding it through a scratch variable.
+    /// </summary>
     private async Task<string> ElementOpAsync(string? value, string rest, Io io, CancellationToken ct, bool quoted = false)
     {
         if (rest.Length == 0)
@@ -528,7 +575,9 @@ public sealed partial class Shell
         finally { this.Environment.Remove(ScratchVariable); }
     }
 
-    /// <summary>`unset 'a[${#a[@]}-1]'`: name[sub] with the subscript's expansions done (the subscript stays text otherwise).</summary>
+    /// <summary>
+    /// Expands the subscript in <c>name[sub]</c>, as <c>unset 'a[${#a[@]}-1]'</c> needs; otherwise the subscript stays text.
+    /// </summary>
     internal async Task<string> ExpandSubscriptAsync(string target, Io io, CancellationToken ct) =>
         ArrayRef(target) is { Keys: false, Tail: "" } r && r.Sub.IndexOfAny(['$', '`']) >= 0 ? $"{r.Name}[{await this.SubscriptAsync(r.Sub, io, ct).ConfigureAwait(false)}]" : target;
 
@@ -563,7 +612,7 @@ public sealed partial class Shell
         }
         foreach (var w in Parser.ParseWords(a.Elements))
         {
-            // [key]=value sets that element; anything else is appended, after the usual splitting and globbing
+            // [key]=value sets that element; anything else is appended, after the usual splitting and globbing.
             if (w.Parts is [LiteralPart { Quoted: false, Text: ['[', ..] }, ..] && Parser.SplitSubscript(w, 1) is var (index, element, _))
             {
                 target.Set(this.ArrayKey(target, await this.ExpandSingleAsync(index, io, ct).ConfigureAwait(false)), await this.ExpandSingleAsync(element, io, ct).ConfigureAwait(false));
@@ -580,8 +629,9 @@ public sealed partial class Shell
     }
 
     /// <summary>
-    /// `local a=(x y)`, `declare -A m`, `declare -a list=()`: the array arguments are handled here, because a built-in
-    /// only receives expanded text. Returns the words left for the built-in, or null if none were array declarations.
+    /// Handles the array arguments of <c>local a=(x y)</c>, <c>declare -A m</c> and <c>declare -a list=()</c> here, because a
+    /// built-in only receives expanded text. Returns the words left for the built-in, or <see langword="null"/> if none were
+    /// array declarations.
     /// </summary>
     private async Task<List<Word>?> DeclareArraysAsync(List<Word> words, Io io, CancellationToken ct)
     {
@@ -623,7 +673,10 @@ public sealed partial class Shell
         return any ? keep : null;
     }
 
-    /// <summary>Splits name[sub]rest (or !name[sub] for the keys); null when the text is not that shape.</summary>
+    /// <summary>
+    /// Splits <c>name[sub]rest</c> (or <c>!name[sub]</c>, for the keys), or returns <see langword="null"/> when the text does
+    /// not have that shape.
+    /// </summary>
     internal static (bool Keys, string Name, string Sub, string Tail)? ArrayRef(string expr)
     {
         int start = expr.StartsWith('!') ? 1 : 0, open = expr.IndexOf('[');

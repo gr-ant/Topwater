@@ -1,6 +1,6 @@
 // Copyright (c) Grant Miller. Licensed under the MIT License.
 
-// sed: the stream editor (the command is registered with the text commands). See docs/architecture.md.
+// sed, the stream editor. The command is registered with the text commands. See docs/architecture.md.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -19,9 +19,9 @@ internal static class Sed
     private sealed record LastAddr : Addr;
     private sealed record RegexAddr(Regex Re) : Addr;
     private sealed record StepAddr(int First, int Step) : Addr;
-    private sealed record ZeroAddr : Addr;          // 0,/re/: the range may end on the first line
-    private sealed record PlusAddr(int Count) : Addr; // addr,+N
-    private sealed record MultAddr(int Count) : Addr; // addr,~N
+    private sealed record ZeroAddr : Addr;          // 0,/re/: the range may end on the first line.
+    private sealed record PlusAddr(int Count) : Addr; // addr,+N.
+    private sealed record MultAddr(int Count) : Addr; // addr,~N.
 
     private abstract record ReplPart;
     private sealed record LitPart(string Text) : ReplPart;
@@ -39,17 +39,17 @@ internal static class Sed
         public bool Global, Print;
         public int Nth = 1;
         public string Text = "", Label = "";
-        public int Target; // jump target for b/t/T and for skipping a { block
+        public int Target; // The jump target for b, t and T, and for skipping a { block.
         public int Code;
         public Dictionary<char, char> Table = [];
     }
 
-    // the help text (spec/commands/sed.json) is also printed after a usage error
+    // The help text (spec/commands/sed.json) is also printed after a usage error.
     private static string Usage => CommandSpec.Of("sed").Help!;
 
     public static int Run(CommandContext ctx)
     {
-        // a bad command line: the complaint, then the whole usage text, on stderr
+        // For a bad command line, print the complaint and then the whole usage text on stderr.
         int Bad(string message) { ctx.Stderr.Write((message.Length > 0 ? $"sed: {message}\n" : "") + Usage); return 1; }
         var scripts = new List<(string Text, string Where)>();
         int expressions = 0;
@@ -57,7 +57,7 @@ internal static class Sed
         {
             if (kind == 'e') { scripts.Add((value, $"-e expression #{++expressions}")); return; }
             string text;
-            // a directory reads as an empty script, as GNU sed does
+            // A directory reads as an empty script, as in GNU sed.
             try { text = value == "-" ? ctx.StdinText : ctx.Fs.IsDirectory(ctx.ResolvePath(value)) ? "" : ctx.Fs.ReadAllText(ctx.ResolvePath(value)); }
             catch (ShellException e) { throw new ShellException(CommandSpec.Message("sed", "cannotOpenScript", ("file", value), ("errno", e.Message[(e.Message.LastIndexOf(": ", StringComparison.Ordinal) + 2)..])), 4); }
             scripts.Add((text, $"file {value}"));
@@ -112,7 +112,7 @@ internal static class Sed
                     separate = true;
                 }
                 else if (f == 'u') { }
-                else if (f == 'i') { inPlace = true; suffix = arg[(k + 1)..]; break; } // like GNU, -i takes the rest of the word as a backup suffix
+                else if (f == 'i') { inPlace = true; suffix = arg[(k + 1)..]; break; } // As in GNU sed, -i takes the rest of the word as a backup suffix.
                 else if (f is 'e' or 'f')
                 {
                     var value = arg[(k + 1)..];
@@ -142,14 +142,14 @@ internal static class Sed
         }
         if (scripts[0].Text.StartsWith("#n"))
         {
-            quiet = true; // "#n" opening the script means -n
+            quiet = true; // A script that opens with "#n" means -n.
         }
 
         var cmds = Parse(scripts, extended);
         bool stdinRead = false;
         string? ReadFile(string f)
         {
-            if (f == "/dev/stdin") { if (stdinRead) { return ""; } stdinRead = true; return ctx.StdinText; } // stdin is read once
+            if (f == "/dev/stdin") { if (stdinRead) { return ""; } stdinRead = true; return ctx.StdinText; } // Standard input is read only once.
             try { var path = ctx.ResolvePath(f); return ctx.Fs.IsFile(path) ? ctx.Fs.ReadAllText(path) : null; }
             catch (ShellException) { return null; }
         }
@@ -178,7 +178,7 @@ internal static class Sed
 
                 if (ctx.Fs.IsSymlink(path))
                 {
-                    ctx.Fs.Delete(path); // like GNU sed -i, the edited text replaces the link; its target stays as it was
+                    ctx.Fs.Delete(path); // As with GNU sed -i, the edited text replaces the link, and the link's target stays as it was.
                 }
 
                 ctx.Fs.WriteAllText(path, output.ToString());
@@ -209,11 +209,17 @@ internal static class Sed
                 return q;
             }
         }
-        return files.Any(f => f != "-" && ctx.Fs.IsDirectory(ctx.ResolvePath(f))) ? 4 : error ? 2 : 0; // 4: a read error (a directory)
+        return files.Any(f => f != "-" && ctx.Fs.IsDirectory(ctx.ResolvePath(f))) ? 4 : error ? 2 : 0; // Exit code 4 means a read error (a directory).
     }
 
-    /// <summary>Parses a sed script into a flat command list; { } blocks and b/t/T labels become jump targets.</summary>
-    /// <param name="parts">Each -e expression and -f file, with where GNU says an error is ("-e expression #2", "file x.sed").</param>
+    /// <summary>
+    /// Parses a sed script into a flat command list, in which <c>{ }</c> blocks and <c>b</c>/<c>t</c>/<c>T</c> labels become jump targets.
+    /// </summary>
+    /// <param name="parts">
+    /// Each <c>-e</c> expression and <c>-f</c> file, with the place GNU names in an error (<c>-e expression #2</c>, <c>file x.sed</c>).
+    /// </param>
+    /// <param name="extended">Whether regular expressions are POSIX extended ones.</param>
+    /// <returns>The parsed commands.</returns>
     private static List<Cmd> Parse(List<(string Text, string Where)> parts, bool extended)
     {
         var script = string.Join("\n", parts.Select(p => p.Text));
@@ -229,7 +235,7 @@ internal static class Sed
         Regex? lastRe = null;
         int i = 0, n = script.Length;
 
-        // GNU's place for an error: how many characters of the expression were read (or the line of the file) at pos
+        // The place GNU gives for an error: how many characters of the expression were read at pos (or, for a file, the line).
         ShellException Fail(string message, int pos, bool charZero = false)
         {
             int k = 0;
@@ -251,7 +257,7 @@ internal static class Sed
 
         void SkipBlanks() { while (i < n && script[i] is ' ' or '\t') { i++; } }
 
-        // what: "regex" (of s), "addr" (an address regex), "replacement" or "y"; a regex's [brackets] may hold the delimiter
+        // The what argument is "regex" (of s), "addr" (an address regex), "replacement" or "y". A regex's [brackets] may hold the delimiter.
         string ReadDelimited(char delim, string what)
         {
             bool regex = what is "regex" or "addr";
@@ -270,7 +276,7 @@ internal static class Sed
                     {
                         sb.Append(@"\n");
                     }
-                    else if (inBracket) { sb.Append(ch); i++; continue; } // a backslash is literal in brackets
+                    else if (inBracket) { sb.Append(ch); i++; continue; } // A backslash is literal in brackets.
                     else
                     {
                         sb.Append(script, i, 2);
@@ -281,7 +287,7 @@ internal static class Sed
                 }
                 if (ch == '\n')
                 {
-                    break; // a newline in the replacement needs a backslash before it
+                    break; // A newline in the replacement needs a backslash before it.
                 }
 
                 if (regex && !inBracket && ch == '[')
@@ -394,7 +400,7 @@ internal static class Sed
             return null;
         }
 
-        // a label ends at a blank too, and the next command may follow it directly (`bx;:x p`)
+        // A label also ends at a blank, and the next command may follow it directly (`bx;:x p`).
         string ReadLabel(bool blanks = true)
         {
             SkipBlanks();
@@ -407,7 +413,7 @@ internal static class Sed
             return blanks ? script[start..i] : script[start..i].Trim();
         }
 
-        // text for a/i/c: `a text` or `a\` NEWLINE text, where a trailing backslash continues the text
+        // The text for a, i and c: `a text` or `a\` NEWLINE text, where a trailing backslash continues the text.
         string ReadText()
         {
             SkipBlanks();
@@ -549,7 +555,7 @@ internal static class Sed
                     {
                         throw Fail(CommandSpec.Message("sed", "unknownSOption"), i + 1);
                     }
-                    // GNU compiles the regex once it has read the character that ends the command
+                    // GNU compiles the regex once it has read the character that ends the command.
                     int compiledAt = i < n && script[i] is ';' or '\n' ? i + 1 : i;
                     c.Re = CompileRegex(find, options, compiledAt);
                     var maxRef = c.Repl.OfType<GroupPart>().Select(g => g.Group).DefaultIfEmpty(0).Max();
@@ -592,7 +598,7 @@ internal static class Sed
                     break;
                 case 'b' or 't' or 'T': c.Label = ReadLabel(); break;
                 case 'r' or 'R':
-                    // the file name is the rest of the line, as in GNU sed
+                    // The file name is the rest of the line, as in GNU sed.
                     SkipBlanks();
                     int nameStart = i;
                     while (i < n && script[i] != '\n')
@@ -607,7 +613,7 @@ internal static class Sed
                     }
 
                     break;
-                case 'v': ReadLabel(); break; // "requires GNU sed VERSION": always met
+                case 'v': ReadLabel(); break; // "Requires GNU sed VERSION" is always met.
                 case 'q' or 'Q':
                     SkipBlanks();
                     c.Code = i < n && char.IsAsciiDigit(script[i]) ? ReadNumber() : 0;
@@ -650,7 +656,9 @@ internal static class Sed
         return cmds;
     }
 
-    /// <summary>A sed replacement: literals, groups (&amp; is 0), and \U \L \u \l \E case markers.</summary>
+    /// <summary>
+    /// Parses a sed replacement into literals, groups (<c>&amp;</c> is group 0), and the <c>\U \L \u \l \E</c> case markers.
+    /// </summary>
     private static List<ReplPart> ParseReplacement(string r)
     {
         var parts = new List<ReplPart>();
@@ -681,7 +689,9 @@ internal static class Sed
         return parts;
     }
 
-    /// <summary>Appends the replacement for m to sb, stopping at the string limit before it grows further.</summary>
+    /// <summary>
+    /// Appends the replacement for <paramref name="m"/> to <paramref name="sb"/>, stopping at the string limit before it grows further.
+    /// </summary>
     private static void Expand(List<ReplPart> parts, Match m, StringBuilder sb, long maxString)
     {
         char? mode = null, one = null;
@@ -726,7 +736,7 @@ internal static class Sed
         {
             if (m.Length == 0 && m.Index == prevEnd)
             {
-                continue; // no empty match right after the previous match (GNU: "abc" s/b*/X/g -> XaXcX)
+                continue; // No empty match right after the previous match (in GNU, "abc" with s/b*/X/g gives XaXcX).
             }
 
             prevEnd = m.Index + m.Length;
@@ -813,11 +823,16 @@ internal static class Sed
         return result != c.Negate;
     }
 
-    /// <summary>Runs a parsed script over text. Returns the q/Q exit code if the script quit, else null.</summary>
-    /// <param name="readFile">a file's text for r and R, or null when it can't be read (sed then adds nothing)</param>
+    /// <summary>
+    /// Runs a parsed script over text.
+    /// </summary>
+    /// <param name="readFile">
+    /// Returns a file's text for <c>r</c> and <c>R</c>, or <see langword="null"/> when it can't be read (sed then adds nothing).
+    /// </param>
+    /// <returns>The <c>q</c> or <c>Q</c> exit code if the script quit; otherwise, <see langword="null"/>.</returns>
     private static int? Execute(List<Cmd> cmds, string text, TextWriter output, bool quiet, CancellationToken ct, long maxString, Func<string, string?> readFile)
     {
-        var rLines = new Dictionary<string, Queue<string>>(); // R: each file's lines not yet used
+        var rLines = new Dictionary<string, Queue<string>>(); // For R, each file's lines that are not used yet.
         var lines = Builtins.SplitLines(text);
         bool trailing = text.EndsWith('\n');
         foreach (var c in cmds)
@@ -833,7 +848,7 @@ internal static class Sed
         {
             if (pendingNewline) { output.Write('\n'); pendingNewline = false; }
             output.Write(s);
-            // the last input line had no newline: don't invent one (unless more output follows)
+            // The last input line had no newline, so don't invent one (unless more output follows).
             if (fromInput && idx >= lines.Count && !trailing)
             {
                 pendingNewline = true;
@@ -861,7 +876,7 @@ internal static class Sed
                 n++;
             }
             reread = true;
-            var appends = new List<(string Text, bool Raw)>(); // a and R add a line; r adds a file as it is
+            var appends = new List<(string Text, bool Raw)>(); // a and R add a line; r adds a file as it is.
             bool tflag = false, autoprint = !quiet;
             for (int pc = 0; pc < cmds.Count;)
             {
@@ -872,7 +887,7 @@ internal static class Sed
 
                 if ((steps & 1023) == 0)
                 {
-                    ct.ThrowIfCancellationRequested(); // the call's time limit, or `timeout`
+                    ct.ThrowIfCancellationRequested(); // The call's time limit, or `timeout`.
                 }
 
                 if (ps.Length > maxString || hold.Length > maxString)
@@ -912,7 +927,7 @@ internal static class Sed
                         if (ps.Contains('\n')) { ps = ps[(ps.IndexOf('\n') + 1)..]; reread = false; }
                         break;
                     case 'n':
-                        if (idx >= lines.Count) { stop = true; break; } // no next line: GNU sed ends here, printing the pattern space
+                        if (idx >= lines.Count) { stop = true; break; } // With no next line, GNU sed ends here and prints the pattern space.
                         if (!quiet)
                         {
                             Write(ps, true);

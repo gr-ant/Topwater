@@ -16,8 +16,13 @@ internal static partial class Git
 {
     // ---------- patches: apply, am, format-patch ----------
 
-    /// <summary>One file's part of a unified diff. Old/New are paths (null: /dev/null); hunks are
-    /// (old start, old count, new start, new count, [(sign, line)]), lines as Latin-1 strings (one char per byte).</summary>
+    /// <summary>
+    /// Represents one file's part of a unified diff.
+    /// </summary>
+    /// <remarks>
+    /// <c>Old</c> and <c>New</c> are paths, where <see langword="null"/> stands for /dev/null. Each hunk is (old start,
+    /// old count, new start, new count, [(sign, line)]), with the lines held as Latin-1 strings (one char per byte).
+    /// </remarks>
     private sealed class FilePatch
     {
         public string? Old, New, OldMode, NewMode;
@@ -35,7 +40,9 @@ internal static partial class Git
         }
     }
 
-    /// <summary>A name as git quotes it ("a\tb", octal escapes for other bytes) back to the name.</summary>
+    /// <summary>
+    /// Turns a name as git quotes it ("a\tb", with octal escapes for other bytes) back into the name.
+    /// </summary>
     private static string CUnquote(string s)
     {
         if (!(s.Length >= 2 && s[0] == '"' && s[^1] == '"'))
@@ -78,8 +85,13 @@ internal static partial class Git
         return ByteText.Decode(output.ToArray());
     }
 
-    /// <summary>The file patches in a unified diff (git's extended headers or plain diff -u). Text around them, such as a
-    /// mail's message or signature, is skipped. A hunk cut short or with a stray line is a corrupt patch.</summary>
+    /// <summary>
+    /// Reads the file patches in a unified diff, with git's extended headers or as plain <c>diff -u</c> writes it.
+    /// </summary>
+    /// <remarks>
+    /// Text around the patches, such as a mail's message or signature, is skipped. A hunk that is cut short or holds a
+    /// stray line makes the patch corrupt.
+    /// </remarks>
     private static List<FilePatch> ParsePatch(byte[] data, int strip)
     {
         var lines = SplitLines(data);
@@ -183,7 +195,7 @@ internal static partial class Git
             {
                 fp = new FilePatch();
                 string? old = Name(t[4..], strip), @new = Name(TextAt(i + 1)[4..], strip);
-                fp.Old = old == null ? null : @new ?? old;  // plain diffs patch the +++ file
+                fp.Old = old == null ? null : @new ?? old;  // Plain diffs patch the +++ file.
                 fp.New = @new;
                 i += 2;
             }
@@ -259,8 +271,12 @@ internal static partial class Git
 
     private sealed class ApplyFailed : Exception;
 
-    /// <summary>Every index at or after pos where pre occurs in lines, in linear time (Knuth-Morris-Pratt over the lines), so
-    /// a file of identical lines cannot make the search quadratic.</summary>
+    /// <summary>
+    /// Finds every index at or after <paramref name="pos"/> where <paramref name="pre"/> occurs in <paramref name="lines"/>.
+    /// </summary>
+    /// <remarks>
+    /// The search takes linear time (Knuth-Morris-Pratt over the lines), so a file of identical lines cannot make it quadratic.
+    /// </remarks>
     private static List<int> FindLines(List<string> lines, List<string> pre, int pos, Action check)
     {
         if (pre.Count == 0)
@@ -310,8 +326,13 @@ internal static partial class Git
         return hits;
     }
 
-    /// <summary>data with fp's hunks applied. Each hunk's lines must match exactly, though it may sit at an offset from the line
-    /// the patch names (nearest first); there is no fuzz.</summary>
+    /// <summary>
+    /// Applies the hunks of <paramref name="fp"/> to <paramref name="data"/>.
+    /// </summary>
+    /// <remarks>
+    /// Each hunk's lines must match exactly, though the hunk may sit at an offset from the line the patch names (the nearest
+    /// match wins). There is no fuzz.
+    /// </remarks>
     private static byte[] ApplyHunks(Cmd g, byte[] data, FilePatch fp, string path, bool verbose)
     {
         var lines = SplitLines(data);
@@ -325,7 +346,7 @@ internal static partial class Git
             var post = body.Where(l => l.Sign != '-').Select(l => l.Text).ToList();
             int start = (oc > 0 ? os - 1 : os) + offset;
             int? found = null;
-            foreach (var p in FindLines(lines, pre, pos, g.Check))  // the nearest, and after the named line on a tie
+            foreach (var p in FindLines(lines, pre, pos, g.Check))  // Take the nearest, and the one after the named line on a tie.
             {
                 if (found is not { } f || Math.Abs(p - start) < Math.Abs(f - start) || (Math.Abs(p - start) == Math.Abs(f - start) && p >= start))
                 {
@@ -358,13 +379,19 @@ internal static partial class Git
         return Encoding.Latin1.GetBytes(string.Concat(output));
     }
 
-    /// <summary>Checks every file patch against the work tree and/or the index, then writes them all, or nothing when one fails
-    /// (printing why). index and worktree: git apply --index; index only: --cached.</summary>
+    /// <summary>
+    /// Checks every file patch against the work tree, the index or both, then writes them all, or writes nothing (and prints
+    /// why) when one fails.
+    /// </summary>
+    /// <remarks>
+    /// <paramref name="index"/> with <paramref name="worktree"/> is <c>git apply --index</c>; <paramref name="index"/> alone
+    /// is <c>--cached</c>.
+    /// </remarks>
     private static bool ApplyPatches(Cmd g, Repo? repo, string top, List<FilePatch> patches, bool index, bool worktree, bool verbose, bool check)
     {
         var fs = g.Ctx.Fs;
         var entries = repo != null && index ? repo.Index().Where(e => e.Stage == 0).ToDictionary(e => e.Path, StringComparer.Ordinal) : new Dictionary<string, Entry>(StringComparer.Ordinal);
-        var state = new Dictionary<string, (string Mode, byte[] Data)?>(StringComparer.Ordinal);  // path -> (mode, data) after the patches so far; null: removed
+        var state = new Dictionary<string, (string Mode, byte[] Data)?>(StringComparer.Ordinal);  // Maps path to (mode, data) after the patches so far; null means removed.
         (string Mode, byte[] Data)? Current(string p)
         {
             if (state.TryGetValue(p, out var s))
@@ -394,7 +421,7 @@ internal static partial class Git
             }
             return entries.TryGetValue(p, out var e) ? (e.Mode, repo!.Typed(e.Sha, "blob")) : null;
         }
-        // whether a directory above p is a symbolic link (or a file or link these patches make), which git refuses to write through
+        // Whether a directory above p is a symbolic link (or a file or link these patches make), which git refuses to write through.
         bool BeyondLink(string p)
         {
             var parts = p.Split('/')[..^1];
@@ -416,7 +443,7 @@ internal static partial class Git
             {
                 if (p != null)
                 {
-                    try { CheckPath(p); }  // both sides: a rename must not reach outside the work tree either
+                    try { CheckPath(p); }  // Check both sides: a rename must not reach outside the work tree either.
                     catch (GitException) { throw SubFatal("apply", "invalidPath", ("path", p)); }
                 }
             }
@@ -493,7 +520,7 @@ internal static partial class Git
             if (fp.New != null)
             {
                 var mode = fp.NewMode ?? oldMode ?? "100644";
-                if (mode != "120000")  // any executable bit makes an executable file, as git reads modes
+                if (mode != "120000")  // Any executable bit makes an executable file, as git reads modes.
                 {
                     mode = mode.Length > 0 && mode.All(ch => ch is >= '0' and <= '7') && (Convert.ToInt64(mode.Length > 20 ? mode[^20..] : mode, 8) & 0x49) != 0 ? "100755" : "100644";
                 }
@@ -536,7 +563,7 @@ internal static partial class Git
                     fs.CreateDirectory(VirtualFileSystem.GetParent(full), parents: true);
                     if (fs.IsSymlink(full) || (put.Mode == "120000" && fs.Exists(full, false)))
                     {
-                        fs.Delete(full);  // a link is replaced, never written through
+                        fs.Delete(full);  // A link is replaced, never written through.
                     }
 
                     if (put.Mode == "120000")
@@ -595,7 +622,7 @@ internal static partial class Git
                 int total = a + d;
                 if (topChange > room)
                 {
-                    (a, d) = ((a * room + topChange - 1) / topChange, (d * room + topChange - 1) / topChange);  // rounded up: a change never vanishes
+                    (a, d) = ((a * room + topChange - 1) / topChange, (d * room + topChange - 1) / topChange);  // Rounded up, so a change never vanishes.
                 }
 
                 g.Out($" {names[k].PadRight(width)} |{total,5} {new string('+', a)}{new string('-', d)}\n");
@@ -637,7 +664,7 @@ internal static partial class Git
         var repo = g.FindRepo();
         if (repo == null && (o.Has("\x05") || o.Has("\x06")))
         {
-            repo = g.Repo();  // the index needs a repository: fails with git's message
+            repo = g.Repo();  // The index needs a repository; this fails with git's message.
         }
 
         var top = repo != null ? repo.Top : g.Cwd;
@@ -670,7 +697,7 @@ internal static partial class Git
 
         if (repo != null && g.Cwd != repo.Top)
         {
-            // from a subdirectory, files outside it are left alone, as git does
+            // From a subdirectory, files outside it are left alone, as git does.
             var here = g.Cwd[(repo.Top.TrimEnd('/').Length + 1)..] + "/";
             patches = patches.Where(fp => (fp.New ?? fp.Old ?? "").StartsWith(here, StringComparison.Ordinal)).ToList();
         }
@@ -686,7 +713,7 @@ internal static partial class Git
         ApplyStat(g, patches, o.Has("\x02"), o.Has("\x01"), o.Has("\x03"));
         if (informative && !o.Has("\x07"))
         {
-            return 0;  // --stat and friends only describe the patch, even with --check
+            return 0;  // --stat and friends only describe the patch, even with --check.
         }
 
         bool cached = o.Has("\x06");
@@ -695,8 +722,13 @@ internal static partial class Git
 
     // ---------- am ----------
 
-    /// <summary>RFC 2047 encoded words (=?UTF-8?q?J=C3=BCrgen?=, =?UTF-8?b?...?=) in a mail header, as git format-patch writes
-    /// non-ASCII names and subjects; the space between two encoded words goes.</summary>
+    /// <summary>
+    /// Decodes the RFC 2047 encoded words (=?UTF-8?q?J=C3=BCrgen?=, =?UTF-8?b?...?=) in a mail header, which is how git
+    /// format-patch writes non-ASCII names and subjects.
+    /// </summary>
+    /// <remarks>
+    /// The space between two encoded words is dropped.
+    /// </remarks>
     private static string DecodeWords(string value)
     {
         const string Word = @"=\?([^?\s]+)\?([QqBb])\?([^?\s]*)\?=";
@@ -733,7 +765,9 @@ internal static partial class Git
         return Regex.Replace(value, Word, One);
     }
 
-    /// <summary>(name, email, date, subject, body, patch) from one message as git format-patch writes it.</summary>
+    /// <summary>
+    /// Reads the name, email, date, subject, body and patch from one message as git format-patch writes it.
+    /// </summary>
     private static (string Name, string Email, string? Date, string Subject, string Body, byte[] Patch) ParseMail(string text)
     {
         int cut = text.IndexOf("\n\n", StringComparison.Ordinal);
@@ -788,7 +822,9 @@ internal static partial class Git
 
     private static readonly Regex s_mboxFrom = new(@"\AFrom \S+ \w{3} \w{3} [ \d]\d \d\d:\d\d:\d\d \d{4}");
 
-    /// <summary>The messages in a mailbox: each starts at a line beginning 'From '; a file without one is a single message.</summary>
+    /// <summary>
+    /// Splits a mailbox into its messages. Each starts at a line beginning 'From ', and a file without one is a single message.
+    /// </summary>
     private static List<string> SplitMbox(string text)
     {
         if (!text.StartsWith("From ", StringComparison.Ordinal))
@@ -862,7 +898,7 @@ internal static partial class Git
                 var orig = (repo.GText("ORIG_HEAD") ?? "").Trim() is { Length: > 0 } oh ? oh : head;
                 if ((repo.GText($"{St}/abort-safety") ?? "").Trim() != (head ?? ""))
                 {
-                    g.Err(SubMsg("am", "movedHead") + "\n");  // HEAD moved since the failure: only the session is dropped
+                    g.Err(SubMsg("am", "movedHead") + "\n");  // HEAD moved since the failure, so only the session is dropped.
                 }
                 else
                 {
@@ -939,7 +975,7 @@ internal static partial class Git
             }
 
             var staged = DiffFiles(TreeFiles(repo, head), IndexFiles(repo.Index()));
-            if (staged.Count > 0)  // like git, the session is already set up and stays behind
+            if (staged.Count > 0)  // As in git, the session is already set up and stays behind.
             {
                 throw SubFatal("am", "dirtyIndex", ("paths", string.Join(", ", staged.Select(c => c.Path))));
             }
@@ -1017,7 +1053,7 @@ internal static partial class Git
             }
             else
             {
-                exclude.Add(CommitOf(repo, a));  // <since>: the commits after it, up to HEAD
+                exclude.Add(CommitOf(repo, a));  // <since> means the commits after it, up to HEAD.
             }
         }
         if (include.Count == 0)
@@ -1055,7 +1091,7 @@ internal static partial class Git
             var body = string.Join("\n", lines[subjectEnd..]).Trim('\n');
             FileMap a = TreeFiles(repo, c.Parents.Count > 0 ? c.Parents[0] : null), b = repo.Flatten(c.Tree);
             StringBuilder stat = new(), patch = new();
-            WriteDiff(g, repo, a, b, statOpts, output: x => stat.Append(x));  // shortcut: the stat is drawn 80 columns wide, real git uses 72
+            WriteDiff(g, repo, a, b, statOpts, output: x => stat.Append(x));  // shortcut: the stat is drawn 80 columns wide, where real git uses 72.
             WriteDiff(g, repo, a, b, patchOpts, output: x => patch.Append(x));
             var prefix = total > 1 ? $"[PATCH {k}/{total}]" : "[PATCH]";
             var text = $"From {sha} Mon Sep 17 00:00:00 2001\nFrom: {who.Name} <{who.Email}>\nDate: {FormatDate(who.Epoch, who.Zone, "rfc", g.Now)}\n"
@@ -1092,7 +1128,10 @@ internal static partial class Git
         BisectLog(repo, $"# {kind}: [{sha}] {c.Subject}\ngit bisect {kind} {sha}\n");
     }
 
-    /// <summary>About how many more steps n candidates take: log2, rounded down when n is close to a power of two.</summary>
+    /// <summary>
+    /// Estimates how many more steps <paramref name="n"/> candidates take: log2, rounded down when <paramref name="n"/> is
+    /// close to a power of two.
+    /// </summary>
     private static int BisectSteps(int n)
     {
         if (n < 3)
@@ -1104,7 +1143,10 @@ internal static partial class Git
         return (1 << p) < 3 * (n - (1 << p)) ? p : p - 1;
     }
 
-    /// <summary>Checks out the next commit to test, or reports the first bad one. Returns "wait", "next", "found" or "skipped".</summary>
+    /// <summary>
+    /// Checks out the next commit to test, or reports the first bad one.
+    /// </summary>
+    /// <returns>"wait", "next", "found" or "skipped".</returns>
     private static string BisectNext(Cmd g, Repo repo)
     {
         var bad = repo.ReadRef("refs/bisect/bad");
@@ -1126,7 +1168,7 @@ internal static partial class Git
 
         var skipped = BisectMarks(repo, "skip").ToHashSet(StringComparer.Ordinal);
         var order = WalkOrder(repo, [bad], candidates);
-        order.Reverse();  // oldest first: of equally good splits, the older one is tested
+        order.Reverse();  // Oldest first, so that of equally good splits, the older one is tested.
         int total = candidates.Count;
         string? best = null;
         int bestScore = -1, reach = 0;
@@ -1135,15 +1177,16 @@ internal static partial class Git
             var inside = order.ToDictionary(c => c, c => repo.Commit(c).Parents.Where(candidates.Contains).ToList(), StringComparer.Ordinal);
             bool linear = inside.Values.All(ps => ps.Count <= 1);
             var weight = new Dictionary<string, int>(StringComparer.Ordinal);
-            foreach (var c in order)  // oldest first, so a parent's count is known
+            foreach (var c in order)  // Oldest first, so a parent's count is already known.
             {
-                if (linear && inside[c].All(weight.ContainsKey))  // itself plus what its one parent reaches: linear time
+                if (linear && inside[c].All(weight.ContainsKey))  // Itself plus what its one parent reaches, in linear time.
                 {
                     weight[c] = 1 + (inside[c].Count > 0 ? weight[inside[c][0]] : 0);
                 }
                 else
                 {
-                    // shortcut: with merges, counts reachable candidates per commit (quadratic); fine for the histories a machine holds
+                    // shortcut: with merges, this counts the reachable candidates per commit, which is quadratic. That is fine
+                    // for the histories a machine holds.
                     var mine = Ancestors(repo, [c]);
                     mine.IntersectWith(candidates);
                     weight[c] = mine.Count;
@@ -1210,7 +1253,7 @@ internal static partial class Git
         var (action, rest) = (args[0], args[1..]);
         if (action.StartsWith('-'))
         {
-            Parse("bisect", [action]);  // bisect has no options: the usual unknown-option error
+            Parse("bisect", [action]);  // bisect has no options, so this gives the usual unknown-option error.
         }
 
         bool busy = repo.GExists("BISECT_START");
@@ -1222,7 +1265,7 @@ internal static partial class Git
         if (action == "start")
         {
             var revs = rest.Where(r => r != "--").Select(CommitArg).ToList();
-            BisectClear(repo);  // marks left without a session (bisect reset run from bisect run) go too
+            BisectClear(repo);  // Marks left without a session (bisect reset run from bisect run) go too.
             repo.GWrite("BISECT_START", (repo.Branch() ?? repo.Head() ?? "") + "\n");
             BisectLog(repo, "git bisect start" + string.Concat(rest.Where(r => r != "--").Select(r => $" '{r}'")) + "\n");
             if (revs.Count > 0)
@@ -1319,7 +1362,7 @@ internal static partial class Git
                 }
                 if (!repo.GExists("BISECT_START"))
                 {
-                    return 1;  // the command ended the session (git bisect reset): nothing left to mark
+                    return 1;  // The command ended the session (git bisect reset), so there is nothing left to mark.
                 }
 
                 BisectMark(repo, code == 125 ? "skip" : code == 0 ? "good" : "bad", repo.Head()!);

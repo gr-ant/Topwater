@@ -1,6 +1,7 @@
 // Copyright (c) Grant Miller. Licensed under the MIT License.
 
-// Text: grep, head, tail, wc, sort, uniq, cut, tr, tee, xargs, sed, nl, rev, tac, paste, comm, join, column, seq, diff. See docs/architecture.md.
+// Text commands: grep, head, tail, wc, sort, uniq, cut, tr, tee, xargs, sed, nl, rev, tac, paste, comm, join, column, seq and
+// diff. See docs/architecture.md.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -21,24 +22,27 @@ internal static partial class Builtins
     };
 
     /// <summary>
-    /// POSIX regex (grep/sed; basic unless extended) to .NET: [[:class:]] brackets, \&lt; \&gt; word edges, and in basic
-    /// mode \( \) \{ \} \| \+ \? are the operators while bare ( ) { } | + ? are literals.
+    /// Converts a POSIX regex (as grep and sed read it; basic unless <paramref name="extended"/>) to a .NET one.
     /// </summary>
+    /// <remarks>
+    /// It handles [[:class:]] brackets and the \&lt; \&gt; word edges. In basic mode \( \) \{ \} \| \+ \? are the operators,
+    /// while bare ( ) { } | + ? are literals.
+    /// </remarks>
     internal static string PosixToNet(string pattern, bool extended, bool bracketEscapes = false)
     {
         var sb = new StringBuilder();
         int n = pattern.Length;
-        char? last = null; // last character emitted outside brackets, to spot a leading *
-        var groups = new Stack<int>(); // where each open group starts in sb
-        int atom = 0;                  // where the last atom starts in sb
-        string? quantifier = null;     // the quantifier on the last atom, as emitted
-        int wraps = 0;                 // groups wrapped around the last atom
+        char? last = null; // The last character emitted outside brackets, to spot a leading *.
+        var groups = new Stack<int>(); // Where each open group starts in sb.
+        int atom = 0;                  // Where the last atom starts in sb.
+        string? quantifier = null;     // The quantifier on the last atom, as emitted.
+        int wraps = 0;                 // The groups wrapped around the last atom.
         void Atom(string text) { atom = sb.Length; quantifier = null; wraps = 0; sb.Append(text); }
         void Quantifier(string text)
         {
             if (quantifier is [var q] && text is [var t])
             {
-                // a run of * + ? is one quantifier: ++ is +, ?? is ?, any other mix is *; linear however long the run
+                // A run of * + ? is one quantifier: ++ is +, ?? is ?, and any other mix is *. This stays linear however long the run.
                 sb[^1] = q == t ? q : '*';
                 quantifier = sb[^1].ToString();
                 return;
@@ -86,10 +90,10 @@ internal static partial class Builtins
                             continue;
                         }
                     }
-                    if (bracketEscapes && pattern[j] == '\\' && j + 1 < n) { body.Append(pattern, j, 2); j += 2; continue; } // awk: \/ \] \. are escapes too
+                    if (bracketEscapes && pattern[j] == '\\' && j + 1 < n) { body.Append(pattern, j, 2); j += 2; continue; } // In awk, \/ \] \. are escapes too.
                     if (pattern[j] is '\\' or '[')
                     {
-                        body.Append('\\'); // backslash is literal in POSIX brackets
+                        body.Append('\\'); // A backslash is literal in POSIX brackets.
                     }
 
                     body.Append(pattern[j]);
@@ -107,8 +111,8 @@ internal static partial class Builtins
                 c = pattern[++i];
             }
 
-            bool op = escaped != extended && "(){}|+?".Contains(c); // operators: bare in ERE, escaped in BRE
-            bool leading = last == null || last is '^' or '(' or '|'; // a quantifier here is a literal
+            bool op = escaped != extended && "(){}|+?".Contains(c); // Operators are bare in ERE and escaped in BRE.
+            bool leading = last == null || last is '^' or '(' or '|'; // A quantifier here is a literal.
             if (escaped && c is '<' or '>')
             {
                 Atom(@"\b");
@@ -130,11 +134,11 @@ internal static partial class Builtins
             }
             else if (escaped && !"(){}|+?*".Contains(c))
             {
-                Atom("\\" + c); // \. \w \1 ...
+                Atom("\\" + c); // Escapes such as \. \w \1.
             }
             else
             {
-                Atom("(){}|+?*".Contains(c) ? "\\" + c : c.ToString()); // a literal, or . ^ $ as they are
+                Atom("(){}|+?*".Contains(c) ? "\\" + c : c.ToString()); // A literal, or . ^ $ as they are.
             }
 
             last = op && c is '(' or '|' ? c : escaped || c is '(' or '|' ? 'x' : c;
@@ -142,8 +146,12 @@ internal static partial class Builtins
         return sb.ToString();
     }
 
-    /// <summary>The end of an interval whose text starts at <paramref name="i"/> (after the "{"): the index of its "}" (of
-    /// "\}" in basic mode), or null when the text is not m, m, m,n or ,n.</summary>
+    /// <summary>
+    /// Finds the end of an interval whose text starts at <paramref name="i"/>, just after the "{".
+    /// </summary>
+    /// <returns>
+    /// The index of its "}" (of "\}" in basic mode), or <see langword="null"/> when the text is not m, m, m,n or ,n.
+    /// </returns>
     private static int? Interval(string p, int i, bool extended)
     {
         int j = i;
@@ -169,14 +177,17 @@ internal static partial class Builtins
     internal const string ClassSyntax = "character class syntax is [[:space:]], not [:space:]";
 
     /// <summary>
-    /// The error GNU grep/sed report for a malformed POSIX regex (basic unless extended), or null when it is valid.
-    /// grep is lenient where sed is not: in grep -E a stray ")" and a "{" that does not start a valid interval are literals.
+    /// Checks a POSIX regex (basic unless <paramref name="extended"/>) the way GNU grep and sed do.
     /// </summary>
+    /// <remarks>
+    /// grep is lenient where sed is not: in grep -E, a stray ")" and a "{" that does not start a valid interval are literals.
+    /// </remarks>
+    /// <returns>The error GNU grep or sed reports for a malformed pattern, or <see langword="null"/> when it is valid.</returns>
     internal static string? PosixRegexError(string p, bool extended, bool grep)
     {
         const string Content = @"Invalid content of \{\}", Unmatched = "Unmatched [, [^, [:, [., or [=";
         int n = p.Length, open = 0, closed = 0;
-        bool atStart = true; // an interval here has nothing to repeat
+        bool atStart = true; // An interval here has nothing to repeat.
         for (int i = 0; i < n;)
         {
             char c = p[i];
@@ -199,7 +210,7 @@ internal static partial class Builtins
                     j++;
                 }
 
-                char? low = null; // the character a following '-' starts a range from
+                char? low = null; // The character that a following '-' starts a range from.
                 while (j < n && p[j] != ']')
                 {
                     if (p[j] == '[' && j + 1 < n && p[j + 1] is ':' or '.' or '=')
@@ -228,7 +239,7 @@ internal static partial class Builtins
                     }
                     if (p[j] == '-' && low != null && j + 1 < n && p[j + 1] != ']')
                     {
-                        // the end may be a collating element: a-[.z.]
+                        // The end may be a collating element, as in a-[.z.].
                         bool collating = j + 3 < n && p[j + 1] == '[' && p[j + 2] == '.';
                         int endClose = collating ? p.IndexOf(".]", j + 3, StringComparison.Ordinal) : -1;
                         if (collating && endClose != j + 4)
@@ -289,7 +300,7 @@ internal static partial class Builtins
             else if (escaped != extended && c == '|') { atStart = true; continue; }
             else if (escaped != extended && c == '{' && !atStart)
             {
-                // {m} {m,} {m,n} {,n}; in grep -E anything else that is not obviously an interval is a literal "{"
+                // The forms are {m} {m,} {m,n} {,n}. In grep -E, anything else that is not obviously an interval is a literal "{".
                 bool lenient = extended && grep;
                 string end = extended ? "}" : @"\}";
                 int Num(ref int k)
@@ -347,7 +358,9 @@ internal static partial class Builtins
         return open > 0 ? @"Unmatched ( or \(" : null;
     }
 
-    /// <summary>Splits xargs input like GNU xargs: blanks separate items; quotes and backslashes protect them.</summary>
+    /// <summary>
+    /// Splits xargs input as GNU xargs does: blanks separate the items, and quotes and backslashes protect them.
+    /// </summary>
     private static List<string> XargsWords(string text)
     {
         var items = new List<string>();
@@ -393,9 +406,9 @@ internal static partial class Builtins
 
     private static Regex BuildRegex(List<string> patterns, bool extended, bool fixedString, bool ignoreCase, bool word = false, bool line = false, bool perl = false)
     {
-        // .NET has no \K ("keep"): a leading X\KY means the same as (?<=X)Y
+        // .NET has no \K ("keep"); a leading X\KY means the same as (?<=X)Y.
         static string Keep(string p) => p.IndexOf(@"\K", StringComparison.Ordinal) is var k and > 0 ? $"(?<={p[..k]}){p[(k + 2)..]}" : p;
-        // GNU reports every bad pattern, one line each; the shell adds the first "grep: "
+        // GNU reports every bad pattern, one line each; the shell adds the first "grep: ".
         var errors = fixedString || perl ? [] : patterns.Select(p => PosixRegexError(p, extended, grep: true)).OfType<string>().ToList();
         if (errors.Count > 0)
         {
@@ -420,7 +433,7 @@ internal static partial class Builtins
 
     private static (HashSet<int> Wanted, int OpenFrom) ParseList(string spec)
     {
-        // "1,3-5,7-" -> 1-based indexes {1,3,4,5} plus "everything from 7"
+        // "1,3-5,7-" becomes the 1-based indexes {1,3,4,5} plus "everything from 7".
         var result = new HashSet<int>();
         int openFrom = int.MaxValue;
         foreach (var part in spec.Split(','))
@@ -451,7 +464,10 @@ internal static partial class Builtins
         return (result, openFrom);
     }
 
-    /// <summary>comm and join: the lines of exactly two files (- is stdin), or null after reporting an unreadable one.</summary>
+    /// <summary>
+    /// Reads the inputs of comm and join: the lines of exactly two files, where - is standard input.
+    /// </summary>
+    /// <returns>The lines of each file, or <see langword="null"/> after reporting one that can't be read.</returns>
     private static List<List<string>>? TwoInputs(CommandContext ctx, List<string> files, char sep = '\n')
     {
         if (files.Count < 2)
@@ -506,7 +522,7 @@ internal static partial class Builtins
             ctx.Stdout.Write(string.Concat(output.Select(x => x + sep)));
             output.Clear();
         }
-        // notes line as file k's latest; true the first time file k is found out of order
+        // Notes the line as file k's latest, and returns true the first time file k is found out of order.
         bool Disorder(int k, string line)
         {
             bool bad = check && last[k] != null && GitCore.Ordinal.Compare(line, last[k]) < 0 && !unsorted[k];
@@ -558,7 +574,7 @@ internal static partial class Builtins
                 i++;
                 j++;
             }
-            if (bad.Count > 0 && strict)  // --check-order stops before the line out of order
+            if (bad.Count > 0 && strict)  // --check-order stops before the line that is out of order.
             {
                 Flush();
                 ctx.Stderr.WriteLine("comm: " + CommandSpec.Message("comm", "notSorted", ("n", (bad[0] + 1).ToString())));
@@ -570,7 +586,7 @@ internal static partial class Builtins
                 output.Add(indent[col] + line);
             }
 
-            foreach (var k in bad)  // otherwise the line goes out first, then the warning
+            foreach (var k in bad)  // Otherwise the line goes out first, then the warning.
             {
                 Flush();
                 ctx.Stderr.WriteLine("comm: " + CommandSpec.Message("comm", "notSorted", ("n", (k + 1).ToString())));
@@ -593,7 +609,7 @@ internal static partial class Builtins
     private static int JoinCmd(CommandContext ctx)
     {
         var a = Args.Parse(ctx.Args, CommandSpec.Of("join"));
-        var tab = a.Value('t') is { Length: > 0 } t0 ? t0 : null; // -t "" splits on blanks, as GNU join does
+        var tab = a.Value('t') is { Length: > 0 } t0 ? t0 : null; // -t "" splits on blanks, as GNU join does.
         if (tab is { Length: > 1 })
         {
             throw new ShellException(CommandSpec.Message("join", "multiCharTab", ("value", tab)));
@@ -601,7 +617,7 @@ internal static partial class Builtins
 
         static int FieldNo(string v) =>
             v.Length > 0 && v.All(char.IsAsciiDigit) && int.TryParse(v, out var n) && n >= 1 ? n - 1
-            : v.Length > 0 && v.All(char.IsAsciiDigit) && v.TrimStart('0').Length > 0 ? int.MaxValue  // past int: no line has that field
+            : v.Length > 0 && v.All(char.IsAsciiDigit) && v.TrimStart('0').Length > 0 ? int.MaxValue  // Past int, no line has that field.
             : throw new ShellException(CommandSpec.Message("join", "badField", ("value", v)));
         int k1 = 0, k2 = 0;
         if (a.Value('j') is { } jv)
@@ -663,7 +679,7 @@ internal static partial class Builtins
                 return line.Split(tab[0]).ToList();
             }
 
-            line = line.Trim(' ', '\t');  // GNU join's blanks: spaces and tabs only
+            line = line.Trim(' ', '\t');  // GNU join's blanks are spaces and tabs only.
             return line.Length > 0 ? Regex.Split(line, "[ \t]+").ToList() : [];
         }
         var left = lefts.Select(Fields).ToList();
@@ -710,7 +726,7 @@ internal static partial class Builtins
                 row.AddRange((f2 ?? []).Where((_, n) => n != k2));
             }
             lines.Add(string.Join(outSep, row));
-            if (lines.Count >= 1024)  // written as it goes: one repeated key can pair up into far more rows than fit in memory
+            if (lines.Count >= 1024)  // Written as it goes: one repeated key can pair up into far more rows than fit in memory.
             {
                 ctx.CancellationToken.ThrowIfCancellationRequested();
                 ctx.Stdout.Write(string.Concat(lines.Select(x => x + "\n")));
@@ -781,7 +797,7 @@ internal static partial class Builtins
     {
         shell.Register("grep", ctx =>
         {
-            // --include/--exclude/--exclude-dir and -e/-f may repeat, so pull them out before getopt-style parsing
+            // --include, --exclude, --exclude-dir, -e and -f may repeat, so pull them out before getopt-style parsing.
             var include = new List<Regex>(); var exclude = new List<Regex>(); var excludeDir = new List<Regex>();
             var rest = new List<string>();
             var patterns = new List<string>();
@@ -842,7 +858,7 @@ internal static partial class Builtins
                 patterns.Add(positional[0]);
                 positional.RemoveAt(0);
             }
-            patterns = patterns.SelectMany(p => p.Length > 0 ? p.Split('\n') : [p]).ToList(); // a pattern with newlines is several patterns
+            patterns = patterns.SelectMany(p => p.Length > 0 ? p.Split('\n') : [p]).ToList(); // A pattern with newlines is several patterns.
 
             bool recursive = a.Has('r') || a.Has('R');
             bool implicitDot = recursive && positional.Count == 0;
@@ -866,7 +882,7 @@ internal static partial class Builtins
             int after = int.Parse(a.Value('A') ?? a.Value('C') ?? "0"), before = int.Parse(a.Value('B') ?? a.Value('C') ?? "0");
             int maxCount = a.Value('m') is { } mc ? int.Parse(mc) : int.MaxValue;
 
-            // expand directories for -r
+            // Expand directories for -r.
             var files = new List<string>();
             int code = 1;
             bool error = false, walked = false;
@@ -875,7 +891,7 @@ internal static partial class Builtins
                 var abs = ctx.ResolvePath(f);
                 if (!ctx.Fs.IsDirectory(abs)) { files.Add(f); continue; }
                 walked = true;
-                var above = new HashSet<string>(StringComparer.Ordinal) { ctx.Fs.RealPath(abs, out _) ?? abs }; // the directories being walked
+                var above = new HashSet<string>(StringComparer.Ordinal) { ctx.Fs.RealPath(abs, out _) ?? abs }; // The directories being walked.
                 if (!recursive) { if (!a.Has('s')) { ctx.Stderr.WriteLine("grep: " + CommandSpec.Message("grep", "openFailed", ("file", f), ("errno", "Is a directory"))); } error = true; continue; }
                 void Walk(string dirAbs, string display)
                 {
@@ -884,12 +900,12 @@ internal static partial class Builtins
                     catch (ShellException) { if (!a.Has('s')) { ctx.Stderr.WriteLine("grep: " + CommandSpec.Message("grep", "openFailed", ("file", display), ("errno", "Permission denied"))); } error = true; return; }
                     foreach (var name in names)
                     {
-                        ctx.CancellationToken.ThrowIfCancellationRequested(); // -R can make the walk far bigger than the tree: the call's time limit
+                        ctx.CancellationToken.ThrowIfCancellationRequested(); // -R can make the walk far bigger than the tree, so honour the call's time limit.
                         var child = VirtualFileSystem.Normalize(dirAbs, name);
                         var childDisplay = display == "." && implicitDot ? name : display.TrimEnd('/') + "/" + name;
                         if (!a.Has('R') && ctx.Fs.IsSymlink(child))
                         {
-                            continue; // -r skips links it meets; -R follows them
+                            continue; // -r skips the links it meets; -R follows them.
                         }
 
                         if (ctx.Fs.IsDirectory(child))
@@ -919,8 +935,8 @@ internal static partial class Builtins
             bool showName = !a.Has('h') && (a.Has('H') || files.Count > 1 || walked);
             foreach (var (input, text) in Inputs(ctx, files, () => error = true, quiet: a.Has('s')))
             {
-                var name = input == "(standard input)" && a.Value('\u0007') is { } label ? label : input; // --label
-                bool binary = text.Contains('\0') && !a.Has('a'); // GNU grep's test: a NUL byte
+                var name = input == "(standard input)" && a.Value('\u0007') is { } label ? label : input; // --label.
+                bool binary = text.Contains('\0') && !a.Has('a'); // GNU grep's test for binary data is a NUL byte.
                 if (binary && a.Has('I'))
                 {
                     continue;
@@ -930,7 +946,7 @@ internal static partial class Builtins
                 var hits = new List<int>();
                 for (int i = 0; i < lines.Count && hits.Count < maxCount; i++)
                 {
-                    ctx.CancellationToken.ThrowIfCancellationRequested(); // one slow match per line can't add up past the time limit
+                    ctx.CancellationToken.ThrowIfCancellationRequested(); // One slow match per line can't add up past the time limit.
                     if (re.IsMatch(lines[i]) != a.Has('v'))
                     {
                         hits.Add(i);
@@ -984,7 +1000,7 @@ internal static partial class Builtins
             return error && !(a.Has('q') && code == 0) ? 2 : code;
         });
 
-        // Ubuntu's egrep and fgrep are scripts that run `grep -E` / `grep -F`, so messages say "grep:"
+        // Ubuntu's egrep and fgrep are scripts that run `grep -E` and `grep -F`, so their messages say "grep:".
         foreach (var (alias, flag) in new[] { ("egrep", "-E"), ("fgrep", "-F") })
         {
             shell.Register(alias, ctx => shell.Commands["grep"].Handler(
@@ -994,11 +1010,11 @@ internal static partial class Builtins
         CommandHandler headTail = ctx =>
         {
             bool head = ctx.Name == "head";
-            // shortcut: tail -f/-F print what is there and return instead of following (nothing else writes the file)
+            // shortcut: tail -f and -F print what is there and return instead of following, since nothing else writes the file.
             var a = Args.Parse(Args.NumericShorthand(ctx.Args), CommandSpec.Of(ctx.Name));
             if (a.Value('n') is { } lines0)
             {
-                CountArg(ctx.Name, lines0, "lines"); // a bad count is reported before any file is opened
+                CountArg(ctx.Name, lines0, "lines"); // A bad count is reported before any file is opened.
             }
 
             if (a.Value('c') is { } bytes0)
@@ -1016,7 +1032,7 @@ internal static partial class Builtins
                     ctx.Stdout.WriteLine((k > 0 ? "\n" : "") + $"==> {name} <==");
                 }
 
-                if (a.Value('c') is { } bytes) // byte counts
+                if (a.Value('c') is { } bytes) // Byte counts.
                 {
                     int n = CountArg(ctx.Name, bytes, "bytes");
                     byte[] chunk = head
@@ -1040,7 +1056,7 @@ internal static partial class Builtins
                 }
 
                 var output = string.Concat(pick.Select(l => l + "\n"));
-                // the file's last line had no newline, and neither does the output
+                // The file's last line had no newline, and neither does the output.
                 if (pick.Count > 0 && !text.EndsWith('\n') && (!head || pick.Count == lines.Count))
                 {
                     output = output[..^1];
@@ -1061,7 +1077,8 @@ internal static partial class Builtins
             int code = 0;
             long tl = 0, tw = 0, tc = 0;
             var inputs = InputBytes(ctx, a.Positional, () => code = 1).ToList();
-            // GNU pads every column to one width: none for a single count of a single file, 7 for stdin, else the total size
+            // GNU pads every column to one width: none for a single count of a single file, 7 for stdin, and otherwise the
+            // width of the total size.
             int width = selected.Count(x => x) == 1 && a.Positional.Count <= 1 ? 1
                 : inputs.Any(i => i.Name == "(standard input)") ? 7
                 : inputs.Sum(i => (long)i.Text.Length).ToString(CultureInfo.InvariantCulture).Length;
@@ -1151,7 +1168,7 @@ internal static partial class Builtins
             var spec = chars ?? a.Value('f') ?? throw new UsageException(CommandSpec.Message("cut", "listRequired"));
             var (wantedSet, openFrom) = ParseList(spec);
             bool complement = a.Has('z');
-            var outDelim = a.Value('\u0002'); // --output-delimiter (long only)
+            var outDelim = a.Value('\u0002'); // --output-delimiter, which has only a long form.
             IEnumerable<string> Pick(IReadOnlyList<string> items) =>
                 items.Where((_, i) => (i + 1 >= openFrom || wantedSet.Contains(i + 1)) != complement);
             int code = 0;
@@ -1188,7 +1205,7 @@ internal static partial class Builtins
             bool complement = a.Has('c') || a.Has('C');
             bool InSet1(char ch) => set1.Contains(ch) != complement;
             bool translate = set2.Length > 0 && !a.Has('d');
-            Func<char, bool> squeeze = set2.Length > 0 ? set2.Contains : InSet1; // -s applies to the last set given
+            Func<char, bool> squeeze = set2.Length > 0 ? set2.Contains : InSet1; // -s applies to the last set given.
             var sb = new StringBuilder();
             foreach (var ch in ctx.StdinText)
             {
@@ -1241,7 +1258,7 @@ internal static partial class Builtins
 
         shell.Register("xargs", async ctx =>
         {
-            // -I, -n, ... take a value that may be a separate argument
+            // -I, -n and the like take a value that may be a separate argument.
             var opts = new List<string>();
             int i = 0;
             for (; i < ctx.Args.Count && ctx.Args[i].StartsWith('-') && ctx.Args[i] != "-"; i++)
@@ -1260,7 +1277,7 @@ internal static partial class Builtins
             }
 
             var input = a.Value('a') is { } file ? ctx.Fs.ReadAllText(ctx.ResolvePath(file)) : ctx.StdinText;
-            // shortcut: -P is accepted but commands run one after another (output order stays deterministic).
+            // shortcut: -P is accepted, but the commands run one after another, so the output order stays deterministic.
             var replace = a.Value('I');
             List<List<string>> groups;
             if (replace != null || a.Value('L') != null)
@@ -1318,7 +1335,7 @@ internal static partial class Builtins
                     return 0;
                 }
 
-                groups.Add([]); // like GNU xargs, run the command once even with no input
+                groups.Add([]); // Like GNU xargs, run the command once even with no input.
             }
             int code = 0;
             foreach (var group in groups)
@@ -1409,7 +1426,7 @@ internal static partial class Builtins
             int dashes = a.Positional.Count(f => f == "-");
             if (dashes > 1 && !a.Has('s'))
             {
-                // several "-" operands take turns reading lines from stdin (seq 6 | paste - - -)
+                // Several "-" operands take turns reading lines from standard input (seq 6 | paste - - -).
                 var stdinLines = SplitLines(ctx.StdinText);
                 columns = [];
                 int k = 0;
@@ -1531,7 +1548,7 @@ internal static partial class Builtins
             var items = new List<string>();
             for (long k = 0; ; k++)
             {
-                double x = first + k * step; // not a running sum, so 0.1 steps don't drift
+                double x = first + k * step; // Not a running sum, so 0.1 steps don't drift.
                 if (!(step > 0 ? x <= last + 1e-9 : x >= last - 1e-9))
                 {
                     break;
@@ -1612,7 +1629,9 @@ internal static class Sort
         return v;
     }
 
-    /// <summary>A comparable key value: a string, a double, or a version (list of number/text chunks).</summary>
+    /// <summary>
+    /// Makes a comparable key value: a string, a double, or a version (a list of number and text chunks).
+    /// </summary>
     private static IComparable Value(string text, string opts)
     {
         if (opts.Contains('b'))
@@ -1773,7 +1792,7 @@ internal static class Sort
             named.AddRange(Builtins.Inputs(ctx, [f], () => code = 2));
             if (code != 0)
             {
-                return code; // sort stops at the first file it can't read
+                return code; // sort stops at the first file it can't read.
             }
         }
         var items = named.SelectMany(i => Builtins.SplitLines(i.Text)).Select(l => (Line: l, Values: keys.Select(k => Value(Extract(l, k), k.Opts)).ToArray())).ToList();
@@ -1795,7 +1814,7 @@ internal static class Sort
             return 0;
         }
         var comparer = Comparer<(string Line, IComparable[] Values)>.Create(Compare);
-        var sorted = items.OrderBy(x => x, comparer).ToList(); // OrderBy is stable, like Python's sort
+        var sorted = items.OrderBy(x => x, comparer).ToList(); // OrderBy is stable, like Python's sort.
         if (a.Has('u'))
         {
             sorted = sorted.Where((x, i) => i == 0 || Compare(sorted[i - 1], x) != 0).ToList();

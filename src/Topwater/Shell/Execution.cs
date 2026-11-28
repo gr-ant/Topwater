@@ -1,6 +1,6 @@
 // Copyright (c) Grant Miller. Licensed under the MIT License.
 
-// Shell: scripts, lists, jobs, pipelines, compound commands and [[ ]]. See docs/architecture.md.
+// The shell's execution of scripts, lists, jobs, pipelines, compound commands and [[ ]]. See docs/architecture.md.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -16,8 +16,11 @@ public sealed partial class Shell
 {
     // ---------- scripts ----------
 
-    /// <param name="process">Set for a new bash process: it sees only exported variables and functions.</param>
-    /// <param name="sourced">The file `source` is running, for BASH_SOURCE.</param>
+    /// <summary>
+    /// Parses and runs the text of a script.
+    /// </summary>
+    /// <param name="process">Set for a new bash process, which sees only exported variables and functions.</param>
+    /// <param name="sourced">The file that <c>source</c> is running, for <c>BASH_SOURCE</c>.</param>
     internal async Task<int> RunScriptTextAsync(string text, Io io, bool subshell, CancellationToken ct, List<string>? positional = null,
         NewProcess? process = null, string? sourced = null, bool eval = false, bool substitution = false)
     {
@@ -77,7 +80,7 @@ public sealed partial class Shell
             }
             var saved = this.SaveState();
             this.Traps = [];
-            io = io with { Out = new SwitchWriter(io.Out), Err = new SwitchWriter(io.Err) }; // `exec >file` in a script ends with it
+            io = io with { Out = new SwitchWriter(io.Out), Err = new SwitchWriter(io.Err) }; // An `exec >file` in a script ends with the script.
             if (process != null)
             {
                 this.BecomeNewProcess(process);
@@ -91,7 +94,7 @@ public sealed partial class Shell
             int outerSubshell = this._subshell;
             if (process != null)
             {
-                this._subshell = 0; // a new bash ends with its own status (127 for set -u), not a subshell's 1
+                this._subshell = 0; // A new bash ends with its own status (127 for set -u), not a subshell's 1.
             }
 
             try
@@ -105,7 +108,7 @@ public sealed partial class Shell
                 finally { await this.RunExitTrapAsync(io, ct).ConfigureAwait(false); }
             }
             catch (ExitSignal e) { return e.Code; }
-            catch (LineAbort) { return 1; } // $(...) ends with the bad substitution
+            catch (LineAbort) { return 1; } // $(...) ends with the bad substitution.
             finally { this._subshell = outerSubshell; this.RestoreState(saved); }
         }
         finally
@@ -118,7 +121,10 @@ public sealed partial class Shell
         }
     }
 
-    /// <summary>What a child bash inherits: exported variables (not their other attributes) and exported functions, no arrays, aliases or options.</summary>
+    /// <summary>
+    /// Runs the login files. A child bash inherits exported variables (but not their other attributes) and exported functions;
+    /// it gets no arrays, aliases or options.
+    /// </summary>
     private async Task SourceLoginFilesAsync(Io io, CancellationToken ct)
     {
         var home = this.Environment.GetValueOrDefault("HOME", "");
@@ -183,8 +189,8 @@ public sealed partial class Shell
         public int Umask { get; init; }
     }
 
-    // arrays are shared with the saved state and copied on first write (see Writable), so a subshell or
-    // pipeline stage doesn't copy every element just to start
+    // Arrays are shared with the saved state and copied on first write (see Writable), so a subshell or a
+    // pipeline stage doesn't copy every element just to start.
     private State SaveState()
     {
         this._epoch = NextEpoch();
@@ -199,7 +205,7 @@ public sealed partial class Shell
         this._subshell--;
         this.Fs.Umask = s.Umask;
         (this.Noglob, this.Xtrace, this.Noclobber, this._ifsUnset) = s.Flags;
-        this._variableChars = s.VariableChars; // was a bound for the state coming back
+        this._variableChars = s.VariableChars; // This was a bound for the state coming back.
         this.VarAttrs = s.Attrs;
         this.Arrays = s.Arrays;
         this.Environment = s.Env;
@@ -217,7 +223,9 @@ public sealed partial class Shell
 
     // ---------- lists ----------
 
-    /// <summary>A script's top level (a call, bash -c, a script file): a bad substitution drops the rest of its line only.</summary>
+    /// <summary>
+    /// Runs a script's top level (a call, <c>bash -c</c>, a script file), where a bad substitution drops only the rest of its line.
+    /// </summary>
     private async Task<int> ExecTopLevelAsync(Script script, Io io, CancellationToken ct)
     {
         int code = 0, skip = 0;
@@ -242,7 +250,7 @@ public sealed partial class Shell
         foreach (var item in script.Items)
         {
             if (item.Background) { code = await this.ExecBackgroundAsync(item with { Background = false }, io, ct).ConfigureAwait(false); continue; }
-            // every command but the last of an && / || list is a condition: set -e and the ERR trap ignore it
+            // Every command but the last of an && or || list is a condition, which set -e and the ERR trap ignore.
             code = await this.ExecListPipelineAsync(item.First, item.Rest.Count > 0, io, ct).ConfigureAwait(false);
             int lastRun = 0;
             bool negated = item.First.Negate;
@@ -268,7 +276,7 @@ public sealed partial class Shell
                 }
                 if (this.Errexit)
                 {
-                    throw new ExitSignal(code); // set -e: never inside if/while conditions
+                    throw new ExitSignal(code); // set -e never applies inside if or while conditions.
                 }
             }
         }
@@ -290,9 +298,11 @@ public sealed partial class Shell
     // ---------- jobs ----------
 
     /// <summary>
-    /// cmd &amp;: runs now, to completion, in a subshell; $! gets a job id that `wait` reports its status for.
-    /// shortcut: jobs run in order, not concurrently; run them truly in parallel if agents start relying on overlap.
+    /// Runs <c>cmd &amp;</c> now, to completion, in a subshell. <c>$!</c> gets a job id whose status <c>wait</c> reports.
     /// </summary>
+    /// <remarks>
+    /// shortcut: Jobs run in order, not concurrently; run them truly in parallel if agents start relying on overlap.
+    /// </remarks>
     private async Task<int> ExecBackgroundAsync(AndOr item, Io io, CancellationToken ct)
     {
         var saved = this.SaveState();
@@ -307,14 +317,20 @@ public sealed partial class Shell
         return 0;
     }
 
-    /// <summary>`wait [id]`: the job's exit status (it has already finished), 127 for an unknown id.</summary>
+    /// <summary>
+    /// Gets the result of <c>wait [id]</c>: the job's exit status (the job has already finished), or 127 for an unknown id.
+    /// </summary>
     internal int WaitFor(int pid) => this._jobs.Remove(pid, out var code) ? code : 127;
 
-    /// <summary>`wait -n`: the status of the next finished job (the oldest), or 127 when there are none.</summary>
+    /// <summary>
+    /// Gets the result of <c>wait -n</c>: the status of the next finished job (the oldest), or 127 when there are none.
+    /// </summary>
     internal int WaitNext() => this._jobs.Count == 0 ? 127 : this.WaitFor(this._jobs.Keys.Min());
     internal bool IsJob(int pid) => this._jobs.ContainsKey(pid);
 
-    /// <summary>`wait` with no arguments: every job has finished; forget them.</summary>
+    /// <summary>
+    /// Handles <c>wait</c> with no arguments: every job has finished, so they are all forgotten.
+    /// </summary>
     internal void ForgetJobs() => this._jobs.Clear();
 
     // ---------- pipelines ----------
@@ -335,7 +351,7 @@ public sealed partial class Shell
             return await this.RunPipelineAsync(p, io, ct).ConfigureAwait(false);
         }
 
-        this._condDepth++; // like a condition, a negated pipeline is exempt from set -e
+        this._condDepth++; // Like a condition, a negated pipeline is exempt from set -e.
         int code;
         try { code = await this.RunPipelineAsync(p, io, ct).ConfigureAwait(false); }
         finally { this._condDepth--; }
@@ -351,7 +367,7 @@ public sealed partial class Shell
         for (int k = 0; k < p.Commands.Count; k++)
         {
             bool last = k == p.Commands.Count - 1;
-            // shortcut: pipeline stages run one after another with buffered text; stream if huge outputs or infinite producers matter.
+            // shortcut: Pipeline stages run one after another with buffered text; stream if huge outputs or infinite producers matter.
             var output = last ? io.Out : new CappedWriter(this);
             var stage = io with { Stdin = input, Out = output };
             if (p.Commands.Count == 1)
@@ -360,14 +376,14 @@ public sealed partial class Shell
             }
             else if (last)
             {
-                // shortcut: the last stage keeps its variables (bash's lastpipe), so `cmd | while read` loops can count; only `exit` is contained
+                // shortcut: The last stage keeps its variables (bash's lastpipe), so `cmd | while read` loops can count; only `exit` is contained.
                 try { code = await this.ExecCommandAsync(p.Commands[k], stage, ct).ConfigureAwait(false); }
                 catch (ExitSignal e) { code = e.Code; }
                 catch (LineAbort) { code = 1; }
             }
             else
             {
-                // every stage but the last is a subshell: `exit`, `cd` and assignments stay inside it
+                // Every stage but the last is a subshell, so `exit`, `cd` and assignments stay inside it.
                 var saved = this.SaveState();
                 try { code = await this.ExecCommandAsync(p.Commands[k], stage, ct).ConfigureAwait(false); }
                 catch (ExitSignal e) { code = e.Code; }
@@ -399,7 +415,7 @@ public sealed partial class Shell
 
     private async Task<int> ExecCommandAsync(Command cmd, Io io, CancellationToken ct)
     {
-        // a stack overflow can't be caught in .NET and would take the host process down
+        // A stack overflow can't be caught in .NET and would take the host process down.
         if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
         {
             throw new LimitExceeded("maximum nesting level exceeded", "nesting");
@@ -412,7 +428,7 @@ public sealed partial class Shell
 
         if (cmd.Line > 0)
         {
-            this._lineno = cmd.Line; // a failed redirection reports this line too
+            this._lineno = cmd.Line; // A failed redirection reports this line too.
         }
 
         var sinks = new List<FileSink>();
@@ -459,7 +475,7 @@ public sealed partial class Shell
             }
             if (this._mounts.Items.Count > 0 && DateTime.UtcNow < this._callDeadline)
             {
-                await this._mounts.SettleAsync(io.Err).ConfigureAwait(false); // live mode: what the command and its redirections wrote
+                await this._mounts.SettleAsync(io.Err).ConfigureAwait(false); // In live mode, settle what the command and its redirections wrote.
             }
         }
         return code;
@@ -501,7 +517,10 @@ public sealed partial class Shell
         return c.Else != null ? await this.ExecScriptAsync(c.Else, io, ct).ConfigureAwait(false) : 0;
     }
 
-    /// <summary>Runs a loop body; returns (exit code, true if `break`).</summary>
+    /// <summary>
+    /// Runs a loop body.
+    /// </summary>
+    /// <returns>The exit code, and whether the body ran <c>break</c>.</returns>
     private async Task<(int Code, bool Break)> LoopBodyAsync(Script body, Io io, CancellationToken ct)
     {
         this.LoopDepth++;
@@ -521,7 +540,7 @@ public sealed partial class Shell
     private void CheckIterations(ref int n, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        // nested loops multiply, so one tool call also has a total budget (10x the single-loop cap)
+        // Nested loops multiply, so one tool call also has a total budget (10 times the single-loop cap).
         const string Instead = "process the whole input with one command (awk, sed, xargs) instead of a shell loop";
         if (++n > this.Options.MaxLoopIterations)
         {
@@ -544,7 +563,7 @@ public sealed partial class Shell
                 break;
             }
 
-            this.CheckIterations(ref n, ct); // counts body runs, so a loop of exactly the limit still finishes
+            this.CheckIterations(ref n, ct); // This counts body runs, so a loop of exactly the limit still finishes.
             var (c, brk) = await this.LoopBodyAsync(l.Body, io, ct).ConfigureAwait(false);
             code = c;
             if (brk)
@@ -573,7 +592,10 @@ public sealed partial class Shell
         return code;
     }
 
-    /// <summary>select: the menu and the PS3 prompt go to stderr, choices come from stdin, until `break` or end of input.</summary>
+    /// <summary>
+    /// Runs <c>select</c>: the menu and the PS3 prompt go to standard error and the choices come from standard input, until
+    /// <c>break</c> or the end of the input.
+    /// </summary>
     private async Task<int> ExecSelectAsync(ForCommand f, Io io, CancellationToken ct)
     {
         var items = f.Items == null ? this.Positional.ToList() : await this.ExpandWordsAsync(f.Items, io, ct).ConfigureAwait(false);
@@ -594,7 +616,7 @@ public sealed partial class Shell
             this.CheckIterations(ref n, ct);
             if (menu = line.Trim().Length == 0)
             {
-                continue; // an empty answer shows the menu again
+                continue; // An empty answer shows the menu again.
             }
 
             this.SetVar("REPLY", line);
@@ -664,7 +686,7 @@ public sealed partial class Shell
                 return code;
             }
 
-            fallThrough = terminator == ";&"; // ;;& goes on testing the next patterns
+            fallThrough = terminator == ";&"; // A ;;& terminator goes on testing the next patterns.
         }
         return code;
     }
@@ -672,7 +694,9 @@ public sealed partial class Shell
 
 // ---------- conditional expressions ----------
 
-/// <summary>Evaluates [[ ... ]].</summary>
+/// <summary>
+/// Evaluates a <c>[[ ... ]]</c> conditional expression.
+/// </summary>
 internal sealed class CondEvaluator(Shell shell, List<Word> items, Shell.Io io, CancellationToken ct)
 {
     private static readonly HashSet<string> s_unary = ["-z", "-n", "-e", "-f", "-d", "-s", "-r", "-w", "-x", "-L", "-h", "-a", "-v", "-o", "-t", "-b", "-c", "-p", "-S", "-g", "-u", "-k", "-O", "-G", "-N"];
@@ -714,7 +738,7 @@ internal sealed class CondEvaluator(Shell shell, List<Word> items, Shell.Io io, 
     private async Task<bool> NotAsync()
     {
         bool negate = false;
-        while (this.IsOp("!")) { this._p++; negate = !negate; } // a loop: a limit thrown through 100,000 awaits takes minutes to unwind
+        while (this.IsOp("!")) { this._p++; negate = !negate; } // A loop, because a limit thrown through 100,000 awaits takes minutes to unwind.
         return negate != await this.PrimaryAsync().ConfigureAwait(false);
     }
 
@@ -722,7 +746,7 @@ internal sealed class CondEvaluator(Shell shell, List<Word> items, Shell.Io io, 
     {
         if (this.IsOp("("))
         {
-            // a stack overflow can't be caught; a fixed depth stops long before it, and unwinds quickly
+            // A stack overflow can't be caught, so a fixed depth stops long before it and unwinds quickly.
             if (++this._depth > MaxDepth)
             {
                 throw new LimitExceeded("maximum nesting level exceeded", "nesting");
@@ -767,7 +791,7 @@ internal sealed class CondEvaluator(Shell shell, List<Word> items, Shell.Io io, 
                     bool match = Glob.ToRegex(await shell.PatternAsync(right, io, ct).ConfigureAwait(false), shell.Shopts.Contains("nocasematch"), slashes: true).IsMatch(l);
                     return op == "!=" ? !match : match;
                 case "=~":
-                    // quoted parts of the regex match literally
+                    // Quoted parts of the regular expression match literally.
                     var reText = new StringBuilder();
                     foreach (var part in right.Parts)
                     {
@@ -778,7 +802,7 @@ internal sealed class CondEvaluator(Shell shell, List<Word> items, Shell.Io io, 
                     try
                     {
                         var m = Glob.Cached(Builtins.PosixToNet(re, extended: true), shell.Shopts.Contains("nocasematch") ? RegexOptions.IgnoreCase : RegexOptions.None, Shell.RegexTimeout).Match(l);
-                        // BASH_REMATCH: the whole match, then each group; emptied when nothing matches
+                        // BASH_REMATCH holds the whole match, then each group; it is emptied when nothing matches.
                         var groups = new ShellArray(false);
                         if (m.Success)
                         {

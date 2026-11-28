@@ -15,7 +15,10 @@ internal static partial class Git
 {
     // ---------- revisions ----------
 
-    /// <summary>A revision -> object id. Throws badRevision when it names nothing.</summary>
+    /// <summary>
+    /// Resolves a revision to an object id.
+    /// </summary>
+    /// <exception cref="GitException">The revision names nothing (the badRevision message).</exception>
     private static string Resolve(Repo repo, string spec)
     {
         var sha = TryResolve(repo, spec);
@@ -27,7 +30,9 @@ internal static partial class Git
         return sha;
     }
 
-    /// <summary>rev:path where rev exists but path does not gets its own message.</summary>
+    /// <summary>
+    /// Reports a rev:path where the revision exists but the path does not, which gets its own message.
+    /// </summary>
     private static void MissingPath(Repo repo, string spec)
     {
         int c = spec.IndexOf(':');
@@ -196,8 +201,13 @@ internal static partial class Git
         return hits.Count > 0 ? hits[0] : null;
     }
 
-    /// <summary>(HEAD is still there, what to call it) for a detached HEAD: the ref the last checkout named, else the commit
-    /// it went to, from the HEAD reflog; git says 'detached at' while HEAD has not moved since and 'detached from' after.</summary>
+    /// <summary>
+    /// Finds what to call a detached HEAD, and whether HEAD is still there.
+    /// </summary>
+    /// <remarks>
+    /// The name is the ref the last checkout named, or else the commit it went to, taken from the HEAD reflog. git says
+    /// 'detached at' while HEAD has not moved since, and 'detached from' after it has.
+    /// </remarks>
     private static (bool At, string Name) DetachedName(Repo repo)
     {
         var head = repo.Head() ?? "";
@@ -224,7 +234,10 @@ internal static partial class Git
         return (true, Abbrev(head));
     }
 
-    /// <summary>(name to show, ref) of a branch's upstream, from branch.&lt;name&gt;.remote and .merge (as git clone sets them).</summary>
+    /// <summary>
+    /// Gets the name to show and the ref of a branch's upstream, from branch.&lt;name&gt;.remote and .merge (as git clone
+    /// sets them).
+    /// </summary>
     private static (string Name, string Ref)? Upstream(Repo repo, string branch)
     {
         var cfg = repo.Config();
@@ -238,11 +251,17 @@ internal static partial class Git
         {
             return (merge[11..], merge);
         }
-        // shortcut: assumes the default fetch refspec (refs/remotes/<remote>/*) that clone writes; read remote.<name>.fetch if others show up
+        // shortcut: this assumes the default fetch refspec (refs/remotes/<remote>/*) that clone writes. Read
+        // remote.<name>.fetch if others show up.
         return ($"{remote}/{merge[11..]}", $"refs/remotes/{remote}/{merge[11..]}");
     }
 
-    /// <summary>The branch &lt;name&gt;@{u} asks about (HEAD and "" mean the current one); refuses as git does when there is none.</summary>
+    /// <summary>
+    /// Gets the branch that &lt;name&gt;@{u} asks about, where HEAD and "" mean the current one.
+    /// </summary>
+    /// <remarks>
+    /// When there is no such branch, this refuses as git does.
+    /// </remarks>
     private static string UpstreamBranch(Repo repo, string name)
     {
         string b;
@@ -266,7 +285,9 @@ internal static partial class Git
         return b;
     }
 
-    /// <summary>(upstream name, commits ahead, commits behind, upstream gone) for a branch with an upstream.</summary>
+    /// <summary>
+    /// Gets the upstream name, the commits ahead and behind, and whether the upstream is gone, for a branch with an upstream.
+    /// </summary>
     private static (string Name, int Ahead, int Behind, bool Gone)? Tracking(Repo repo, string branch)
     {
         var up = Upstream(repo, branch);
@@ -287,7 +308,9 @@ internal static partial class Git
         return (up.Value.Name, a.Count(x => !b.Contains(x)), b.Count(x => !a.Contains(x)), false);
     }
 
-    /// <summary>The 'Your branch is ...' lines git status and checkout print.</summary>
+    /// <summary>
+    /// Builds the 'Your branch is ...' lines that git status and checkout print.
+    /// </summary>
     private static string? TrackingText(Repo repo, string branch)
     {
         if (Tracking(repo, branch) is not { } t)
@@ -320,7 +343,9 @@ internal static partial class Git
         return M("upToDate", ("upstream", t.Name));
     }
 
-    /// <summary>(upstream name, 'ahead 1, behind 2' or 'gone' or '') for status -sb and branch -vv.</summary>
+    /// <summary>
+    /// Gets the upstream name and a brief state ('ahead 1, behind 2', 'gone' or '') for status -sb and branch -vv.
+    /// </summary>
     private static (string Name, string Brief)? TrackingBrief(Repo repo, string branch)
     {
         if (Tracking(repo, branch) is not { } t)
@@ -347,7 +372,10 @@ internal static partial class Git
         return (t.Name, string.Join(", ", parts));
     }
 
-    /// <summary>[(name below refs/remotes/, commit, symbolic target below refs/remotes/ or null)] sorted by name.</summary>
+    /// <summary>
+    /// Lists the remote branches, sorted by name: each one's name below refs/remotes/, its commit, and its symbolic target
+    /// below refs/remotes/ (or <see langword="null"/>).
+    /// </summary>
     private static List<(string Name, string? Sha, string? Sym)> RemoteBranches(Repo repo)
     {
         var rows = repo.Refs("refs/remotes/").Select(r => (r.Name[13..], (string?)r.Sha, (string?)null)).ToList();
@@ -386,7 +414,10 @@ internal static partial class Git
         return null;
     }
 
-    /// <summary>Follows tags (and commit -> tree) until an object of kind want ('commit', 'tree', 'any' = not a tag).</summary>
+    /// <summary>
+    /// Follows tags (and commit to tree) until it reaches an object of the kind <paramref name="want"/> names: 'commit',
+    /// 'tree', or 'any' for anything that is not a tag.
+    /// </summary>
     private static string? Peel(Repo repo, string? sha, string want)
     {
         for (int i = 0; i < 16; i++)
@@ -477,7 +508,10 @@ internal static partial class Git
         return seen;
     }
 
-    /// <summary>A best common ancestor: a shared ancestor that is not itself an ancestor of another shared one (newest if several).</summary>
+    /// <summary>
+    /// Finds a best common ancestor: a shared ancestor that is not itself an ancestor of another shared one (the newest, if
+    /// there are several).
+    /// </summary>
     private static string? MergeBase(Repo repo, string a, string b)
     {
         var common = Ancestors(repo, [a]);
@@ -492,7 +526,10 @@ internal static partial class Git
         return best.Count > 0 ? WalkOrder(repo, best)[0] : null;
     }
 
-    /// <summary>Commits reachable from starts, newest commit date first (ties: first seen first), each once.</summary>
+    /// <summary>
+    /// Lists the commits reachable from <paramref name="starts"/>, each once, newest commit date first (on a tie, the first
+    /// seen comes first).
+    /// </summary>
     private static List<string> WalkOrder(Repo repo, IEnumerable<string> starts, HashSet<string>? limitSet = null)
     {
         var heap = new PriorityQueue<string, (long, long)>();
@@ -535,11 +572,13 @@ internal static partial class Git
 
     // ---------- the command ----------
 
-    /// <summary>One git invocation: the shell context, the directory it works from (after -C) and -c overrides.</summary>
+    /// <summary>
+    /// Represents one git invocation: the shell context, the directory it works from (after -C), and the -c overrides.
+    /// </summary>
     private sealed class Cmd(CommandContext ctx, string cwd, List<(string, string)> overrides)
     {
         public readonly CommandContext Ctx = ctx;
-        public string Cwd = cwd;  // bisect run follows the shell when the command deleted it
+        public string Cwd = cwd;  // bisect run follows the shell when the command deleted it.
         public readonly List<(string Key, string Value)> Overrides = overrides;
         private Repo? _repo;
         public Dictionary<string, List<string>>? Decor;
@@ -655,8 +694,10 @@ internal static partial class Git
             return $"{name} <{email}> {epoch} {zone}";
         }
 
-        /// <summary>No message was given: with GIT_EDITOR / core.editor / VISUAL / EDITOR set to true or :, keep the existing
-        /// message (amend, merge); otherwise say why no editor can open.</summary>
+        /// <summary>
+        /// Handles a missing message. When GIT_EDITOR, core.editor, VISUAL or EDITOR is set to true or :, the existing message
+        /// is kept (amend, merge); otherwise the error says why no editor can open.
+        /// </summary>
         public string EditorError(string? existing = null)
         {
             var editor = Truthy(this.Env("GIT_EDITOR")) ?? Truthy(this.Config("core.editor")) ?? Truthy(this.Env("VISUAL")) ?? this.Env("EDITOR");
@@ -669,12 +710,17 @@ internal static partial class Git
         }
     }
 
-    /// <summary>Newlines and angle brackets would break the commit header, so they go, as in git.</summary>
+    /// <summary>
+    /// Removes newlines and angle brackets, which would break the commit header, as git does.
+    /// </summary>
     private static string CleanIdent(string s) => new string(s.Where(c => c is not ('<' or '>' or '\n' or '\r')).ToArray()).Trim();
 
     private static bool ValidHeadTarget(string target) => target.StartsWith("refs/") && target.Split('/').All(part => part is not ("" or "." or ".."));
 
-    /// <summary>A HEAD that names neither a commit nor a ref under refs/ makes the directory not a repository, as in git.</summary>
+    /// <summary>
+    /// Checks the HEAD file. As in git, a HEAD that names neither a commit nor a ref under refs/ makes the directory not a
+    /// repository.
+    /// </summary>
     private static bool ValidHead(VirtualFileSystem fs, string path)
     {
         if (fs.Stat(path).Size > 4096)
@@ -775,7 +821,7 @@ internal static partial class Git
         var g = new Cmd(ctx, cwd, overrides);
         try
         {
-            // bisect run awaits the commands it runs
+            // bisect run awaits the commands it runs.
             return s_asyncHandlers.TryGetValue(sub, out var run) ? await run(g, rest).ConfigureAwait(false) : s_handlers[sub](g, rest);
         }
         catch (RegexMatchTimeoutException e)
@@ -814,7 +860,10 @@ internal static partial class Git
 
     // ---------- shared pieces: comparing trees, the index and the work tree ----------
 
-    /// <summary>specs are paths from the top ('' = everything); a spec matches itself, anything below it, or as a glob.</summary>
+    /// <summary>
+    /// Determines whether a path matches the pathspecs. The specs are paths from the top ('' means everything), and a spec
+    /// matches itself, anything below it, or as a glob.
+    /// </summary>
     private static bool PathspecMatch(IReadOnlyList<string>? specs, string path)
     {
         if (specs == null)
@@ -849,9 +898,14 @@ internal static partial class Git
 
     private static string Kind(string mode) => mode == "120000" ? "l" : "f";
 
-    /// <summary>[(status, old path, new path)] between two {path: (mode, sha)} maps, exact renames paired, sorted by path.</summary>
-    /// <remarks>A removed and an added path with the same contents pair up as a rename ("R"); with load(side, path) -> bytes,
-    /// so do ones at least half alike ("R075": the similarity in percent).</remarks>
+    /// <summary>
+    /// Lists the changes (status, old path, new path) between two {path: (mode, sha)} maps, sorted by path, with exact renames
+    /// paired.
+    /// </summary>
+    /// <remarks>
+    /// A removed and an added path with the same contents pair up as a rename ("R"). When <paramref name="load"/> is given
+    /// (side, path to bytes), paths that are at least half alike pair up too ("R075", with the similarity in percent).
+    /// </remarks>
     private static List<Change> DiffFiles(FileMap a, FileMap b, IReadOnlyList<string>? specs = null, Func<string, string, byte[]>? load = null)
     {
         var output = new List<Change>();
@@ -937,9 +991,11 @@ internal static partial class Git
         return output;
     }
 
-    private const long RenamePairs = 10_000;  // removed x added paths compared for inexact renames
+    private const long RenamePairs = 10_000;  // The most removed-by-added path pairs compared for inexact renames.
 
-    /// <summary>Content split into pieces that end at a newline or after 64 bytes, counted, for rename similarity.</summary>
+    /// <summary>
+    /// Splits content into pieces that end at a newline or after 64 bytes, and counts them, for rename similarity.
+    /// </summary>
     private static (Dictionary<string, int> Counts, int Length) ChunkCounts(byte[] data)
     {
         var counts = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -1054,7 +1110,7 @@ internal static partial class Git
         var output = new List<string>();
         int count = 0;
         bool HasFiles(string rel) => repo.Walk(rel).Any(p => !repo.Ignored(p.TrimEnd('/'), p.EndsWith('/')));
-        var pending = new Stack<string>([""]);  // a stack, not recursion: directories can nest deeper than the call stack allows
+        var pending = new Stack<string>([""]);  // A stack, not recursion, because directories can nest deeper than the call stack allows.
         while (pending.Count > 0)
         {
             var rel = pending.Pop();
@@ -1124,7 +1180,9 @@ internal static partial class Git
 
     private static string Abbrev(string sha) => sha.Length > 7 ? sha[..7] : sha;
 
-    /// <summary>'a => b', or with the shared directories factored out: 'dir/{a => b}/f'.</summary>
+    /// <summary>
+    /// Formats a rename as 'a => b', or with the shared directories factored out, as 'dir/{a => b}/f'.
+    /// </summary>
     private static string RenameLabel(string a, string b)
     {
         int pre = 0, n = Math.Min(a.Length, b.Length);
@@ -1163,7 +1221,10 @@ internal static partial class Git
 
     private static (string Mode, string Sha)? Get(FileMap m, string? p) => p != null && m.TryGetValue(p, out var v) ? v : null;
 
-    /// <summary>Prints the differences between two {path: (mode, sha)} maps in the format opts asks for; true when any.</summary>
+    /// <summary>
+    /// Prints the differences between two {path: (mode, sha)} maps in the format <paramref name="opts"/> asks for.
+    /// </summary>
+    /// <returns><see langword="true"/> when there are any differences.</returns>
     private static bool WriteDiff(Cmd g, Repo repo, FileMap a, FileMap b, Opts opts, IReadOnlyList<string>? specs = null, bool bWorktree = false, bool aWorktree = false, Action<string>? output = null)
     {
         var write = output ?? g.Out;
@@ -1175,10 +1236,10 @@ internal static partial class Git
 
         if (opts.Has("\x05"))
         {
-            return true;  // --quiet
+            return true;  // Handles --quiet.
         }
 
-        if (opts.Has("\x03"))  // --name-only
+        if (opts.Has("\x03"))  // Handles --name-only.
         {
             foreach (var c in changes)
             {
@@ -1187,7 +1248,7 @@ internal static partial class Git
 
             return true;
         }
-        if (opts.Has("\x04"))  // --name-status
+        if (opts.Has("\x04"))  // Handles --name-status.
         {
             foreach (var c in changes)
             {
@@ -1210,7 +1271,7 @@ internal static partial class Git
                 stats.Add(new Stat(c.St, c.Old, c.New, x.AsSpan().SequenceEqual(y) ? (0, 0) : CountChanges(x, y, g.Check), x.Length, y.Length));
             }
         }
-        if (opts.Has("\x06"))  // --numstat
+        if (opts.Has("\x06"))  // Handles --numstat.
         {
             foreach (var s in stats)
             {
@@ -1219,7 +1280,7 @@ internal static partial class Git
             }
             return true;
         }
-        if (opts.Has("\x01") || opts.Has("\x02") || opts.Has("\x1f"))  // --stat / --shortstat / --summary
+        if (opts.Has("\x01") || opts.Has("\x02") || opts.Has("\x1f"))  // Handles --stat, --shortstat or --summary.
         {
             if (opts.Has("\x01") || opts.Has("\x02"))
             {
@@ -1240,7 +1301,7 @@ internal static partial class Git
         int context = Regex.IsMatch(u, @"^[0-9]+\z") ? (int.TryParse(u, out var cx) ? Math.Min(cx, 100_000_000) : 100_000_000) : 3;
         foreach (var c in changes)
         {
-            if (c.St == "T")  // a file became a link or the other way: shown as a deletion and an addition
+            if (c.St == "T")  // A file became a link or the other way round, so it is shown as a deletion and an addition.
             {
                 WritePatch(g, repo, write, "D", c.Old, null, Get(a, c.Old), null, context, aWorktree, bWorktree);
                 WritePatch(g, repo, write, "A", null, c.New, null, Get(b, c.New), context, aWorktree, bWorktree);

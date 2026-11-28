@@ -11,21 +11,32 @@ using System.Text.RegularExpressions;
 
 namespace Topwater;
 
-/// <summary>Ends the git command: message (whole lines, already worded) on stderr and the exit code.</summary>
+/// <summary>
+/// Ends the git command with a message for standard error (whole lines, already worded) and an exit code.
+/// </summary>
 internal sealed class GitException(string message, int code = 128) : Exception(message)
 {
     public int Code { get; } = code;
 }
 
-/// <summary>git's on-disk formats and algorithms for the `git` command: loose objects, the v2 index, refs, config, ignore
-/// rules, revisions, line diffs and three-way merges. Written from the publicly documented formats; reads and writes
-/// repositories real git can use. Everything read from .git is untrusted: sizes, depths and walks are bounded, and no path
-/// is followed through a symbolic link. A port of python/src/topwater/commands/gitcore.py.</summary>
+/// <summary>
+/// Implements git's on-disk formats and algorithms for the <c>git</c> command: loose objects, the v2 index, refs, config,
+/// ignore rules, revisions, line diffs and three-way merges.
+/// </summary>
+/// <remarks>
+/// <para>
+/// It is written from the publicly documented formats, and it reads and writes repositories that real git can use.
+/// </para>
+/// <para>
+/// Everything read from .git is untrusted: sizes, depths and walks are bounded, and no path is followed through a symbolic
+/// link. This class is a port of python/src/topwater/commands/gitcore.py.
+/// </para>
+/// </remarks>
 internal static class GitCore
 {
-    public const int MaxWalk = 1_000_000;  // commits one history walk may visit
-    public const int MaxDepth = 256;  // nested trees
-    public const long DiffBudget = 1_000_000;  // Myers steps per file pair before falling back to "all removed, all added"
+    public const int MaxWalk = 1_000_000;  // The most commits one history walk may visit.
+    public const int MaxDepth = 256;  // The deepest nesting of trees.
+    public const long DiffBudget = 1_000_000;  // Myers steps per file pair before falling back to "all removed, all added".
     public const string EmptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
     public static readonly Regex Hex = new(@"^[0-9a-f]{4,40}\z");
     public static readonly Regex Sha = new(@"^[0-9a-f]{40}\z");
@@ -42,11 +53,15 @@ internal static class GitCore
 
     public static byte[] Header(string kind, byte[] data) => [.. Encoding.ASCII.GetBytes($"{kind} {data.Length}\0"), .. data];
 
-    /// <summary>Byte order of the UTF-8 (surrogate-escaped) encoding, as Python's sort by .encode() orders.</summary>
+    /// <summary>
+    /// Orders strings by the bytes of their UTF-8 (surrogate-escaped) encoding, as Python's sort by <c>.encode()</c> does.
+    /// </summary>
     public static readonly Comparer<string> ByBytes = Comparer<string>.Create((a, b) =>
         ByteText.HasEscapes(a) || ByteText.HasEscapes(b) ? ByteText.Encode(a).AsSpan().SequenceCompareTo(ByteText.Encode(b)) : CodePoints(a, b));
 
-    /// <summary>Code point order (Python's default string order).</summary>
+    /// <summary>
+    /// Orders strings by code point, which is Python's default string order.
+    /// </summary>
     public static readonly Comparer<string> Ordinal = Comparer<string>.Create(CodePoints);
 
     private static int CodePoints(string a, string b)
@@ -78,8 +93,11 @@ internal static class GitCore
 
     private static readonly string[] s_months = "jan feb mar apr may jun jul aug sep oct nov dec".Split(' ');
 
-    /// <summary>GIT_AUTHOR_DATE / --date: '@1700000000 +0100', '1700000000 +0100', ISO 8601 or RFC 2822 -> (epoch, '+hhmm').
-    /// Null when the text is not a date.</summary>
+    /// <summary>
+    /// Parses a date as GIT_AUTHOR_DATE and --date accept it (<c>@1700000000 +0100</c>, <c>1700000000 +0100</c>, ISO 8601 or
+    /// RFC 2822) into an epoch and a <c>+hhmm</c> zone.
+    /// </summary>
+    /// <returns>The epoch and zone, or <see langword="null"/> when the text is not a date.</returns>
     public static (long Epoch, string Zone)? ParseDate(string text, DateTime now)
     {
         var s = text.Trim();
@@ -197,7 +215,9 @@ internal static class GitCore
         return $"{years} year{(years != 1 ? "s" : "")} ago";
     }
 
-    /// <summary>'Name &lt;email&gt; 1700000000 +0000' -> (name, email, epoch, zone).</summary>
+    /// <summary>
+    /// Splits an identity line such as <c>Name &lt;email&gt; 1700000000 +0000</c> into name, email, epoch and zone.
+    /// </summary>
     public static (string Name, string Email, long Epoch, string Zone) ParseIdent(string line)
     {
         var m = Regex.Match(line, @"^(.*?) ?<([^<>]*)> ?([0-9]+)? ?([+-][0-9]{4})?\z");
@@ -211,7 +231,10 @@ internal static class GitCore
 
     // ---------- objects ----------
 
-    /// <summary>Tree object -> [(mode, name, sha)]; names are checked so nothing can point outside the work tree.</summary>
+    /// <summary>
+    /// Parses a tree object into its (mode, name, sha) entries. The names are checked so nothing can point outside the work
+    /// tree.
+    /// </summary>
     public static List<(string Mode, string Name, string Sha)> ParseTree(byte[] data, string where)
     {
         var output = new List<(string, string, string)>();
@@ -261,7 +284,9 @@ internal static class GitCore
         }
     }
 
-    /// <summary>[(mode, name, sha)] -> tree object, in git's order (a directory sorts as if its name ended in '/').</summary>
+    /// <summary>
+    /// Builds a tree object from (mode, name, sha) entries, in git's order: a directory sorts as if its name ended in <c>/</c>.
+    /// </summary>
     public static byte[] TreeBytes(IEnumerable<(string Mode, string Name, string Sha)> entries)
     {
         var keyed = entries.Select(e => (Key: e.Mode == "040000" ? [.. ByteText.Encode(e.Name), (byte)'/'] : ByteText.Encode(e.Name), E: e)).ToList();
@@ -345,9 +370,9 @@ internal static class GitCore
             var path = ByteText.Decode(data[start..nul]);
             CheckPath(path);
             output.Add(new Entry(path, sha, Convert.ToString(mode, 8).PadLeft(6, '0'), (flags >> 12) & 3, mtime, size));
-            i += ((nul - i) / 8 + 1) * 8;  // entries are NUL-padded to a multiple of eight bytes
+            i += ((nul - i) / 8 + 1) * 8;  // Entries are NUL-padded to a multiple of eight bytes.
         }
-        while (i + 8 <= end)  // extensions: optional ones (A-Z first) are skipped, others are not understood
+        while (i + 8 <= end)  // Extensions: optional ones (starting with A-Z) are skipped; others are not understood.
         {
             if (data[i] is < 65 or > 90)
             {
@@ -395,7 +420,10 @@ internal static class GitCore
 
     private static readonly Regex s_sectionRx = new(@"^\[\s*([A-Za-z0-9.-]+)(?:\s+""((?:[^""\\]|\\.)*)"")?\s*\]");
 
-    /// <summary>git config files: [section], [section "sub"], key = value; names are matched case-insensitively (not subsections).</summary>
+    /// <summary>
+    /// Reads and edits git config files: <c>[section]</c>, <c>[section "sub"]</c> and <c>key = value</c>. Names are matched
+    /// case-insensitively, but subsections are not.
+    /// </summary>
     public sealed class Config
     {
         public List<string> Lines;
@@ -409,10 +437,15 @@ internal static class GitCore
             }
         }
 
-        /// <summary>(name, value, line index) in file order; name is section[.sub].key with section and key lowercased.</summary>
-        private List<(string Name, string Value, int At)>? _items; // read once: Get is called per branch, ref and remote
+        /// <summary>
+        /// The (name, value, line index) items in file order. The name is <c>section[.sub].key</c>, with the section and the
+        /// key lowercased.
+        /// </summary>
+        private List<(string Name, string Value, int At)>? _items; // Read once, since Get is called for each branch, ref and remote.
 
-        /// <summary>A logical line (continued with \\) longer than this is refused: joining is quadratic in its pieces.</summary>
+        /// <summary>
+        /// The longest logical line (continued with \\) accepted, since joining is quadratic in its pieces.
+        /// </summary>
         private const int MaxLogicalLine = 16 * 1024;
 
         public List<(string Name, string Value, int At)> Items() => this._items ??= this.ReadItems();
@@ -501,7 +534,10 @@ internal static class GitCore
             return val;
         }
 
-        /// <summary>Sets (or with null removes) name; true when something changed.</summary>
+        /// <summary>
+        /// Sets <c>name</c>, or removes it when the value is <see langword="null"/>.
+        /// </summary>
+        /// <returns><see langword="true"/> when something changed.</returns>
         public bool Set(string name, string? value)
         {
             this._items = null;
@@ -557,7 +593,9 @@ internal static class GitCore
             return true;
         }
 
-        /// <summary>A section header left with nothing under it goes too (as git does after removing its last key).</summary>
+        /// <summary>
+        /// Removes a section header left with nothing under it, as git does after removing its last key.
+        /// </summary>
         private void DropEmptySections()
         {
             var keep = new List<string>();
@@ -684,7 +722,10 @@ internal static class GitCore
 
     // ---------- ignore rules ----------
 
-    /// <summary>A gitignore / pathspec glob as a regex: * and ? stop at '/', ** spans directories, [...] is a class.</summary>
+    /// <summary>
+    /// Translates a gitignore or pathspec glob into a regex: <c>*</c> and <c>?</c> stop at <c>/</c>, <c>**</c> spans
+    /// directories, and <c>[...]</c> is a character class.
+    /// </summary>
     public static string GlobRegex(string pattern, bool fullPath)
     {
         var sb = new StringBuilder();
@@ -755,14 +796,19 @@ internal static class GitCore
         return sb.ToString();
     }
 
-    /// <summary>A whole-string match of a glob (null when the glob makes no valid pattern).</summary>
+    /// <summary>
+    /// Builds a regex that matches a glob against a whole string.
+    /// </summary>
+    /// <returns>The regex, or <see langword="null"/> when the glob makes no valid pattern.</returns>
     public static Regex? GlobFull(string glob, bool fullPath, RegexOptions options = RegexOptions.Singleline)
     {
         try { return new Regex(@"\A(?:" + GlobRegex(glob, fullPath) + @")\z", options | RegexOptions.CultureInvariant, Shell.RegexTimeout); }
         catch (ArgumentException) { return null; }
     }
 
-    /// <summary>One ignore file's patterns, relative to its directory (base, "" for the top).</summary>
+    /// <summary>
+    /// Holds one ignore file's patterns, relative to its directory (the base, which is <c>""</c> for the top).
+    /// </summary>
     public sealed class IgnoreRules
     {
         private readonly string _base;
@@ -810,7 +856,10 @@ internal static class GitCore
             }
         }
 
-        /// <summary>Null when no pattern speaks about path (relative to the top), else whether it is ignored.</summary>
+        /// <summary>
+        /// Checks whether a path, relative to the top, is ignored.
+        /// </summary>
+        /// <returns>Whether the path is ignored, or <see langword="null"/> when no pattern speaks about it.</returns>
         public bool? Match(string path, bool isDir)
         {
             var rel = this._base.Length > 0 ? (path.Length > this._base.Length + 1 ? path[(this._base.Length + 1)..] : "") : path;
@@ -835,7 +884,10 @@ internal static class GitCore
     // ---------- line diff ----------
     // Lines are Latin-1 strings: one char per byte, so comparing and hashing them is exact.
 
-    /// <summary>Lines diff, merge and apply hold as one string each: a 32 MB file of short lines costs some 40 times its size.</summary>
+    /// <summary>
+    /// The most lines that diff, merge and apply hold, as one string each; a 32 MB file of short lines costs some 40 times
+    /// its size.
+    /// </summary>
     public const int MaxLines = 1_000_000;
 
     public static List<string> SplitLines(byte[] data)
@@ -862,8 +914,10 @@ internal static class GitCore
         return output;
     }
 
-    /// <summary>Changed regions [(a_start, a_end, b_start, b_end)] turning a into b (fewest changes), each slid as far down
-    /// as it can go.</summary>
+    /// <summary>
+    /// Finds the changed regions (a_start, a_end, b_start, b_end) that turn <paramref name="a"/> into <paramref name="b"/>
+    /// with the fewest changes, each slid as far down as it can go.
+    /// </summary>
     public static List<(int S1, int E1, int S2, int E2)> Myers(IReadOnlyList<string> a, IReadOnlyList<string> b, Action? check = null)
     {
         int pre = 0;
@@ -906,7 +960,7 @@ internal static class GitCore
             bool done = false;
             for (int d = 0; d <= mx; d++)
             {
-                trace.Add(v[(off - d - 1)..(off + d + 2)]);  // V before step d, for k in -d-1..d+1
+                trace.Add(v[(off - d - 1)..(off + d + 2)]);  // V before step d, for k in -d-1..d+1.
                 for (int k = -d; k <= d; k += 2)
                 {
                     int x = k == -d || (k != d && v[off + k - 1] < v[off + k + 1]) ? v[off + k + 1] : v[off + k - 1] + 1;
@@ -954,11 +1008,11 @@ internal static class GitCore
                     int px = vv[pk + d + 1], py = px - pk;
                     if (pk == k + 1)
                     {
-                        added[pre + py] = true;  // a step down: B[py] inserted
+                        added[pre + py] = true;  // A step down: B[py] was inserted.
                     }
                     else
                     {
-                        removed[pre + px] = true;  // a step right: A[px] removed
+                        removed[pre + px] = true;  // A step right: A[px] was removed.
                     }
 
                     (x, y) = (px, py);
@@ -970,7 +1024,9 @@ internal static class GitCore
         return Regions(removed, added);
     }
 
-    /// <summary>Moves each run of changed lines down while the line after it equals its first line (git's compaction).</summary>
+    /// <summary>
+    /// Moves each run of changed lines down while the line after it equals its first line, as git's compaction does.
+    /// </summary>
     private static void Slide(IReadOnlyList<string> lines, bool[] changed)
     {
         int i = 0, n = lines.Count;
@@ -1016,13 +1072,16 @@ internal static class GitCore
                 j++;
             }
 
-            if (si == i && sj == j) { i = Math.Min(i + 1, n); j = Math.Min(j + 1, m); continue; }  // unequal lengths left over: should not happen
+            if (si == i && sj == j) { i = Math.Min(i + 1, n); j = Math.Min(j + 1, m); continue; }  // Unequal lengths are left over; this should not happen.
             output.Add((si, i, sj, j));
         }
         return output;
     }
 
-    /// <summary>Hunks as text lines ('@@ ... @@', ' x', '-x', '+x', '\ No newline at end of file').</summary>
+    /// <summary>
+    /// Renders the hunks as text lines (<c>@@ ... @@</c>, <c> x</c>, <c>-x</c>, <c>+x</c> and
+    /// <c>\ No newline at end of file</c>).
+    /// </summary>
     public static List<string> Unified(List<string> a, List<string> b, int context, Action? check = null)
     {
         var regions = Myers(a, b, check);
@@ -1085,7 +1144,9 @@ internal static class GitCore
         return output;
     }
 
-    /// <summary>A Latin-1 line (bytes) as shell text (UTF-8, odd bytes escaped).</summary>
+    /// <summary>
+    /// Converts a Latin-1 line (bytes) to shell text: UTF-8, with stray bytes escaped.
+    /// </summary>
     public static string Text(string latin1) => ByteText.Decode(Encoding.Latin1.GetBytes(latin1));
 
     private static void Line(List<string> output, string sign, string line)
@@ -1112,7 +1173,13 @@ internal static class GitCore
 
     // ---------- three-way line merge ----------
 
-    /// <summary>(merged bytes, conflicted). Changes from both sides that overlap or touch become a conflict block.</summary>
+    /// <summary>
+    /// Merges two sides' changes to a common base, line by line.
+    /// </summary>
+    /// <remarks>
+    /// Changes from both sides that overlap or touch become a conflict block.
+    /// </remarks>
+    /// <returns>The merged bytes, and whether there was a conflict.</returns>
     public static (byte[] Merged, bool Conflict) MergeLines(byte[] @base, byte[] ours, byte[] theirs, string ourLabel, string theirLabel, Action? check = null)
     {
         List<string> o = SplitLines(@base), a = SplitLines(ours), b = SplitLines(theirs);
@@ -1127,7 +1194,7 @@ internal static class GitCore
             int s = all[i].S1, e = all[i].E1;
             var group = new List<(int S1, int E1, int S2, int E2, int Side)> { all[i] };
             int j = i + 1;
-            while (j < all.Count && all[j].S1 <= e)  // overlapping or touching changes go together
+            while (j < all.Count && all[j].S1 <= e)  // Overlapping or touching changes go together.
             {
                 e = Math.Max(e, all[j].E1);
                 group.Add(all[j]);
@@ -1138,7 +1205,7 @@ internal static class GitCore
             if (sides.Count == 1)
             {
                 var side = sides[0] == 0 ? a : b;
-                int p = s;  // one side only: replay its regions in order
+                int p = s;  // Only one side changed: replay its regions in order.
                 foreach (var r in group)
                 {
                     output.AddRange(Sl(o, p, r.S1));
@@ -1157,7 +1224,7 @@ internal static class GitCore
                 }
                 else
                 {
-                    // trim lines both sides agree on at the edges
+                    // Trim the lines both sides agree on at the edges.
                     int k = 0;
                     while (k < va.Count && k < vb.Count && va[k] == vb[k])
                     {
@@ -1187,7 +1254,9 @@ internal static class GitCore
         return (Encoding.Latin1.GetBytes(string.Concat(output)), conflict);
     }
 
-    /// <summary>Python's l[s:e]: empty when e &lt;= s.</summary>
+    /// <summary>
+    /// Works like Python's <c>l[s:e]</c>: empty when <c>e &lt;= s</c>.
+    /// </summary>
     private static List<string> Sl(List<string> l, int s, int e) => e > s ? l.GetRange(s, Math.Min(e, l.Count) - s) : [];
 
     private static string Latin1Of(string text) => Encoding.Latin1.GetString(ByteText.Encode(text));
@@ -1218,7 +1287,10 @@ internal static class GitCore
 
     // ---------- quoting ----------
 
-    /// <summary>A path as git prints it: in double quotes with C escapes when it has control, quote, backslash or non-ASCII bytes.</summary>
+    /// <summary>
+    /// Quotes a path as git prints it: in double quotes with C escapes when it has control, quote, backslash or non-ASCII
+    /// bytes.
+    /// </summary>
     public static string CQuote(string path)
     {
         var raw = ByteText.Encode(path);

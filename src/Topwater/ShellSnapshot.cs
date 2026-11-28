@@ -17,16 +17,34 @@ using Topwater.Parsing;
 namespace Topwater;
 
 /// <summary>
-/// A shell's whole machine state at one moment: the filesystem and the session (variables, functions, aliases, cwd,
-/// options, traps, history, ...). Immutable: later changes to the shell never reach it, and restoring it twice gives the
-/// same state. Registered commands are not part of it. See docs/snapshots-and-recordings.md.
+/// Represents a shell's whole machine state at one moment: the file system and the session (variables, functions, aliases,
+/// working directory, options, traps, history and so on).
 /// </summary>
+/// <remarks>
+/// <para>
+/// A snapshot is immutable: later changes to the shell never reach it, and restoring it twice gives the same state.
+/// Registered commands are not part of it.
+/// </para>
+/// <para>
+/// See docs/snapshots-and-recordings.md.
+/// </para>
+/// </remarks>
 public sealed class ShellSnapshot
 {
-    /// <summary>The newest version of the saved format this Topwater writes; <see cref="Load(Stream, ShellOptions)"/> refuses newer ones. Version 2 added
-    /// symbolic links (type "symlink" with a "target") and hard links (a "link" naming the entry's first path); a snapshot
-    /// without links is still written as version 1, so older Topwater can load it. Version 3 added mounts (a reader that doesn't
-    /// know them would load the machine without them); only a snapshot with mounts is written as version 3.</summary>
+    /// <summary>
+    /// The newest version of the saved format that this Topwater writes. <see cref="Load(Stream, ShellOptions)"/> refuses newer
+    /// versions.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Version 2 added symbolic links (type <c>"symlink"</c> with a <c>"target"</c>) and hard links (a <c>"link"</c> naming the
+    /// entry's first path). A snapshot without links is still written as version 1, so that an older Topwater can load it.
+    /// </para>
+    /// <para>
+    /// Version 3 added mounts; a reader that does not know them would load the machine without them. Only a snapshot with
+    /// mounts is written as version 3.
+    /// </para>
+    /// </remarks>
     public const int FormatVersion = 3;
     private const string FormatName = "topwater-snapshot";
 
@@ -35,9 +53,11 @@ public sealed class ShellSnapshot
         this._fs = fs; this._state = state; this.User = user; this.Hostname = hostname; this.Created = created;
     }
 
-    /// <summary>A snapshot whose machine is built by <paramref name="load"/> when first used: a recording's checkpoint, read
-    /// from the file when a replay needs it (and dropped again when <paramref name="kept"/> holds too many), or the machine
-    /// after a recorder's last call.</summary>
+    /// <summary>
+    /// Initializes a snapshot whose machine is built by <paramref name="load"/> when first used. This is either a recording's
+    /// checkpoint, read from the file when a replay needs it (and dropped again when <paramref name="kept"/> holds too many),
+    /// or the machine after a recorder's last call.
+    /// </summary>
     internal ShellSnapshot(Func<ShellSnapshot> load, string user, string hostname, DateTime created, Kept? kept = null)
     {
         this._load = load; this._kept = kept; this.User = user; this.Hostname = hostname; this.Created = created;
@@ -48,11 +68,13 @@ public sealed class ShellSnapshot
     private Func<ShellSnapshot>? _load;
     private readonly Kept? _kept;
 
-    // never handed out: Restore copies from it
+    // Never handed out: Restore copies from it.
     internal VirtualFileSystem Fs => this._fs ?? this.Built()._fs!;
     internal ShellState State => this._state ?? this.Built()._state!;
 
-    /// <summary>Builds the machine now if it is still to be read.</summary>
+    /// <summary>
+    /// Builds the machine now, if it has not been read yet.
+    /// </summary>
     internal void Build() => _ = this.Fs;
 
     private ShellSnapshot Built()
@@ -68,7 +90,7 @@ public sealed class ShellSnapshot
             (this._fs, this._state) = (built._fs!, built._state!);
             if (this._kept == null)
             {
-                this._load = null; // built once for good
+                this._load = null; // Built once, for good.
             }
             else
             {
@@ -79,7 +101,9 @@ public sealed class ShellSnapshot
         }
     }
 
-    /// <summary>The few lazily read snapshots of one file that stay built; older ones are dropped and read again when needed.</summary>
+    /// <summary>
+    /// Holds the few lazily read snapshots of one file that stay built; older ones are dropped and read again when needed.
+    /// </summary>
     internal sealed class Kept(int capacity)
     {
         private readonly Queue<ShellSnapshot> _built = new();
@@ -90,31 +114,45 @@ public sealed class ShellSnapshot
         }
     }
 
-    /// <summary>The agent's user name on the machine the snapshot was taken from.</summary>
+    /// <summary>
+    /// Gets the agent's user name on the machine the snapshot was taken from.
+    /// </summary>
     public string User { get; }
-    /// <summary>The host name of the machine the snapshot was taken from.</summary>
+    /// <summary>
+    /// Gets the host name of the machine the snapshot was taken from.
+    /// </summary>
     public string Hostname { get; }
-    /// <summary>When the snapshot was taken (UTC).</summary>
+    /// <summary>
+    /// Gets the time, in UTC, when the snapshot was taken.
+    /// </summary>
     public DateTime Created { get; }
 
     private static readonly JsonSerializerOptions s_json = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingDefault,
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, // file data, never embedded in HTML
-        Converters = { new EscapedStringConverter() }, // escaped bytes as \udcXX, as the other ports write them
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, // The output is file data, never embedded in HTML.
+        Converters = { new EscapedStringConverter() }, // Escaped bytes are written as \udcXX, as the other ports write them.
     };
 
-    /// <summary>Writes the snapshot as a .topwater file without history: a zip of manifest.json (format, version, files' metadata,
-    /// session) and blobs/&lt;sha256&gt; (file contents, stored once each). See spec/topwater-file.</summary>
+    /// <summary>
+    /// Writes the snapshot to a stream as a .topwater file without history.
+    /// </summary>
+    /// <param name="stream">The stream to write the file to.</param>
+    /// <remarks>
+    /// The file is a zip of manifest.json (the format, the version, the files' metadata and the session) and
+    /// blobs/&lt;sha256&gt; (the file contents, each stored once). See spec/topwater-file.
+    /// </remarks>
     public void Save(Stream stream)
     {
         using var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true);
         this.WriteTo(zip, "manifest.json", new HashSet<string>(StringComparer.Ordinal));
     }
 
-    /// <summary>Writes this machine's manifest as <paramref name="name"/> and the blobs not yet in <paramref name="written"/>,
-    /// so the manifest and checkpoints of a .topwater file share one set of blobs.</summary>
+    /// <summary>
+    /// Writes this machine's manifest as <paramref name="name"/>, along with the blobs not yet in <paramref name="written"/>,
+    /// so that the manifest and checkpoints of a .topwater file share one set of blobs.
+    /// </summary>
     internal void WriteTo(ZipArchive zip, string name, HashSet<string> written)
     {
         var files = new List<FileEntry>();
@@ -175,10 +213,18 @@ public sealed class ShellSnapshot
     }
 
     /// <summary>
-    /// Reads a snapshot written by <see cref="Save"/>, or the machine (manifest.json) of any .topwater file, treating it as untrusted: <paramref name="limits"/>' MaxFileSystemBytes,
-    /// MaxStringBytes and MaxExtractEntries bound it, and nothing is written outside memory. Throws <see cref="InvalidDataException"/>
-    /// for anything malformed or over a limit, <see cref="NotSupportedException"/> for a newer format version.
+    /// Reads a snapshot written by <see cref="Save"/>, or the machine (manifest.json) of any .topwater file.
     /// </summary>
+    /// <param name="stream">The stream to read the file from.</param>
+    /// <param name="limits">The options whose limits bound the read, or <see langword="null"/> for the defaults.</param>
+    /// <returns>The snapshot that was read.</returns>
+    /// <remarks>
+    /// The file is treated as untrusted: the <see cref="ShellOptions.MaxFileSystemBytes"/>,
+    /// <see cref="ShellOptions.MaxStringBytes"/> and <see cref="ShellOptions.MaxExtractEntries"/> of <paramref name="limits"/>
+    /// bound it, and nothing is written outside memory.
+    /// </remarks>
+    /// <exception cref="InvalidDataException">The file is malformed or over a limit.</exception>
+    /// <exception cref="NotSupportedException">The file uses a newer format version than this Topwater supports.</exception>
     public static ShellSnapshot Load(Stream stream, ShellOptions? limits = null) => Load(stream, limits, null);
 
     internal static ShellSnapshot Load(Stream stream, ShellOptions? limits, Action<int>? countFiles)
@@ -186,14 +232,25 @@ public sealed class ShellSnapshot
         var o = limits ?? new ShellOptions();
         return Checked(() =>
         {
-            // any .topwater file: a recording's checkpoints make it up to four times a snapshot; the machine read stays one
+            // Any .topwater file is accepted. A recording's checkpoints make it up to four times the size of a snapshot, but the
+            // machine that is read stays one snapshot.
             using var zip = OpenZip(stream, o, Recording.MaxSnapshotsFileSystems * MaxArchiveBytes(o));
             return ReadManifest(zip, "manifest.json", o, countFiles);
         });
     }
 
-    /// <summary>Whether the stream is a .topwater file with history (a recording), as opposed to a snapshot; false for
-    /// anything that isn't a zip. The zip is opened with the same checks as <see cref="Load(Stream, ShellOptions?)"/>.</summary>
+    /// <summary>
+    /// Determines whether a stream holds a .topwater file with history (a recording), as opposed to a snapshot.
+    /// </summary>
+    /// <param name="stream">The stream to inspect.</param>
+    /// <param name="limits">The options whose limits bound the check, or <see langword="null"/> for the defaults.</param>
+    /// <returns>
+    /// <see langword="true"/> if the file has history; <see langword="false"/> for a snapshot or for anything that is not a zip.
+    /// </returns>
+    /// <remarks>
+    /// The zip is opened with the same checks as <see cref="Load(Stream, ShellOptions?)"/>.
+    /// </remarks>
+    /// <exception cref="InvalidDataException">The stream holds a zip that is malformed or over a limit.</exception>
     public static bool HasHistory(Stream stream, ShellOptions? limits = null)
     {
         limits ??= new ShellOptions();
@@ -203,7 +260,9 @@ public sealed class ShellSnapshot
         return zip && Checked(() => { using var z = OpenZip(stream, limits, Recording.MaxSnapshotsFileSystems * MaxArchiveBytes(limits)); return z.GetEntry("history.jsonl") != null; });
     }
 
-    /// <summary>Runs a read, turning whatever a malformed file makes it throw into <see cref="InvalidDataException"/>.</summary>
+    /// <summary>
+    /// Runs a read, turning whatever a malformed file makes it throw into an <see cref="InvalidDataException"/>.
+    /// </summary>
     internal static T Checked<T>(Func<T> read, string invalid = Invalid)
     {
         try { return read(); }
@@ -213,7 +272,7 @@ public sealed class ShellSnapshot
         }
     }
 
-    // \z, not $: $ also matches before a final newline
+    // These use \z, not $, because $ also matches before a final newline.
     internal static readonly Regex UserName = new(@"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}\z");
     internal static readonly Regex HostName = new(@"^[A-Za-z0-9][A-Za-z0-9.-]{0,63}\z");
     private static readonly Regex s_varName = new(@"^[A-Za-z_][A-Za-z0-9_]*\z");
@@ -223,8 +282,10 @@ public sealed class ShellSnapshot
     private const string Invalid = "not a valid Topwater snapshot: ";
     private static InvalidDataException Bad(string why) => new(Invalid + why);
 
-    /// <summary>The paths whose entry differs between two machines (added, removed, or changed in type, mode, owner, mtime,
-    /// content or link), sorted. Contents are shared between snapshots, so an unchanged file compares by reference.</summary>
+    /// <summary>
+    /// Returns the sorted paths whose entry differs between two machines: added, removed, or changed in type, mode, owner,
+    /// modification time, content or link. Contents are shared between snapshots, so an unchanged file compares by reference.
+    /// </summary>
     internal static List<string> ChangedFiles(ShellSnapshot before, ShellSnapshot after)
     {
         var old = before.Fs.Entries().ToDictionary(e => e.Path, StringComparer.Ordinal);
@@ -242,14 +303,19 @@ public sealed class ShellSnapshot
         return changed;
     }
 
-    /// <summary>The most bytes one manifest (or checkpoint, or history.jsonl) may take.</summary>
+    /// <summary>
+    /// Returns the most bytes that one manifest (or checkpoint, or history.jsonl) may take.
+    /// </summary>
     internal static long MaxManifestBytes(ShellOptions o) => 4 * o.MaxStringBytes + 1024L * o.MaxExtractEntries;
-    /// <summary>The largest snapshot file: its files' content (twice, for a zip that stores instead of compressing) and a manifest.</summary>
+    /// <summary>
+    /// Returns the size of the largest snapshot file: its files' content (twice, for a zip that stores instead of compressing)
+    /// plus a manifest.
+    /// </summary>
     internal static long MaxArchiveBytes(ShellOptions o) => 2 * o.MaxFileSystemBytes + MaxManifestBytes(o);
 
     /// <summary>
     /// Opens a .topwater (or snapshot) zip of at most <paramref name="maxBytes"/>. The entry count is read from the end of
-    /// the archive and checked before the zip reader lists the entries, so a forged directory never gets materialised.
+    /// the archive and checked before the zip reader lists the entries, so that a forged directory is never materialised.
     /// </summary>
     internal static ZipArchive OpenZip(Stream stream, ShellOptions o, long maxBytes)
     {
@@ -272,7 +338,7 @@ public sealed class ShellSnapshot
         }
 
         var zip = new ZipArchive(input, ZipArchiveMode.Read, leaveOpen: input == stream);
-        // one name, one entry: readers that pick the first or the last of two must never see different files
+        // One name, one entry: readers that pick the first or the last of two entries must never see different files.
         var names = new HashSet<string>(StringComparer.Ordinal);
         foreach (var e in zip.Entries)
         {
@@ -283,9 +349,9 @@ public sealed class ShellSnapshot
     }
 
     /// <summary>
-    /// The number of zip entries: what the end-of-central-directory record states (zip64 included), or more if the
-    /// directory itself holds more, counted by walking it and stopping once past <paramref name="cap"/>. -1 when there is
-    /// no end record (the zip reader then fails).
+    /// Returns the number of zip entries: what the end-of-central-directory record states (zip64 included), or more if the
+    /// directory itself holds more, counted by walking it and stopping once past <paramref name="cap"/>. Returns -1 when there
+    /// is no end record, in which case the zip reader fails.
     /// </summary>
     internal static long ZipEntryCount(Stream s, long cap)
     {
@@ -303,7 +369,7 @@ public sealed class ShellSnapshot
                 }
 
                 long stated = BitConverter.ToUInt16(tail, i + 10), directory = BitConverter.ToUInt32(tail, i + 16);
-                // zip64: the locator just before points at the zip64 record, which holds the real count and offset
+                // For zip64, the locator just before points at the zip64 record, which holds the real count and offset.
                 if ((stated == 0xFFFF || directory == 0xFFFFFFFF) && i >= 20 && BitConverter.ToUInt32(tail, i - 20) == 0x07064b50)
                 {
                     var offset = BitConverter.ToInt64(tail, i - 12);
@@ -327,7 +393,7 @@ public sealed class ShellSnapshot
                 {
                     return stated;
                 }
-                // the stated count is the file's word: count the directory's own entries too
+                // The stated count is only the file's word, so count the directory's own entries too.
                 long walked = 0;
                 if (directory >= 0 && directory < length)
                 {
@@ -352,7 +418,9 @@ public sealed class ShellSnapshot
         finally { s.Position = start; }
     }
 
-    /// <summary>Reads the manifest <paramref name="name"/> (manifest.json or a checkpoint) and the blobs it names.</summary>
+    /// <summary>
+    /// Reads the manifest <paramref name="name"/> (manifest.json or a checkpoint) and the blobs it names.
+    /// </summary>
     internal static ShellSnapshot ReadManifest(ZipArchive zip, string name, ShellOptions o, Action<int>? countFiles = null, Func<byte[], byte[]>? countManifest = null)
     {
         var bytes = ReadManifestBytes(zip, name, o);
@@ -360,15 +428,17 @@ public sealed class ShellSnapshot
 
         var user = Check(m.User, UserName, "user");
         var hostname = Check(m.Hostname, HostName, "hostname");
-        countFiles?.Invoke(m.Files?.Count ?? 0); // before any entry is built
+        countFiles?.Invoke(m.Files?.Count ?? 0); // Before any entry is built.
         var fs = ReadFiles(zip, m.Files ?? [], o);
         var state = ReadState(m, o);
         state.Mounts = ReadMounts(m.Mounts, zip, o);
         return new ShellSnapshot(fs, state, user, hostname, ParseTime(m.Created, "created"));
     }
 
-    /// <summary>A manifest's bytes (capped), its format and version checked: the version first, so a newer format fails with
-    /// that, not with whatever it changed.</summary>
+    /// <summary>
+    /// Reads a manifest's bytes, capped, and checks its format and version. The version is checked first, so that a newer
+    /// format fails for that reason, not because of whatever it changed.
+    /// </summary>
     internal static byte[] ReadManifestBytes(ZipArchive zip, string name, ShellOptions o, bool check = true)
     {
         var manifestEntry = zip.GetEntry(name) ?? throw Bad($"{name} is missing");
@@ -387,7 +457,9 @@ public sealed class ShellSnapshot
         return bytes;
     }
 
-    /// <summary>A manifest as its reader sees it, written again: the same machine gives the same bytes whatever the key order.</summary>
+    /// <summary>
+    /// Writes a manifest again as its reader sees it, so that the same machine gives the same bytes whatever the key order.
+    /// </summary>
     internal static byte[] CanonicalManifest(byte[] manifest) => JsonSerializer.SerializeToUtf8Bytes(JsonSerializer.Deserialize<Manifest>(manifest, s_json), s_json);
 
     private static void CheckVersion(Probe? probe, string name)
@@ -409,13 +481,13 @@ public sealed class ShellSnapshot
     }
 
     /// <summary>
-    /// A checkpoint (<paramref name="what"/>) checked without building it: format, version, user, hostname, time, and its entries and bytes against
-    /// the limits (<paramref name="countFiles"/> and <paramref name="countBytes"/> charge them to the file's budget). The
-    /// rest (each entry, blob and the session) is checked when <paramref name="load"/> first builds it.
+    /// Checks a checkpoint (<paramref name="what"/>) without building it: its format, version, user, host name and time, and its
+    /// entries and bytes against the limits (<paramref name="countFiles"/> and <paramref name="countBytes"/> charge them to the
+    /// file's budget). The rest (each entry, each blob and the session) is checked when <paramref name="load"/> first builds it.
     /// </summary>
     internal static ShellSnapshot ReadOutline(byte[] bytes, string what, ShellOptions o, Action<int> countFiles, Action<long> countBytes, Func<ShellSnapshot> load, Kept kept)
     {
-        // read as a stream of tokens: building 100,000 entries only to count them costs what building the machine does
+        // Read as a stream of tokens: building 100,000 entries only to count them would cost as much as building the machine.
         string? user = null, hostname = null, created = null;
         var probe = new Probe();
         var files = new List<FileEntry>();
@@ -455,7 +527,7 @@ public sealed class ShellSnapshot
             }
             else if (name == "files" && r.TokenType == JsonTokenType.StartArray)
             {
-                files.Clear(); // a repeated name: the last one counts, as when the machine is built
+                files.Clear(); // For a repeated name the last one counts, as when the machine is built.
                 while (r.Read() && r.TokenType != JsonTokenType.EndArray)
                 {
                     var f = new FileEntry();
@@ -484,8 +556,10 @@ public sealed class ShellSnapshot
         return new ShellSnapshot(load, u, h, t, kept);
     }
 
-    /// <summary>Checks a manifest's entry count and file bytes against the limits; returns the bytes held once (hard links
-    /// share their first name's).</summary>
+    /// <summary>
+    /// Checks a manifest's entry count and file bytes against the limits, and returns the bytes held once (hard links share
+    /// those of their first name).
+    /// </summary>
     private static long CheckSizes(List<FileEntry> files, ShellOptions o)
     {
         if (files.Count > o.MaxExtractEntries)
@@ -519,7 +593,7 @@ public sealed class ShellSnapshot
     {
         CheckSizes(files, o);
         var fs = new VirtualFileSystem();
-        var cache = new Dictionary<(string, bool), object>(); // identical contents load once and are shared, as in memory
+        var cache = new Dictionary<(string, bool), object>(); // Identical contents load once and are shared, as they are in memory.
         var strict = new UTF8Encoding(false, throwOnInvalidBytes: true);
         foreach (var f in files)
         {
@@ -547,7 +621,7 @@ public sealed class ShellSnapshot
                 throw Bad($"{path}: bad symlink target");
             }
 
-            if (f.Type == "file" && f.Link == null) // another name of a file shares the first one's content
+            if (f.Type == "file" && f.Link == null) // Another name of a file shares the first one's content.
             {
                 if (f.ReportedSize < 0)
                 {
@@ -684,7 +758,7 @@ public sealed class ShellSnapshot
             {
                 throw Bad($"functions hold more than {o.MaxStringBytes} characters (MaxStringBytes)");
             }
-            // the body is parsed again, as `name() body`, and must come back as exactly that one function
+            // The body is parsed again, as `name() body`, and must come back as exactly that one function.
             Script parsed;
             try { parsed = Parser.Parse(name + "() " + body + "\n"); }
             catch (ParseException e) { throw Bad($"function {name}: {e.Message}"); }
@@ -776,11 +850,15 @@ public sealed class ShellSnapshot
         };
     }
 
-    /// <summary>The mounts' definitions and pending changes (docs/mounts.md), checked like files: canonical paths, sizes within
-    /// MaxFileSystemBytes, at most MaxExtractEntries changes, blobs present and matching.</summary>
-    /// <summary>A real session mounts a handful of sources.</summary>
+    /// <summary>
+    /// The most mounts a snapshot may hold; a real session mounts a handful of sources.
+    /// </summary>
     internal const int MaxMounts = 1000;
 
+    /// <summary>
+    /// Reads the mounts' definitions and pending changes (docs/mounts.md), checked like files: canonical paths, sizes within
+    /// MaxFileSystemBytes, at most MaxExtractEntries changes, and blobs that are present and match.
+    /// </summary>
     private static List<SavedMount> ReadMounts(List<MountJson?>? raw, ZipArchive zip, ShellOptions o)
     {
         var output = new List<SavedMount>();
@@ -793,7 +871,7 @@ public sealed class ShellSnapshot
             {
                 throw Bad("a mount is not an object");
             }
-            // the overlap check is quadratic, and each mount lists its source on the next call
+            // The overlap check is quadratic, and each mount lists its source on the next call.
             if (output.Count >= MaxMounts)
             {
                 throw Bad($"more than {MaxMounts} mounts");
@@ -874,7 +952,9 @@ public sealed class ShellSnapshot
     private static string Check(string? value, Regex shape, string what) =>
         value != null && shape.IsMatch(value) ? value : throw Bad($"bad {what} {JsonSerializer.Serialize(value)}");
 
-    /// <summary>Copies at most <paramref name="max"/> bytes, failing past it whatever the source claims its size is.</summary>
+    /// <summary>
+    /// Copies at most <paramref name="max"/> bytes, failing past that whatever size the source claims to have.
+    /// </summary>
     internal static void ReadCapped(Stream from, Stream to, long max, string what)
     {
         var buffer = new byte[81920];
@@ -891,18 +971,23 @@ public sealed class ShellSnapshot
         }
     }
 
-    // an instant in UTC; a local time (the back-dated system files) is converted, an unspecified one taken as UTC
+    // Formats an instant in UTC. A local time (as on the back-dated system files) is converted, and an unspecified one is
+    // taken as UTC.
     internal static string FormatTime(DateTime t) =>
         (t.Kind == DateTimeKind.Local ? t.ToUniversalTime() : DateTime.SpecifyKind(t, DateTimeKind.Utc)).ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'", CultureInfo.InvariantCulture);
 
-    /// <summary>An ISO 8601 date and time (no zone: UTC) as UTC; the same shapes every port reads.</summary>
+    /// <summary>
+    /// Parses an ISO 8601 date and time as UTC (one without a zone is taken as UTC), accepting the shapes every port reads.
+    /// </summary>
     internal static DateTime ParseTime(string? s, string what) =>
         s != null && s_isoTime.IsMatch(s.Trim()) && DateTime.TryParse(s.Trim(), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var t)
             ? t : throw Bad($"bad {what} {JsonSerializer.Serialize(s)}");
 
     private static readonly Regex s_isoTime = new(@"^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]{1,7})?)?(Z|[+-][0-9]{2}:?[0-9]{2})?\z");
 
-    /// <summary>A JSON error's message without .NET type names: what a file's author can act on.</summary>
+    /// <summary>
+    /// Returns a JSON error's message without .NET type names, so that a file's author can act on it.
+    /// </summary>
     internal static string JsonError(JsonException e) => s_jsonTypeName.Replace(e.Message, "has the wrong type");
 
     private static readonly Regex s_jsonTypeName = new(@"could not be converted to \S+(?=\. Path:)");
@@ -942,10 +1027,10 @@ public sealed class ShellSnapshot
         public List<int[]>? Jobs { get; set; }
         public int LastBackgroundPid { get; set; }
         public int NextPid { get; set; }
-        // added in version 1 as optional fields: set only by a shell with a virtual clock / a random seed
+        // Added in version 1 as optional fields, set only by a shell with a virtual clock or a random seed.
         public string? Clock { get; set; }
         public string? Random { get; set; }
-        // added for mounted sources: each mount's definition and pending changes, never the source's files
+        // Added for mounted sources: each mount's definition and pending changes, never the source's files.
         public List<MountJson?>? Mounts { get; set; }
     }
 
@@ -960,7 +1045,7 @@ public sealed class ShellSnapshot
         public static MountJson From(SavedMount d, ZipArchive zip, HashSet<string> written) => new()
         {
             Path = d.Path, Mode = MountManager.ModeName(d.Mode), Type = d.Type, Id = d.Id,
-            Changes = [.. d.Held.Concat(d.Changes).Select(c => // every change in a file waits for the host when loaded
+            Changes = [.. d.Held.Concat(d.Changes).Select(c => // Every change in a file waits for the host when it is loaded.
             {
                 var e = new ChangeJson { Kind = c.KindName, Path = c.Path, To = c.To, Version = c.Version };
                 if (c.Kind == MountChangeKind.Write && c.Content is { Length: > 0 } data)
@@ -994,7 +1079,7 @@ public sealed class ShellSnapshot
         public bool Binary { get; set; }
         public long? ReportedSize { get; set; }
         public string? Blob { get; set; }
-        // added in version 2: a symbolic link's target, and for another name of a file or link, the path it was first saved at
+        // Added in version 2: a symbolic link's target and, for another name of a file or link, the path it was first saved at.
         public string? Target { get; set; }
         public string? Link { get; set; }
     }
@@ -1023,15 +1108,21 @@ public sealed class ShellSnapshot
     }
 }
 
-/// <summary>The session part of a snapshot: copies of the shell's collections. Arrays and function definitions are
-/// shared (arrays are copied on their next write, definitions never change).</summary>
+/// <summary>
+/// Holds the session part of a snapshot: copies of the shell's collections. Arrays and function definitions are shared, since
+/// arrays are copied on their next write and definitions never change.
+/// </summary>
 internal sealed class ShellState
 {
     public required string Cwd { get; init; }
     public required Dictionary<string, string> Variables { get; init; }
-    /// <summary>declare attributes by name (see Shell.VarAttrs).</summary>
+    /// <summary>
+    /// Gets the <c>declare</c> attributes by name (see <c>Shell.VarAttrs</c>).
+    /// </summary>
     public required Dictionary<string, string> Attributes { get; init; }
-    /// <summary>Variables the shell created and didn't export (see Shell.IsExported).</summary>
+    /// <summary>
+    /// Gets the variables that the shell created and did not export (see <c>Shell.IsExported</c>).
+    /// </summary>
     public required HashSet<string> Unexported { get; init; }
     public required Dictionary<string, ShellArray> Arrays { get; init; }
     public required Dictionary<string, FunctionDef> Functions { get; init; }
@@ -1052,10 +1143,15 @@ internal sealed class ShellState
     public required Dictionary<int, int> Jobs { get; init; }
     public int LastBackgroundPid { get; init; }
     public int NextPid { get; init; }
-    /// <summary>The virtual clock's time (ShellOptions.StartTime) and the seeded random generator's state, when the shell has them.</summary>
+    /// <summary>
+    /// Gets the virtual clock's time (<see cref="ShellOptions.StartTime"/>), which with <see cref="Random"/>, the seeded random
+    /// generator's state, is set when the shell has them.
+    /// </summary>
     public DateTime? Clock { get; init; }
     public ulong? Random { get; init; }
-    /// <summary>The mounts' definitions and pending changes (Mounts.cs); their files are not in the snapshot.</summary>
+    /// <summary>
+    /// Gets the mounts' definitions and pending changes (Mounts.cs); their files are not in the snapshot.
+    /// </summary>
     public List<SavedMount> Mounts { get; set; } = [];
 
     public bool IsExported(string name) =>

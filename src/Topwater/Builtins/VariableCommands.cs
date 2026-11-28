@@ -1,6 +1,6 @@
 // Copyright (c) Grant Miller. Licensed under the MIT License.
 
-// Variable builtins: export, unset, env, alias, declare and its family, read, mapfile, printenv. See docs/architecture.md.
+// The variable built-ins: export, unset, env, alias, declare and its family, read, mapfile and printenv. See docs/architecture.md.
 
 using System;
 using System.Collections.Generic;
@@ -14,9 +14,12 @@ internal static partial class Builtins
     private static bool EndsWithEscape(string line) => line.Length - line.TrimEnd('\\').Length is var n && n % 2 == 1;
 
     /// <summary>
-    /// `read a b c`: the fields for each name. The last name gets the rest of the line less trailing IFS whitespace,
-    /// and a single trailing IFS delimiter is dropped when the rest is just one field ("x,y," gives b=y, as in bash).
+    /// Splits a line into the fields for <c>read a b c</c>, one for each name.
     /// </summary>
+    /// <remarks>
+    /// The last name gets the rest of the line without its trailing IFS whitespace, and a single trailing IFS delimiter is
+    /// dropped when the rest is just one field (<c>x,y,</c> gives <c>b=y</c>, as in bash).
+    /// </remarks>
     private static List<string> ReadFields(string line, string ifs, int count)
     {
         var ws = string.Concat(" \t\n".Where(ifs.Contains)).ToCharArray();
@@ -50,7 +53,7 @@ internal static partial class Builtins
                 }
             }
         }
-        string TrimWs(string t) => ws.Length == 0 ? t : t.TrimEnd(ws); // TrimEnd() with no characters would trim all whitespace
+        string TrimWs(string t) => ws.Length == 0 ? t : t.TrimEnd(ws); // TrimEnd() with no characters would trim all whitespace.
         var rest = TrimWs(line[i..]);
         if (rest.Length > 0 && ifs.Contains(rest[^1]) && !IsWs(rest[^1]) && TrimWs(rest[..^1]).IndexOfAny(ifs.ToCharArray()) < 0)
         {
@@ -65,7 +68,9 @@ internal static partial class Builtins
         return fields;
     }
 
-    /// <summary>declare -f / -F: function definitions (as written) or names.</summary>
+    /// <summary>
+    /// Prints function definitions as written (<c>declare -f</c>) or just their names (<c>declare -F</c>).
+    /// </summary>
     private static int PrintFunctions(CommandContext ctx, List<string> names, bool namesOnly)
     {
         var fns = ctx.Shell.Functions;
@@ -78,7 +83,9 @@ internal static partial class Builtins
         return code;
     }
 
-    /// <summary>A variable's attribute letters in bash's order (a A i n r t x l u).</summary>
+    /// <summary>
+    /// Gets a variable's attribute letters in bash's order (a A i n r t x l u).
+    /// </summary>
     internal static string AttributeFlags(Shell sh, string name)
     {
         var attrs = sh.VarAttrs.GetValueOrDefault(name, "");
@@ -86,7 +93,10 @@ internal static partial class Builtins
         return string.Concat("aAinrtxlu".Where(c => c == 'a' ? array is { Assoc: false } : c == 'A' ? array is { Assoc: true } : c == 'x' ? sh.IsExported(name) : attrs.Contains(c)));
     }
 
-    /// <summary>`declare -p NAME`: a line that recreates the variable when evaluated; null when there is no such variable.</summary>
+    /// <summary>
+    /// Builds the <c>declare -p NAME</c> line that recreates the variable when evaluated, or <see langword="null"/> when there
+    /// is no such variable.
+    /// </summary>
     internal static string? DeclareLine(Shell sh, string name)
     {
         var flags = AttributeFlags(sh, name);
@@ -116,7 +126,7 @@ internal static partial class Builtins
             var args = ctx.Args.SkipWhile(a => a.StartsWith('-')).ToList();
             if (flags.Contains('f'))
             {
-                // export -f: functions a child bash also gets
+                // export -f marks functions that a child bash also gets.
                 foreach (var f in args)
                 {
                     if (remove)
@@ -190,10 +200,10 @@ internal static partial class Builtins
                             throw new ShellException(CommandSpec.Format(CommandSpec.Diagnostics.NotValidIdentifier, ("name", arg)));
                         }
 
-                        continue; // plain unset passes over what can be neither a variable nor a function, silently
+                        continue; // Plain unset silently passes over what can be neither a variable nor a function.
                     }
                     var a = await ctx.Shell.ExpandSubscriptAsync(arg, ctx.Io, ctx.CancellationToken).ConfigureAwait(false);
-                    // with neither -v nor -f, a name that is no variable but a function unsets the function
+                    // With neither -v nor -f, a name that is not a variable but is a function unsets the function.
                     if (flags.Contains('f') || !flags.Contains('v') && !ctx.Shell.IsVariableSet(a) && ctx.Shell.Functions.ContainsKey(a))
                     {
                         ctx.Shell.Functions.Remove(a);
@@ -210,7 +220,7 @@ internal static partial class Builtins
 
         shell.Register("env", async ctx =>
         {
-            // env [-i] [-u NAME] [-C DIR] [-0] [NAME=VALUE]... [COMMAND [ARG]...]: the exported variables, or COMMAND run with changed ones
+            // env [-i] [-u NAME] [-C DIR] [-0] [NAME=VALUE]... [COMMAND [ARG]...] prints the exported variables, or runs COMMAND with changed ones.
             var sh = ctx.Shell;
             var args = ctx.Args.ToList();
             var sets = new List<(string Name, string Value)>();
@@ -227,7 +237,7 @@ internal static partial class Builtins
                 if (args.Count > 1) { args.RemoveAt(0); return args[0]; }
                 throw new UsageException(CommandSpec.Format(CommandSpec.Getopt.MissingShortArgument, ("option", opt.ToString())));
             }
-            // options stop at the first assignment or command, as getopt does with a leading +
+            // Options stop at the first assignment or command, as getopt does with a leading +.
             while (args.Count > 0 && args[0].Length > 1 && args[0][0] == '-')
             {
                 var a = args[0];
@@ -391,7 +401,7 @@ internal static partial class Builtins
                         case 'f': functions = true; break;
                         case 'F': functionNames = true; break;
                         case 'g': global = true; break;
-                        case 'a' or 'A': listOnly += c; break; // arrays were declared before the built-in ran
+                        case 'a' or 'A': listOnly += c; break; // Arrays were declared before the built-in ran.
                         case 't': break;
                         case 'i' or 'r' or 'x' or 'l' or 'u' or 'n':
                             if (a[0] == '-')
@@ -414,7 +424,7 @@ internal static partial class Builtins
 
             if (names.Count == 0)
             {
-                // declare / declare -p / readonly / declare -x ...: list what has those attributes
+                // declare, declare -p, readonly, declare -x and the like list what has those attributes.
                 foreach (var n in sh.Environment.Keys.Concat(sh.Arrays.Keys).Distinct().Order(StringComparer.Ordinal))
                 {
                     if ((on + listOnly).All(c => AttributeFlags(sh, n).Contains(c)) && DeclareLine(sh, n) is { } line)
@@ -455,12 +465,12 @@ internal static partial class Builtins
 
                     if (local)
                     {
-                        sh.DeclareLocal(name, null); // shortcut: `local x` is empty here, unset in bash
+                        sh.DeclareLocal(name, null); // shortcut: `local x` is empty here, while bash leaves it unset.
                     }
 
                     if (on.Contains('n'))
                     {
-                        // a nameref holds the name of the variable it stands for
+                        // A nameref holds the name of the variable it stands for.
                         sh.SetAttrs(name, "n");
                         sh.MarkShellVariable(name);
                         if (value != null)
@@ -515,7 +525,7 @@ internal static partial class Builtins
             else
             {
                 line = input.ReadLine(delim);
-                // without -r, a backslash at the end of a line joins it to the next one
+                // Without -r, a backslash at the end of a line joins it to the next one.
                 while (!a.Has('r') && line != null && input.LastTerminated && delim == '\n' && EndsWithEscape(line) && input.ReadLine() is { } more)
                 {
                     line = line[..^1] + more;
@@ -530,7 +540,7 @@ internal static partial class Builtins
             var ifs = sh.Ifs;
             if (a.Has('a'))
             {
-                // read -a NAME: every field becomes an element
+                // With read -a NAME, every field becomes an element.
                 sh.Unset(names[0]);
                 var array = sh.Writable(names[0]);
                 foreach (var field in Shell.SplitFields(line, ifs)) { sh.ChargeVariable(names[0], field.Length, 0); array.Set(array.Next.ToString(), field); }
@@ -547,7 +557,7 @@ internal static partial class Builtins
                     sh.SetVar(names[i], i < fields.Count ? fields[i] : "");
                 }
             }
-            // like bash, a final line with no trailing newline is still assigned, but read reports end of input
+            // As in bash, a final line with no trailing newline is still assigned, but read reports the end of input.
             return input.LastTerminated ? 0 : 1;
         });
 
@@ -567,7 +577,7 @@ internal static partial class Builtins
             long index = a.Value('O') is { } origin ? long.Parse(origin) : 0;
             if (a.Value('O') == null)
             {
-                sh.Unset(name); // -O keeps what the array already holds
+                sh.Unset(name); // With -O, the array keeps what it already holds.
             }
 
             var array = sh.Writable(name);

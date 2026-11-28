@@ -7,35 +7,56 @@ using System.Text;
 
 namespace Topwater.Parsing;
 
-/// <summary>A command line that does not parse.</summary>
-/// <param name="message">The syntax error, as bash words it.</param>
+/// <summary>
+/// The exception that is thrown when a command line does not parse.
+/// </summary>
+/// <param name="message">The syntax error, worded as bash words it.</param>
 public sealed class ParseException(string message) : Exception(message)
 {
-    /// <summary>The line the error is on (0: not known yet), and for an unexpected token the source line bash echoes.</summary>
+    /// <summary>
+    /// Gets or sets the line that the error is on (0 when not known yet). For an unexpected token, <see cref="SourceLine"/> is
+    /// the source line that bash echoes.
+    /// </summary>
     internal int Line { get; set; }
     internal string? SourceLine { get; set; }
-    /// <summary>The input ended where a keyword was still expected.</summary>
+    /// <summary>
+    /// Gets a value indicating whether the input ended where a keyword was still expected.
+    /// </summary>
     internal bool AtEof { get; init; }
 }
 
 internal abstract record WordPart(bool Quoted);
 internal sealed record LiteralPart(string Text, bool Quoted) : WordPart(Quoted)
 {
-    /// <summary>Quoted outside double quotes ('...', \x, $'...'): not part of a double-quoted string.</summary>
+    /// <summary>
+    /// Gets a value indicating whether the text was quoted outside double quotes (<c>'...'</c>, <c>\x</c>, <c>$'...'</c>), and so is
+    /// not part of a double-quoted string.
+    /// </summary>
     public bool Verbatim { get; init; }
 }
-/// <summary>$name or ${expr} (expr may contain operators like :- or %%).</summary>
+/// <summary>
+/// A <c>$name</c> or <c>${expr}</c>, where expr may contain operators such as <c>:-</c> or <c>%%</c>.
+/// </summary>
 internal sealed record VariablePart(string Name, bool Quoted) : WordPart(Quoted);
 internal sealed record CommandSubPart(string Source, bool Quoted) : WordPart(Quoted);
 internal sealed record ArithPart(string Expr, bool Quoted) : WordPart(Quoted);
-/// <summary>&lt;(cmd): replaced by the path of a file holding cmd's output.</summary>
+/// <summary>
+/// A <c>&lt;(cmd)</c>, which is replaced by the path of a file that holds cmd's output.
+/// </summary>
 internal sealed record ProcSubPart(string Source) : WordPart(true);
-/// <summary>Unquoted text that came out of an expansion (the word of ${x:-a b}): it is split and globbed like one.</summary>
+/// <summary>
+/// Unquoted text that came out of an expansion (the word of <c>${x:-a b}</c>). It is split and globbed like an expansion.
+/// </summary>
 internal sealed record ExpandedTextPart(string Text) : WordPart(false);
-/// <summary>The (a b c) of name=(a b c): its source text, expanded when the assignment runs.</summary>
+/// <summary>
+/// The <c>(a b c)</c> of <c>name=(a b c)</c>: its source text, which is expanded when the assignment runs.
+/// </summary>
 internal sealed record ArrayLiteralPart(string Source) : WordPart(false);
 
-/// <summary>name=value, name[Index]=value or name=(Elements); Append is += on an array or an element.</summary>
+/// <summary>
+/// An assignment: <c>name=value</c>, <c>name[Index]=value</c> or <c>name=(Elements)</c>. Append means <c>+=</c> on an array or
+/// an element.
+/// </summary>
 internal sealed record Assignment(string Name, Word Value)
 {
     public Word? Index { get; init; }
@@ -70,14 +91,18 @@ internal sealed class HereDoc(string delimiter, bool expand, bool stripTabs)
 
 internal sealed record Redirect(int Fd, string Op, Word? Target, HereDoc? Here)
 {
-    /// <summary>{name}>file: the shell picks the fd and stores it in this variable.</summary>
+    /// <summary>
+    /// Gets the variable of <c>{name}>file</c>, in which the shell stores the file descriptor that it picks.
+    /// </summary>
     public string? FdVariable { get; init; }
 }
 
 internal abstract record Command
 {
     public List<Redirect> Redirects { get; init; } = [];
-    /// <summary>The line bash names in this command's own errors (a failed redirection, (( )), [[ ]]); 0: none.</summary>
+    /// <summary>
+    /// Gets the line that bash names in this command's own errors (a failed redirection, <c>(( ))</c>, <c>[[ ]]</c>), or 0 for none.
+    /// </summary>
     public int Line { get; init; }
 }
 internal sealed record SimpleCommand(List<Assignment> Assignments, List<Word> Words) : Command;
@@ -86,30 +111,45 @@ internal sealed record IfCommand(List<(Script Cond, Script Body)> Branches, Scri
 internal sealed record LoopCommand(Script Cond, Script Body, bool Until) : Command;
 internal sealed record ForCommand(string Var, List<Word>? Items, Script Body) : Command
 {
-    /// <summary>A select menu rather than a for loop.</summary>
+    /// <summary>
+    /// Gets a value indicating whether this is a select menu rather than a for loop.
+    /// </summary>
     public bool Select { get; init; }
 }
 internal sealed record ArithForCommand(string Init, string Cond, string Step, Script Body) : Command;
-/// <summary>Terminator is ";;", ";&amp;" (fall through to the next body) or ";;&amp;" (keep testing patterns).</summary>
+/// <summary>
+/// A case statement. Each clause's terminator is <c>;;</c>, <c>;&amp;</c> (fall through to the next body) or <c>;;&amp;</c>
+/// (keep testing patterns).
+/// </summary>
 internal sealed record CaseCommand(Word Subject, List<(List<Word> Patterns, Script Body, string Terminator)> Clauses) : Command;
 internal sealed record FunctionDef(string Name, Command Body) : Command
 {
-    /// <summary>The body as written, for `declare -f`.</summary>
+    /// <summary>
+    /// Gets the body as written, for <c>declare -f</c>.
+    /// </summary>
     public string Source { get; init; } = "";
 }
 internal sealed record ArithCommand(string Expr) : Command;
-/// <summary>[[ ... ]]: operands are words; operators (&amp;&amp; || ! ( ) == ...) are unquoted literal words.</summary>
+/// <summary>
+/// A <c>[[ ... ]]</c> command. Operands are words, and operators (<c>&amp;&amp; || ! ( ) ==</c> and so on) are unquoted literal words.
+/// </summary>
 internal sealed record CondCommand(List<Word> Items) : Command;
 
 internal sealed record Pipeline(List<Command> Commands, bool Negate)
 {
-    /// <summary>`time [-p] pipeline`: report how long it took on the shell's stderr.</summary>
+    /// <summary>
+    /// Gets a value indicating whether this is <c>time [-p] pipeline</c>, which reports how long the pipeline took on the shell's
+    /// standard error.
+    /// </summary>
     public bool Timed { get; init; }
     public bool PosixTime { get; init; }
 }
 internal sealed record AndOr(Pipeline First, List<(string Op, Pipeline Next)> Rest)
 {
-    /// <summary>Ended with `&amp;`: runs (to completion, in order) as a background job in a subshell.</summary>
+    /// <summary>
+    /// Gets a value indicating whether the list ended with <c>&amp;</c>. It then runs (to completion, in order) as a background
+    /// job in a subshell.
+    /// </summary>
     public bool Background { get; init; }
 }
 internal sealed record Script(List<AndOr> Items);
@@ -131,7 +171,9 @@ internal sealed record Token(TokenKind Kind, string Op = "", Word? Word = null, 
     };
 }
 
-/// <summary>Clean-room lexer for a practical subset of POSIX sh / bash syntax.</summary>
+/// <summary>
+/// A clean-room lexer for a practical subset of POSIX sh and bash syntax.
+/// </summary>
 internal sealed class Lexer(string s, int firstLine = 1)
 {
     private int _i;
@@ -141,7 +183,9 @@ internal sealed class Lexer(string s, int firstLine = 1)
 
     private int _linePos, _line = firstLine;
 
-    /// <summary>The 1-based line of position pos; positions only move forward, so this counts incrementally.</summary>
+    /// <summary>
+    /// Gets the 1-based line of position <paramref name="pos"/>. Positions only move forward, so this counts incrementally.
+    /// </summary>
     private int LineAt(int pos)
     {
         for (; this._linePos < pos && this._linePos < s.Length; this._linePos++)
@@ -179,11 +223,13 @@ internal sealed class Lexer(string s, int firstLine = 1)
                 tokens[count] = tokens[count] with { Line = this.LineAt(start), EndLine = this.LineAt(this._i), Start = start, End = this._i };
             }
         }
-        this.ReadHereDocBodies(); // heredoc on the last line with no trailing newline: body is empty
+        this.ReadHereDocBodies(); // A heredoc on the last line with no trailing newline has an empty body.
         return tokens;
     }
 
-    /// <summary>True where a word can be an assignment: at the start of a command or after another assignment.</summary>
+    /// <summary>
+    /// Gets a value indicating whether a word here can be an assignment: at the start of a command or after another assignment.
+    /// </summary>
     private static bool CommandPosition(List<Token> tokens) =>
         tokens.Count == 0 || tokens[^1].Kind is TokenKind.Op or TokenKind.Arith
         || tokens[^1].Word is { } w && (Parser.TryAssignment(w) != null || w.UnquotedLiteral is "then" or "do" or "else" or "elif" or "if" or "while" or "until" or "{" or "!" or "time");
@@ -243,7 +289,7 @@ internal sealed class Lexer(string s, int firstLine = 1)
                 this._i = close + 2;
                 return;
             }
-            if (c == ';' && this.Peek(1) == '&' || c == ';' && this.Peek(1) == ';' && this.Peek(2) == '&') // case fall-through terminators
+            if (c == ';' && this.Peek(1) == '&' || c == ';' && this.Peek(1) == ';' && this.Peek(2) == '&') // The case fall-through terminators.
             {
                 var op = this.Peek(1) == '&' ? ";&" : ";;&";
                 this._i += op.Length;
@@ -261,7 +307,9 @@ internal sealed class Lexer(string s, int firstLine = 1)
         }
     }
 
-    /// <summary>Index of the "))" closing an arithmetic expression whose body starts at k, or -1.</summary>
+    /// <summary>
+    /// Finds the index of the <c>))</c> that closes an arithmetic expression whose body starts at <paramref name="k"/>, or -1.
+    /// </summary>
     private int FindArithClose(int k)
     {
         int depth = 0;
@@ -375,8 +423,8 @@ internal sealed class Lexer(string s, int firstLine = 1)
     }
 
     /// <summary>
-    /// At the start of an assignment word name[sub]=, the index of the subscript's closing bracket (bash lets the
-    /// subscript hold spaces there: a[i + 1]=x); otherwise -1.
+    /// At the start of an assignment word <c>name[sub]=</c>, finds the index of the subscript's closing bracket; otherwise,
+    /// returns -1. Bash lets the subscript hold spaces there: <c>a[i + 1]=x</c>.
     /// </summary>
     private int SubscriptEnd()
     {
@@ -417,8 +465,16 @@ internal sealed class Lexer(string s, int firstLine = 1)
         return -1;
     }
 
-    /// <param name="regex">Lexes the right side of [[ x =~ re ]], where ( ) | &lt; &gt; are part of the word.</param>
-    /// <param name="subscript">The word is in command position, where name[a b]=v is one assignment word.</param>
+    /// <summary>
+    /// Lexes one word.
+    /// </summary>
+    /// <param name="regex">
+    /// Whether to lex the right side of <c>[[ x =~ re ]]</c>, where <c>( ) | &lt; &gt;</c> are part of the word.
+    /// </param>
+    /// <param name="subscript">
+    /// Whether the word is in command position, where <c>name[a b]=v</c> is one assignment word.
+    /// </param>
+    /// <returns>The word.</returns>
     private Word LexWord(bool regex = false, bool subscript = false)
     {
         var parts = new List<WordPart>();
@@ -437,7 +493,7 @@ internal sealed class Lexer(string s, int firstLine = 1)
                 this._i = close + 1;
                 continue;
             }
-            // name=( ... ) and name+=( ... ): an array literal, kept as text until the assignment runs
+            // name=( ... ) and name+=( ... ) are an array literal, kept as text until the assignment runs.
             if (c == '(' && !regex && parts.Count == 0 && lit.Length > 1 && lit[^1] == '='
                 && Parser.IsName(lit.ToString(0, lit.Length - 1).TrimEnd('+')))
             {
@@ -447,7 +503,7 @@ internal sealed class Lexer(string s, int firstLine = 1)
                 this._i = end + 1;
                 continue;
             }
-            // extglob: @(a|b) !(x) *(x) +(x) ?(x) are one word; only `!(` at the start of a command is not
+            // With extglob, @(a|b) !(x) *(x) +(x) ?(x) are one word; only `!(` at the start of a command is not.
             if (c == '(' && !regex && lit.Length > 0 && lit[^1] is '@' or '!' or '*' or '+' or '?' && !(subscript && parts.Count == 0 && lit.ToString() == "!"))
             {
                 int end = this.FindClose(this._i + 1);
@@ -495,7 +551,7 @@ internal sealed class Lexer(string s, int firstLine = 1)
                 case '$' when this.Peek(1) == '\'':
                     Flush(); parts.Add(new LiteralPart(this.LexAnsiC(), true) { Verbatim = true });
                     break;
-                case '$' when this.Peek(1) == '"': // $"..." (locale translation) is just "..."
+                case '$' when this.Peek(1) == '"': // $"..." (locale translation) is just "...".
                     Flush(); this._i += 2;
                     parts.AddRange(this.LexQuoted('"'));
                     break;
@@ -514,7 +570,10 @@ internal sealed class Lexer(string s, int firstLine = 1)
         return new Word(parts);
     }
 
-    /// <summary>$'...': backslash escapes are decoded (\n, \t, \x41, \u00e9, \0NN, \', ...).</summary>
+    /// <summary>
+    /// Lexes <c>$'...'</c>, decoding its backslash escapes (<c>\n</c>, <c>\t</c>, <c>\x41</c>, <c>\u00e9</c>, <c>\0NN</c>,
+    /// <c>\'</c> and so on).
+    /// </summary>
     private string LexAnsiC()
     {
         int i = this._i + 2;
@@ -545,7 +604,7 @@ internal sealed class Lexer(string s, int firstLine = 1)
                     }
 
                     int b = Convert.ToInt32(s[(i - 1)..j], 8) & 0xFF;
-                    sb.Append(b < 0x80 ? (char)b : (char)(0xDC00 + b)); // a raw byte (ByteText), as \xHH
+                    sb.Append(b < 0x80 ? (char)b : (char)(0xDC00 + b)); // A raw byte (ByteText), as \xHH.
                     i = j;
                     if (sb[^1] == '\0')
                     {
@@ -562,7 +621,7 @@ internal sealed class Lexer(string s, int firstLine = 1)
 
                     if (k == i) { sb.Append('\\').Append(n); break; }
                     long code = Convert.ToInt64(s[i..k], 16);
-                    sb.Append(n == 'x' && code >= 0x80 ? ((char)(0xDC00 + code)).ToString() // \xHH is a byte, not a character (ByteText)
+                    sb.Append(n == 'x' && code >= 0x80 ? ((char)(0xDC00 + code)).ToString() // \xHH is a byte, not a character (ByteText).
                         : code <= 0x10FFFF && code is < 0xD800 or > 0xDFFF ? char.ConvertFromUtf32((int)code) : "\uFFFD");
                     i = k;
                     if (code == 0)
@@ -586,7 +645,7 @@ internal sealed class Lexer(string s, int firstLine = 1)
         this._i = i + 1;
         return ByteText.Rejoin(sb.ToString());
 
-        // bash strings cannot hold a NUL: $'a\0b' is just "a"
+        // Bash strings cannot hold a NUL, so $'a\0b' is just "a".
         void SkipToQuote(ref int at, StringBuilder text)
         {
             text.Length--;
@@ -597,7 +656,12 @@ internal sealed class Lexer(string s, int firstLine = 1)
         }
     }
 
-    /// <summary>Double-quoted text (terminator '"') or a heredoc body / ${...} argument (terminator null).</summary>
+    /// <summary>
+    /// Lexes double-quoted text (when <paramref name="terminator"/> is <c>"</c>), or a heredoc body or <c>${...}</c> argument
+    /// (when it is <see langword="null"/>).
+    /// </summary>
+    /// <param name="terminator">The character that ends the text, or <see langword="null"/> to read to the end.</param>
+    /// <returns>The parts of the text.</returns>
     public List<WordPart> LexQuoted(char? terminator)
     {
         var parts = new List<WordPart>();
@@ -632,16 +696,21 @@ internal sealed class Lexer(string s, int firstLine = 1)
         Flush();
         if (parts.Count == 0)
         {
-            parts.Add(new LiteralPart("", true)); // "" is still an argument
+            parts.Add(new LiteralPart("", true)); // "" is still an argument.
         }
 
         return parts;
     }
 
     /// <summary>
-    /// The word inside ${x op word}. Quotes and backslashes in it quote (so "$v" in a pattern is literal); inside an
-    /// outer "...", a ' is an ordinary character. Parts are Quoted only where the word itself quotes them.
+    /// Lexes the word inside <c>${x op word}</c>.
     /// </summary>
+    /// <remarks>
+    /// Quotes and backslashes in the word quote (so <c>"$v"</c> in a pattern is literal); inside an outer <c>"..."</c>, a
+    /// <c>'</c> is an ordinary character. Parts are marked quoted only where the word itself quotes them.
+    /// </remarks>
+    /// <param name="inDouble">Whether the expansion is inside double quotes.</param>
+    /// <returns>The parts of the word.</returns>
     public List<WordPart> LexParamWord(bool inDouble)
     {
         var parts = new List<WordPart>();
@@ -654,7 +723,7 @@ internal sealed class Lexer(string s, int firstLine = 1)
             {
                 char n = s[this._i + 1];
                 if (n == '\n') { this._i += 2; continue; }
-                // in double quotes only \$ \` \" \\ \} escape (and \& in a replacement); elsewhere any character does
+                // In double quotes, only \$ \` \" \\ \} escape (and \& in a replacement); elsewhere, any character does.
                 if (inDouble && n is not ('$' or '`' or '"' or '\\' or '}' or '&')) { sb.Append(c); this._i++; continue; }
                 Flush(); parts.Add(new LiteralPart(n.ToString(), true)); this._i += 2;
             }
@@ -701,7 +770,7 @@ internal sealed class Lexer(string s, int firstLine = 1)
             this._i = close + 1;
             return new CommandSubPart(src, quoted);
         }
-        if (n == '[') // $[expr]: the old spelling of $((expr))
+        if (n == '[') // $[expr] is the old spelling of $((expr)).
         {
             int depth = 0, k = this._i + 1;
             for (; k < s.Length; k++)
@@ -789,11 +858,13 @@ internal sealed class Lexer(string s, int firstLine = 1)
         return new CommandSubPart(sb.ToString(), quoted);
     }
 
-    /// <summary>Index of the ')' closing a $( whose body starts at <paramref name="k"/>.</summary>
+    /// <summary>
+    /// Finds the index of the <c>)</c> that closes a <c>$(</c> whose body starts at <paramref name="k"/>.
+    /// </summary>
     private int FindClose(int k)
     {
         int depth = 1, from = k;
-        // a case statement's patterns end in an unmatched ')': 0 = awaiting `in`, 1 = in patterns, 2 = in a body
+        // A case statement's patterns end in an unmatched ')'. The states are 0 = awaiting `in`, 1 = in patterns, 2 = in a body.
         var cases = new Stack<int>();
         bool Keyword(int at, string w) => string.CompareOrdinal(s, at, w, 0, w.Length) == 0 && (at == from || " \t\n;|&()".Contains(s[at - 1]))
             && (at + w.Length >= s.Length || " \t\n;|&()".Contains(s[at + w.Length]));
@@ -841,14 +912,16 @@ internal sealed class Lexer(string s, int firstLine = 1)
                 case '(': depth++; break;
                 case ')': if (--depth == 0) { return k; } break;
                 case '<' when k + 2 < s.Length && s[k + 1] == '<' && s[k + 2] != '<' && (k == 0 || s[k - 1] != '<'):
-                    k = this.SkipHereDoc(k + 2) - 1; // its body is text: quotes and parentheses in it mean nothing
+                    k = this.SkipHereDoc(k + 2) - 1; // Its body is text, so quotes and parentheses in it mean nothing.
                     break;
             }
         }
         throw new ParseException(CommandSpec.Diagnostics.EofParen);
     }
 
-    /// <summary>From just after a `&lt;&lt;`, returns the index after the heredoc's closing delimiter line.</summary>
+    /// <summary>
+    /// From just after a <c>&lt;&lt;</c>, returns the index after the heredoc's closing delimiter line.
+    /// </summary>
     private int SkipHereDoc(int k)
     {
         bool stripTabs = k < s.Length && s[k] == '-';
@@ -906,7 +979,15 @@ internal sealed class Parser
 
     private Parser(List<Token> tokens, string source) { this._t = tokens; this._src = source; }
 
-    /// <param name="firstLine">The line number of the source's first line (eval and $(...) count on from the line they are on).</param>
+    /// <summary>
+    /// Parses a script.
+    /// </summary>
+    /// <param name="source">The script's source text.</param>
+    /// <param name="firstLine">
+    /// The line number of the source's first line. <c>eval</c> and <c>$(...)</c> count on from the line they are on.
+    /// </param>
+    /// <returns>The parsed script.</returns>
+    /// <exception cref="ParseException">The source does not parse.</exception>
     public static Script Parse(string source, int firstLine = 1)
     {
         var p = new Parser(new Lexer(source, firstLine).Lex(), source);
@@ -932,7 +1013,11 @@ internal sealed class Parser
         }
     }
 
-    /// <summary>Lexes a string into plain words (used for alias values).</summary>
+    /// <summary>
+    /// Lexes a string into plain words. It is used for alias values.
+    /// </summary>
+    /// <param name="source">The text to lex.</param>
+    /// <returns>The words.</returns>
     public static List<Word> ParseWords(string source) =>
         new Lexer(source).Lex().Where(t => t.Kind == TokenKind.Word).Select(t => t.Word!).ToList();
 
@@ -1025,7 +1110,7 @@ internal sealed class Parser
             if (this.IsWord("-p")) { posix = true; this._p++; }
             if (this.Cur == null || this.Cur.Kind == TokenKind.Op && this.Cur.Op is "\n" or ";" or "&" or "&&" or "||" or ")")
             {
-                return new Pipeline([], false) { Timed = true, PosixTime = posix }; // `time` alone just reports
+                return new Pipeline([], false) { Timed = true, PosixTime = posix }; // `time` alone just reports.
             }
         }
         bool negate = false;
@@ -1040,7 +1125,7 @@ internal sealed class Parser
         return new Pipeline(cmds, negate) { Timed = timed, PosixTime = posix };
     }
 
-    // a compound command's line is where it starts, or where its redirections are
+    // A compound command's line is where it starts, or where its redirections are.
     private Command WithRedirects(Command c, int line)
     {
         var r = this.ParseRedirects([]);
@@ -1114,11 +1199,13 @@ internal sealed class Parser
         {
             throw this.Unexpected();
         }
-        // bash reports a command that spans lines at the line where its second word ends
+        // Bash reports a command that spans lines at the line where its second word ends.
         return new SimpleCommand(assignments, words) { Redirects = redirects, Line = this._p > first ? Math.Max(line, this._t[Math.Min(first + 1, this._p - 1)].EndLine) : line };
     }
 
-    /// <summary>A compound command's list, which bash requires to hold at least one command (`if; then` is an error).</summary>
+    /// <summary>
+    /// Parses a compound command's list, which bash requires to hold at least one command (<c>if; then</c> is an error).
+    /// </summary>
     private Script ParseList(params string[] terms)
     {
         var list = this.ParseScript(terms);
@@ -1132,7 +1219,7 @@ internal sealed class Parser
 
     private IfCommand ParseIf()
     {
-        this._p++; // if
+        this._p++; // The if.
         var branches = new List<(Script, Script)>();
         var cond = this.ParseList("then");
         this.Expect("then");
@@ -1167,7 +1254,7 @@ internal sealed class Parser
 
     private Command ParseFor(bool select = false)
     {
-        this._p++; // for / select
+        this._p++; // The for or select.
         if (!select && this.Cur is { Kind: TokenKind.Arith } arith)
         {
             this._p++;
@@ -1202,7 +1289,7 @@ internal sealed class Parser
 
     private CaseCommand ParseCase()
     {
-        this._p++; // case
+        this._p++; // The case.
         var subject = this.Cur is { Kind: TokenKind.Word } w ? w.Word! : throw this.Unexpected();
         this._p++;
         this.SkipNewlines();
@@ -1250,7 +1337,7 @@ internal sealed class Parser
             this.SkipNewlines();
             clauses.Add((patterns, body, terminator));
         }
-        this._p++; // esac
+        this._p++; // The esac.
         return new CaseCommand(subject, clauses);
     }
 
@@ -1286,7 +1373,7 @@ internal sealed class Parser
 
     private CondCommand ParseCond()
     {
-        this._p++; // [[
+        this._p++; // The [[.
         var items = new List<Word>();
         while (!this.IsWord("]]"))
         {
@@ -1300,7 +1387,7 @@ internal sealed class Parser
             }
             this._p++;
         }
-        this._p++; // ]]
+        this._p++; // The ]].
         return new CondCommand(items);
     }
 
@@ -1330,9 +1417,12 @@ internal sealed class Parser
     internal static bool IsName(string s) => s.Length > 0 && (char.IsLetter(s[0]) || s[0] == '_') && s.All(c => char.IsLetterOrDigit(c) || c == '_');
 
     /// <summary>
-    /// Splits the "sub]=value" that follows an opening bracket. The subscript may span several parts
-    /// (arr[$i]=x, m["a b"]=x), so this looks for the first unquoted "]=" or "]+=".
+    /// Splits the <c>sub]=value</c> that follows an opening bracket.
     /// </summary>
+    /// <remarks>
+    /// The subscript may span several parts (<c>arr[$i]=x</c>, <c>m["a b"]=x</c>), so this looks for the first unquoted
+    /// <c>]=</c> or <c>]+=</c>.
+    /// </remarks>
     internal static (Word Index, Word Value, bool Append)? SplitSubscript(Word w, int offset)
     {
         var index = new List<WordPart>();

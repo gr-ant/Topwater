@@ -18,18 +18,27 @@ using System.Threading.Tasks;
 namespace Topwater;
 
 /// <summary>
-/// A recorded session: the options and starting machine, then every tool call with what it returned. Replay it against a
-/// fresh shell, another starting machine, another Topwater version or a real Linux box to see what changed.
-/// See docs/snapshots-and-recordings.md for the file format.
+/// Represents a recorded session: the options and the starting machine, then every tool call with what it returned.
 /// </summary>
+/// <remarks>
+/// Replay a recording against a fresh shell, another starting machine, another Topwater version or a real Linux box to see
+/// what changed. See docs/snapshots-and-recordings.md for the file format.
+/// </remarks>
 public sealed class Recording
 {
-    /// <summary>The version of history.jsonl this Topwater writes; <see cref="Load(Stream, Func{string, Stream}?, ShellOptions?)"/> refuses newer ones.</summary>
+    /// <summary>
+    /// The version of history.jsonl that this Topwater writes. <see cref="Load(Stream, Func{string, Stream}?, ShellOptions?)"/>
+    /// refuses newer versions.
+    /// </summary>
     public const int FormatVersion = 1;
     private const string HistoryFormat = "topwater-history";
-    private const string LegacyFormat = "topwater-recording"; // the JSON Lines recordings before .topwater files
+    private const string LegacyFormat = "topwater-recording"; // The JSON Lines recordings that came before .topwater files.
 
-    /// <summary>Starts an empty recording of a machine and the options it runs with.</summary>
+    /// <summary>
+    /// Initializes a new instance of the <see cref="Recording"/> class: an empty recording of a machine and the options it runs with.
+    /// </summary>
+    /// <param name="start">The machine before the first call.</param>
+    /// <param name="options">The options the recorded shell runs with.</param>
     public Recording(ShellSnapshot start, ShellOptions options)
     {
         this.Start = start;
@@ -38,50 +47,95 @@ public sealed class Recording
         this.MaxCallDuration = options.MaxCallDuration; this.MaxFileSystemBytes = options.MaxFileSystemBytes; this.MaxStringBytes = options.MaxStringBytes;
     }
 
-    /// <summary>When the recording started.</summary>
+    /// <summary>
+    /// Gets or sets when the recording started.
+    /// </summary>
     public DateTimeOffset Created { get; set; } = DateTimeOffset.UtcNow;
-    /// <summary>The Topwater version that made the recording (informational).</summary>
+    /// <summary>
+    /// Gets or sets the Topwater version that made the recording. It is for information only.
+    /// </summary>
     public string? TopwaterVersion { get; set; } = CurrentVersion;
-    /// <summary>Free-form facts about the run: model, task, harness, outcome, ...</summary>
+    /// <summary>
+    /// Gets free-form facts about the run, such as the model, task, harness and outcome.
+    /// </summary>
     public Dictionary<string, string> Metadata { get; init; } = new(StringComparer.Ordinal);
-    /// <summary>The app's own commands the shell had (not the built-ins): a replay target needs them registered too.</summary>
+    /// <summary>
+    /// Gets the app's own commands that the shell had (not the built-ins). A replay target needs them registered too.
+    /// </summary>
     public List<string> AppCommands { get; init; } = [];
-    /// <summary>The machine before the first call.</summary>
+    /// <summary>
+    /// Gets or sets the machine before the first call.
+    /// </summary>
     public ShellSnapshot Start { get; set; }
-    /// <summary>The tool calls, in order.</summary>
+    /// <summary>
+    /// Gets the tool calls, in order.
+    /// </summary>
     public List<RecordedCall> Calls { get; init; } = [];
 
-    // the ShellOptions that shape behaviour (not FileSystem, which the snapshot replaces)
-    /// <summary>The recorded shell's <see cref="ShellOptions.User"/>.</summary>
+    // The ShellOptions that shape behaviour (not FileSystem, which the snapshot replaces).
+    /// <summary>
+    /// Gets or sets the recorded shell's <see cref="ShellOptions.User"/>.
+    /// </summary>
     public string User { get; set; }
-    /// <summary>The recorded shell's <see cref="ShellOptions.Hostname"/>.</summary>
+    /// <summary>
+    /// Gets or sets the recorded shell's <see cref="ShellOptions.Hostname"/>.
+    /// </summary>
     public string Hostname { get; set; }
-    /// <summary>The recorded shell's <see cref="ShellOptions.StartTime"/>.</summary>
+    /// <summary>
+    /// Gets or sets the recorded shell's <see cref="ShellOptions.StartTime"/>.
+    /// </summary>
     public DateTimeOffset? StartTime { get; set; }
-    /// <summary>The recorded shell's <see cref="ShellOptions.RandomSeed"/>.</summary>
+    /// <summary>
+    /// Gets or sets the recorded shell's <see cref="ShellOptions.RandomSeed"/>.
+    /// </summary>
     public int? RandomSeed { get; set; }
-    /// <summary>The recorded shell's <see cref="ShellOptions.MaxLoopIterations"/>.</summary>
+    /// <summary>
+    /// Gets or sets the recorded shell's <see cref="ShellOptions.MaxLoopIterations"/>.
+    /// </summary>
     public int MaxLoopIterations { get; set; }
-    /// <summary>The recorded shell's <see cref="ShellOptions.MaxExtractBytes"/>.</summary>
+    /// <summary>
+    /// Gets or sets the recorded shell's <see cref="ShellOptions.MaxExtractBytes"/>.
+    /// </summary>
     public long MaxExtractBytes { get; set; }
-    /// <summary>The recorded shell's <see cref="ShellOptions.MaxExtractEntries"/>.</summary>
+    /// <summary>
+    /// Gets or sets the recorded shell's <see cref="ShellOptions.MaxExtractEntries"/>.
+    /// </summary>
     public int MaxExtractEntries { get; set; }
-    /// <summary>The recorded shell's <see cref="ShellOptions.MaxCallDuration"/>.</summary>
+    /// <summary>
+    /// Gets or sets the recorded shell's <see cref="ShellOptions.MaxCallDuration"/>.
+    /// </summary>
     public TimeSpan MaxCallDuration { get; set; }
-    /// <summary>The recorded shell's <see cref="ShellOptions.MaxFileSystemBytes"/>.</summary>
+    /// <summary>
+    /// Gets or sets the recorded shell's <see cref="ShellOptions.MaxFileSystemBytes"/>.
+    /// </summary>
     public long MaxFileSystemBytes { get; set; }
-    /// <summary>The recorded shell's <see cref="ShellOptions.MaxStringBytes"/>.</summary>
+    /// <summary>
+    /// Gets or sets the recorded shell's <see cref="ShellOptions.MaxStringBytes"/>.
+    /// </summary>
     public long MaxStringBytes { get; set; }
-    /// <summary>The web access the shell had (<see cref="Shell.AllowWeb(WebPolicy)"/>), without its credentials or handler; null: none.
-    /// A replay serves the recorded responses under it and never touches the network.</summary>
+    /// <summary>
+    /// Gets or sets the web access that the shell had (<see cref="Shell.AllowWeb(WebPolicy)"/>), without its credentials or
+    /// handler, or <see langword="null"/> when it had none.
+    /// </summary>
+    /// <remarks>
+    /// A replay serves the recorded responses under this policy and never touches the network.
+    /// </remarks>
     public WebPolicy? Web { get; set; }
-    /// <summary>What the mounts held when recording started, as answers to the listing and reads a replay starts with.</summary>
+    /// <summary>
+    /// Gets or sets what the mounts held when recording started, as the answers to the listings and reads that a replay starts with.
+    /// </summary>
     public List<MountExchange> MountStart { get; set; } = [];
 
-    /// <summary>True when the recording ran on a virtual clock with a random seed, so a replay on the same Topwater must match exactly.</summary>
+    /// <summary>
+    /// Gets a value indicating whether the recording ran on a virtual clock with a random seed, so that a replay on the same
+    /// Topwater must match exactly.
+    /// </summary>
     public bool IsDeterministic => this.StartTime != null && this.RandomSeed != null;
 
-    /// <summary>Options for a shell that behaves like the recorded one.</summary>
+    /// <summary>
+    /// Creates options for a shell that behaves like the recorded one.
+    /// </summary>
+    /// <returns>The new options.</returns>
     public ShellOptions CreateOptions() => new()
     {
         User = this.User, Hostname = this.Hostname, StartTime = this.StartTime, RandomSeed = this.RandomSeed, MaxLoopIterations = this.MaxLoopIterations,
@@ -89,15 +143,30 @@ public sealed class Recording
         MaxFileSystemBytes = this.MaxFileSystemBytes, MaxStringBytes = this.MaxStringBytes,
     };
 
-    /// <summary>A fresh shell at the recording's start: its options, then <paramref name="configure"/> (register your commands), then the start snapshot.</summary>
+    /// <summary>
+    /// Creates a fresh shell at the recording's start.
+    /// </summary>
+    /// <remarks>
+    /// The shell gets the recording's options, then <paramref name="configure"/> runs (register your commands there), and then
+    /// the start snapshot is restored.
+    /// </remarks>
+    /// <param name="configure">A callback that sets up the shell before the snapshot is restored, or <see langword="null"/>.</param>
+    /// <param name="start">The machine to start from, or <see langword="null"/> for the recording's start.</param>
+    /// <returns>The new shell.</returns>
     public Shell CreateShell(Action<Shell>? configure = null, ShellSnapshot? start = null) => this.CreateShell(configure, start, 0);
 
-    /// <param name="firstCall">The call the shell runs first, so its web requests get that call's recorded responses.</param>
+    /// <summary>
+    /// Creates a fresh shell at the recording's start that runs from a given call onwards.
+    /// </summary>
+    /// <param name="configure">A callback that sets up the shell before the snapshot is restored, or <see langword="null"/>.</param>
+    /// <param name="start">The machine to start from, or <see langword="null"/> for the recording's start.</param>
+    /// <param name="firstCall">The call that the shell runs first, so that its web requests get that call's recorded responses.</param>
+    /// <returns>The new shell.</returns>
     public Shell CreateShell(Action<Shell>? configure, ShellSnapshot? start, int firstCall)
     {
         var shell = new Shell(this.CreateOptions());
         configure?.Invoke(shell);
-        // always after configure, which may have allowed the web: a replay serves what was recorded and never goes live
+        // This always comes after configure, which may have allowed the web: a replay serves what was recorded and never goes live.
         var w = this.Web ?? WebSession.NoNetwork;
         shell.AllowWeb(new WebSession(new WebPolicy
         {
@@ -105,16 +174,25 @@ public sealed class Recording
             MaxRequests = w.MaxRequests, Timeout = w.Timeout, MaxRedirects = w.MaxRedirects, ExplainBlocked = w.ExplainBlocked,
             Credentials = w.Credentials.Keys.ToDictionary(h => h, _ => (Func<string>)(() => ""), StringComparer.OrdinalIgnoreCase),
         }, [.. this.Calls.Skip(firstCall).SelectMany(c => c.Web ?? [])]));
-        // the recorded answers, never a real source (even if configure mounted one)
+        // The recorded answers, never a real source (even if configure mounted one).
         shell.MountTable.ReplayAnswers = [.. this.MountStart, .. this.Calls.Skip(firstCall).SelectMany(c => c.Mounts ?? [])];
         shell.Restore(start ?? this.Start);
         return shell;
     }
 
     /// <summary>
-    /// The machine as it was after call <paramref name="index"/> (-1: before the first): restored from the nearest snapshot at or
-    /// before it, then the calls after that run again. Exact for a deterministic recording on the same Topwater.
+    /// Rebuilds the machine as it was after call <paramref name="index"/>.
     /// </summary>
+    /// <remarks>
+    /// The machine is restored from the nearest snapshot at or before the call, and then the calls after that snapshot run again.
+    /// The result is exact for a deterministic recording on the same Topwater.
+    /// </remarks>
+    /// <param name="index">The call's position, or -1 for the machine before the first call.</param>
+    /// <param name="configure">A callback that sets up the shell before the snapshot is restored, or <see langword="null"/>.</param>
+    /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
+    /// <returns>A shell holding the machine after that call.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="index"/> is less than -1 or not less than the number of calls.</exception>
+    /// <exception cref="OperationCanceledException">The operation was cancelled.</exception>
     public Task<Shell> ShellAtAsync(int index, Action<Shell>? configure = null, CancellationToken cancellationToken = default) =>
         OffContext.Run(() => this.ShellAtCoreAsync(index, configure, cancellationToken));
 
@@ -140,7 +218,13 @@ public sealed class Recording
         return shell;
     }
 
-    /// <summary>Runs every call against <paramref name="target"/> and compares what it returned with the recording.</summary>
+    /// <summary>
+    /// Runs every call against <paramref name="target"/> and compares what it returned with the recording.
+    /// </summary>
+    /// <param name="target">The target to replay against.</param>
+    /// <param name="options">The options for the replay, or <see langword="null"/> for the defaults.</param>
+    /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
+    /// <returns>The report of what came back and how it differed.</returns>
     public Task<ReplayReport> ReplayAsync(IReplayTarget target, ReplayOptions? options = null, CancellationToken cancellationToken = default) =>
         OffContext.Run(() => this.ReplayCoreAsync(target, options, cancellationToken));
 
@@ -169,7 +253,13 @@ public sealed class Recording
         return new ReplayReport(target.Name, this.Calls.Count, results, warnings) { Normalize = options.Normalize };
     }
 
-    /// <summary>Replays on a fresh Topwater shell at the recording's start (see <see cref="CreateShell(Action{Shell}, ShellSnapshot)"/>).</summary>
+    /// <summary>
+    /// Replays on a fresh Topwater shell at the recording's start (see <see cref="CreateShell(Action{Shell}, ShellSnapshot)"/>).
+    /// </summary>
+    /// <param name="options">The options for the replay, or <see langword="null"/> for the defaults.</param>
+    /// <param name="configure">A callback that sets up the shell before the snapshot is restored, or <see langword="null"/>.</param>
+    /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
+    /// <returns>The report of what came back and how it differed.</returns>
     public Task<ReplayReport> ReplayAsync(ReplayOptions? options = null, Action<Shell>? configure = null, CancellationToken cancellationToken = default) =>
         OffContext.Run(async () =>
         {
@@ -197,10 +287,15 @@ public sealed class Recording
     }
 
     /// <summary>
-    /// A copy whose calls hold what <paramref name="target"/> returns now: for when behaviour changed on purpose. The header,
-    /// metadata and start are kept; on a <see cref="ShellTarget"/> a call that had a snapshot (and the last) gets a fresh one, and
-    /// each call its time and changed files.
+    /// Creates a copy whose calls hold what <paramref name="target"/> returns now, for when behaviour changed on purpose.
     /// </summary>
+    /// <remarks>
+    /// The header, metadata and start are kept. On a <see cref="ShellTarget"/>, a call that had a snapshot (and the last call)
+    /// gets a fresh one, and each call gets its time and changed files.
+    /// </remarks>
+    /// <param name="target">The target to run the calls against.</param>
+    /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
+    /// <returns>The new recording.</returns>
     public Task<Recording> RerecordAsync(IReplayTarget target, CancellationToken cancellationToken = default) =>
         OffContext.Run(() => this.RerecordCoreAsync(target, cancellationToken));
 
@@ -228,21 +323,25 @@ public sealed class Recording
         return copy;
     }
 
-    // ---------- the file ----------
+    // ---------- The file ----------
 
     private static readonly JsonSerializerOptions s_json = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, // command output, never embedded in HTML
-        Converters = { new EscapedStringConverter() }, // escaped bytes as \udcXX, as the other ports write them
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, // Command output, never embedded in HTML.
+        Converters = { new EscapedStringConverter() }, // Escaped bytes as \udcXX, as the other ports write them.
     };
 
     /// <summary>
-    /// Writes the recording as a .topwater file (spec/topwater-file): manifest.json is the machine after the last call,
-    /// history.jsonl the calls, checkpoints/&lt;n&gt;.json the start (0) and the machine after each call that has a snapshot
-    /// (n = calls run), all sharing one set of blobs.
+    /// Writes the recording as a .topwater file (spec/topwater-file).
     /// </summary>
+    /// <remarks>
+    /// manifest.json is the machine after the last call, history.jsonl holds the calls, and checkpoints/&lt;n&gt;.json holds the
+    /// start (0) and the machine after each call that has a snapshot (n is the number of calls run). All of them share one set
+    /// of blobs.
+    /// </remarks>
+    /// <param name="stream">The stream to write to. It is left open.</param>
     public void Save(Stream stream)
     {
         using var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true);
@@ -268,7 +367,7 @@ public sealed class Recording
             } : null,
             Mounts = this.MountStart.Count > 0 ? new JsonArray([.. this.MountStart.Select(x => MountExchangeEntry(x, zip, written))]) : null,
         };
-        // the response bodies' blobs first: a zip writes one entry at a time
+        // The response bodies' blobs go first, because a zip writes one entry at a time.
         var lines = this.Calls.Select(c => JsonSerializer.Serialize(new CallEntry
         {
             Index = c.Index, Command = c.Command, Stdout = c.Stdout, Stderr = c.Stderr, ExitCode = c.ExitCode, Trailer = c.Trailer,
@@ -294,10 +393,13 @@ public sealed class Recording
 
     private static string Iso(DateTimeOffset t) => t.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
 
-    /// <summary>Writes the recording to <paramref name="path"/> as a .topwater file (see <see cref="Save(Stream)"/>).</summary>
+    /// <summary>
+    /// Writes the recording to <paramref name="path"/> as a .topwater file (see <see cref="Save(Stream)"/>).
+    /// </summary>
+    /// <param name="path">The path of the file to write.</param>
     public void Save(string path)
     {
-        // through a temporary file, so a failed save never leaves a half-written file where the old one was
+        // Write through a temporary file, so that a failed save never leaves a half-written file where the old one was.
         var temp = path + ".tmp";
         try
         {
@@ -311,7 +413,17 @@ public sealed class Recording
         finally { File.Delete(temp); }
     }
 
-    /// <summary>Reads a .topwater file, or an older JSON Lines recording, whose side-car snapshots resolve next to it.</summary>
+    /// <summary>
+    /// Reads a .topwater file, or an older JSON Lines recording whose side-car snapshots resolve next to it.
+    /// </summary>
+    /// <param name="path">The path of the file to read.</param>
+    /// <param name="limits">
+    /// The limits to load under, or <see langword="null"/> for the defaults. See
+    /// <see cref="Load(Stream, Func{string, Stream}?, ShellOptions?)"/>.
+    /// </param>
+    /// <returns>The recording.</returns>
+    /// <exception cref="InvalidDataException">The file is malformed.</exception>
+    /// <exception cref="NotSupportedException">The file has a newer format version.</exception>
     public static Recording Load(string path, ShellOptions? limits = null)
     {
         var dir = Path.GetDirectoryName(Path.GetFullPath(path))!;
@@ -325,27 +437,45 @@ public sealed class Recording
         return full.StartsWith(Path.GetFullPath(dir) + Path.DirectorySeparatorChar, StringComparison.Ordinal) ? full : throw Bad($"snapshot path {rel} leaves the recording's directory");
     }
 
-    /// <summary>Most snapshots (checkpoints) one recording may hold, the start included.</summary>
+    /// <summary>
+    /// The most snapshots (checkpoints) that one recording may hold, the start included.
+    /// </summary>
     public const int MaxSnapshots = 1000;
-    /// <summary>The files of all a recording's snapshots together may hold at most this many times the limits' MaxFileSystemBytes.</summary>
+    /// <summary>
+    /// The multiple of the limits' <see cref="ShellOptions.MaxFileSystemBytes"/> that the files of all of a recording's snapshots
+    /// may hold together.
+    /// </summary>
     public const int MaxSnapshotsFileSystems = 4;
 
-    // an old recording's side-car name: plain segments of safe characters, nothing a resolver could read as a root, drive,
-    // URL, query, escape or parent
+    // An old recording's side-car name: plain segments of safe characters, with nothing a resolver could read as a root, drive,
+    // URL, query, escape or parent.
     private static readonly System.Text.RegularExpressions.Regex s_sideCarName = new(@"^(?!\.+(/|\z))[A-Za-z0-9._-]+(/(?!\.+(/|\z))[A-Za-z0-9._-]+)*\z");
 
     private const string Invalid = "not a valid Topwater recording: ";
     private static InvalidDataException Bad(string why) => new(Invalid + why);
 
     /// <summary>
-    /// Reads a .topwater file written by <see cref="Save(Stream)"/> (one without history, such as a snapshot, gives a recording
-    /// with no calls), or an older JSON Lines recording. <paramref name="openSnapshot"/> opens such a recording's side-car
-    /// snapshot by the relative name it gives, only ever plain segments of letters, digits, '.', '_' and '-'; the opener must treat
-    /// it as nothing else. Snapshots are loaded as untrusted (see <see cref="ShellSnapshot.Load(Stream, ShellOptions)"/>) under <paramref name="limits"/>,
-    /// or else the default limits (never the ones the file names); the replay shell's limits are the file's clamped to the same
-    /// bound, so a recording can lower limits but never raise them. Throws <see cref="InvalidDataException"/> for a malformed
-    /// file and <see cref="NotSupportedException"/> for a newer format version.
+    /// Reads a .topwater file written by <see cref="Save(Stream)"/>, or an older JSON Lines recording.
     /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A .topwater file without history, such as a snapshot, gives a recording with no calls.
+    /// </para>
+    /// <para>
+    /// Snapshots are loaded as untrusted (see <see cref="ShellSnapshot.Load(Stream, ShellOptions)"/>) under
+    /// <paramref name="limits"/>, or else under the default limits, never under the ones the file names. The replay shell's
+    /// limits are the file's, clamped to the same bound, so a recording can lower limits but never raise them.
+    /// </para>
+    /// </remarks>
+    /// <param name="stream">The stream to read.</param>
+    /// <param name="openSnapshot">
+    /// Opens an older recording's side-car snapshot by the relative name that the recording gives. The name is only ever plain
+    /// segments of letters, digits, '.', '_' and '-', and the opener must treat it as nothing else.
+    /// </param>
+    /// <param name="limits">The limits to load under, or <see langword="null"/> for the defaults.</param>
+    /// <returns>The recording.</returns>
+    /// <exception cref="InvalidDataException">The file is malformed.</exception>
+    /// <exception cref="NotSupportedException">The file has a newer format version.</exception>
     public static Recording Load(Stream stream, Func<string, Stream>? openSnapshot = null, ShellOptions? limits = null)
     {
         limits ??= new ShellOptions();
@@ -377,7 +507,7 @@ public sealed class Recording
             long at = stream.Position;
             zip = stream.ReadByte() == 'P' && stream.ReadByte() == 'K';
             stream.Position = at;
-            // an old recording is read line by line into strings: refuse a large one by its length, before reading it
+            // An old recording is read line by line into strings, so refuse a large one by its length before reading it.
             if (!zip && stream.Length - at > MaxJsonLinesBytes(limits))
             {
                 throw Bad(JsonLinesTooLarge(MaxJsonLinesBytes(limits)));
@@ -400,11 +530,11 @@ public sealed class Recording
                 MaxStringBytes = limits.MaxStringBytes,
             });
         }
-        // read as it inflates, never whole: deflate shrinks a run of newlines a thousandfold
+        // Read as it inflates, never whole: deflate shrinks a run of newlines a thousandfold.
         using var reader = new StreamReader(new CappedStream(history.Open(), MaxHistoryBytes(limits)), new UTF8Encoding(false, throwOnInvalidBytes: true), detectEncodingFromByteOrderMarks: false);
         var h = ReadHeader(reader, HistoryFormat, FormatVersion);
 
-        // the checkpoints, checked by name before any is read
+        // The checkpoints, checked by name before any is read.
         var checkpoints = new SortedDictionary<int, string>();
         foreach (var e in zip.Entries)
         {
@@ -434,7 +564,7 @@ public sealed class Recording
         }
 
         var budget = new SnapshotBudget(limits);
-        // every manifest is inflated and read on load, so all of them together are capped too: 4 x what one may hold
+        // Every manifest is inflated and read on load, so all of them together are capped too, at 4 x what one may hold.
         long manifestBytes = 0, maxManifests = MaxSnapshotsFileSystems * ShellSnapshot.MaxManifestBytes(limits);
         byte[] Charge(byte[] bytes) => (manifestBytes += bytes.Length) <= maxManifests ? bytes
             : throw Bad($"the manifests of the checkpoints hold more than {maxManifests} bytes together ({MaxSnapshotsFileSystems} x the most one manifest may hold)");
@@ -442,7 +572,7 @@ public sealed class Recording
         long webBytes = 0;
         Func<string?, long, string, byte[]> readBlob = (blob, size, where) =>
         {
-            // every response body together within one machine's worth of files
+            // All the response bodies together must fit within one machine's worth of files.
             if ((webBytes += size) > limits.MaxFileSystemBytes)
             {
                 throw Bad($"{where}: the recorded responses hold more than {limits.MaxFileSystemBytes} bytes (MaxFileSystemBytes)");
@@ -476,7 +606,7 @@ public sealed class Recording
         ReadCalls(reader, rec, (_, _) => null, limits, readBlob);
         rec.MountStart = MountExchanges(h.Mounts, "header mounts", readBlob);
 
-        // the machine of the file is the one after the last checkpoint: a reader of either must see the same
+        // The file's machine is the one after the last checkpoint, and a reader of either must see the same machine.
         var (lastN, lastName) = checkpoints.Last();
         if (lastN > rec.Calls.Count)
         {
@@ -489,8 +619,8 @@ public sealed class Recording
             throw Bad($"manifest.json is not the machine of {lastName}, the last checkpoint");
         }
 
-        // the other checkpoints are checked against the limits now and built when a replay needs one; the file stays in memory
-        // for that, compressed, instead of every machine in it built
+        // The other checkpoints are checked against the limits now and built when a replay needs one. For that, the file stays in
+        // memory, compressed, instead of every machine in it being built.
         if (checkpoints.Count == 1)
         {
             return rec;
@@ -514,13 +644,17 @@ public sealed class Recording
         return rec;
     }
 
-    // as the readers see them: key order and spacing aside, and without a node per value of what they skip (a padded array)
+    // Compares as the readers see them: key order and spacing aside, and without a node per value of what they skip (a padded array).
     private static bool SameJson(byte[] a, byte[] b) => a.AsSpan().SequenceEqual(b) || ShellSnapshot.CanonicalManifest(a).AsSpan().SequenceEqual(ShellSnapshot.CanonicalManifest(b));
 
-    /// <summary>The most bytes history.jsonl may inflate to: twice what the session's variables may hold.</summary>
+    /// <summary>
+    /// Gets the most bytes that history.jsonl may inflate to: twice what the session's variables may hold.
+    /// </summary>
     internal static long MaxHistoryBytes(ShellOptions o) => 2 * o.MaxStringBytes;
 
-    /// <summary>Reads at most a set number of bytes from a stream, failing past it whatever the source claims.</summary>
+    /// <summary>
+    /// Reads at most a set number of bytes from a stream, and fails past that, whatever the source claims.
+    /// </summary>
     private sealed class CappedStream(Stream inner, long max) : Stream
     {
         private long _read;
@@ -546,7 +680,10 @@ public sealed class Recording
         protected override void Dispose(bool disposing) { if (disposing) { inner.Dispose(); } base.Dispose(disposing); }
     }
 
-    /// <summary>The largest old JSON Lines recording that loads: MaxFileSystemBytes (its side-car snapshots are capped on their own).</summary>
+    /// <summary>
+    /// Gets the size of the largest old JSON Lines recording that loads: MaxFileSystemBytes. Its side-car snapshots are capped on
+    /// their own.
+    /// </summary>
     internal static long MaxJsonLinesBytes(ShellOptions o) => o.MaxFileSystemBytes;
     private static string JsonLinesTooLarge(long max) => $"a JSON Lines recording larger than {max} bytes (MaxFileSystemBytes)";
 
@@ -589,7 +726,9 @@ public sealed class Recording
         return rec;
     }
 
-    /// <summary>Counts snapshots and their files' bytes: each snapshot is capped by the limits, this caps them all together.</summary>
+    /// <summary>
+    /// Counts snapshots and their files' bytes. Each snapshot is capped by the limits; this class caps them all together.
+    /// </summary>
     private sealed class SnapshotBudget(ShellOptions limits)
     {
         private int _count;
@@ -597,7 +736,9 @@ public sealed class Recording
         private readonly long _maxBytes = MaxSnapshotsFileSystems * limits.MaxFileSystemBytes;
         private readonly long _maxFiles = (long)MaxSnapshotsFileSystems * limits.MaxExtractEntries;
 
-        /// <summary>Charges a snapshot's entries, from its manifest's list, before any is built: directories and empty files cost no bytes.</summary>
+        /// <summary>
+        /// Charges a snapshot's entries, from its manifest's list, before any is built. Directories and empty files cost no bytes.
+        /// </summary>
         public void Files(int n)
         {
             if ((this._files += n) > this._maxFiles)
@@ -637,7 +778,7 @@ public sealed class Recording
     private static Header ReadHeader(TextReader reader, string format, int version)
     {
         var first = reader.ReadLine() ?? throw Bad("the file is empty");
-        // the version first, so a newer format fails with that, not with whatever it changed
+        // Check the version first, so that a newer format fails with that, not with whatever it changed.
         Probe p;
         try { p = JsonSerializer.Deserialize<Probe>(first, s_json) ?? throw Bad("no header"); }
         catch (JsonException e) { throw Bad("the header is not JSON: " + ShellSnapshot.JsonError(e)); }
@@ -674,7 +815,7 @@ public sealed class Recording
         }
 
         var d = new ShellOptions();
-        // the file's limits can lower the caller's (or the default) limits, never raise them
+        // The file's limits can lower the caller's (or the default) limits, but never raise them.
         static long Cap(long? file, long max) => Math.Clamp(file ?? max, 0, max);
         return new Recording(start, new ShellOptions
         {
@@ -695,14 +836,16 @@ public sealed class Recording
         };
     }
 
-    /// <summary>The file's time limit (-1 or absent: none) under the caller's (<see cref="Timeout.InfiniteTimeSpan"/>: none).</summary>
+    /// <summary>
+    /// Gets the file's time limit (none when -1 or absent), capped by the caller's (none when <see cref="Timeout.InfiniteTimeSpan"/>).
+    /// </summary>
     private static TimeSpan CallDuration(long? fileMs, TimeSpan limit)
     {
         if (fileMs is not { } file || file < 0)
         {
             return limit;
         }
-        // int.MaxValue ms is the longest a cancellation timer takes
+        // int.MaxValue milliseconds is the longest that a cancellation timer takes.
         return TimeSpan.FromMilliseconds(limit == Timeout.InfiniteTimeSpan ? Math.Min(file, int.MaxValue) : Math.Min(file, (long)limit.TotalMilliseconds));
     }
 
@@ -711,7 +854,7 @@ public sealed class Recording
         int lineNo = 1;
         while (reader.ReadLine() is { } line)
         {
-            // every line counts, blank ones too, so a file of newlines stops here as early as one of calls
+            // Every line counts, blank ones too, so a file of newlines stops here as early as a file of calls.
             if (++lineNo > limits.MaxExtractEntries + 1)
             {
                 throw Bad($"more than {limits.MaxExtractEntries} calls (MaxExtractEntries)");
@@ -782,11 +925,13 @@ public sealed class Recording
         public Dictionary<string, string>? Metadata { get; set; }
         public WebEntry? Web { get; set; }
         public JsonNode? Mounts { get; set; }
-        // old JSON Lines recordings only
+        // Old JSON Lines recordings only.
         public SnapshotRef? Start { get; set; }
     }
 
-    /// <summary>The policy in the header: everything but the credentials' values and the handler.</summary>
+    /// <summary>
+    /// The web policy in the header: everything but the credentials' values and the handler.
+    /// </summary>
     private sealed class WebEntry
     {
         public List<string>? Domains { get; set; }
@@ -815,7 +960,9 @@ public sealed class Recording
         }
     }
 
-    /// <summary>One request of a call and its response; the body is a blob.</summary>
+    /// <summary>
+    /// One request of a call and its response. The body is a blob.
+    /// </summary>
     private sealed class ExchangeEntry
     {
         public string? Method { get; set; }
@@ -859,7 +1006,7 @@ public sealed class Recording
 
             if (this.Error != null && this.Status == null)
             {
-                return new(m, u, 0, "", [], []) { Error = this.Error }; // no answer; with a status, the response came in part
+                return new(m, u, 0, "", [], []) { Error = this.Error }; // No answer. With a status, the response came in part.
             }
 
             if (this.Status is not (>= 100 and <= 999) || this.Size is not >= 0 || this.Headers?.Any(h => h is not { Count: 2 } || h.Contains(null!)) == true)
@@ -873,7 +1020,9 @@ public sealed class Recording
 
     private static readonly string[] s_mountOps = ["list", "stat", "read", "write", "delete", "rename", "mkdir"];
 
-    /// <summary>One question a mount asked its source and the answer; a read's bytes are a blob.</summary>
+    /// <summary>
+    /// Writes one question that a mount asked its source, and the answer. A read's bytes are a blob.
+    /// </summary>
     private static JsonObject MountExchangeEntry(MountExchange x, ZipArchive zip, HashSet<string> written)
     {
         var e = new JsonObject { ["mount"] = x.Mount, ["op"] = x.Op, ["path"] = x.Path };
@@ -943,7 +1092,10 @@ public sealed class Recording
         return e;
     }
 
-    /// <summary>Recorded source exchanges, checked: canonical paths, known operations, entries of the right shape, bodies as blobs.</summary>
+    /// <summary>
+    /// Reads recorded source exchanges and checks them: canonical paths, known operations, entries of the right shape, and bodies
+    /// as blobs.
+    /// </summary>
     private static List<MountExchange> MountExchanges(JsonNode? raw, string where, Func<string?, long, string, byte[]> blob)
     {
         if (raw == null)
@@ -1041,49 +1193,87 @@ public sealed class Recording
         public IReadOnlyList<string>? Files { get; set; }
         public List<ExchangeEntry?>? Web { get; set; }
         public JsonNode? Mounts { get; set; }
-        // old JSON Lines recordings only
+        // Old JSON Lines recordings only.
         public SnapshotRef? Snapshot { get; set; }
     }
 }
 
-/// <summary>One tool call: the command and what the shell returned. <see cref="Elapsed"/> is wall time and never compared.</summary>
+/// <summary>
+/// Represents one tool call: the command and what the shell returned.
+/// </summary>
+/// <param name="Index">The call's position in the recording.</param>
+/// <param name="Command">The call's command line.</param>
+/// <param name="Stdout">What the call wrote to standard output.</param>
+/// <param name="Stderr">What the call wrote to standard error.</param>
+/// <param name="ExitCode">The call's exit code.</param>
+/// <param name="Trailer">The note that a safety limit added, if any.</param>
+/// <param name="Elapsed">The wall time that the call took. It is never compared.</param>
 public sealed record RecordedCall(int Index, string Command, string Stdout, string Stderr, int ExitCode, string? Trailer, TimeSpan Elapsed)
 {
-    /// <summary>The machine right after this call, when the recording keeps a checkpoint here (always after the last call).</summary>
+    /// <summary>
+    /// Gets the machine right after this call, when the recording keeps a checkpoint here (it always does after the last call).
+    /// </summary>
     public ShellSnapshot? SnapshotAfter { get; init; }
-    /// <summary>The shell's clock when the call started: the virtual clock on a deterministic shell.</summary>
+    /// <summary>
+    /// Gets the shell's clock when the call started: the virtual clock on a deterministic shell.
+    /// </summary>
     public DateTimeOffset? Time { get; init; }
-    /// <summary>The paths the call added, changed or removed, sorted (null when not known, e.g. an older recording).</summary>
+    /// <summary>
+    /// Gets the paths that the call added, changed or removed, sorted, or <see langword="null"/> when they are not known (for
+    /// example, in an older recording).
+    /// </summary>
     public IReadOnlyList<string>? Files { get; init; }
-    /// <summary>The web requests the call made and what came back, in order (null: none).</summary>
+    /// <summary>
+    /// Gets the web requests that the call made and what came back, in order, or <see langword="null"/> for none.
+    /// </summary>
     public IReadOnlyList<WebExchange>? Web { get; init; }
-    /// <summary>What the call asked mounted sources and what they answered, in order (null: none).</summary>
+    /// <summary>
+    /// Gets what the call asked mounted sources and what they answered, in order, or <see langword="null"/> for none.
+    /// </summary>
     public IReadOnlyList<MountExchange>? Mounts { get; init; }
 
-    /// <summary>The call's result as a <see cref="ShellResult"/>.</summary>
+    /// <summary>
+    /// Gets the call's result as a <see cref="ShellResult"/>.
+    /// </summary>
     public ShellResult Result => new(this.Stdout, this.Stderr, this.ExitCode) { Trailer = this.Trailer };
 
-    /// <summary>A recorded call from its position, command, result and wall time.</summary>
+    /// <summary>
+    /// Creates a recorded call from its position, command, result and wall time.
+    /// </summary>
+    /// <param name="index">The call's position in the recording.</param>
+    /// <param name="command">The call's command line.</param>
+    /// <param name="r">What the shell returned.</param>
+    /// <param name="elapsed">The wall time that the call took.</param>
+    /// <returns>The recorded call.</returns>
     public static RecordedCall From(int index, string command, ShellResult r, TimeSpan elapsed) =>
         new(index, command, r.Stdout, r.Stderr, r.ExitCode, r.Trailer, elapsed);
 }
 
-/// <summary>Options for <see cref="Shell.StartRecording"/>.</summary>
+/// <summary>
+/// Represents options for <see cref="Shell.StartRecording"/>.
+/// </summary>
 public sealed class RecordingOptions
 {
-    /// <summary>Free-form facts to store in the header: model, task, ...</summary>
+    /// <summary>
+    /// Gets free-form facts to store in the header, such as the model and task.
+    /// </summary>
     public Dictionary<string, string> Metadata { get; init; } = new(StringComparer.Ordinal);
-    /// <summary>Take a snapshot after every Nth call (0: never), so a viewer can jump to a turn without re-running from the start.</summary>
+    /// <summary>
+    /// Gets how often to take a snapshot: after every Nth call, or never when 0. Snapshots let a viewer jump to a turn without
+    /// running again from the start.
+    /// </summary>
     public int SnapshotEvery { get; init; }
 }
 
-/// <summary>Records every <see cref="Shell.RunAsync"/> call (so also <see cref="BashTool.ExecuteAsync"/> and AsAIFunction) until stopped.</summary>
+/// <summary>
+/// Records every <see cref="Shell.RunAsync"/> call (and so also <see cref="BashTool.ExecuteAsync"/> and AsAIFunction) until stopped.
+/// </summary>
 public sealed class ShellRecorder : IDisposable
 {
     private readonly Shell _shell;
     private readonly int _every;
-    private readonly VirtualFileSystem.ChangeTracker _changes; // the paths each call changed, without a snapshot per call
-    private bool _keepLast; // whether the last call's snapshot stays once another call follows
+    private readonly VirtualFileSystem.ChangeTracker _changes; // The paths that each call changed, without a snapshot per call.
+    private bool _keepLast; // Whether the last call's snapshot stays once another call follows.
 
     internal ShellRecorder(Shell shell, RecordingOptions options)
     {
@@ -1099,17 +1289,19 @@ public sealed class ShellRecorder : IDisposable
         shell.MountTable.TakeLog();
     }
 
-    /// <summary>The recording so far; it keeps growing until <see cref="Stop"/>.</summary>
+    /// <summary>
+    /// Gets the recording so far. It keeps growing until <see cref="Stop"/>.
+    /// </summary>
     public Recording Recording { get; }
 
     internal void Add(string command, ShellResult result, TimeSpan elapsed, DateTimeOffset started, List<WebExchange>? web = null, List<MountExchange>? mounts = null)
     {
         this.Recording.Web ??= this._shell.Web?.Policy;
         int index = this.Recording.Calls.Count;
-        // the last call always has a snapshot, so a saved recording holds the end state; it is taken when first used (or
+        // The last call always has a snapshot, so that a saved recording holds the end state. It is taken when first used (or
         // when recording stops), since the next call usually replaces it.
-        // shortcut: a change made to the shell outside RunAsync after the last call, before then, is in it too; snapshot
-        // every call again if a host needs that
+        // shortcut: A change made to the shell outside RunAsync after the last call, but before then, is in it too. Snapshot
+        // every call again if a host needs that.
         if (index > 0 && !this._keepLast)
         {
             this.Recording.Calls[^1] = this.Recording.Calls[^1] with { SnapshotAfter = null };
@@ -1120,17 +1312,21 @@ public sealed class ShellRecorder : IDisposable
         this.Recording.Calls.Add(RecordedCall.From(index, command, result, elapsed) with { Time = started, Files = this._changes.Changes(), SnapshotAfter = after, Web = web is { Count: > 0 } ? web : null, Mounts = mounts is { Count: > 0 } ? mounts : null });
     }
 
-    /// <summary>Snapshots the machine now and attaches it to the last call (a mark a viewer can jump to).</summary>
+    /// <summary>
+    /// Snapshots the machine now and attaches it to the last call, as a mark that a viewer can jump to.
+    /// </summary>
     public void SnapshotNow()
     {
         var now = this._shell.Snapshot();
-        this._changes.Changes(); // the next call's files are measured from here
+        this._changes.Changes(); // The next call's files are measured from here.
         if (this.Recording.Calls.Count == 0) { this.Recording.Start = now; return; }
         this.Recording.Calls[^1] = this.Recording.Calls[^1] with { SnapshotAfter = now };
         this._keepLast = true;
     }
 
-    /// <summary>Stops recording; later calls are not added.</summary>
+    /// <summary>
+    /// Stops recording. Later calls are not added.
+    /// </summary>
     public void Stop()
     {
         if (this._shell.Recorder != this)
@@ -1145,28 +1341,55 @@ public sealed class ShellRecorder : IDisposable
         }
     }
 
-    /// <summary>Stops recording (<see cref="Stop"/>).</summary>
+    /// <summary>
+    /// Stops recording, as <see cref="Stop"/> does.
+    /// </summary>
     public void Dispose() => this.Stop();
 
-    /// <summary>Saves the recording so far to a stream.</summary>
+    /// <summary>
+    /// Saves the recording so far to a stream.
+    /// </summary>
+    /// <param name="stream">The stream to write to. It is left open.</param>
     public void Save(Stream stream) => this.Recording.Save(stream);
-    /// <summary>Saves the recording so far to a file.</summary>
+    /// <summary>
+    /// Saves the recording so far to a file.
+    /// </summary>
+    /// <param name="path">The path of the file to write.</param>
     public void Save(string path) => this.Recording.Save(path);
 }
 
-/// <summary>Something a recording can be replayed against: a Topwater shell (<see cref="ShellTarget"/>), a real container, ...</summary>
+/// <summary>
+/// Represents something that a recording can be replayed against, such as a Topwater shell (<see cref="ShellTarget"/>) or a
+/// real container.
+/// </summary>
 public interface IReplayTarget : IAsyncDisposable
 {
-    /// <summary>A short name for reports, e.g. "topwater 0.1.0" or "docker ubuntu:24.04".</summary>
+    /// <summary>
+    /// Gets a short name for reports, such as "topwater 0.1.0" or "docker ubuntu:24.04".
+    /// </summary>
     string Name { get; }
-    /// <summary>Runs one tool call; state (files, cwd, variables) carries over to the next.</summary>
+    /// <summary>
+    /// Runs one tool call. State (files, working directory, variables) carries over to the next call.
+    /// </summary>
+    /// <param name="command">The command line to run.</param>
+    /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
+    /// <returns>What the call returned.</returns>
     Task<ShellResult> RunAsync(string command, CancellationToken cancellationToken = default);
 }
 
-/// <summary>Replays on a Topwater shell (this version). Build one with <see cref="Recording.CreateShell(Action{Shell}, ShellSnapshot)"/> for the recording's start, or from any shell.</summary>
+/// <summary>
+/// Replays on a Topwater shell of this version.
+/// </summary>
+/// <remarks>
+/// Build one with <see cref="Recording.CreateShell(Action{Shell}, ShellSnapshot)"/> for the recording's start, or from any shell.
+/// </remarks>
+/// <param name="shell">The shell that the calls run on.</param>
+/// <param name="name">The name for reports, or <see langword="null"/> for "topwater" and this version.</param>
 public sealed class ShellTarget(Shell shell, string? name = null) : IReplayTarget
 {
-    /// <summary>The shell the calls run on.</summary>
+    /// <summary>
+    /// Gets the shell that the calls run on.
+    /// </summary>
     public Shell Shell { get; } = shell;
     /// <inheritdoc/>
     public string Name { get; } = name ?? "topwater " + typeof(Shell).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion?.Split('+')[0];
@@ -1176,38 +1399,65 @@ public sealed class ShellTarget(Shell shell, string? name = null) : IReplayTarge
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
-/// <summary>The parts of a call's result a replay compares.</summary>
+/// <summary>
+/// Specifies the parts of a call's result that a replay compares.
+/// </summary>
 [Flags]
 public enum ReplayFields
 {
-    /// <summary>Nothing.</summary>
+    /// <summary>
+    /// Compare nothing.
+    /// </summary>
     None = 0,
-    /// <summary>Standard output.</summary>
+    /// <summary>
+    /// Compare standard output.
+    /// </summary>
     Stdout = 1,
-    /// <summary>Standard error.</summary>
+    /// <summary>
+    /// Compare standard error.
+    /// </summary>
     Stderr = 2,
-    /// <summary>The exit code.</summary>
+    /// <summary>
+    /// Compare the exit code.
+    /// </summary>
     ExitCode = 4,
-    /// <summary>The note a safety limit adds (<see cref="ShellResult.Trailer"/>).</summary>
+    /// <summary>
+    /// Compare the note that a safety limit adds (<see cref="ShellResult.Trailer"/>).
+    /// </summary>
     Trailer = 8,
-    /// <summary>All four.</summary>
+    /// <summary>
+    /// Compare all four.
+    /// </summary>
     All = Stdout | Stderr | ExitCode | Trailer
 }
 
-/// <summary>How a recording is replayed and compared.</summary>
+/// <summary>
+/// Represents options for how a recording is replayed and compared.
+/// </summary>
 public sealed class ReplayOptions
 {
-    /// <summary>What to compare; all four by default.</summary>
+    /// <summary>
+    /// Gets what to compare. The default is all four fields.
+    /// </summary>
     public ReplayFields Fields { get; init; } = ReplayFields.All;
-    /// <summary>Applied to both sides' stdout, stderr and trailer before comparing (null: exact). See <see cref="ReplayNormalizers"/>.</summary>
+    /// <summary>
+    /// Gets the function applied to both sides' standard output, standard error and trailer before comparing, or
+    /// <see langword="null"/> to compare exactly. See <see cref="ReplayNormalizers"/>.
+    /// </summary>
     public Func<string, string>? Normalize { get; init; }
-    /// <summary>Stop after this many differing calls (the rest of the recording isn't run).</summary>
+    /// <summary>
+    /// Gets the number of differing calls after which the replay stops. The rest of the recording isn't run.
+    /// </summary>
     public int StopAfter { get; init; } = int.MaxValue;
-    /// <summary>Called after each call is replayed, for progress output.</summary>
+    /// <summary>
+    /// Gets the callback that runs after each call is replayed, for progress output.
+    /// </summary>
     public Action<ReplayedCall>? OnCall { get; init; }
 }
 
-/// <summary>Normalizers for <see cref="ReplayOptions.Normalize"/>: things that differ between runs without meaning anything.</summary>
+/// <summary>
+/// Provides normalizers for <see cref="ReplayOptions.Normalize"/>, which hide things that differ between runs without meaning anything.
+/// </summary>
 public static class ReplayNormalizers
 {
     private static readonly (System.Text.RegularExpressions.Regex Pattern, string Replacement)[] s_volatileRules =
@@ -1221,7 +1471,12 @@ public static class ReplayNormalizers
         (new(@"\bup +\d+ (days?|min)[^,\n]*,( +\d+:\d\d,)?"), "up <uptime>,"),
     ];
 
-    /// <summary>Times and dates (ISO, `date`, `ls -l`), epoch seconds, mktemp names, `time` durations and uptimes become placeholders.</summary>
+    /// <summary>
+    /// Replaces times and dates (ISO, <c>date</c>, <c>ls -l</c>), epoch seconds, mktemp names, <c>time</c> durations and uptimes
+    /// with placeholders.
+    /// </summary>
+    /// <param name="text">The text to normalize.</param>
+    /// <returns>The normalized text.</returns>
     public static string Volatile(string text)
     {
         foreach (var (pattern, replacement) in s_volatileRules)
@@ -1232,47 +1487,82 @@ public static class ReplayNormalizers
         return text;
     }
 
-    /// <summary>Line endings and trailing whitespace on each line, and trailing blank lines.</summary>
+    /// <summary>
+    /// Normalizes line endings, and removes trailing whitespace on each line and trailing blank lines.
+    /// </summary>
+    /// <param name="text">The text to normalize.</param>
+    /// <returns>The normalized text.</returns>
     public static string Whitespace(string text) =>
         string.Join('\n', text.Replace("\r\n", "\n").Split('\n').Select(l => l.TrimEnd())).TrimEnd('\n');
 
-    /// <summary>Applies each normalizer in turn.</summary>
+    /// <summary>
+    /// Combines normalizers into one that applies each in turn.
+    /// </summary>
+    /// <param name="normalizers">The normalizers to apply, in order.</param>
+    /// <returns>The combined normalizer.</returns>
     public static Func<string, string> Chain(params Func<string, string>[] normalizers) => s => normalizers.Aggregate(s, (t, f) => f(t));
 }
 
-/// <summary>One field of one call that came back different.</summary>
+/// <summary>
+/// Represents one field of one call that came back different.
+/// </summary>
 /// <param name="Index">The call's position in the recording.</param>
 /// <param name="Command">The call's command line.</param>
-/// <param name="Field">"exitCode", "stdout", "stderr" or "trailer".</param>
+/// <param name="Field">The field's name: "exitCode", "stdout", "stderr" or "trailer".</param>
 /// <param name="Expected">What the recording holds.</param>
 /// <param name="Actual">What the target returned.</param>
 public sealed record ReplayDifference(int Index, string Command, string Field, string Expected, string Actual);
 
-/// <summary>One call as replayed.</summary>
+/// <summary>
+/// Represents one call as it was replayed.
+/// </summary>
 /// <param name="Expected">The recorded call.</param>
 /// <param name="Actual">What the target returned.</param>
-/// <param name="Differences">How the two differ; empty when they match.</param>
+/// <param name="Differences">How the two differ. It is empty when they match.</param>
 public sealed record ReplayedCall(RecordedCall Expected, ShellResult Actual, IReadOnlyList<ReplayDifference> Differences);
 
-/// <summary>The outcome of a replay: per call, what came back and how it differed from the recording.</summary>
+/// <summary>
+/// Represents the outcome of a replay: for each call, what came back and how it differed from the recording.
+/// </summary>
+/// <param name="target">The name of the target replayed against.</param>
+/// <param name="recordedCalls">How many calls the recording holds.</param>
+/// <param name="calls">The calls that ran.</param>
+/// <param name="warnings">What the replay could not reproduce faithfully.</param>
 public sealed class ReplayReport(string target, int recordedCalls, IReadOnlyList<ReplayedCall> calls, IReadOnlyList<string> warnings)
 {
-    /// <summary>The name of the target replayed against (<see cref="IReplayTarget.Name"/>).</summary>
+    /// <summary>
+    /// Gets the name of the target replayed against (<see cref="IReplayTarget.Name"/>).
+    /// </summary>
     public string Target { get; } = target;
-    /// <summary>How many calls the recording holds.</summary>
+    /// <summary>
+    /// Gets how many calls the recording holds.
+    /// </summary>
     public int RecordedCalls { get; } = recordedCalls;
-    /// <summary>The calls that ran (fewer than recorded if <see cref="ReplayOptions.StopAfter"/> cut it short).</summary>
+    /// <summary>
+    /// Gets the calls that ran. There are fewer than were recorded if <see cref="ReplayOptions.StopAfter"/> cut the replay short.
+    /// </summary>
     public IReadOnlyList<ReplayedCall> Calls { get; } = calls;
-    /// <summary>What the replay could not reproduce faithfully, such as app commands the target lacks.</summary>
+    /// <summary>
+    /// Gets what the replay could not reproduce faithfully, such as app commands that the target lacks.
+    /// </summary>
     public IReadOnlyList<string> Warnings { get; } = warnings;
-    /// <summary>Every difference, call by call.</summary>
+    /// <summary>
+    /// Gets every difference, call by call.
+    /// </summary>
     public IEnumerable<ReplayDifference> Differences => this.Calls.SelectMany(c => c.Differences);
-    /// <summary>True when every recorded call ran and none differed.</summary>
+    /// <summary>
+    /// Gets a value indicating whether every recorded call ran and none differed.
+    /// </summary>
     public bool Matches => this.Calls.Count == this.RecordedCalls && this.Calls.All(c => c.Differences.Count == 0);
-    /// <summary>The normalizer the comparison used, so the summary points at a line that really differs.</summary>
+    /// <summary>
+    /// Gets the normalizer that the comparison used, so that the summary points at a line that really differs.
+    /// </summary>
     public Func<string, string>? Normalize { get; init; }
 
-    /// <summary>A readable summary: one block per differing call, showing the first line that differs in each field.</summary>
+    /// <summary>
+    /// Returns a readable summary: one block per differing call, showing the first line that differs in each field.
+    /// </summary>
+    /// <returns>The summary.</returns>
     public override string ToString()
     {
         var sb = new StringBuilder();

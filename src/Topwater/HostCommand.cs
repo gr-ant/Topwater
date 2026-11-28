@@ -11,53 +11,92 @@ using System.Threading.Tasks;
 
 namespace Topwater;
 
-/// <summary>Options for <see cref="HostCommandExtensions.RegisterHostCommand"/>.</summary>
+/// <summary>
+/// Represents the options for <see cref="HostCommandExtensions.RegisterHostCommand"/>.
+/// </summary>
 public sealed class HostCommandOptions
 {
-    /// <summary>Virtual directory mirrored to disk for the program. Defaults to the agent's home.</summary>
+    /// <summary>
+    /// Gets the virtual directory that is mirrored to disk for the program.
+    /// </summary>
+    /// <remarks>
+    /// When this is <see langword="null"/>, the agent's home directory is used.
+    /// </remarks>
     public string? Workspace { get; init; }
-    /// <summary>Extra environment variables for the program.</summary>
+    /// <summary>
+    /// Gets the extra environment variables for the program.
+    /// </summary>
     public IDictionary<string, string> Environment { get; init; } = new Dictionary<string, string>();
-    /// <summary>Longest the program may run; past it it is stopped and the command fails.</summary>
+    /// <summary>
+    /// Gets the longest time the program may run. Past it, the program is stopped and the command fails.
+    /// </summary>
     public TimeSpan Timeout { get; init; } = TimeSpan.FromSeconds(120);
-    /// <summary>File or directory names kept out of the sync in both directions.</summary>
+    /// <summary>
+    /// Gets the file or directory names that are kept out of the sync in both directions.
+    /// </summary>
     public ICollection<string> Exclude { get; init; } = [];
-    /// <summary>Other virtual directories the program can see besides the workspace. Agents put scratch files in /tmp.</summary>
+    /// <summary>
+    /// Gets the other virtual directories the program can see besides the workspace.
+    /// </summary>
+    /// <remarks>
+    /// The default is /tmp, because agents put scratch files there.
+    /// </remarks>
     public ICollection<string> SharedDirectories { get; init; } = ["/tmp"];
-    /// <summary>Rewrites the command line, e.g. to prefix a real sandbox: (argv, mirrorRoot) => argv.</summary>
+    /// <summary>
+    /// Gets a function that rewrites the command line, for example to prefix a real sandbox.
+    /// </summary>
+    /// <remarks>
+    /// The function takes the command line and the mirror's root directory and returns the command line to run:
+    /// <c>(argv, mirrorRoot) =&gt; argv</c>.
+    /// </remarks>
     public Func<IReadOnlyList<string>, string, IReadOnlyList<string>>? Launcher { get; init; }
-    /// <summary>Redirect path-like arguments into the mirror (on by default).</summary>
+    /// <summary>
+    /// Gets a value indicating whether path-like arguments are redirected into the mirror. This is on by default.
+    /// </summary>
     public bool RewritePaths { get; init; } = true;
-    /// <summary>Most bytes kept from the program's stdout, and again from its stderr; the rest is dropped.</summary>
+    /// <summary>
+    /// Gets the most bytes kept from the program's stdout, and again from its stderr. The rest is dropped.
+    /// </summary>
     public int MaxOutputBytes { get; init; } = 1_000_000;
-    /// <summary>The command's one-line summary; null: "NAME (host program)".</summary>
+    /// <summary>
+    /// Gets the command's one-line summary.
+    /// </summary>
+    /// <remarks>
+    /// When this is <see langword="null"/>, the summary is "NAME (host program)".
+    /// </remarks>
     public string? Description { get; init; }
 }
 
 /// <summary>
-/// A real program from the host, exposed to the agent as a command.
-///
+/// Represents a real program from the host, exposed to the agent as a command.
+/// </summary>
+/// <remarks>
+/// <para>
 /// The agent's files live in memory, and real programs need real files. So each registered program gets a private
 /// mirror directory on disk. On every call the workspace is copied out to the mirror, the program runs there with
 /// the agent's arguments, and whatever it created, changed or deleted is copied back.
-///
+/// </para>
+/// <para>
 /// THIS OPENS A DOOR IN THE SANDBOX. The program is real and runs with your process's permissions. Topwater keeps
-/// it pointed at the mirror (working directory, HOME, and path-like arguments are redirected there), but that is
+/// it pointed at the mirror (the working directory, HOME and path-like arguments are redirected there), but that is
 /// best effort, not a security boundary: a program that can run other programs, read arbitrary paths or reach the
 /// network can still do so. Wrap only tools you would let the agent use directly, and set
 /// <see cref="HostCommandOptions.Launcher"/> to run them inside a real sandbox when the stakes call for it.
-/// </summary>
+/// </para>
+/// </remarks>
 public sealed class HostCommand : IDisposable
 {
     private readonly Shell _shell;
     private readonly string _name, _program, _workspace;
     private readonly HostCommandOptions _o;
-    private readonly List<string> _shared; // every directory mirrored to disk: the workspace first, then the extras
+    private readonly List<string> _shared; // Every directory mirrored to disk: the workspace first, then the extras.
 
     private readonly string _privateTmp;
-    internal Action? Restore; // puts back what the name ran before RegisterHostCommand
+    internal Action? Restore; // Puts back what the name ran before RegisterHostCommand.
 
-    /// <summary>The mirror of "/" on disk for this program.</summary>
+    /// <summary>
+    /// Gets the directory on disk that mirrors "/" for this program.
+    /// </summary>
     public string Root { get; }
 
     internal HostCommand(Shell shell, string name, string program, HostCommandOptions options)
@@ -80,7 +119,9 @@ public sealed class HostCommand : IDisposable
         this._privateTmp = Directory.CreateTempSubdirectory($"topwater-{name}-tmp-").FullName;
     }
 
-    /// <summary>Removes the mirror directory and puts back what the command name ran before.</summary>
+    /// <summary>
+    /// Removes the mirror directory and puts back what the command name ran before.
+    /// </summary>
     public void Dispose()
     {
         this.Restore?.Invoke();
@@ -120,7 +161,7 @@ public sealed class HostCommand : IDisposable
 
     // ---------- mirror ----------
 
-    // what each file looked like on both sides when it was last synced, so unchanged files are neither read nor written
+    // What each file looked like on both sides when it was last synced, so that unchanged files are neither read nor written.
     private readonly record struct Synced(DateTime Modified, long Size, DateTime MirrorWrite, long MirrorSize);
     private readonly Dictionary<string, Synced> _synced = new(StringComparer.Ordinal);
 
@@ -129,10 +170,11 @@ public sealed class HostCommand : IDisposable
         && (virt is not { } st || st.Modified == s.Modified && st.Size == s.Size);
 
     // shortcut: a file counts as unchanged while its size and modification time match on both sides, so a same-size
-    // rewrite that keeps the timestamp is missed. On disk the program's writes get the kernel's (coarse) clock, while
+    // rewrite that keeps the timestamp is missed. On disk, the program's writes get the kernel's (coarse) clock, while
     // we stamp each synced file with the virtual file's 100ns-precise time, so a program's write can't land on it. In
-    // memory every write sets a fresh DateTime.UtcNow; the gap is `mv` (it keeps the moved file's time) onto a path whose
-    // old file had the same size and time, which only the back-dated files of a new Shell share. Compare content if that matters.
+    // memory, every write sets a fresh DateTime.UtcNow. The gap is `mv` (which keeps the moved file's time) onto a path
+    // whose old file had the same size and time, which only the back-dated files of a new Shell share. Compare content
+    // if that matters.
     private void Remember(string vpath, string real, FileStat st)
     {
         try { File.SetLastWriteTimeUtc(real, st.Modified.ToUniversalTime()); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
@@ -140,7 +182,11 @@ public sealed class HostCommand : IDisposable
         this._synced[vpath] = new(st.Modified, st.Size, fi.LastWriteTimeUtc, fi.Length);
     }
 
-    /// <summary>Copies the workspace out to the mirror; returns the relative paths of the files exported.</summary>
+    /// <summary>
+    /// Copies the workspace out to the mirror.
+    /// </summary>
+    /// <param name="ws">The virtual directory to export.</param>
+    /// <returns>The relative paths of the files exported.</returns>
     private HashSet<string> Export(string ws)
     {
         var fs = this._shell.Fs;
@@ -163,8 +209,8 @@ public sealed class HostCommand : IDisposable
 
                 var child = VirtualFileSystem.Normalize(vpath, entry);
                 var crel = Rel(rel, entry);
-                // a symbolic link is never followed into a directory (it could lead back up, or out of the workspace), and
-                // goes out as a copy of its file only when that file is inside the workspace; no real link is ever made
+                // A symbolic link is never followed into a directory (it could lead back up, or out of the workspace). It
+                // goes out as a copy of its file only when that file is inside the workspace. No real link is ever made.
                 if (fs.IsSymlink(child))
                 {
                     if (fs.IsFile(child) && fs.RealPath(child, out _) is { } real && real.StartsWith(wsReal + "/", StringComparison.Ordinal) && fs.CanRead(child))
@@ -186,7 +232,7 @@ public sealed class HostCommand : IDisposable
 
         var root = this.Real(ws);
         Directory.CreateDirectory(root);
-        // remove what no longer exists in the virtual filesystem, then write what changed
+        // Remove what no longer exists in the virtual file system, then write what changed.
         void Prune(string real, string rel)
         {
             foreach (var d in Directory.GetDirectories(real))
@@ -198,8 +244,8 @@ public sealed class HostCommand : IDisposable
                 }
 
                 var crel = Rel(rel, name);
-                // a link the program made (git checkout, npm) stays, unless the agent now has a real entry of that
-                // name. It is never followed: writing or pruning through it would touch files outside the mirror.
+                // A link the program made (git checkout, npm) stays, unless the agent now has a real entry of that
+                // name. It is never followed, because writing or pruning through it would touch files outside the mirror.
                 if (IsLink(d))
                 {
                     if (dirs.Contains(crel) || files.Contains(crel))
@@ -247,7 +293,7 @@ public sealed class HostCommand : IDisposable
                 File.WriteAllBytes(target, fs.ReadAllBytes(vpath));
                 this.Remember(vpath, target, st);
             }
-            // scripts the agent made executable must be executable for the program too
+            // Scripts the agent made executable must be executable for the program too.
             if (!OperatingSystem.IsWindows() && (st.Mode & 0b001_000_000) != 0)
             {
                 File.SetUnixFileMode(target, File.GetUnixFileMode(target) | UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute);
@@ -256,7 +302,12 @@ public sealed class HostCommand : IDisposable
         return files;
     }
 
-    /// <summary>Copies changes made by the program back into the virtual filesystem.</summary>
+    /// <summary>
+    /// Copies the changes the program made back into the virtual file system.
+    /// </summary>
+    /// <param name="ws">The virtual directory to import into.</param>
+    /// <param name="before">The relative paths of the files exported before the program ran.</param>
+    /// <param name="err">The writer that receives errors about files that could not be copied back.</param>
     private void Import(string ws, HashSet<string> before, TextWriter err)
     {
         var fs = this._shell.Fs;
@@ -285,14 +336,14 @@ public sealed class HostCommand : IDisposable
                 var crel = Rel(rel, name);
                 after.Add(crel);
                 var vfile = VirtualFileSystem.Normalize(vdir, name);
-                // untouched by the program: whatever the virtual file holds now stays
+                // The program didn't touch it, so whatever the virtual file holds now stays.
                 if (before.Contains(crel) && this.Unchanged(vfile, info))
                 {
                     continue;
                 }
 
                 byte[] data;
-                // sockets, pipes and files a still-running helper holds open can't be copied; leave them out
+                // Sockets, pipes and files that a still-running helper holds open can't be copied, so leave them out.
                 try { data = File.ReadAllBytes(f); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { continue; }
                 try
                 {
@@ -322,7 +373,7 @@ public sealed class HostCommand : IDisposable
         {
             try { fs.Delete(VirtualFileSystem.Normalize(ws, rel)); } catch (ShellException) { }
         }
-        // directories the program removed
+        // Remove the directories the program removed.
         void PruneVfs(string vpath, string rel)
         {
             if (!fs.CanRead(vpath))
@@ -335,7 +386,7 @@ public sealed class HostCommand : IDisposable
                 var child = VirtualFileSystem.Normalize(vpath, entry);
                 if (this.Skip(entry) || !fs.IsDirectory(child, follow: false))
                 {
-                    continue; // a link to a directory was never exported
+                    continue; // A link to a directory was never exported.
                 }
 
                 var crel = Rel(rel, entry);
@@ -369,7 +420,12 @@ public sealed class HostCommand : IDisposable
 
     // ---------- arguments ----------
 
-    /// <summary>Redirects path-like arguments into the mirror so they can't point at the host's own files.</summary>
+    /// <summary>
+    /// Redirects path-like arguments into the mirror, so that they can't point at the host's own files.
+    /// </summary>
+    /// <param name="arg">The argument the agent gave.</param>
+    /// <returns>The argument to pass to the program.</returns>
+    /// <exception cref="ShellException">The argument names a virtual path outside the directories mirrored to disk.</exception>
     private string MapArg(string arg)
     {
         if (!this._o.RewritePaths)
@@ -378,9 +434,9 @@ public sealed class HostCommand : IDisposable
         }
 
         string prefix = "", value = arg;
-        // --out=/path and key=/path (e.g. `--prop src=/tmp/a.md`) carry a path after the first '='
+        // --out=/path and key=/path (for example `--prop src=/tmp/a.md`) carry a path after the first '='.
         if (arg.IndexOf('=') is var eq and > 0 && !arg[..eq].Contains('/')) { prefix = arg[..(eq + 1)]; value = arg[(eq + 1)..]; }
-        // -o/path and -C/path: a short option with the path attached
+        // -o/path and -C/path are a short option with the path attached.
         if (prefix.Length == 0 && arg.Length > 3 && arg[0] == '-' && arg[1] != '-' && arg[2] == '/') { prefix = arg[..2]; value = arg[2..]; }
         if (value == "/")
         {
@@ -390,14 +446,14 @@ public sealed class HostCommand : IDisposable
         if (value.StartsWith('/'))
         {
             var top = "/" + value.Trim('/').Split('/')[0];
-            // a real location (in the simulation or on the host) is redirected; other things that merely start
+            // A real location (in the simulation or on the host) is redirected. Other things that merely start
             // with "/" (XPath-like selectors such as /slide[1], regexes) are left alone.
-            // shortcut: a path whose top folder exists nowhere (-o /report.pdf) is therefore passed through as typed;
-            // use Launcher with a real sandbox if the program must not be able to write outside the mirror.
+            // shortcut: a path whose top folder exists nowhere (-o /report.pdf) is therefore passed through as typed.
+            // Use Launcher with a real sandbox if the program must not be able to write outside the mirror.
             if (this._shell.Fs.Exists(top) || Directory.Exists(top) || File.Exists(top))
             {
                 var path = VirtualFileSystem.Normalize("/", value);
-                // only the shared folders are copied to disk; say so instead of running on a file that isn't there
+                // Only the shared folders are copied to disk, so say so instead of running on a file that isn't there.
                 if (this._shell.Fs.Exists(top) && !this._shared.Any(s => path == s || path.StartsWith(s.TrimEnd('/') + "/") || s.StartsWith(path.TrimEnd('/') + "/")))
                 {
                     throw new ShellException($"{value}: {this._name} can only use files under {string.Join(" and ", this._shared)}; copy it there first");
@@ -443,8 +499,8 @@ public sealed class HostCommand : IDisposable
         }
 
         psi.Environment.Clear();
-        // the agent's own variables (GIT_AUTHOR_NAME=x git commit) come first; the fixed ones below win
-        // ...except the ones that make the dynamic loader run a library of the agent's choosing in any program
+        // The agent's own variables (GIT_AUTHOR_NAME=x git commit) come first, and the fixed ones below win. The
+        // exceptions are the ones that make the dynamic loader run a library of the agent's choosing in any program.
         foreach (var (k, v) in this._shell.Environment)
         {
             if (!k.StartsWith("LD_", StringComparison.Ordinal) && !k.StartsWith("DYLD_", StringComparison.Ordinal))
@@ -463,7 +519,7 @@ public sealed class HostCommand : IDisposable
         psi.Environment["LANG"] = "C.UTF-8";
         psi.Environment["TERM"] = "dumb";
         psi.Environment["USER"] = psi.Environment["LOGNAME"] = this._shell.Options.User;
-        // the program's own temp files (runtime sockets, scratch files) stay out of the agent's /tmp
+        // The program's own temp files (runtime sockets, scratch files) stay out of the agent's /tmp.
         psi.Environment["TMPDIR"] = this._privateTmp;
         foreach (var (k, v) in this._o.Environment)
         {
@@ -490,7 +546,7 @@ public sealed class HostCommand : IDisposable
                 await proc.StandardInput.BaseStream.WriteAsync(input, cts.Token).ConfigureAwait(false);
                 proc.StandardInput.Close();
             }
-            catch (IOException) { } // the program closed stdin early
+            catch (IOException) { } // The program closed stdin early.
             catch (OperationCanceledException) { }
             bool timedOut = false;
             try { await proc.WaitForExitAsync(cts.Token).ConfigureAwait(false); }
@@ -499,7 +555,7 @@ public sealed class HostCommand : IDisposable
                 try { proc.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
                 timedOut = true;
             }
-            // a child the program left running may hold the pipes open for good; take what has arrived and move on
+            // A child the program left running may hold the pipes open for good, so take what has arrived and move on.
             if (await Task.WhenAny(readers, Task.Delay(2000)).ConfigureAwait(false) != readers)
             {
                 readCts.Cancel();
@@ -514,7 +570,7 @@ public sealed class HostCommand : IDisposable
 
             ctx.Stdout.Write(outText);
             ctx.Stderr.Write(errText);
-            ctx.CancellationToken.ThrowIfCancellationRequested(); // after writing: the call's time limit keeps what the program printed
+            ctx.CancellationToken.ThrowIfCancellationRequested(); // This comes after writing, so the call's time limit keeps what the program printed.
             if (timedOut)
             {
                 ctx.Stderr.WriteLine($"{this._name}: timed out after {this._o.Timeout.TotalSeconds:0.#}s");
@@ -544,11 +600,13 @@ public sealed class HostCommand : IDisposable
         catch (Exception e) when (e is OperationCanceledException or IOException or ObjectDisposedException) { }
     }
 
-    // show virtual paths, not mirror paths
+    // Show virtual paths, not mirror paths.
     private string Clean(byte[] data) => Encoding.UTF8.GetString(data).Replace(this.Root + Path.DirectorySeparatorChar, "/").Replace(this.Root, "/");
 }
 
-/// <summary>Ready-made <see cref="HostCommandOptions.Launcher"/>s that run the host program inside a real sandbox.</summary>
+/// <summary>
+/// Provides ready-made <see cref="HostCommandOptions.Launcher"/> functions that run the host program inside a real sandbox.
+/// </summary>
 public static class HostSandbox
 {
     private static readonly string[] s_etc =
@@ -559,16 +617,26 @@ public static class HostSandbox
     ];
 
     /// <summary>
-    /// Runs the program under bubblewrap (Linux). It sees only the mirror (read-write, at its real path, so HOME, the
-    /// working directory and redirected arguments still resolve), a fresh private /tmp, /usr and the /bin and /lib
-    /// directories, a few files from /etc needed to run and resolve names, the program itself and
-    /// <paramref name="readOnlyPaths"/>. Your home directory and the rest of the disk are not there; the network is
-    /// off unless <paramref name="network"/> (git clone/push need it). Throws if bwrap is missing or can't make a sandbox here.
+    /// Creates a launcher that runs the program under bubblewrap (Linux).
     /// </summary>
+    /// <remarks>
+    /// The program sees only the mirror (read-write, at its real path, so HOME, the working directory and redirected
+    /// arguments still resolve), a fresh private /tmp, /usr and the /bin and /lib directories, a few files from /etc
+    /// needed to run and resolve names, the program itself and <paramref name="readOnlyPaths"/>. Your home directory and
+    /// the rest of the disk are not there.
+    /// </remarks>
+    /// <param name="network">
+    /// <see langword="true"/> to give the program the network, which <c>git clone</c> and <c>git push</c> need; otherwise
+    /// the network is off.
+    /// </param>
+    /// <param name="readOnlyPaths">Extra host paths the program may read.</param>
+    /// <returns>A function to set as <see cref="HostCommandOptions.Launcher"/>.</returns>
+    /// <exception cref="FileNotFoundException">bwrap is not installed.</exception>
+    /// <exception cref="InvalidOperationException">bwrap cannot create a sandbox on this machine.</exception>
     public static Func<IReadOnlyList<string>, string, IReadOnlyList<string>> Bubblewrap(bool network = false, params string[] readOnlyPaths)
     {
         var bwrap = HostCommand.FindOnPath("bwrap") ?? throw new FileNotFoundException("bwrap is not installed (apt install bubblewrap); it is needed for HostSandbox.Bubblewrap");
-        // fail now, not on the agent's first call: unprivileged user namespaces may be disabled (e.g. by AppArmor)
+        // Fail now, not on the agent's first call: unprivileged user namespaces may be disabled (for example by AppArmor).
         var probe = Process.Start(new ProcessStartInfo(bwrap) { ArgumentList = { "--unshare-all", "--ro-bind", "/", "/", "true" }, RedirectStandardError = true, UseShellExecute = false })!;
         var why = probe.StandardError.ReadToEnd();
         probe.WaitForExit();
@@ -585,7 +653,7 @@ public static class HostSandbox
             {
                 a.Add("--share-net");
             }
-            // merged-/usr systems have /bin -> usr/bin; recreate the link rather than binding through it
+            // Merged-/usr systems have /bin -> usr/bin, so recreate the link rather than binding through it.
             foreach (var dir in new[] { "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32" })
             {
                 if (new DirectoryInfo(dir) is { Exists: true } d)
@@ -605,13 +673,26 @@ public static class HostSandbox
     }
 }
 
-/// <summary>Gives the agent real host programs as commands (<see cref="RegisterHostCommand"/>).</summary>
+/// <summary>
+/// Provides extension methods that give the agent real host programs as commands (<see cref="RegisterHostCommand"/>).
+/// </summary>
 public static class HostCommandExtensions
 {
     /// <summary>
-    /// Exposes a real host program to the agent as <paramref name="name"/>. Read the warning on <see cref="HostCommand"/>
-    /// first: this runs a real program with the agent's arguments. Dispose the result to remove its mirror directory and put back what <paramref name="name"/> ran before.
+    /// Exposes a real host program to the agent as <paramref name="name"/>.
     /// </summary>
+    /// <remarks>
+    /// Read the warning on <see cref="HostCommand"/> first: this runs a real program with the agent's arguments. Dispose
+    /// the result to remove its mirror directory and put back what <paramref name="name"/> ran before.
+    /// </remarks>
+    /// <param name="shell">The shell to register the command in.</param>
+    /// <param name="name">The command name the agent calls the program by.</param>
+    /// <param name="program">
+    /// The host program to run, as a path or a name looked up on PATH, or <see langword="null"/> to use <paramref name="name"/>.
+    /// </param>
+    /// <param name="options">The options for the command, or <see langword="null"/> for the defaults.</param>
+    /// <returns>The registered command, which owns its mirror directory.</returns>
+    /// <exception cref="FileNotFoundException">The host program was not found.</exception>
     public static HostCommand RegisterHostCommand(this Shell shell, string name, string? program = null, HostCommandOptions? options = null)
     {
         options ??= new HostCommandOptions();

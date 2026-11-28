@@ -8,7 +8,9 @@ using System.Text.RegularExpressions;
 
 namespace Topwater;
 
-/// <summary>Bash integer arithmetic: $(( )), (( )), let, for (( ; ; )).</summary>
+/// <summary>
+/// Evaluates bash integer arithmetic, as used by <c>$(( ))</c>, <c>(( ))</c>, <c>let</c> and <c>for (( ; ; ))</c>.
+/// </summary>
 internal sealed class Arith
 {
     private static readonly string[] s_ops =
@@ -76,7 +78,7 @@ internal sealed class Arith
                 {
                     j++;
                 }
-                // name[subscript] is one operand, so an element can be read, assigned and incremented anywhere
+                // A name[subscript] is one operand, so an array element can be read, assigned and incremented anywhere.
                 if (j < s.Length && s[j] == '[' && char.IsLetter(s[i]) || j < s.Length && s[j] == '[' && s[i] == '_')
                 {
                     int depth = 0;
@@ -101,7 +103,7 @@ internal sealed class Arith
             }
             var op = s_ops.FirstOrDefault(o => string.CompareOrdinal(s, i, o, 0, o.Length) == 0)
                      ?? throw new ShellException(CommandSpec.Format(CommandSpec.Diagnostics.InvalidArithmeticOperator, ("expression", s), ("token", s[i..])));
-            // `5--3` (after $a-$b is substituted) is two minus signs; `--` is one operator only next to a name
+            // `5--3` (as left after $a-$b is substituted) is two minus signs; `--` is a single operator only next to a name.
             bool nextIsName = i + 2 < s.Length && (char.IsLetter(s[i + 2]) || s[i + 2] == '_');
             if (op is "++" or "--" && !nextIsName && !(tokens.Count > 0 && IsIdent(tokens[^1])))
             {
@@ -120,7 +122,10 @@ internal sealed class Arith
     private bool Accept(string s) { if (this.Peek != s) { return false; } this._p++; return true; }
     private static bool IsIdent(string s) => char.IsLetter(s[0]) || s[0] == '_';
 
-    /// <summary>A variable or name[sub] element as a number: empty or unset is 0, other text is evaluated as an expression.</summary>
+    /// <summary>
+    /// Reads a variable or a name[sub] element as a number. An empty or unset value is 0, and any other text is evaluated as an
+    /// expression.
+    /// </summary>
     private long Var(string name)
     {
         int open = name.IndexOf('[');
@@ -129,7 +134,7 @@ internal sealed class Arith
         {
             return 0;
         }
-        // a value like 010 or 0x1f is a literal in its base, as if it were written in the expression
+        // A value like 010 or 0x1f is a literal in its base, as if it had been written in the expression itself.
         return v.TrimStart('-', '+') is not ['0', _, ..] && long.TryParse(v, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var n) ? n : Eval(this._sh, v, this._depth + 1);
     }
 
@@ -203,7 +208,10 @@ internal sealed class Arith
         return l;
     }
 
-    /// <param name="right">The token where the right operand starts: bash names the text from there on.</param>
+    /// <summary>
+    /// Applies a binary operator to two operands.
+    /// </summary>
+    /// <param name="right">The index of the token where the right operand starts; bash's error message quotes the text from there on.</param>
     private long Apply(string op, long l, long r, bool ev, int right)
     {
         if (op is "/" or "%" && r == 0)
@@ -235,7 +243,9 @@ internal sealed class Arith
         };
     }
 
-    /// <summary>Exponentiation by squaring, wrapping around like bash's 64-bit arithmetic.</summary>
+    /// <summary>
+    /// Raises a number to a power by squaring, wrapping around like bash's 64-bit arithmetic.
+    /// </summary>
     private long Pow(long b, long e)
     {
         if (e < 0)
@@ -255,7 +265,9 @@ internal sealed class Arith
         return r;
     }
 
-    /// <summary>A literal in the given base; values past 64 bits wrap around like bash.</summary>
+    /// <summary>
+    /// Parses a literal in the given base; values past 64 bits wrap around as in bash.
+    /// </summary>
     private static long ParseLiteral(string digits, int radix, string tok)
     {
         if (digits.Length == 0 || radix < 2 || radix > 64)
@@ -287,7 +299,7 @@ internal sealed class Arith
 
     private long Unary(bool ev)
     {
-        // every nesting level passes through here; a stack overflow would kill the host process
+        // Every nesting level passes through here, and a stack overflow would kill the host process.
         if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
         {
             throw new ShellException(CommandSpec.Diagnostics.ExpressionNested);
@@ -330,11 +342,13 @@ internal sealed class Arith
         return this.Postfix(ev);
     }
 
-    /// <summary>`**` binds looser than unary minus in bash: -2**2 is 4.</summary>
+    /// <summary>
+    /// Parses <c>**</c>, which binds more loosely than unary minus in bash: <c>-2**2</c> is 4.
+    /// </summary>
     private long Power(bool ev)
     {
         var b = this.Unary(ev);
-        return this.Accept("**") ? this.Pow(b, this.Power(ev)) : b; // right-associative
+        return this.Accept("**") ? this.Pow(b, this.Power(ev)) : b; // The operator is right-associative.
     }
 
     private long Postfix(bool ev)

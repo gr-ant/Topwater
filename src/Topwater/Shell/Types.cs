@@ -1,6 +1,6 @@
 // Copyright (c) Grant Miller. Licensed under the MIT License.
 
-// The types the shell and its commands share. See docs/architecture.md.
+// The types that the shell and its commands share. See docs/architecture.md.
 
 using System;
 using System.Collections.Generic;
@@ -10,61 +10,134 @@ using System.Threading.Tasks;
 
 namespace Topwater;
 
-/// <summary>Settings for a <see cref="Shell"/>: who and where the agent is, and the limits on what one call may do.</summary>
+/// <summary>
+/// Represents the settings for a <see cref="Shell"/>: who and where the agent is, and the limits on what one call may do.
+/// </summary>
 public sealed class ShellOptions
 {
-    /// <summary>The agent's user name (<c>whoami</c>, <c>$USER</c>, the home directory's name).</summary>
+    /// <summary>
+    /// Gets the agent's user name, as <c>whoami</c>, <c>$USER</c> and the home directory's name show it.
+    /// </summary>
     public string User { get; init; } = "agent";
-    /// <summary>The machine's host name (<c>hostname</c>, <c>$HOSTNAME</c>).</summary>
+    /// <summary>
+    /// Gets the machine's host name, as <c>hostname</c> and <c>$HOSTNAME</c> show it.
+    /// </summary>
     public string Hostname { get; init; } = "topwater";
-    /// <summary>A filesystem to start from; null (the default): a fresh standard Linux tree.</summary>
+    /// <summary>
+    /// Gets the file system to start from.
+    /// </summary>
+    /// <remarks>
+    /// When this is <see langword="null"/> (the default), the shell starts with a fresh standard Linux tree.
+    /// </remarks>
     public VirtualFileSystem? FileSystem { get; init; }
-    /// <summary>Upper bound on iterations of any single loop, so a runaway `while true` can't hang the agent.</summary>
+    /// <summary>
+    /// Gets the most iterations any single loop may run, so that a runaway <c>while true</c> cannot hang the agent.
+    /// </summary>
     public int MaxLoopIterations { get; init; } = 100_000;
-    /// <summary>Most bytes one tar/unzip extraction or gzip decompression may produce, so an archive bomb ends with an error instead of filling memory.</summary>
+    /// <summary>
+    /// Gets the most bytes one tar or unzip extraction or gzip decompression may produce, so that an archive bomb ends with
+    /// an error instead of filling memory.
+    /// </summary>
     public long MaxExtractBytes { get; init; } = 64L << 20;
-    /// <summary>Most entries one tar or unzip run may extract or list.</summary>
+    /// <summary>
+    /// Gets the most entries one tar or unzip run may extract or list.
+    /// </summary>
     public int MaxExtractEntries { get; init; } = 100_000;
-    /// <summary>Longest one tool call may run. Past it the call stops with exit code 124 and a note in the tool output; files and variables changed so far are kept.</summary>
+    /// <summary>
+    /// Gets the longest time one tool call may run.
+    /// </summary>
+    /// <remarks>
+    /// Past this limit the call stops with exit code 124 and a note in the tool output. Files and variables changed so far
+    /// are kept.
+    /// </remarks>
     public TimeSpan MaxCallDuration { get; init; } = TimeSpan.FromSeconds(120);
-    /// <summary>Most bytes all files may hold together. The agent's writes past it fail with "No space left on device" (the call goes on);
-    /// your app's own writes are counted but never refused. `df` shows it as the disk size.</summary>
+    /// <summary>
+    /// Gets the most bytes all files may hold together.
+    /// </summary>
+    /// <remarks>
+    /// The agent's writes past this limit fail with "No space left on device", and the call goes on. Your app's own writes
+    /// are counted but never refused. <c>df</c> shows the limit as the disk size.
+    /// </remarks>
     public long MaxFileSystemBytes { get; init; } = 128L << 20;
-    /// <summary>Longest one string may be (a command's buffered output, a variable, an expansion, an awk/sed/jq value), and the most
-    /// all variables may hold together, counted in characters. Past it the call stops with exit code 1 and a note in the tool output.</summary>
+    /// <summary>
+    /// Gets the longest one string may be (a command's buffered output, a variable, an expansion, or an awk, sed or jq
+    /// value), and the most all variables may hold together, counted in characters.
+    /// </summary>
+    /// <remarks>
+    /// Past this limit the call stops with exit code 1 and a note in the tool output.
+    /// </remarks>
     public long MaxStringBytes { get; init; } = 32L << 20;
-    /// <summary>A virtual clock for repeatable runs: when set, the machine's time starts here and stands still except that
-    /// `sleep` (and a `timeout` that expires) moves it forward instantly instead of waiting. `date`, file times, SECONDS,
-    /// EPOCHSECONDS, `uptime`, `time`, `find -mmin`, jq's `now` and printf's %(fmt)T all read it. Null (the default): the host's clock.</summary>
+    /// <summary>
+    /// Gets the start of a virtual clock for repeatable runs.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// When this is set, the machine's time starts here and stands still, except that <c>sleep</c> (and a <c>timeout</c>
+    /// that expires) moves it forward instantly instead of waiting. <c>date</c>, file times, <c>SECONDS</c>,
+    /// <c>EPOCHSECONDS</c>, <c>uptime</c>, <c>time</c>, <c>find -mmin</c>, jq's <c>now</c> and printf's <c>%(fmt)T</c> all
+    /// read it.
+    /// </para>
+    /// <para>
+    /// When this is <see langword="null"/> (the default), the machine uses the host's clock.
+    /// </para>
+    /// </remarks>
     public DateTimeOffset? StartTime { get; init; }
-    /// <summary>Seeds every random choice the machine makes ($RANDOM, mktemp names), so a run repeats exactly.
-    /// Null (the default): unpredictable. Assigning RANDOM=n in the shell reseeds it either way, as in bash.</summary>
+    /// <summary>
+    /// Gets the seed for every random choice the machine makes (<c>$RANDOM</c>, mktemp names), so that a run repeats exactly.
+    /// </summary>
+    /// <remarks>
+    /// When this is <see langword="null"/> (the default), the choices are unpredictable. Assigning <c>RANDOM=n</c> in the
+    /// shell reseeds the generator either way, as in bash.
+    /// </remarks>
     public int? RandomSeed { get; init; }
-    /// <summary>Puts the command text and the tool output on the telemetry span (<c>gen_ai.tool.call.arguments</c> and
-    /// <c>gen_ai.tool.call.result</c>). Off by default: both may hold whatever the agent read or wrote. Credentials given
-    /// to <c>RegisterApi</c> or the web policy are scrubbed from the output before it gets there either way.</summary>
+    /// <summary>
+    /// Gets a value indicating whether the command text and the tool output go on the telemetry span
+    /// (<c>gen_ai.tool.call.arguments</c> and <c>gen_ai.tool.call.result</c>).
+    /// </summary>
+    /// <remarks>
+    /// This is off by default, because both may hold whatever the agent read or wrote. Either way, credentials given to
+    /// <c>RegisterApi</c> or the web policy are scrubbed from the output before it reaches the span.
+    /// </remarks>
     public bool EnableSensitiveTelemetryData { get; init; }
-    /// <summary>Receives the details of errors the model is only told about in general terms: an exception from your
-    /// credential callback or a mount's source, a failed API request, a command handler that threw, an interpreter bug.
-    /// Called on the thread running the call; an exception it throws is ignored. Null (the default): they are dropped.</summary>
+    /// <summary>
+    /// Gets a callback that receives the details of errors the model is only told about in general terms: an exception from
+    /// your credential callback or a mount's source, a failed API request, a command handler that threw, or an interpreter bug.
+    /// </summary>
+    /// <remarks>
+    /// The callback is called on the thread running the call, and an exception it throws is ignored. When this is
+    /// <see langword="null"/> (the default), the details are dropped.
+    /// </remarks>
     public Action<Exception>? OnHostError { get; init; }
 }
 
-/// <summary>What one command line returned.</summary>
+/// <summary>
+/// Represents what one command line returned.
+/// </summary>
 /// <param name="Stdout">Everything the command line wrote to standard output.</param>
-/// <param name="Stderr">Everything it wrote to standard error.</param>
-/// <param name="ExitCode">The exit status of its last command, as <c>$?</c> holds it.</param>
+/// <param name="Stderr">Everything the command line wrote to standard error.</param>
+/// <param name="ExitCode">The exit status of the command line's last command, as <c>$?</c> holds it.</param>
 public sealed record ShellResult(string Stdout, string Stderr, int ExitCode)
 {
-    /// <summary>Set when a safety limit ended the call: a bracketed note that <see cref="ToToolOutput"/> always shows last, never cut.</summary>
+    /// <summary>
+    /// Gets the bracketed note that says a safety limit ended the call, or <see langword="null"/> when none did.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="ToToolOutput"/> always shows this note last and never cuts it.
+    /// </remarks>
     public string? Trailer { get; init; }
 
     internal const int DefaultMaxChars = 30_000;
 
-    /// <summary>Formats the result as the text returned to the model from the bash tool.</summary>
+    /// <summary>
+    /// Formats the result as the text that the bash tool returns to the model.
+    /// </summary>
+    /// <param name="maxChars">
+    /// The most characters of standard output to keep; standard error keeps a sixth of it. Longer output is cut with a note.
+    /// </param>
+    /// <returns>The formatted tool output, or <c>(no output)</c> when there is nothing to show.</returns>
     public string ToToolOutput(int maxChars = DefaultMaxChars)
     {
-        // each stream is cut on its own, so a long stdout can't push the error message and exit code out of view
+        // Each stream is cut on its own, so a long stdout can't push the error message and exit code out of view.
         static string Clip(string s, int max) => s.Length <= max ? s : s[..max] + $"\n... [output truncated, {s.Length - max} more characters]\n";
         var text = Clip(this.Stdout, maxChars) + Clip(this.Stderr, Math.Max(1, maxChars / 6));
         if (this.ExitCode != 0)
@@ -81,23 +154,36 @@ public sealed record ShellResult(string Stdout, string Stderr, int ExitCode)
     }
 }
 
-/// <summary>Runs an app command: reads its arguments and stdin from the context, writes to its stdout and stderr, and returns the exit code.</summary>
+/// <summary>
+/// Runs an app command: reads its arguments and stdin from the context, writes to its stdout and stderr, and returns the
+/// exit code.
+/// </summary>
+/// <param name="context">The command's arguments, standard streams and shell.</param>
+/// <returns>The command's exit code.</returns>
 public delegate Task<int> CommandHandler(CommandContext context);
 
-/// <summary>A command the shell can run, as <see cref="Shell.Commands"/> lists it.</summary>
-/// <param name="Name">The name it is called by.</param>
-/// <param name="Description">Its one-line summary.</param>
-/// <param name="Usage">The text <c>--help</c> shows, or null.</param>
-/// <param name="Handler">The code that runs it.</param>
+/// <summary>
+/// Represents a command the shell can run, as <see cref="Shell.Commands"/> lists it.
+/// </summary>
+/// <param name="Name">The name the command is called by.</param>
+/// <param name="Description">The command's one-line summary.</param>
+/// <param name="Usage">The text <c>--help</c> shows, or <see langword="null"/>.</param>
+/// <param name="Handler">The code that runs the command.</param>
 public sealed record RegisteredCommand(string Name, string Description, string? Usage, CommandHandler Handler);
 
-/// <summary>A command's stdin. Shared by every command in a loop body so `while read` consumes it line by line.</summary>
+/// <summary>
+/// Holds a command's stdin. Every command in a loop body shares it, so that <c>while read</c> consumes it line by line.
+/// </summary>
 internal sealed class StdinBuffer(string text)
 {
     private int _pos;
-    /// <summary>`exec &lt;file`: the shell's stdin becomes the file's contents.</summary>
+    /// <summary>
+    /// Implements <c>exec &lt;file</c>: the shell's stdin becomes the file's contents.
+    /// </summary>
     public void Reset(string newText) { text = newText; this._pos = 0; }
-    /// <summary>False when the last ReadLine hit end of input before the delimiter.</summary>
+    /// <summary>
+    /// Gets a value that is <see langword="false"/> when the last <see cref="ReadLine"/> hit the end of input before the delimiter.
+    /// </summary>
     public bool LastTerminated { get; private set; } = true;
     public string ReadAll() { var r = text[this._pos..]; this._pos = text.Length; return r; }
 
@@ -115,7 +201,10 @@ internal sealed class StdinBuffer(string text)
         return line;
     }
 
-    /// <summary>read -n / -N: up to count characters, stopping after the delimiter unless <paramref name="delimiter"/> is null.</summary>
+    /// <summary>
+    /// Implements <c>read -n</c> and <c>read -N</c>: reads up to <paramref name="count"/> characters, stopping after the
+    /// delimiter unless <paramref name="delimiter"/> is <see langword="null"/>.
+    /// </summary>
     public string? ReadChars(int count, char? delimiter)
     {
         if (this._pos >= text.Length)
@@ -132,7 +221,9 @@ internal sealed class StdinBuffer(string text)
     }
 }
 
-/// <summary>Everything a command needs: its arguments, stdio, and the shell it runs in.</summary>
+/// <summary>
+/// Provides everything a command needs: its arguments, its standard streams, and the shell it runs in.
+/// </summary>
 public sealed class CommandContext
 {
     private readonly StdinBuffer _stdin;
@@ -143,51 +234,96 @@ public sealed class CommandContext
         this.Shell = shell; this.Name = name; this.Args = args; this._stdin = stdin; this.Stdout = stdout; this.Stderr = stderr; this.CancellationToken = ct;
     }
 
-    /// <summary>The shell the command runs in.</summary>
+    /// <summary>
+    /// Gets the shell the command runs in.
+    /// </summary>
     public Shell Shell { get; }
-    /// <summary>The name the command was called by.</summary>
+    /// <summary>
+    /// Gets the name the command was called by.
+    /// </summary>
     public string Name { get; }
-    /// <summary>The arguments after the command name, already expanded.</summary>
+    /// <summary>
+    /// Gets the arguments after the command name, already expanded.
+    /// </summary>
     public IReadOnlyList<string> Args { get; }
-    /// <summary>Everything piped or redirected into the command ("" when nothing was). Reading it consumes stdin.</summary>
+    /// <summary>
+    /// Gets everything piped or redirected into the command, or an empty string when nothing was.
+    /// </summary>
+    /// <remarks>
+    /// Reading this property consumes stdin.
+    /// </remarks>
     public string StdinText => this._stdinText ??= this._stdin.ReadAll();
-    /// <summary>Standard input as a reader over <see cref="StdinText"/>; reading it consumes stdin.</summary>
+    /// <summary>
+    /// Gets standard input as a reader over <see cref="StdinText"/>.
+    /// </summary>
+    /// <remarks>
+    /// Reading from it consumes stdin.
+    /// </remarks>
     public TextReader Stdin => new StringReader(this.StdinText);
-    /// <summary>The command's standard output.</summary>
+    /// <summary>
+    /// Gets the command's standard output.
+    /// </summary>
     public TextWriter Stdout { get; }
-    /// <summary>The command's standard error.</summary>
+    /// <summary>
+    /// Gets the command's standard error.
+    /// </summary>
     public TextWriter Stderr { get; }
-    /// <summary>Cancelled when the call's time limit passes or the caller cancels the call.</summary>
+    /// <summary>
+    /// Gets a token that is canceled when the call's time limit passes or the caller cancels the call.
+    /// </summary>
     public CancellationToken CancellationToken { get; }
-    /// <summary>The shell's filesystem (<see cref="Shell.Fs"/>).</summary>
+    /// <summary>
+    /// Gets the shell's file system (<see cref="Shell.Fs"/>).
+    /// </summary>
     public VirtualFileSystem Fs => this.Shell.Fs;
-    /// <summary>Makes a path the agent gave absolute, relative to the current directory.</summary>
+    /// <summary>
+    /// Makes a path the agent gave absolute, resolving it against the current directory.
+    /// </summary>
+    /// <param name="path">The path to resolve.</param>
+    /// <returns>The absolute path.</returns>
     public string ResolvePath(string path) => this.Shell.ResolvePath(path);
 
-    /// <summary>Reads one line of stdin (without the newline), or null at end of input.</summary>
+    /// <summary>
+    /// Reads one line of stdin, without the delimiter.
+    /// </summary>
+    /// <param name="delimiter">The character that ends a line.</param>
+    /// <returns>The line, or <see langword="null"/> at the end of input.</returns>
     public string? ReadLine(char delimiter = '\n') => this._stdin.ReadLine(delimiter);
 
     internal Shell.Io Io => new(this._stdin, this.Stdout, this.Stderr, this.Fds);
-    /// <summary>fds 3 and up this command was given (`read -u 3 x 3&lt;file`).</summary>
+    /// <summary>
+    /// Gets the file descriptors 3 and up that this command was given (<c>read -u 3 x 3&lt;file</c>).
+    /// </summary>
     internal Dictionary<int, object>? Fds { get; init; }
     internal bool LastLineTerminated => this._stdin.LastTerminated;
     internal StdinBuffer StdinBuffer => this._stdin;
 
-    /// <summary>Runs another command with this command's stdout/stderr (used by xargs).</summary>
+    /// <summary>
+    /// Runs another command with this command's standard output and standard error, as xargs does.
+    /// </summary>
+    /// <param name="argv">The command name followed by its arguments.</param>
+    /// <param name="stdin">The text the command reads as standard input.</param>
+    /// <returns>The command's exit code.</returns>
     public Task<int> InvokeAsync(IReadOnlyList<string> argv, string stdin = "") =>
         this.Shell.InvokeAsync(argv, new Shell.Io(new StdinBuffer(stdin), this.Stdout, this.Stderr), this.CancellationToken);
 }
 
-/// <summary>A bash array. Indexed arrays keep their elements in index order; associative ones in insertion order.</summary>
+/// <summary>
+/// Represents a bash array. Indexed arrays keep their elements in index order, and associative ones in insertion order.
+/// </summary>
 internal sealed class ShellArray(bool assoc)
 {
     private sealed class ByIndex : IComparer<string> { public int Compare(string? a, string? b) => long.Parse(a!).CompareTo(long.Parse(b!)); }
 
     public bool Assoc { get; } = assoc;
     public IDictionary<string, string> Items { get; private init; } = assoc ? new Dictionary<string, string>(StringComparer.Ordinal) : new SortedDictionary<string, string>(new ByIndex());
-    /// <summary>The index `+=(x)` appends at: one past the highest index ever set.</summary>
+    /// <summary>
+    /// Gets or sets the index that <c>+=(x)</c> appends at: one past the highest index ever set.
+    /// </summary>
     public long Next { get; set; }
-    /// <summary>Which shell state owns this object; a (sub)shell copies an array before changing one it doesn't own.</summary>
+    /// <summary>
+    /// Identifies the shell state that owns this object. A shell or subshell copies an array before changing one it doesn't own.
+    /// </summary>
     public int Epoch;
 
     public string? Get(string key) => this.Items.TryGetValue(key, out var v) ? v : null;
@@ -212,12 +348,19 @@ internal abstract class ControlFlow : Exception;
 internal sealed class LoopControl(bool isBreak, int levels) : ControlFlow { public bool IsBreak { get; } = isBreak; public int Levels { get; } = levels; }
 internal sealed class ReturnSignal(int code) : ControlFlow { public int Code { get; } = code; }
 internal sealed class ExitSignal(int code) : ControlFlow { public int Code { get; } = code; }
-/// <summary>A bad substitution (other than a bad @ operator): bash drops the rest of the line it is on, with status 1.</summary>
+/// <summary>
+/// Signals a bad substitution (other than a bad <c>@</c> operator): bash drops the rest of the line it is on, with status 1.
+/// </summary>
 internal sealed class LineAbort : ControlFlow;
-/// <summary>An expansion error that ends a non-interactive bash (an arithmetic error in a subscript, a bad substitution).</summary>
+/// <summary>
+/// Signals an expansion error that ends a non-interactive bash, such as an arithmetic error in a subscript or a bad substitution.
+/// </summary>
 internal class FatalError(string message, int code) : ShellException(message, code);
-/// <summary>A safety limit was hit; ends the whole tool call so an outer loop or caller can't carry on.</summary>
-/// <param name="kind">Which limit: the value of the topwater.shell.limit telemetry attribute (docs/telemetry.md).</param>
+/// <summary>
+/// Signals that a safety limit was hit. It ends the whole tool call, so that an outer loop or caller can't carry on.
+/// </summary>
+/// <param name="message">The note that says which limit stopped the call.</param>
+/// <param name="kind">The limit that was hit, as the value of the <c>topwater.shell.limit</c> telemetry attribute (docs/telemetry.md).</param>
 internal sealed class LimitExceeded(string message, string kind) : ControlFlow
 {
     public override string Message { get; } = message;
@@ -226,12 +369,27 @@ internal sealed class LimitExceeded(string message, string kind) : ControlFlow
 
 public sealed partial class Shell
 {
-    /// <param name="Fds">fds 3 and up redirected for one command (3>&amp;1); null when none are.</param>
+    /// <summary>
+    /// Holds the standard streams for one command.
+    /// </summary>
+    /// <param name="Stdin">The command's standard input.</param>
+    /// <param name="Out">The command's standard output.</param>
+    /// <param name="Err">The command's standard error.</param>
+    /// <param name="Fds">The file descriptors 3 and up redirected for one command (<c>3>&amp;1</c>), or <see langword="null"/> when none are.</param>
     internal readonly record struct Io(StdinBuffer Stdin, TextWriter Out, TextWriter Err, Dictionary<int, object>? Fds = null);
 
     internal const string ExecutableStub = "\u007fELF\u0002\u0001\u0001\0\0\0\0\0\0\0\0\0";
 
-    /// <summary>A new bash process (bash -c, bash file, ./script.sh): $0, the file it runs (if any), and its own options (bash -e).</summary>
-    /// <param name="Login">bash -l: read /etc/profile and the first of ~/.bash_profile, ~/.bash_login and ~/.profile first.</param>
+    /// <summary>
+    /// Describes a new bash process (<c>bash -c</c>, <c>bash file</c>, <c>./script.sh</c>): its <c>$0</c>, the file it runs
+    /// (if any), and its own options (<c>bash -e</c>).
+    /// </summary>
+    /// <param name="Arg0">The value of <c>$0</c>.</param>
+    /// <param name="File">The script file the process runs, or <see langword="null"/>.</param>
+    /// <param name="Setup">An action that sets up the process's own options, or <see langword="null"/>.</param>
+    /// <param name="Login">
+    /// Whether this is <c>bash -l</c>, which first reads /etc/profile and then the first of ~/.bash_profile, ~/.bash_login
+    /// and ~/.profile.
+    /// </param>
     internal sealed record NewProcess(string Arg0, string? File = null, Action? Setup = null, bool Login = false);
 }

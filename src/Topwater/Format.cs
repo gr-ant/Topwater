@@ -1,6 +1,6 @@
 // Copyright (c) Grant Miller. Licensed under the MIT License.
 
-// printf, strftime and backslash escapes. See docs/architecture.md.
+// The printf formatter, strftime and backslash escapes. See docs/architecture.md.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -10,7 +10,10 @@ namespace Topwater;
 
 internal static partial class Builtins
 {
-    /// <summary>Backslash escapes: \n \t ..., \xHH, and octal (\NNN, or \0NNN for echo -e).</summary>
+    /// <summary>
+    /// Expands backslash escapes: <c>\n</c>, <c>\t</c> and the like, <c>\xHH</c>, and octal (<c>\NNN</c>, or
+    /// <c>\0NNN</c> for <c>echo -e</c>).
+    /// </summary>
     internal static string Unescape(string s, bool keepUnknown = false, bool echo = false)
     {
         var sb = new StringBuilder();
@@ -64,13 +67,21 @@ internal static partial class Builtins
         return ByteText.Rejoin(sb.ToString());
     }
 
-    /// <summary>A byte value as a character: ASCII as is, 0x80-0xff as the escaped raw byte (<see cref="ByteText"/>), so <c>printf '\xd5'</c> writes one byte.</summary>
+    /// <summary>
+    /// Turns a byte value into a character: ASCII stays as it is, and 0x80-0xff becomes the escaped raw byte
+    /// (<see cref="ByteText"/>), so that <c>printf '\xd5'</c> writes a single byte.
+    /// </summary>
     private static char ByteChar(int b) => b < 0x80 ? (char)b : (char)(0xDC00 + b);
 
     private static readonly string[] s_dayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
     private static readonly string[] s_monthNames = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
-    /// <summary>GNU date's format directives (the common ones, with the - flag for no padding). t is UTC.</summary>
+    /// <summary>
+    /// Formats a time with GNU date's format directives: the common ones, with the <c>-</c> flag for no padding.
+    /// </summary>
+    /// <param name="t">The time to format, in UTC.</param>
+    /// <param name="fmt">The format string.</param>
+    /// <returns>The formatted time.</returns>
     internal static string Strftime(DateTime t, string fmt)
     {
         var sb = new StringBuilder();
@@ -78,7 +89,7 @@ internal static partial class Builtins
         for (int i = 0; i < fmt.Length;)
         {
             if (fmt[i] != '%' || i + 1 >= fmt.Length) { sb.Append(fmt[i++]); continue; }
-            // %:z +hh:mm, %::z +hh:mm:ss, %:::z +hh (the clock is UTC)
+            // %:z is +hh:mm, %::z is +hh:mm:ss and %:::z is +hh (the clock is UTC).
             int colons = 0;
             while (i + 1 + colons < fmt.Length && fmt[i + 1 + colons] == ':')
             {
@@ -151,7 +162,9 @@ internal static class Printf
     private static readonly System.Text.RegularExpressions.Regex s_shellSafe = new(@"^[A-Za-z0-9_./+:,=@%^-]+$");
     private static readonly System.Globalization.CultureInfo s_inv = System.Globalization.CultureInfo.InvariantCulture;
 
-    /// <summary>Parses a printf integer argument like bash: 0x1f, 017 (octal), 'c (character code).</summary>
+    /// <summary>
+    /// Parses a printf integer argument as bash does: <c>0x1f</c>, <c>017</c> (octal) or <c>'c</c> (a character code).
+    /// </summary>
     internal static (long Value, bool Valid) CInteger(string s)
     {
         var t = s.Trim();
@@ -193,7 +206,9 @@ internal static class Printf
         return (v, m.Length == t.Length);
     }
 
-    /// <summary>printf %q: quotes a string so bash would read it back as one word.</summary>
+    /// <summary>
+    /// Implements printf's <c>%q</c>: quotes a string so that bash would read it back as one word.
+    /// </summary>
     internal static string ShellQuote(string s)
     {
         if (s.Length == 0)
@@ -239,7 +254,10 @@ internal static class Printf
         return sb.ToString();
     }
 
-    /// <summary>C printf formatting of one number (flags "-0 +#", width, precision; conversions d o x X e E f g G).</summary>
+    /// <summary>
+    /// Formats one number as C's printf does, with the flags <c>-0 +#</c>, a width, a precision and the conversions
+    /// <c>d o x X e E f g G</c>.
+    /// </summary>
     internal static string FormatNumber(string flags, int width, int? prec, char conv, double fval, long ival)
     {
         bool left = flags.Contains('-'), zero = flags.Contains('0') && !left, alt = flags.Contains('#');
@@ -317,7 +335,7 @@ internal static class Printf
 
     private static string Exponent(double mag, int prec, bool upper)
     {
-        var s = mag.ToString((upper ? "E" : "e") + prec, s_inv); // e.g. 1.234500e+003
+        var s = mag.ToString((upper ? "E" : "e") + prec, s_inv); // For example, 1.234500e+003.
         int e = s.IndexOfAny(['e', 'E']);
         var exp = s[(e + 2)..].TrimStart('0');
         return s[..(e + 2)] + exp.PadLeft(2, '0');
@@ -349,15 +367,22 @@ internal static class Printf
         return mant + rest;
     }
 
-    /// <summary>bash printf: C conversions, the format is reused while arguments remain; bad numbers are reported in errors.</summary>
     private const char StopMark = '\uE001';
 
+    /// <summary>
+    /// Formats as bash's printf does: C conversions, with the format reused while arguments remain.
+    /// </summary>
+    /// <param name="format">The format string.</param>
+    /// <param name="args">The arguments the conversions consume.</param>
+    /// <param name="errors">A list that collects the errors for bad numbers, or <see langword="null"/>.</param>
+    /// <param name="now">The time <c>%(fmt)T</c> uses for "now", or <see langword="null"/> for the current UTC time.</param>
+    /// <returns>The formatted text.</returns>
     public static string Format(string format, List<string> args, List<string>? errors = null, DateTime? now = null)
     {
         var fmt = Builtins.Unescape(format, keepUnknown: true);
         var sb = new StringBuilder();
         int next = 0;
-        bool stop = false; // a \c in a %b argument ends all output, the rest of the format included
+        bool stop = false; // A \c in a %b argument ends all output, including the rest of the format.
         string Take() { var v = next < args.Count ? args[next] : ""; next++; return v; }
         do
         {
@@ -414,7 +439,8 @@ internal static class Printf
                         'b' => Builtins.Unescape(arg, keepUnknown: true, echo: true),
                         'q' => ShellQuote(arg),
                         'c' => arg.Length > 0 ? arg[..1] : "",
-                        // %(fmt)T: a time in seconds since the epoch; -1 or nothing is now (UTC, like the rest of this machine)
+                        // %(fmt)T formats a time in seconds since the epoch; -1 or nothing means now (in UTC, like the
+                        // rest of this machine).
                         'T' => Builtins.Strftime(arg is "" or "-1" or "-2" ? now ?? DateTime.UtcNow : DateTime.UnixEpoch.AddSeconds(CInteger(arg).Value), m.Groups[4].Value),
                         _ => arg,
                     };
@@ -446,7 +472,7 @@ internal static class Printf
             if (stop) { sb.Length = sb.ToString().IndexOf(StopMark); break; }
             if (next == before)
             {
-                break; // format consumed no arguments
+                break; // The format consumed no arguments.
             }
         } while (next < args.Count);
         return sb.ToString();

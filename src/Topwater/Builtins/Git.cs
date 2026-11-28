@@ -12,8 +12,13 @@ using FileMap = System.Collections.Generic.Dictionary<string, (string Mode, stri
 
 namespace Topwater;
 
-/// <summary>git: a local version control system over the virtual filesystem (see GitCore.cs for the formats). No network,
-/// no remotes; the .git directory it writes is a real repository. A port of python/src/topwater/commands/git.py.</summary>
+/// <summary>
+/// Implements git: a local version control system over the virtual filesystem (GitCore.cs has the formats).
+/// </summary>
+/// <remarks>
+/// There is no network access and there are no remotes, but the .git directory it writes is a real repository. This is a
+/// port of python/src/topwater/commands/git.py.
+/// </remarks>
 internal static partial class Git
 {
     private static CommandSpec.Entry Spec => CommandSpec.Of("git");
@@ -65,8 +70,8 @@ internal static partial class Git
     {
         public readonly Dictionary<string, int> Flags = new(StringComparer.Ordinal);
         public readonly Dictionary<string, List<string>> Values = new(StringComparer.Ordinal);
-        public readonly List<string> Args = [];  // operands before "--"
-        public List<string> Paths = [];  // operands after "--"
+        public readonly List<string> Args = [];  // The operands before "--".
+        public List<string> Paths = [];  // The operands after "--".
         public bool DashDash;
 
         public bool Has(string k) => this.Flags.ContainsKey(k);
@@ -82,7 +87,7 @@ internal static partial class Git
         var (flags, valued, longs) = SubSpec(sub).Options;
         var mapping = longs.Split(',').Where(x => x != "").Select(x => x.Split('=', 2)).ToDictionary(x => x[0], x => x[1], StringComparer.Ordinal);
         var args = argList.ToList();
-        if (sub is "diff" or "log" or "show")  // --color[=when] is listed as custom: accepted and ignored (output is never colored)
+        if (sub is "diff" or "log" or "show")  // --color[=when] is listed as custom: it's accepted and ignored, since the output is never colored.
         {
             args = args.Where(a => !Regex.IsMatch(a, @"^--color(=.*)?\z")).ToList();
         }
@@ -195,13 +200,13 @@ internal static partial class Git
         public readonly VirtualFileSystem Fs;
         public readonly string Top, GitDir;
         public readonly long Limit;
-        private readonly GitObjectCache _cache = new();  // objects, commits and pack delta bases, under one byte budget
+        private readonly GitObjectCache _cache = new();  // Objects, commits and pack delta bases, all under one byte budget.
         private Config? _config;
         private List<GitPack>? _packs;
         private readonly Dictionary<string, IgnoreRules?> _ignores = [];
         private List<IgnoreRules>? _exclude;
-        public string Prefix = "";  // the cwd below the top ("sub/dir/"), for relative paths
-        public bool NoIgnore;  // clean -x: nothing counts as ignored
+        public string Prefix = "";  // The working directory below the top ("sub/dir/"), for relative paths.
+        public bool NoIgnore;  // Set by clean -x: nothing counts as ignored.
 
         public Repo(Cmd g, string top, string gitdir)
         {
@@ -212,7 +217,7 @@ internal static partial class Git
 
         public void Check() => this.Ctx.CancellationToken.ThrowIfCancellationRequested();
 
-        // --- files under .git, never through a symbolic link ---
+        // Files under .git, never reached through a symbolic link.
         public string GPath(string rel)
         {
             var p = this.GitDir;
@@ -275,7 +280,7 @@ internal static partial class Git
 
         public bool GExists(string rel) => this.Fs.Exists(this.GPath(rel), false);
 
-        // --- objects ---
+        // Objects.
         public (string Kind, byte[] Data) Obj(string sha)
         {
             if (this._cache.Get(sha) is ValueTuple<string, byte[]> hit)
@@ -331,7 +336,9 @@ internal static partial class Git
             return result;
         }
 
-        /// <summary>The packs under objects/pack that have an index, loaded and verified on first use.</summary>
+        /// <summary>
+        /// Gets the packs under objects/pack that have an index, loaded and verified on first use.
+        /// </summary>
         public List<GitPack> Packs()
         {
             if (this._packs != null)
@@ -351,7 +358,7 @@ internal static partial class Git
             foreach (var name in names)
             {
                 var pack = this.GRead($"{D}/{name[..^4]}.pack");
-                if (pack != null)  // like git, an index without its pack is skipped
+                if (pack != null)  // As in git, an index without its pack is skipped.
                 {
                     packs.Add(new GitPack(this.GPath($"{D}/{name[..^4]}.pack"), this.GRead($"{D}/{name}") ?? [], pack, this.Limit, this.Check, this._cache));
                     if (packs.Sum(x => (long)x.Count) > GitPack.MaxNames)
@@ -455,7 +462,9 @@ internal static partial class Git
 
         public List<(string Mode, string Name, string Sha)> Tree(string sha) => ParseTree(this.Typed(sha, "tree"), sha);
 
-        /// <summary>{path: (mode, sha)} for every file and link in a tree.</summary>
+        /// <summary>
+        /// Maps the path of every file and link in a tree to its mode and object ID.
+        /// </summary>
         public FileMap Flatten(string? treeSha, string prefix = "", int depth = 0, FileMap? output = null)
         {
             output ??= new FileMap(StringComparer.Ordinal);
@@ -500,7 +509,7 @@ internal static partial class Git
                 var parts = path.Split('/');
                 if (parts.Length > MaxDepth)
                 {
-                    CheckPath(path);  // bounds Build's recursion below
+                    CheckPath(path);  // This bounds Build's recursion below.
                 }
 
                 foreach (var p in parts[..^1])
@@ -527,8 +536,12 @@ internal static partial class Git
             return Build(root);
         }
 
-        // --- refs ---
-        /// <summary>The object a ref (HEAD, refs/heads/x, ...) points to, following symbolic refs; null when it doesn't exist.</summary>
+        // Refs.
+
+        /// <summary>
+        /// Gets the object a ref (<c>HEAD</c>, <c>refs/heads/x</c> and so on) points to, following symbolic refs, or
+        /// <see langword="null"/> when the ref doesn't exist.
+        /// </summary>
         public string? ReadRef(string name, int depth = 0)
         {
             if (depth > 5)
@@ -538,7 +551,7 @@ internal static partial class Git
 
             if (!Regex.IsMatch(name, @"^[A-Za-z0-9_./-]+\z") || name.Contains("..") || name.Split('/').Any(p => p is "" or "."))
             {
-                return null;  // refs/heads/. (from `git checkout .`) names no ref
+                return null;  // refs/heads/. (from `git checkout .`) names no ref.
             }
 
             var text = !this.Fs.IsDirectory(this.GPath(name), false) ? this.GText(name) : null;
@@ -559,8 +572,13 @@ internal static partial class Git
 
         private (byte[]? Raw, Dictionary<string, string> Refs) _packed = (null, []);
 
-        /// <summary>packed-refs, parsed again only when its bytes changed: ReadRef falls back to it for every ref, so a command
-        /// over many branches parsed the whole file once per branch.</summary>
+        /// <summary>
+        /// Gets the parsed packed-refs file, parsing it again only when its bytes have changed.
+        /// </summary>
+        /// <remarks>
+        /// <see cref="ReadRef"/> falls back to it for every ref, so without this a command over many branches would parse the
+        /// whole file once per branch.
+        /// </remarks>
         private Dictionary<string, string> Packed()
         {
             var raw = this.GRead("packed-refs") ?? [];
@@ -582,13 +600,18 @@ internal static partial class Git
             return output;
         }
 
-        /// <summary>A packed-refs name git could have written: under refs/, the characters loose refs allow, no empty, '.'-led
-        /// or '..' component and no .lock name, so nothing read from the file can name a path outside refs/.</summary>
+        /// <summary>
+        /// Checks that a packed-refs name is one git could have written: under refs/, made of the characters loose refs allow,
+        /// with no empty, '.'-led or '..' component and no .lock name, so that nothing read from the file can name a path
+        /// outside refs/.
+        /// </summary>
         private static bool PackedNameOk(string name) =>
             name.StartsWith("refs/", StringComparison.Ordinal) && Regex.IsMatch(name, @"^[A-Za-z0-9_./-]+\z")
             && name.Split('/').All(c => c.Length > 0 && c[0] != '.' && !c.EndsWith(".lock", StringComparison.Ordinal));
 
-        /// <summary>The branch HEAD names (refs/heads/x), or null when detached.</summary>
+        /// <summary>
+        /// Gets the branch HEAD names (<c>refs/heads/x</c>), or <see langword="null"/> when HEAD is detached.
+        /// </summary>
         public string? HeadRef()
         {
             var text = (this.GText("HEAD") ?? "").Trim();
@@ -641,7 +664,9 @@ internal static partial class Git
             this.GWrite(rel, [.. this.GRead(rel) ?? [], .. line]);
         }
 
-        /// <summary>Points HEAD at a branch (refs/heads/x) or, detached, at a commit.</summary>
+        /// <summary>
+        /// Points HEAD at a branch (<c>refs/heads/x</c>) or, when detached, at a commit.
+        /// </summary>
         public void SetHead(string target, string? log = null, bool detach = false)
         {
             var old = this.Head() ?? new string('0', 40);
@@ -678,7 +703,10 @@ internal static partial class Git
             }
         }
 
-        /// <summary>[(name, sha)] under prefix (refs/heads/), loose and packed, sorted by name.</summary>
+        /// <summary>
+        /// Lists the refs under a prefix (such as <c>refs/heads/</c>), loose and packed, as name and object ID pairs sorted by
+        /// name.
+        /// </summary>
         public List<(string Name, string Sha)> Refs(string prefix)
         {
             var found = this.PackedRefs().Where(kv => kv.Key.StartsWith(prefix, StringComparison.Ordinal)).ToDictionary(StringComparer.Ordinal);
@@ -717,7 +745,7 @@ internal static partial class Git
             return found.Select(kv => (kv.Key, kv.Value)).OrderBy(kv => kv.Key, ByBytes).ToList();
         }
 
-        // --- the index ---
+        // The index.
         public List<Entry> Index() => this.GRead("index") is { } data ? ReadIndex(data, 1_000_000) : [];
 
         public void SaveIndex(IEnumerable<Entry> entries) => this.GWrite("index", WriteIndex(entries));
@@ -755,15 +783,18 @@ internal static partial class Git
             return output;
         }
 
-        // --- config ---
+        // The config file.
         public Config Config() => this._config ??= new Config(this.GText("config") ?? "");
 
         public void SaveConfig() => this.GWrite("config", Encoding.UTF8.GetBytes(this.Config().Text()));
 
-        // --- the work tree ---
+        // The work tree.
         public string Wt(string rel) => rel.Length > 0 ? this.Top.TrimEnd('/') + "/" + rel : this.Top;
 
-        /// <summary>Whether rel's parent directories are real directories (git never looks through a symbolic link).</summary>
+        /// <summary>
+        /// Checks whether the parent directories of <paramref name="rel"/> are real directories (git never looks through a
+        /// symbolic link).
+        /// </summary>
         public bool WtReachable(string rel)
         {
             var p = this.Top.TrimEnd('/');
@@ -784,7 +815,9 @@ internal static partial class Git
             return true;
         }
 
-        /// <summary>(mode, data) of a work tree file or link, or null when there is none.</summary>
+        /// <summary>
+        /// Gets the mode and data of a work tree file or link, or <see langword="null"/> when there is none.
+        /// </summary>
         public (string Mode, byte[] Data)? WtStat(string rel)
         {
             if (!this.WtReachable(rel))
@@ -812,7 +845,9 @@ internal static partial class Git
             return ((st.Mode & 0x40) != 0 ? "100755" : "100644", this.Fs.ReadAllBytes(p));
         }
 
-        /// <summary>(mode, blob id) of a work tree path, or null.</summary>
+        /// <summary>
+        /// Gets the mode and blob ID of a work tree path, or <see langword="null"/> when there is none.
+        /// </summary>
         public (string Mode, string Sha)? WtId(string rel) => this.WtStat(rel) is { } s ? (s.Mode, ObjectId("blob", s.Data)) : null;
 
         public void WtWrite(string rel, (string Mode, string Sha) t) => this.WtWrite(rel, t.Mode, t.Sha);
@@ -872,7 +907,7 @@ internal static partial class Git
             {
                 this.Fs.Delete(full);
             }
-            // empty parent directories go too
+            // Empty parent directories are removed too.
             var parts = rel.Split('/').ToList();
             parts.RemoveAt(parts.Count - 1);
             while (parts.Count > 0)
@@ -880,7 +915,7 @@ internal static partial class Git
                 var d = this.Wt(string.Join("/", parts));
                 if (this.G.Cwd == d || this.G.Cwd.StartsWith(d + "/", StringComparison.Ordinal))
                 {
-                    break;  // the directory git runs in stays
+                    break;  // The directory git runs in stays.
                 }
 
                 if (this.Fs.IsDirectory(d, false) && this.Fs.List(d).Count == 0)
@@ -914,8 +949,10 @@ internal static partial class Git
             catch (ShellException) { return null; }
         }
 
-        /// <summary>Every file and link under base (relative to the top), not descending into .git, symbolic links or nested
-        /// repositories: those come back as 'dir/' entries.</summary>
+        /// <summary>
+        /// Lists every file and link under <paramref name="base"/> (relative to the top), without descending into .git,
+        /// symbolic links or nested repositories, which come back as 'dir/' entries.
+        /// </summary>
         public IEnumerable<string> Walk(string @base = "")
         {
             var stack = new List<string> { @base };
@@ -995,8 +1032,13 @@ internal static partial class Git
             return this._exclude;
         }
 
-        /// <summary>Whether an untracked path is ignored, by .gitignore files from its own directory up, then info/exclude.
-        /// A path inside an ignored directory is ignored too.</summary>
+        /// <summary>
+        /// Checks whether an untracked path is ignored, by the .gitignore files from its own directory up and then by
+        /// info/exclude.
+        /// </summary>
+        /// <remarks>
+        /// A path inside an ignored directory is ignored too.
+        /// </remarks>
         public bool Ignored(string rel, bool isDir = false)
         {
             if (this.NoIgnore)
@@ -1038,8 +1080,12 @@ internal static partial class Git
             return false;
         }
 
-        // --- paths as the user gives and sees them ---
-        /// <summary>A path the user typed (relative to the cwd) -> relative to the top; error when outside the repository.</summary>
+        // Paths as the user gives and sees them.
+
+        /// <summary>
+        /// Turns a path the user typed (relative to the working directory) into one relative to the top, failing when it is
+        /// outside the repository.
+        /// </summary>
         public string FromUser(string path)
         {
             var full = VirtualFileSystem.Normalize(this.G.Cwd, path);
@@ -1057,7 +1103,9 @@ internal static partial class Git
             return full[(top.Length + 1)..];
         }
 
-        /// <summary>rel (from the top) as seen from the cwd.</summary>
+        /// <summary>
+        /// Shows <paramref name="rel"/> (relative to the top) as seen from the working directory.
+        /// </summary>
         public string Show(string rel)
         {
             if (this.Prefix.Length == 0)

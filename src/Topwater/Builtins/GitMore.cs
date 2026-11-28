@@ -31,9 +31,11 @@ internal static partial class Git
 
     private static string Tabbed(IEnumerable<string> paths) => string.Concat(paths.Select(p => $"\t{p}\n")).TrimEnd('\n');
 
-    /// <summary>Moves the index and work tree from commit old to commit new, keeping local changes to paths the two do not
-    /// differ in. Refuses (exit 1) when that would lose a local change or an untracked file. Returns the paths that
-    /// stay locally changed.</summary>
+    /// <summary>
+    /// Moves the index and work tree from commit <paramref name="old"/> to commit <paramref name="new"/>, keeping local changes
+    /// to paths that the two commits do not differ in. Refuses, with exit code 1, when that would lose a local change or an
+    /// untracked file. Returns the paths that stay locally changed.
+    /// </summary>
     private static List<string> SwitchTrees(Cmd g, Repo repo, string? old, string? @new, bool force, string verb = "checkout")
     {
         FileMap a = TreeFiles(repo, old), b = TreeFiles(repo, @new);
@@ -83,7 +85,7 @@ internal static partial class Git
             var w = repo.WtId(p);
             if (i == bp && w == i)
             {
-                continue;  // already as the target has it
+                continue;  // The path is already as the target has it.
             }
 
             if (ap == null && i == null)
@@ -127,7 +129,7 @@ internal static partial class Git
             }
         }
         repo.SaveIndex(byPath.Values);
-        // what stays changed locally, against the new commit
+        // Work out what stays changed locally, compared with the new commit.
         var output = new List<string>();
         var now = IndexFiles(byPath.Values);
         foreach (var p in now.Keys.Union(b.Keys).Order(GitCore.Ordinal))
@@ -163,7 +165,7 @@ internal static partial class Git
         {
             foreach (var f in new[] { "MERGE_HEAD", "MERGE_MSG", "MERGE_MODE" })
             {
-                repo.GRemove(f);  // a forced switch gives up a merge in progress
+                repo.GRemove(f);  // A forced switch gives up a merge in progress.
             }
         }
 
@@ -243,7 +245,10 @@ internal static partial class Git
         }
     }
 
-    /// <summary>The remote-tracking branch a start point names (origin/x or refs/remotes/origin/x), for setting up tracking.</summary>
+    /// <summary>
+    /// Returns the remote-tracking branch that a start point names (<c>origin/x</c> or <c>refs/remotes/origin/x</c>), for
+    /// setting up tracking.
+    /// </summary>
     private static string? RemoteStart(Repo repo, string? start)
     {
         if (start == null || TryResolve(repo, start) == null)
@@ -263,7 +268,10 @@ internal static partial class Git
         return null;
     }
 
-    /// <summary>Records ref (refs/remotes/&lt;remote&gt;/&lt;name&gt;) as branch's upstream, as git does for a branch started from it.</summary>
+    /// <summary>
+    /// Records <paramref name="ref"/> (<c>refs/remotes/&lt;remote&gt;/&lt;name&gt;</c>) as the upstream of
+    /// <paramref name="branch"/>, as git does for a branch started from it.
+    /// </summary>
     private static void SetTracking(Cmd g, Repo repo, string branch, string @ref, bool quiet)
     {
         var rest = @ref[13..];
@@ -278,7 +286,10 @@ internal static partial class Git
         }
     }
 
-    /// <summary>refs/remotes/&lt;remote&gt;/&lt;name&gt; when exactly one remote has a branch called name (git checkout &lt;name&gt; then creates it).</summary>
+    /// <summary>
+    /// Returns <c>refs/remotes/&lt;remote&gt;/&lt;name&gt;</c> when exactly one remote has a branch called
+    /// <paramref name="name"/>; <c>git checkout &lt;name&gt;</c> then creates it.
+    /// </summary>
     private static string? GuessRemote(Repo repo, string name)
     {
         if (!ValidBranchName(name))
@@ -297,7 +308,10 @@ internal static partial class Git
         return hits.Count == 1 ? "refs/remotes/" + hits[0].Name : null;
     }
 
-    /// <summary>name is a file in the work tree or the index, so 'git checkout name' could mean it.</summary>
+    /// <summary>
+    /// Returns whether <paramref name="name"/> is a file in the work tree or the index, so that <c>git checkout name</c>
+    /// could mean it.
+    /// </summary>
     private static bool IsWorkPath(Repo repo, string name)
     {
         string rel;
@@ -306,7 +320,10 @@ internal static partial class Git
         return repo.Stage0().ContainsKey(rel) || repo.Fs.Exists(repo.Wt(rel), false);
     }
 
-    /// <summary>checkout [tree-ish] -- paths / restore: copies paths from a commit (or the index) into the index and/or work tree.</summary>
+    /// <summary>
+    /// Copies paths from a commit (or from the index) into the index, the work tree or both, for
+    /// <c>checkout [tree-ish] -- paths</c> and <c>restore</c>.
+    /// </summary>
     private static int CheckoutPaths(Cmd g, Repo repo, string? source, List<string> items, string sub, bool staged = false, bool worktree = true, bool quiet = false)
     {
         var entries = repo.Index();
@@ -573,7 +590,7 @@ internal static partial class Git
         var source = !string.IsNullOrEmpty(src) ? CommitOf(repo, src) : (staged ? repo.Head() : null);
         if (staged && source == null && src == null)
         {
-            // unborn branch: restoring the index means emptying it for those paths
+            // On an unborn branch, restoring the index means emptying it for those paths.
             var specs = items.Select(repo.FromUser).ToList();
             repo.SaveIndex(repo.Index().Where(e => !PathspecMatch(specs, e.Path)).ToList());
             return 0;
@@ -815,9 +832,9 @@ internal static partial class Git
             var log = sha != null ? repo.GRead("logs/refs/heads/" + old) : null;
             if (sha != null && nested)
             {
-                repo.DeleteRef("refs/heads/" + old);  // one name is a directory of the other: the old one has to go first
+                repo.DeleteRef("refs/heads/" + old);  // One name is a directory of the other, so the old one has to go first.
             }
-            // otherwise the new name and HEAD are written before the old name goes, so a failed write loses nothing
+            // Otherwise the new name and HEAD are written before the old name goes, so a failed write loses nothing.
             if (sha != null)
             {
                 repo.GWrite("refs/heads/" + @new, sha + "\n");
@@ -894,7 +911,7 @@ internal static partial class Git
             }
             return 0;
         }
-        // create
+        // Create a branch.
         var bname = o.Args[0];
         if (o.Args.Count > 2)
         {
@@ -1029,7 +1046,10 @@ internal static partial class Git
         return $"commit '{arg}'";
     }
 
-    /// <summary>Merges theirs into ours (the index and work tree hold ours). Returns (files, conflicted paths, index entries, work tree contents).</summary>
+    /// <summary>
+    /// Merges theirs into ours, where the index and work tree hold ours. Returns the files, the conflicted paths, the index
+    /// entries and the work tree contents.
+    /// </summary>
     private static (FileMap Result, List<string> Conflicts, List<Entry> Stages, Dictionary<string, (string Mode, byte[] Data)> Worktree)
         ThreeWay(Cmd g, Repo repo, string? @base, string ours, string theirs, string theirLabel, List<string> outLines)
     {
@@ -1086,7 +1106,7 @@ internal static partial class Git
                 worktree[p] = (mode, merged);
                 continue;
             }
-            // deleted on one side, changed on the other (or a symbolic link changed both ways)
+            // Deleted on one side and changed on the other (or a symbolic link changed both ways).
             (string Mode, string Sha) keep;
             if (o != null && t != null)
             {
@@ -1117,7 +1137,7 @@ internal static partial class Git
         var o = Parse("merge", args);
         var repo = g.Repo();
         string M(string key, params (string, string)[] v) => SubMsg("merge", key, v);
-        if (o.Has("\x04"))  // --abort
+        if (o.Has("\x04"))  // --abort.
         {
             if (!repo.GExists("MERGE_HEAD"))
             {
@@ -1132,7 +1152,7 @@ internal static partial class Git
 
             return 0;
         }
-        if (o.Has("\x05"))  // --continue
+        if (o.Has("\x05"))  // --continue.
         {
             if (!repo.GExists("MERGE_HEAD"))
             {
@@ -1214,7 +1234,7 @@ internal static partial class Git
             }
             return 0;
         }
-        // a real merge: refuse when the index has staged changes, or local changes touch merged paths
+        // A real merge: refuse when the index has staged changes, or when local changes touch merged paths.
         var idx = IndexFiles(entries);
         var headFiles = TreeFiles(repo, head);
         if (!SameMap(idx, headFiles))
@@ -1244,7 +1264,7 @@ internal static partial class Git
         }
 
         repo.GWrite("ORIG_HEAD", head + "\n");
-        // write the result into the work tree and index
+        // Write the result into the work tree and the index.
         var newEntries = new List<Entry>();
         foreach (var p in headFiles.Keys.Union(result.Keys).Union(worktree.Keys).Order(GitCore.Ordinal))
         {
@@ -1306,7 +1326,9 @@ internal static partial class Git
 
     // ---------- stash ----------
 
-    /// <summary>[(commit, message)], newest first, from the stash's reflog.</summary>
+    /// <summary>
+    /// Returns the stash entries as (commit, message) pairs, newest first, from the stash's reflog.
+    /// </summary>
     private static List<(string Sha, string Message)> StashEntries(Repo repo)
     {
         var output = new List<(string, string)>();
@@ -1429,7 +1451,7 @@ internal static partial class Git
             var author = g.Ident("author");
             var idxFiles = IndexFiles(repo.Index());
             HashSet<string>? chosen = null;
-            if (specs != null)  // only the named paths change: everything else stays as HEAD has it
+            if (specs != null)  // Only the named paths change; everything else stays as HEAD has it.
             {
                 chosen = idxFiles.Keys.Union(headFiles.Keys).Where(p => PathspecMatch(specs, p)).ToHashSet(StringComparer.Ordinal);
                 var mixed = new FileMap(StringComparer.Ordinal);
@@ -1571,7 +1593,7 @@ internal static partial class Git
         {
             return StashDrop(g, repo, n, sha, o.Has("q"), arg);
         }
-        // apply / pop
+        // Apply or pop.
         var c = repo.Commit(sha);
         var stashBase = c.Parents[0];
         var lines = new List<string>();
@@ -2041,7 +2063,7 @@ internal static partial class Git
 
             if (p.EndsWith('/') && !o.Has("d"))
             {
-                continue;  // without -d only the untracked files directly in tracked directories go
+                continue;  // Without -d, only the untracked files directly in tracked directories go.
             }
 
             if (p.EndsWith('/') && repo.Fs.Exists(repo.Wt(p) + ".git", false))
@@ -2073,7 +2095,7 @@ internal static partial class Git
             throw SubFatal("remote", "noRemotes");
         }
 
-        var remotes = new List<(string Name, Dictionary<string, string> Fields)>();  // the remotes a copied clone names, in config order
+        var remotes = new List<(string Name, Dictionary<string, string> Fields)>();  // The remotes that a copied clone names, in config order.
         foreach (var (key, value, _) in repo.Config().Items())
         {
             if (!key.StartsWith("remote.", StringComparison.Ordinal) || key.Count(ch => ch == '.') < 2)
@@ -2121,7 +2143,7 @@ internal static partial class Git
         }
 
         HashSet<string> common;
-        if (o.Has("\x01"))  // common to all of them
+        if (o.Has("\x01"))  // The ancestors common to all of them.
         {
             common = Ancestors(repo, [commits[0]]);
             foreach (var c in commits.Skip(1))
@@ -2129,7 +2151,7 @@ internal static partial class Git
                 common.IntersectWith(Ancestors(repo, [c]));
             }
         }
-        else  // the first against a merge of the others
+        else  // The first against a merge of the others.
         {
             common = Ancestors(repo, [commits[0]]);
             common.IntersectWith(Ancestors(repo, commits.Skip(1)));
@@ -2150,7 +2172,7 @@ internal static partial class Git
         var o = Parse("fsck", args);
         var repo = g.Repo();
         var fs = repo.Fs;
-        var present = new Dictionary<string, string>(StringComparer.Ordinal);  // every stored object -> its path (loose) or pack
+        var present = new Dictionary<string, string>(StringComparer.Ordinal);  // Maps every stored object to its path (loose) or its pack.
         int code = 0;
         var names = new List<(string Sha, string Path)>();
         var @base = repo.GPath("objects");
@@ -2173,8 +2195,8 @@ internal static partial class Git
         }
 
         var kinds = new Dictionary<string, string>(StringComparer.Ordinal);
-        var links = new Dictionary<string, List<(string Kind, string Sha)>>(StringComparer.Ordinal);  // object -> [(kind, id)] it points to
-        long linked = 0;  // all kept until the end: as many as objects one walk may visit
+        var links = new Dictionary<string, List<(string Kind, string Sha)>>(StringComparer.Ordinal);  // Maps an object to the (kind, id) pairs it points to.
+        long linked = 0;  // All are kept until the end, up to as many as the objects one walk may visit.
         foreach (var (sha, path) in names)
         {
             g.Check();
@@ -2296,7 +2318,7 @@ internal static partial class Git
             report.AddRange(kinds.Where(kv => !reachable.Contains(kv.Key) && !referenced.Contains(kv.Key))
                 .Select(kv => (kv.Key, SubMsg("fsck", "dangling", ("kind", kv.Value), ("object", kv.Key)))));
         }
-        // shortcut: git prints these in its hash table's order; sorted by id here
+        // shortcut: Git prints these in its hash table's order; here they are sorted by id.
         g.Out(string.Concat(report.OrderBy(r => r.Key, StringComparer.Ordinal).ThenBy(r => r.Item2, StringComparer.Ordinal).Select(r => r.Item2 + "\n")));
         return code;
     }
@@ -2344,7 +2366,7 @@ internal static partial class Git
 
             return 0;
         }
-        if (o.Has("\x03"))  // --unset
+        if (o.Has("\x03"))  // --unset.
         {
             if (o.Args.Count != 1)
             {

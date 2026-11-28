@@ -1,6 +1,7 @@
 // Copyright (c) Grant Miller. Licensed under the MIT License.
 
-// Mounted sources: outside stores of files shown as directories in the machine (docs/mounts.md). See docs/architecture.md.
+// Mounted sources: outside stores of files that appear as directories in the machine (docs/mounts.md).
+// See docs/architecture.md.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -20,98 +21,247 @@ using Node = Topwater.VirtualFileSystem.Node;
 
 namespace Topwater;
 
-/// <summary>What the agent's changes to a mount do: nothing (read-only), a change set the host applies (staged), or writes
-/// applied after every command (live). Saved as "read-only", "staged" and "live".</summary>
+/// <summary>
+/// Specifies what the agent's changes to a mount do: nothing (read-only), a change set the host applies (staged), or writes
+/// applied after every command (live).
+/// </summary>
+/// <remarks>
+/// The modes are saved as <c>read-only</c>, <c>staged</c> and <c>live</c>.
+/// </remarks>
 public enum MountMode
 {
-    /// <summary>The agent can read the mount but not change it.</summary>
+    /// <summary>
+    /// The agent can read the mount but not change it.
+    /// </summary>
     ReadOnly,
-    /// <summary>The agent's changes wait as pending changes until the host applies them.</summary>
+    /// <summary>
+    /// The agent's changes wait as pending changes until the host applies them.
+    /// </summary>
     Staged,
-    /// <summary>The agent's changes are written to the source after every command.</summary>
+    /// <summary>
+    /// The agent's changes are written to the source after every command.
+    /// </summary>
     Live
 }
 
 // ---------- sources ----------
 
-/// <summary>One entry a source lists: <paramref name="Name"/> (one path segment), whether it is a directory, its size in bytes
-/// (null: not known until read), when it was modified (UTC; null: unknown) and <paramref name="Version"/>, an opaque string that
-/// changes when the entry does (an ETag, a revision, a modification time).</summary>
+/// <summary>
+/// Represents one entry that a source lists.
+/// </summary>
+/// <param name="Name">The entry's name: a single path segment.</param>
+/// <param name="IsDir">A value indicating whether the entry is a directory.</param>
+/// <param name="Size">The size in bytes, or <see langword="null"/> when it isn't known until the file is read.</param>
+/// <param name="Modified">When the entry was last modified, in UTC, or <see langword="null"/> when that's unknown.</param>
+/// <param name="Version">
+/// An opaque string that changes whenever the entry does, such as an ETag, a revision or a modification time.
+/// </param>
 public sealed record MountEntry(string Name, bool IsDir, long? Size = 0, DateTime? Modified = null, string Version = "");
 
-/// <summary>A source throws it when the expected version no longer matches what it holds.</summary>
+/// <summary>
+/// The exception that a source throws when the expected version no longer matches what it holds.
+/// </summary>
+/// <param name="message">The message that describes the conflict.</param>
 public class MountConflictException(string message) : Exception(message);
 
-/// <summary>A source throws it with a message the agent may see ("page.md: the page is locked"). Anything else a source throws
-/// is shown to the agent as "the source failed"; its text goes to the host only.</summary>
+/// <summary>
+/// The exception that a source throws with a message the agent may see, such as <c>page.md: the page is locked</c>.
+/// </summary>
+/// <remarks>
+/// Anything else a source throws is shown to the agent as "the source failed", and its text goes to the host only.
+/// </remarks>
+/// <param name="message">The message, which the agent may see.</param>
 public class MountSourceException(string message) : Exception(message);
 
-/// <summary>Which changes a source can make; None for a read-only source. Staged and live mounts need Write.</summary>
+/// <summary>
+/// Specifies which changes a source can make.
+/// </summary>
+/// <remarks>
+/// A read-only source has <see cref="None"/>. Staged and live mounts need <see cref="Write"/>.
+/// </remarks>
 [Flags]
 public enum MountCapabilities
 {
-    /// <summary>The source is read-only.</summary>
+    /// <summary>
+    /// The source is read-only.
+    /// </summary>
     None = 0,
-    /// <summary>It can create and replace files.</summary>
+    /// <summary>
+    /// It can create and replace files.
+    /// </summary>
     Write = 1,
-    /// <summary>It can delete entries.</summary>
+    /// <summary>
+    /// It can delete entries.
+    /// </summary>
     Delete = 2,
-    /// <summary>It can rename and move entries.</summary>
+    /// <summary>
+    /// It can rename and move entries.
+    /// </summary>
     Rename = 4,
-    /// <summary>It can create directories.</summary>
+    /// <summary>
+    /// It can create directories.
+    /// </summary>
     Mkdir = 8
 }
 
 /// <summary>
-/// An outside store of files (docs/mounts.md). Paths are canonical and absolute within the source: "/" is its root.
-/// <see cref="Type"/> and <see cref="Id"/> are saved in snapshots, so they must not hold secrets. Every method gets a token
-/// that is cancelled at the call's time limit. A read-only source implements only the listing and reading members; the
-/// others default to refusing.
+/// Represents an outside store of files (docs/mounts.md).
 /// </summary>
+/// <remarks>
+/// <para>
+/// Paths are canonical and absolute within the source: <c>/</c> is its root.
+/// </para>
+/// <para>
+/// <see cref="Type"/> and <see cref="Id"/> are saved in snapshots, so they must not hold secrets.
+/// </para>
+/// <para>
+/// Every method gets a token that is canceled at the call's time limit. A read-only source implements only the listing and
+/// reading members; the others refuse by default.
+/// </para>
+/// </remarks>
 public interface IMountSource
 {
-    /// <summary>The kind of source, e.g. "local-folder" or "graph". Saved in snapshots.</summary>
+    /// <summary>
+    /// Gets the kind of source, for example <c>local-folder</c> or <c>graph</c>.
+    /// </summary>
+    /// <remarks>
+    /// It is saved in snapshots.
+    /// </remarks>
     string Type { get; }
-    /// <summary>Which store of that kind, e.g. a folder or site name. Saved in snapshots, so never a secret.</summary>
+    /// <summary>
+    /// Gets which store of that kind this is, for example a folder or site name.
+    /// </summary>
+    /// <remarks>
+    /// It is saved in snapshots, so it must never be a secret.
+    /// </remarks>
     string Id { get; }
-    /// <summary>The changes the source can make.</summary>
+    /// <summary>
+    /// Gets the changes the source can make.
+    /// </summary>
     MountCapabilities Capabilities { get; }
-    /// <summary>A directory's entries; more than <paramref name="maxEntries"/> are not used, so a source that pages may stop there.</summary>
+    /// <summary>
+    /// Lists a directory's entries.
+    /// </summary>
+    /// <param name="path">The directory's canonical path within the source.</param>
+    /// <param name="maxEntries">
+    /// The most entries that will be used; anything past that is ignored, so a source that pages may stop there.
+    /// </param>
+    /// <param name="cancellationToken">The token to monitor for cancellation requests; it is canceled at the call's time limit.</param>
+    /// <returns>The directory's entries.</returns>
     Task<IReadOnlyList<MountEntry>> ListAsync(string path, int maxEntries, CancellationToken cancellationToken);
-    /// <summary>One entry, or null when missing.</summary>
+    /// <summary>
+    /// Gets one entry.
+    /// </summary>
+    /// <param name="path">The entry's canonical path within the source.</param>
+    /// <param name="cancellationToken">The token to monitor for cancellation requests; it is canceled at the call's time limit.</param>
+    /// <returns>The entry, or <see langword="null"/> when it doesn't exist.</returns>
     Task<MountEntry?> StatAsync(string path, CancellationToken cancellationToken);
-    /// <summary>A file's bytes; may refuse past <paramref name="maxBytes"/>.</summary>
+    /// <summary>
+    /// Reads a file's bytes.
+    /// </summary>
+    /// <param name="path">The file's canonical path within the source.</param>
+    /// <param name="maxBytes">The most bytes wanted; the source may refuse a larger file.</param>
+    /// <param name="cancellationToken">The token to monitor for cancellation requests; it is canceled at the call's time limit.</param>
+    /// <returns>The file's content.</returns>
     Task<byte[]> ReadAsync(string path, long maxBytes, CancellationToken cancellationToken);
-    /// <summary>Creates the file (<paramref name="expectedVersion"/> null: it must not exist) or replaces it; returns its new version.</summary>
+    /// <summary>
+    /// Creates or replaces a file.
+    /// </summary>
+    /// <param name="path">The file's canonical path within the source.</param>
+    /// <param name="data">The file's new content.</param>
+    /// <param name="expectedVersion">
+    /// The version the file must still have, or <see langword="null"/> when the file must not exist yet.
+    /// </param>
+    /// <param name="cancellationToken">The token to monitor for cancellation requests; it is canceled at the call's time limit.</param>
+    /// <returns>The file's new version.</returns>
+    /// <exception cref="MountConflictException">The file's version is no longer <paramref name="expectedVersion"/>.</exception>
+    /// <exception cref="NotSupportedException">The source cannot write; this is what the default implementation throws.</exception>
     Task<string> WriteAsync(string path, byte[] data, string? expectedVersion, CancellationToken cancellationToken) => throw new NotSupportedException("the source cannot write");
-    /// <summary>Deletes the entry, provided its version is still <paramref name="expectedVersion"/>.</summary>
+    /// <summary>
+    /// Deletes an entry, provided its version is still <paramref name="expectedVersion"/>.
+    /// </summary>
+    /// <param name="path">The entry's canonical path within the source.</param>
+    /// <param name="expectedVersion">The version the entry must still have.</param>
+    /// <param name="cancellationToken">The token to monitor for cancellation requests; it is canceled at the call's time limit.</param>
+    /// <returns>A task that completes when the entry has been deleted.</returns>
+    /// <exception cref="MountConflictException">The entry's version is no longer <paramref name="expectedVersion"/>.</exception>
+    /// <exception cref="NotSupportedException">The source cannot delete; this is what the default implementation throws.</exception>
     Task DeleteAsync(string path, string? expectedVersion, CancellationToken cancellationToken) => throw new NotSupportedException("the source cannot delete");
-    /// <summary>Returns the entry's new version (null: unchanged).</summary>
+    /// <summary>
+    /// Renames or moves an entry.
+    /// </summary>
+    /// <param name="path">The entry's canonical path within the source.</param>
+    /// <param name="to">The entry's new canonical path within the source.</param>
+    /// <param name="expectedVersion">The version the entry must still have.</param>
+    /// <param name="cancellationToken">The token to monitor for cancellation requests; it is canceled at the call's time limit.</param>
+    /// <returns>The entry's new version, or <see langword="null"/> when it is unchanged.</returns>
+    /// <exception cref="MountConflictException">The entry's version is no longer <paramref name="expectedVersion"/>.</exception>
+    /// <exception cref="NotSupportedException">The source cannot rename; this is what the default implementation throws.</exception>
     Task<string?> RenameAsync(string path, string to, string? expectedVersion, CancellationToken cancellationToken) => throw new NotSupportedException("the source cannot rename");
-    /// <summary>Returns the new directory's version (null: none).</summary>
+    /// <summary>
+    /// Creates a directory.
+    /// </summary>
+    /// <param name="path">The new directory's canonical path within the source.</param>
+    /// <param name="cancellationToken">The token to monitor for cancellation requests; it is canceled at the call's time limit.</param>
+    /// <returns>The new directory's version, or <see langword="null"/> when it has none.</returns>
+    /// <exception cref="NotSupportedException">
+    /// The source cannot create directories; this is what the default implementation throws.
+    /// </exception>
     Task<string?> MkdirAsync(string path, CancellationToken cancellationToken) => throw new NotSupportedException("the source cannot mkdir");
-    /// <summary>What the host should know about a pending change before applying it ("this move is a copy and a delete"), or
-    /// null. It comes with <see cref="Shell.PendingChanges"/> (<see cref="MountChange.Note"/>), never to the agent.</summary>
+    /// <summary>
+    /// Describes what the host should know about a pending change before applying it, such as "this move is a copy and a
+    /// delete".
+    /// </summary>
+    /// <remarks>
+    /// The note reaches the host through <see cref="Shell.PendingChanges"/> (as <see cref="MountChange.Note"/>), and never
+    /// reaches the agent.
+    /// </remarks>
+    /// <param name="change">The pending change.</param>
+    /// <returns>The note, or <see langword="null"/> when there is nothing to say.</returns>
     string? Note(MountChange change) => null;
-    /// <summary>True for a source whose tree changes on its own and after any write (a live web page): the mount lists it again
-    /// at the start of every call and after every write it applies, dropping what it fetched. Default false.</summary>
+    /// <summary>
+    /// Gets a value indicating whether the source's tree changes on its own and after any write, as a live web page does.
+    /// </summary>
+    /// <remarks>
+    /// The mount lists a volatile source again at the start of every call and after every write it applies, dropping what it
+    /// had fetched. The default is <see langword="false"/>.
+    /// </remarks>
     bool Volatile => false;
 }
 
 /// <summary>
-/// A directory on the host (an Obsidian vault, a folder of notes). Read-only unless <c>writable</c>. Only regular files and
-/// directories are listed: symbolic links, FIFOs and devices are left out, never followed or opened (a file is opened without
-/// following a link and without blocking). Names with <c>\</c> (and on Windows <c>:</c>, reserved device names and a trailing
-/// dot or space) are refused. Each name is checked for a link just before use, which leaves a small window if someone else
-/// changes the folder meanwhile (docs/mounts.md). Errors name paths within the folder, never the host's path. The version is
-/// the modification time and size.
+/// Serves a directory on the host, such as an Obsidian vault or a folder of notes.
 /// </summary>
+/// <remarks>
+/// <para>
+/// The source is read-only unless it is created as <c>writable</c>.
+/// </para>
+/// <para>
+/// Only regular files and directories are listed. Symbolic links, FIFOs and devices are left out, and never followed or
+/// opened: a file is opened without following a link and without blocking. Names that contain <c>\</c> are refused, and so,
+/// on Windows, are names with <c>:</c>, reserved device names and names that end in a dot or a space.
+/// </para>
+/// <para>
+/// Each name is checked for a link just before it is used, which leaves a small window if someone else changes the folder in
+/// the meantime (docs/mounts.md). Errors name paths within the folder, never the host's path.
+/// </para>
+/// <para>
+/// An entry's version is its modification time and size.
+/// </para>
+/// </remarks>
 public sealed class LocalFolderSource : IMountSource
 {
     private readonly string _root;
     private static readonly HashSet<string> s_windowsReserved = ["CON", "PRN", "AUX", "NUL", .. Enumerable.Range(1, 9).SelectMany(i => new[] { $"COM{i}", $"LPT{i}" })];
 
-    /// <summary>Serves the host folder <paramref name="root"/>: read-only unless <paramref name="writable"/>. <paramref name="id"/> defaults to the folder's name.</summary>
+    /// <summary>
+    /// Initializes a new instance of the <see cref="LocalFolderSource"/> class that serves the host folder
+    /// <paramref name="root"/>.
+    /// </summary>
+    /// <param name="root">The host folder to serve.</param>
+    /// <param name="writable">A value indicating whether the agent's changes may be written to the folder.</param>
+    /// <param name="id">The source's ID, or <see langword="null"/> to use the folder's name.</param>
+    /// <exception cref="ArgumentException"><paramref name="root"/> is not a directory.</exception>
     public LocalFolderSource(string root, bool writable = false, string? id = null)
     {
         var full = Path.GetFullPath(root);
@@ -156,8 +306,10 @@ public sealed class LocalFolderSource : IMountSource
         return names;
     }
 
-    /// <summary>The host path of <paramref name="names"/>: no symbolic link on the way (the last name too when <paramref name="last"/>),
-    /// and never outside the root.</summary>
+    /// <summary>
+    /// Gets the host path of <paramref name="names"/>, with no symbolic link on the way (including the last name when
+    /// <paramref name="last"/> is set) and never outside the root.
+    /// </summary>
     private string Host(string path, string[] names, bool last)
     {
         var cur = this._root;
@@ -183,7 +335,9 @@ public sealed class LocalFolderSource : IMountSource
         public const string ENOENT = "No such file or directory";
     }
 
-    /// <summary>What the agent may see of a host error: the path within the folder and the system's reason, never the host path.</summary>
+    /// <summary>
+    /// Turns a host error into what the agent may see: the path within the folder and the system's reason, never the host path.
+    /// </summary>
     private static MountSourceException Fail(string path, Exception e) => e switch
     {
         MountSourceException m => m,
@@ -208,7 +362,9 @@ public sealed class LocalFolderSource : IMountSource
         return new(name, dir, size, t, $"{t.Ticks}:{size}");
     }
 
-    /// <summary>A regular file or directory at a host path (not a link, FIFO or device), or null.</summary>
+    /// <summary>
+    /// Gets the regular file or directory at a host path (not a link, FIFO or device), or <see langword="null"/>.
+    /// </summary>
     private static FileSystemInfo? Plain(string full)
     {
         var fi = new FileInfo(full);
@@ -242,7 +398,7 @@ public sealed class LocalFolderSource : IMountSource
     public Task<IReadOnlyList<MountEntry>> ListAsync(string path, int maxEntries, CancellationToken cancellationToken) => Task.FromResult(this.Guard(path, () =>
     {
         var output = new List<MountEntry>();
-        foreach (var f in new DirectoryInfo(this.Host(path, Names(path), true)).EnumerateFileSystemInfos().Take(maxEntries * 2 + 64)) // links and devices are skipped, not counted
+        foreach (var f in new DirectoryInfo(this.Host(path, Names(path), true)).EnumerateFileSystemInfos().Take(maxEntries * 2 + 64)) // Links and devices are skipped, not counted.
         {
             if (Plain(f.FullName) is not { } plain)
             {
@@ -266,7 +422,7 @@ public sealed class LocalFolderSource : IMountSource
     public Task<byte[]> ReadAsync(string path, long maxBytes, CancellationToken cancellationToken) => Task.FromResult(this.Guard(path, () =>
     {
         var full = this.Host(path, Names(path), false);
-        // never blocks on a FIFO, never follows a link; then only a regular file is read
+        // Never block on a FIFO and never follow a link; then read only a regular file.
         using var stream = Posix.OpenRead(full, path) is { } handle ? new FileStream(handle, FileAccess.Read, 1)
             : Plain(full) is FileInfo ? new FileStream(full, FileMode.Open, FileAccess.Read) : throw new MountSourceException($"{path}: not a regular file");
         if (!stream.CanSeek)
@@ -305,7 +461,7 @@ public sealed class LocalFolderSource : IMountSource
         {
             using (var f = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write))
             {
-                f.Write(data); // exclusive: never through a link
+                f.Write(data); // Created exclusively, so never through a link.
             }
 
             File.Move(tmp, full, overwrite: true);
@@ -380,8 +536,14 @@ public sealed class LocalFolderSource : IMountSource
         return (string?)null;
     }));
 
-    /// <summary>The few POSIX calls .NET doesn't offer: the type of a file (lstat) and opening one without following a link or
-    /// blocking. Linux (x64, arm64) and macOS (arm64); elsewhere null, and the managed checks above stand alone.</summary>
+    /// <summary>
+    /// Wraps the few POSIX calls .NET doesn't offer: the type of a file (lstat), and opening a file without following a link
+    /// or blocking.
+    /// </summary>
+    /// <remarks>
+    /// These work on Linux (x64 and arm64) and macOS (arm64). Elsewhere they return <see langword="null"/>, and the managed
+    /// checks above stand alone.
+    /// </remarks>
     private static class Posix
     {
         public const int Regular = 0x8000, Directory = 0x4000;
@@ -395,7 +557,10 @@ public sealed class LocalFolderSource : IMountSource
 
         private static int ModeOf(byte[] buf) => s_mac ? BitConverter.ToUInt16(buf, 4) : BitConverter.ToInt32(buf, s_arm ? 16 : 24);
 
-        /// <summary>The S_IFMT bits of a path, not following a last link; 0 when missing; null when this platform can't tell.</summary>
+        /// <summary>
+        /// Gets the S_IFMT bits of a path without following a last link: 0 when the path is missing, or
+        /// <see langword="null"/> when this platform can't tell.
+        /// </summary>
         public static int? Type(string path)
         {
             if (!s_linux && !s_mac)
@@ -406,12 +571,14 @@ public sealed class LocalFolderSource : IMountSource
             var buf = new byte[512];
             int r;
             try { r = LStat(path, buf); }
-            catch (EntryPointNotFoundException) { r = LXStat(s_arm ? 0 : 1, path, buf); } // glibc before 2.33
+            catch (EntryPointNotFoundException) { r = LXStat(s_arm ? 0 : 1, path, buf); } // For glibc before 2.33.
             return r != 0 ? 0 : ModeOf(buf) & 0xF000;
         }
 
-        /// <summary>A file opened read-only without following a link or blocking (O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC), or null
-        /// where this platform isn't covered.</summary>
+        /// <summary>
+        /// Opens a file read-only without following a link or blocking (O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC), or returns
+        /// <see langword="null"/> where this platform isn't covered.
+        /// </summary>
         public static SafeFileHandle? OpenRead(string full, string path)
         {
             if (!s_linux && !s_mac)
@@ -427,8 +594,8 @@ public sealed class LocalFolderSource : IMountSource
             }
 
             var handle = new SafeFileHandle(fd, ownsHandle: true);
-            // shortcut: the type is read by path (lstat) after the open, not from the descriptor (fstat, whose struct layout varies);
-            // the open itself followed no link, and the caller also refuses a stream that can't seek
+            // shortcut: The type is read by path (lstat) after the open, not from the descriptor (fstat, whose struct layout
+            // varies); the open itself followed no link, and the caller also refuses a stream that can't seek.
             if (Type(full) is int t && t != Regular)
             {
                 handle.Dispose();
@@ -440,17 +607,35 @@ public sealed class LocalFolderSource : IMountSource
 }
 
 /// <summary>
-/// Files kept in memory: for tests, and as a test double. <c>files</c> maps paths ("notes/a.md"; a trailing "/" for an
-/// empty directory) to a string or bytes. <see cref="Set"/> and <see cref="Remove"/> change it from outside; each change takes
-/// the next version ("1", "2", ...). <see cref="Hook"/>, called before every operation, can wait or throw to simulate latency,
-/// failures and conflicts. <see cref="Calls"/> lists every (op, path) asked.
+/// Serves files kept in memory, for tests and as a test double.
 /// </summary>
+/// <remarks>
+/// <para>
+/// The <c>files</c> passed to the constructor map paths (such as <c>notes/a.md</c>, or with a trailing <c>/</c> for an empty
+/// directory) to a string or bytes. <see cref="Set"/> and <see cref="Remove"/> change them from outside the mount; each
+/// change takes the next version (<c>1</c>, <c>2</c> and so on).
+/// </para>
+/// <para>
+/// <see cref="Hook"/>, called before every operation, can wait or throw to simulate latency, failures and conflicts.
+/// <see cref="Calls"/> lists every operation and path asked of the source.
+/// </para>
+/// </remarks>
 public sealed class MemorySource : IMountSource
 {
-    private readonly Dictionary<string, (byte[]? Data, string Version)> _items = new(StringComparer.Ordinal) { ["/"] = (null, "0") }; // Data null: a directory
+    private readonly Dictionary<string, (byte[]? Data, string Version)> _items = new(StringComparer.Ordinal) { ["/"] = (null, "0") }; // A null Data means a directory.
     private int _next;
 
-    /// <summary>Starts with <paramref name="files"/> (see the class summary); every entry reports <paramref name="modified"/> as its modification time (default 2026-01-01 UTC).</summary>
+    /// <summary>
+    /// Initializes a new instance of the <see cref="MemorySource"/> class.
+    /// </summary>
+    /// <param name="files">
+    /// The files to start with, as described in the class remarks, or <see langword="null"/> to start empty.
+    /// </param>
+    /// <param name="id">The source's ID.</param>
+    /// <param name="modified">
+    /// The modification time every entry reports, or <see langword="null"/> for 2026-01-01 UTC.
+    /// </param>
+    /// <exception cref="ArgumentException">A file's content is <see langword="null"/>, or is neither a string nor bytes.</exception>
     public MemorySource(IReadOnlyDictionary<string, object?>? files = null, string id = "memory", DateTime? modified = null)
     {
         this.Id = id;
@@ -472,13 +657,22 @@ public sealed class MemorySource : IMountSource
     public string Type => "memory";
     /// <inheritdoc/>
     public string Id { get; }
-    /// <summary>The modification time every entry reports.</summary>
+    /// <summary>
+    /// Gets the modification time every entry reports.
+    /// </summary>
     public DateTime Modified { get; }
     /// <inheritdoc/>
     public MountCapabilities Capabilities { get; set; } = MountCapabilities.Write | MountCapabilities.Delete | MountCapabilities.Rename | MountCapabilities.Mkdir;
-    /// <summary>Called with (op, path) before every operation; it can wait or throw to simulate latency, failures and conflicts.</summary>
+    /// <summary>
+    /// Gets or sets a callback that is called with the operation and path before every operation.
+    /// </summary>
+    /// <remarks>
+    /// It can wait or throw to simulate latency, failures and conflicts.
+    /// </remarks>
     public Func<string, string, Task>? Hook { get; set; }
-    /// <summary>Every (op, path) asked of the source, in order.</summary>
+    /// <summary>
+    /// Gets every operation and path asked of the source, in order.
+    /// </summary>
     public List<(string Op, string Path)> Calls { get; } = [];
 
     private string NextVersion() => Interlocked.Increment(ref this._next).ToString(CultureInfo.InvariantCulture);
@@ -494,7 +688,12 @@ public sealed class MemorySource : IMountSource
         this._items[path] = (null, this.NextVersion());
     }
 
-    /// <param name="content">A string (stored as UTF-8) or bytes.</param>
+    /// <summary>
+    /// Creates or replaces a file from outside the mount, creating its parent directories as needed.
+    /// </summary>
+    /// <param name="path">The file's path.</param>
+    /// <param name="content">The content: a string (stored as UTF-8) or bytes.</param>
+    /// <exception cref="ArgumentException"><paramref name="content"/> is neither a string nor bytes.</exception>
     public void Set(string path, object content)
     {
         path = VirtualFileSystem.Normalize("/", path);
@@ -502,7 +701,10 @@ public sealed class MemorySource : IMountSource
         this._items[path] = (content switch { string s => Encoding.UTF8.GetBytes(s), byte[] b => (byte[])b.Clone(), _ => throw new ArgumentException("content is a string or bytes") }, this.NextVersion());
     }
 
-    /// <summary>Removes an entry, and everything under it, from outside the mount.</summary>
+    /// <summary>
+    /// Removes an entry, and everything under it, from outside the mount.
+    /// </summary>
+    /// <param name="path">The entry's path.</param>
     public void Remove(string path)
     {
         path = VirtualFileSystem.Normalize("/", path);
@@ -512,7 +714,10 @@ public sealed class MemorySource : IMountSource
         }
     }
 
-    /// <summary>Every path below the root and its content (null: a directory), sorted.</summary>
+    /// <summary>
+    /// Gets every path below the root with its content, sorted by path.
+    /// </summary>
+    /// <returns>The paths and their content, where <see langword="null"/> content means a directory.</returns>
     public SortedDictionary<string, byte[]?> Tree() =>
         new(this._items.Where(kv => kv.Key != "/").ToDictionary(kv => kv.Key, kv => kv.Value.Data, StringComparer.Ordinal), StringComparer.Ordinal);
 
@@ -661,26 +866,50 @@ public sealed class MemorySource : IMountSource
 
 // ---------- changes ----------
 
-/// <summary>What a <see cref="MountChange"/> does.</summary>
+/// <summary>
+/// Specifies what a <see cref="MountChange"/> does.
+/// </summary>
 public enum MountChangeKind
 {
-    /// <summary>Creates or replaces a file.</summary>
+    /// <summary>
+    /// Creates or replaces a file.
+    /// </summary>
     Write,
-    /// <summary>Deletes an entry.</summary>
+    /// <summary>
+    /// Deletes an entry.
+    /// </summary>
     Delete,
-    /// <summary>Moves an entry to <see cref="MountChange.To"/>.</summary>
+    /// <summary>
+    /// Moves an entry to <see cref="MountChange.To"/>.
+    /// </summary>
     Rename,
-    /// <summary>Creates a directory.</summary>
+    /// <summary>
+    /// Creates a directory.
+    /// </summary>
     Mkdir
 }
 
-/// <summary>One operation that makes the source match the mount: <see cref="Path"/> (and <see cref="To"/> for a rename) within
-/// the source; <see cref="Version"/>: what the entry was when read (null: it must not exist); <see cref="Content"/> for a write.
-/// ApplyChangesAsync matches changes by value, content included; <see cref="Note"/> is not compared.</summary>
+/// <summary>
+/// Represents one operation that makes the source match the mount.
+/// </summary>
+/// <remarks>
+/// <see cref="Shell.ApplyChangesAsync"/> matches changes by value, content included. <see cref="Note"/> is not compared.
+/// </remarks>
+/// <param name="Kind">What the change does.</param>
+/// <param name="Path">The entry's path within the source.</param>
+/// <param name="To">For a rename, the entry's new path within the source.</param>
+/// <param name="Version">
+/// The entry's version when it was read, or <see langword="null"/> when the entry must not exist.
+/// </param>
+/// <param name="Content">For a write, the file's new content.</param>
 public sealed record MountChange(MountChangeKind Kind, string Path, string? To = null, string? Version = null, byte[]? Content = null)
 {
-    /// <summary>The source's note for the host (<see cref="IMountSource.Note"/>), set by <see cref="Shell.PendingChanges"/>.
-    /// Never shown to the agent, never saved.</summary>
+    /// <summary>
+    /// Gets the source's note for the host (<see cref="IMountSource.Note"/>), set by <see cref="Shell.PendingChanges"/>.
+    /// </summary>
+    /// <remarks>
+    /// The note is never shown to the agent and never saved.
+    /// </remarks>
     public string? Note { get; init; }
 
     /// <inheritdoc/>
@@ -690,46 +919,90 @@ public sealed record MountChange(MountChangeKind Kind, string Path, string? To =
     /// <inheritdoc/>
     public override int GetHashCode() => HashCode.Combine(this.Kind, this.Path, this.To, this.Version, this.Content?.Length);
 
-    /// <summary>"write", "delete", "rename" or "mkdir", as files and the mount command name it.</summary>
+    /// <summary>
+    /// Gets the kind's name as files and the mount command spell it: <c>write</c>, <c>delete</c>, <c>rename</c> or
+    /// <c>mkdir</c>.
+    /// </summary>
     internal string KindName => this.Kind.ToString().ToLowerInvariant();
 }
 
-/// <summary>What ApplyChangesAsync did: the changes applied, the one it stopped at (null if none) with the error (the source's
-/// full text: for the host, not the agent), whether that was a conflict (the source changed since it was read), and in
-/// <see cref="NotTried"/> the changes after it.</summary>
+/// <summary>
+/// Represents what <see cref="Shell.ApplyChangesAsync"/> did.
+/// </summary>
+/// <param name="Applied">The changes that were applied.</param>
+/// <param name="Failed">The change it stopped at, or <see langword="null"/> when none failed.</param>
+/// <param name="Error">The source's full error text for the failed change; it is for the host, not the agent.</param>
+/// <param name="Conflict">
+/// A value indicating whether the failure was a conflict, meaning the source changed since it was read.
+/// </param>
 public sealed record MountApplyResult(IReadOnlyList<MountChange> Applied, MountChange? Failed = null, string? Error = null, bool Conflict = false)
 {
-    /// <summary>The changes after the failed one, which were not tried.</summary>
+    /// <summary>
+    /// Gets the changes after the failed one, which were not tried.
+    /// </summary>
     public IReadOnlyList<MountChange> NotTried { get; init; } = [];
 }
 
-/// <summary>A mount as <see cref="Shell.Mounts"/> lists it. Error: why it is unavailable or its listing failed (the source's
-/// full text; null when it works); Warnings: what its listings left out; Held: how many changes from a loaded snapshot wait
-/// for <see cref="Shell.AcceptSnapshotChangesAsync"/>.</summary>
+/// <summary>
+/// Represents a mount as <see cref="Shell.Mounts"/> lists it.
+/// </summary>
+/// <param name="Path">The mount's path in the machine.</param>
+/// <param name="Mode">The mount's mode.</param>
+/// <param name="Type">The source's kind.</param>
+/// <param name="Id">The source's ID.</param>
+/// <param name="Error">
+/// Why the mount is unavailable or its listing failed, as the source's full text, or <see langword="null"/> when it works.
+/// </param>
+/// <param name="Warnings">What the mount's listings left out.</param>
+/// <param name="Held">
+/// How many changes from a loaded snapshot wait for <see cref="Shell.AcceptSnapshotChangesAsync"/>.
+/// </param>
 public sealed record MountInfo(string Path, MountMode Mode, string Type, string Id, string? Error, IReadOnlyList<string> Warnings, int Held = 0);
 
-/// <summary>One question a recording kept and its answer: list (Entries), stat (Entry; null: missing), read (Body), write,
-/// rename and mkdir (Version), delete; Error (as the agent may see it) and Conflict when the source refused.</summary>
+/// <summary>
+/// Represents one question to a source that a recording kept, and its answer.
+/// </summary>
+/// <param name="Mount">The mount's path in the machine.</param>
+/// <param name="Op">The operation: <c>list</c>, <c>stat</c>, <c>read</c>, <c>write</c>, <c>delete</c>, <c>rename</c> or <c>mkdir</c>.</param>
+/// <param name="Path">The path within the source.</param>
+/// <param name="To">For a rename, the new path within the source.</param>
+/// <param name="Entries">For a list, the entries.</param>
+/// <param name="Entry">For a stat, the entry, or <see langword="null"/> when it was missing.</param>
+/// <param name="Body">For a read, the content.</param>
+/// <param name="Version">For a write, rename or mkdir, the new version.</param>
+/// <param name="Error">When the source refused, the error as the agent may see it.</param>
+/// <param name="Conflict">A value indicating whether the source refused because of a conflict.</param>
 public sealed record MountExchange(string Mount, string Op, string Path, string? To = null, IReadOnlyList<MountEntry>? Entries = null,
     MountEntry? Entry = null, byte[]? Body = null, string? Version = null, string? Error = null, bool Conflict = false);
 
-/// <summary>A mount as a snapshot keeps it: its definition, the agent's changes, a loaded snapshot's held changes and (in
-/// memory only, never saved) its listing, so restoring it in this process needs no source call.</summary>
+/// <summary>
+/// Represents a mount as a snapshot keeps it: its definition, the agent's changes, a loaded snapshot's held changes and its
+/// listing.
+/// </summary>
+/// <remarks>
+/// The listing is kept in memory only and never saved, so that restoring the mount in this process needs no source call.
+/// </remarks>
 internal sealed record SavedMount(string Path, MountMode Mode, string Type, string Id, IReadOnlyList<MountChange> Changes,
     IReadOnlyList<MountChange> Held, IReadOnlyList<KeyValuePair<string, (MountEntry Entry, bool Unlisted)>>? Listing);
 
 // ---------- mounts ----------
 
-/// <summary>What the mount read from the source at one path: the entry, the node it became, and its content's hash once fetched.</summary>
+/// <summary>
+/// Holds what the mount read from the source at one path: the entry, the node it became, and its content's hash once
+/// fetched.
+/// </summary>
 internal sealed class MountBase(MountEntry entry, Node? node, byte[]? digest = null)
 {
     public MountEntry Entry = entry;
     public Node? Node = node;
     public byte[]? Digest = digest;
-    public long? Clock; // the node's change clock right after it was fetched: unchanged since means clean, can be evicted
+    public long? Clock; // The node's change clock right after it was fetched; if it's unchanged since, the file is clean and can be evicted.
 }
 
-/// <summary>A source call that failed: <see cref="Safe"/> for the agent and recordings, <see cref="Full"/> for the host.</summary>
+/// <summary>
+/// Represents a source call that failed, with <see cref="Safe"/> text for the agent and recordings and
+/// <see cref="Full"/> text for the host.
+/// </summary>
 internal sealed class SourceFailure(string safe, string full) : Exception(safe)
 {
     public string Safe { get; } = safe;
@@ -744,20 +1017,20 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
     public readonly MountMode Mode = mode;
     public string Type = source?.Type ?? "", Id = source?.Id ?? "";
     public Dictionary<string, MountBase> Base = new(StringComparer.Ordinal);
-    private Dictionary<string, string?> _expected = new(StringComparer.Ordinal); // versions a replayed change was made on, which win over Base's
-    private HashSet<string> _absent = new(StringComparer.Ordinal); // paths a replayed write expects not to exist yet
-    public bool Stale; // restored from a file: listed at the start of the next call
-    public List<MountChange> Held = []; // changes not in the tree: from a loaded snapshot (quarantined), or while unavailable
-    public string? Error; // the full text, for the host
-    public string? Shown; // what the agent sees of it
+    private Dictionary<string, string?> _expected = new(StringComparer.Ordinal); // The versions a replayed change was made on, which win over Base's.
+    private HashSet<string> _absent = new(StringComparer.Ordinal); // The paths a replayed write expects not to exist yet.
+    public bool Stale; // Restored from a file, so it is listed at the start of the next call.
+    public List<MountChange> Held = []; // Changes that aren't in the tree: from a loaded snapshot (quarantined), or made while unavailable.
+    public string? Error; // The full text, for the host.
+    public string? Shown; // What the agent sees of it.
     public List<string> Warnings = [];
-    private List<Node> _misses = []; // files and directories used before they were fetched or listed
-    private readonly Dictionary<FileNode, string> _failed = new(ReferenceEqualityComparer.Instance); // why a file could not be fetched (safe to show)
-    private List<MountBase> _fetched = []; // in fetch order, for eviction
-    public List<MountChange> Stuck = []; // live mode: changes that failed, not tried again until they change
-    public bool Busy; // applying: a pipeline's other stage leaves it to the end of the call
-    public bool Trusted = true; // held changes may be replayed at the next listing (a replay's), not only by the host
-    public string? LastSafe; // what the agent may see of the last apply's error
+    private List<Node> _misses = []; // Files and directories used before they were fetched or listed.
+    private readonly Dictionary<FileNode, string> _failed = new(ReferenceEqualityComparer.Instance); // Why a file could not be fetched (safe to show).
+    private List<MountBase> _fetched = []; // In fetch order, for eviction.
+    public List<MountChange> Stuck = []; // In live mode, the changes that failed; they aren't tried again until they change.
+    public bool Busy; // Set while applying; a pipeline's other stage leaves applying to the end of the call.
+    public bool Trusted = true; // Held changes may be replayed at the next listing (a replay's), not only by the host.
+    public string? LastSafe; // What the agent may see of the last apply's error.
 
     private VirtualFileSystem Fs => this.Mounts.Shell.Fs;
 
@@ -773,8 +1046,13 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
 
     // ----- talking to the source -----
 
-    /// <summary>Calls the source, bounded by the call's time limit (and cancelled through its token), and keeps the exchange
-    /// while recording. Errors come out as <see cref="MountConflictException"/>, or <see cref="SourceFailure"/>.</summary>
+    /// <summary>
+    /// Calls the source, bounded by the call's time limit (and canceled through its token), and keeps the exchange
+    /// while recording.
+    /// </summary>
+    /// <remarks>
+    /// Errors come out as <see cref="MountConflictException"/> or <see cref="SourceFailure"/>.
+    /// </remarks>
     private async Task<T> CallAsync<T>(string op, string path, Func<IMountSource, CancellationToken, Task<T>> run, Func<T, MountExchange> answer, string? to = null)
     {
         var shell = this.Mounts.Shell;
@@ -799,11 +1077,12 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
             this.Mounts.Log(x with { Error = Msg("timedOut") });
-            // the timer can fire a moment before the deadline the shell checks; the call's time limit ends it, as anywhere else
+            // The timer can fire a moment before the deadline the shell checks; the call's time limit ends the call, as it
+            // does anywhere else.
             var rest = shell.CallDeadline - DateTime.UtcNow;
             if (bounded && rest >= TimeSpan.Zero && rest < TimeSpan.FromSeconds(1))
             {
-                await Task.Delay(rest + TimeSpan.FromMilliseconds(2)).ConfigureAwait(false); // a delay can end a moment early too
+                await Task.Delay(rest + TimeSpan.FromMilliseconds(2)).ConfigureAwait(false); // A delay can end a moment early too.
             }
 
             if (bounded)
@@ -840,7 +1119,7 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
     private static string? Clip(string? v) => v is { Length: > MountManager.MaxVersion } ? v[..MountManager.MaxVersion] : v;
 
     public Task<IReadOnlyList<MountEntry>> ListAsync(string p, int maxEntries) =>
-        this.CallAsync("list", p, async (s, ct) => (IReadOnlyList<MountEntry>)[.. (await s.ListAsync(p, maxEntries, ct).ConfigureAwait(false) ?? []).Take(maxEntries + 64)], // a few bad names may be skipped; never read without end
+        this.CallAsync("list", p, async (s, ct) => (IReadOnlyList<MountEntry>)[.. (await s.ListAsync(p, maxEntries, ct).ConfigureAwait(false) ?? []).Take(maxEntries + 64)], // A few bad names may be skipped; never read without end.
             r => s_blank with { Entries = r });
 
     public Task<MountEntry?> StatAsync(string p) => this.CallAsync("stat", p, (s, ct) => s.StatAsync(p, ct), r => s_blank with { Entry = r });
@@ -858,9 +1137,14 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
 
     public Task<string?> MkdirAsync(string p) => this.CallAsync("mkdir", p, async (s, ct) => Clip(await s.MkdirAsync(p, ct).ConfigureAwait(false)), r => s_blank with { Version = r });
 
-    /// <summary>Lists the unlisted directories in <paramref name="queue"/> (source path, node, depth), breadth first, then (deep)
-    /// what they hold; no new directory is started past <paramref name="budget"/> entries or <see cref="MountManager.ListSeconds"/>,
-    /// and what is left stays "not listed yet".</summary>
+    /// <summary>
+    /// Lists the unlisted directories in <paramref name="queue"/> (source path, node and depth) breadth first, and
+    /// then, when <paramref name="deep"/> is set, what they hold.
+    /// </summary>
+    /// <remarks>
+    /// No new directory is started past <paramref name="budget"/> entries or <see cref="MountManager.ListSeconds"/>,
+    /// and whatever is left stays "not listed yet".
+    /// </remarks>
     public async Task GrowAsync(List<(string Path, Dir Node, int Depth)> queue, int budget, bool deep = true)
     {
         var shell = this.Mounts.Shell;
@@ -875,7 +1159,7 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
                 continue;
             }
 
-            int left = limit - (this.Base.Count - 1); // a directory is listed whole (up to the entry limit), never in part
+            int left = limit - (this.Base.Count - 1); // A directory is listed whole (up to the entry limit), never in part.
             if (left <= 0 || seen >= budget || clock.Elapsed > MountManager.ListSeconds)
             {
                 if (this.Base.Count >= limit)
@@ -942,8 +1226,10 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
 
     // ----- the files in the machine -----
 
-    /// <summary>Replaces the mount point's tree: the root, unlisted, or the saved <paramref name="entries"/> (source path, (entry,
-    /// still unlisted)), parents first.</summary>
+    /// <summary>
+    /// Replaces the mount point's tree with the root, unlisted, or with the saved <paramref name="entries"/> (each a
+    /// source path with its entry and whether it is still unlisted), parents first.
+    /// </summary>
     public Dir Build(IEnumerable<KeyValuePair<string, (MountEntry Entry, bool Unlisted)>>? entries = null)
     {
         bool ro = this.Mode == MountMode.ReadOnly;
@@ -977,7 +1263,9 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
         return root;
     }
 
-    /// <summary>An empty mount point the agent can't open; the changes are kept for a later mount.</summary>
+    /// <summary>
+    /// Leaves an empty mount point that the agent can't open; the changes are kept for a later mount.
+    /// </summary>
     public void Unavailable(string? why, string? shown = null)
     {
         using (this.Fs.AsRoot())
@@ -991,7 +1279,10 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
         this.Shown = shown ?? why;
     }
 
-    /// <summary>Lists the unlisted directories on the way to a machine path, and the path itself if it is one (deep: all below).</summary>
+    /// <summary>
+    /// Lists the unlisted directories on the way to a machine path, and the path itself if it is a directory (with
+    /// <paramref name="deep"/>, everything below it too).
+    /// </summary>
     public async Task RevealAsync(string path, bool deep, int budget = -1)
     {
         if (budget < 0)
@@ -1025,7 +1316,7 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
                 {
                     if (b.Node != null)
                     {
-                        at[b.Node] = p; // the directories it just placed, for the next name
+                        at[b.Node] = p; // The directories it just placed, for the next name.
                     }
                 }
             }
@@ -1043,8 +1334,13 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
         }
     }
 
-    /// <summary>Lists the source again from the top, with the agent's pending changes made again on it when
-    /// <paramref name="keep"/>; a failure leaves the mount unavailable until the next call lists it.</summary>
+    /// <summary>
+    /// Lists the source again from the top, making the agent's pending changes again on it when <paramref name="keep"/>
+    /// is set.
+    /// </summary>
+    /// <remarks>
+    /// A failure leaves the mount unavailable until the next call lists it.
+    /// </remarks>
     public async Task RelistAsync(bool keep)
     {
         var changes = keep ? this.Changes() : [];
@@ -1063,7 +1359,9 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
         this.Replay(changes);
     }
 
-    /// <summary>Makes <paramref name="changes"/> again on the tree, remembering the versions they were made on.</summary>
+    /// <summary>
+    /// Makes <paramref name="changes"/> again on the tree, remembering the versions they were made on.
+    /// </summary>
     public void Replay(IReadOnlyList<MountChange> changes)
     {
         using var _ = this.Fs.AsRoot();
@@ -1114,7 +1412,9 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
         }
     }
 
-    /// <summary>A placeholder was read before it was fetched: it is fetched after the command.</summary>
+    /// <summary>
+    /// Notes that a placeholder was read before it was fetched, so that it is fetched after the command.
+    /// </summary>
     private void Miss(FileNode node, string path)
     {
         if (!this.Current)
@@ -1132,7 +1432,9 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
         throw new ShellException($"{path}: {(why != null ? why + Msg("retry") : Msg("notFetched"))}");
     }
 
-    /// <summary>A directory nothing listed yet was looked into: it is listed after the command.</summary>
+    /// <summary>
+    /// Notes that a directory that nothing has listed yet was looked into, so that it is listed after the command.
+    /// </summary>
     private string NotListed(Dir node)
     {
         if (this.Current)
@@ -1152,8 +1454,13 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
         return m;
     }
 
-    /// <summary>Fetches placeholders, <see cref="MountManager.FetchAtOnce"/> at a time, making room by evicting clean fetched files;
-    /// failures are kept for Miss. When the call's time runs out first, says how far it got.</summary>
+    /// <summary>
+    /// Fetches placeholders, <see cref="MountManager.FetchAtOnce"/> at a time, making room by evicting clean fetched
+    /// files.
+    /// </summary>
+    /// <remarks>
+    /// Failures are kept for <see cref="Miss"/>. When the call's time runs out first, it says how far it got.
+    /// </remarks>
     public async Task FetchAsync(IEnumerable<Node> nodes, TextWriter? err = null, string where = "")
     {
         var shell = this.Mounts.Shell;
@@ -1186,7 +1493,7 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
             long share = Math.Max(room / batch.Count, 0);
             var tasks = batch.Select(n => this.FetchOneAsync(at[n].Path, at[n].Base, share)).ToArray();
             try { await Task.WhenAll(tasks).ConfigureAwait(false); }
-            catch (Exception) { } // each task's own outcome is looked at below
+            catch (Exception) { } // Each task's own outcome is looked at below.
             for (int k = 0; k < batch.Count; k++)
             {
                 var node = batch[k];
@@ -1209,7 +1516,7 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
                 var b = at[node].Base;
                 if (node.Loader == null)
                 {
-                    continue; // written while we waited
+                    continue; // It was written while we waited.
                 }
 
                 var data = t.Result;
@@ -1240,7 +1547,9 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
         return data;
     }
 
-    /// <summary>Turns the oldest unchanged fetched files back into placeholders; returns the bytes freed.</summary>
+    /// <summary>
+    /// Turns the oldest unchanged fetched files back into placeholders and returns the number of bytes freed.
+    /// </summary>
     private long Evict(long need)
     {
         long freed = 0;
@@ -1266,7 +1575,9 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
         return freed;
     }
 
-    /// <summary>The placeholders at or below a machine path (no symbolic link is followed).</summary>
+    /// <summary>
+    /// Gets the placeholders at or below a machine path, without following any symbolic link.
+    /// </summary>
     public List<FileNode> StubsUnder(string path)
     {
         var output = new List<FileNode>();
@@ -1296,13 +1607,20 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
 
     // ----- the change set -----
 
-    /// <summary>The version a base path was read with (or that a replayed change was made on).</summary>
+    /// <summary>
+    /// Gets the version a base path was read with, or the version a replayed change was made on.
+    /// </summary>
     private string? OldVersion(string p) => this._expected.TryGetValue(p, out var v) ? v : this.Base.TryGetValue(p, out var b) ? b.Entry.Version : null;
 
-    /// <summary>The agent's changes, in an order that applies one after another: deletes of names about to be replaced, renames
-    /// and mkdirs as the new tree has them (parents first, moving a name out of the way through a temporary name when it is
-    /// taken), then writes, then the remaining deletes (children first). A file still only a placeholder somewhere in the
-    /// machine (moved out of the mount) is not deleted until it is fetched.</summary>
+    /// <summary>
+    /// Gets the agent's changes in an order that can be applied one after another: deletes of names about to be
+    /// replaced; renames and mkdirs as the new tree has them (parents first, moving a name out of the way through a
+    /// temporary name when it is taken); then writes; then the remaining deletes (children first).
+    /// </summary>
+    /// <remarks>
+    /// A file that is still only a placeholder somewhere in the machine (because it was moved out of the mount) is not
+    /// deleted until it has been fetched.
+    /// </remarks>
     public List<MountChange> Changes()
     {
         if (!this.Available)
@@ -1325,7 +1643,7 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
             }
         }
 
-        var where = new Dictionary<Node, string>(ReferenceEqualityComparer.Instance); // node -> its path in the new tree
+        var where = new Dictionary<Node, string>(ReferenceEqualityComparer.Instance); // Maps each node to its path in the new tree.
         foreach (var (n, p) in MountManager.WalkPaths(root, "/"))
         {
             where.TryAdd(n, p);
@@ -1336,7 +1654,7 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
         var held = gone.Where(p => this.Base[p].Node is FileNode { Nlink: > 0, Loader: not null }).ToHashSet(StringComparer.Ordinal);
         foreach (var p in held)
         {
-            this.AddMiss(this.Base[p].Node!); // fetched after the next command, then deleted
+            this.AddMiss(this.Base[p].Node!); // Fetched after the next command, then deleted.
         }
 
         held.UnionWith(gone.Where(p => held.Any(q => q.StartsWith(p + "/", StringComparison.Ordinal))).ToList());
@@ -1344,7 +1662,7 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
         var visited = new HashSet<Node>(ReferenceEqualityComparer.Instance);
         var movedDone = new HashSet<string>(StringComparer.Ordinal);
         List<MountChange> ops = [], writes = [];
-        List<(string From, string To)> renames = []; // as applied so far, for where a base path is now
+        List<(string From, string To)> renames = []; // The renames applied so far, to find where a base path is now.
         int swap = 0;
 
         string NowAt(string p)
@@ -1360,7 +1678,7 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
             return p;
         }
 
-        // the base path whose entry is at source path p now (renames undone)
+        // Gets the base path whose entry is now at source path p (with the renames undone).
         string BaseAt(string p)
         {
             for (int i = renames.Count - 1; i >= 0; i--)
@@ -1376,7 +1694,7 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
 
         string? WriteVersion(string p) => this._absent.Contains(p) ? null : this.OldVersion(p);
 
-        // q is gone and something else stands where it was: delete it, and what was below it, first. Entries below it that
+        // When q is gone and something else stands where it was, delete it and what was below it first. Entries below it that
         // still exist elsewhere and move later go to a temporary name at the top first.
         void Drop(string q)
         {
@@ -1403,7 +1721,7 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
             }
         }
 
-        // source path p is about to be taken: a base entry still there that moves later goes to a temporary name
+        // Source path p is about to be taken, so a base entry still there that moves later goes to a temporary name.
         void Clear(string p)
         {
             var q = BaseAt(p);
@@ -1421,14 +1739,14 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
             {
                 if (n is not (Dir or FileNode))
                 {
-                    continue; // symbolic links are not part of a change set
+                    continue; // Symbolic links are not part of a change set.
                 }
 
                 var p = MountManager.Join(path, name);
                 var bp = at.GetValueOrDefault(n);
                 if (!visited.Add(n))
                 {
-                    bp = null; // a second hard link
+                    bp = null; // A second hard link.
                 }
 
                 var orig = was != null ? MountManager.Join(was, name) : null;
@@ -1463,7 +1781,7 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
                 }
                 if (replaced && (n is FileNode) == !old!.Entry.IsDir)
                 {
-                    dropped.Add(orig!); // a file replaced by a file is a write; a directory made again is the same one
+                    dropped.Add(orig!); // A file replaced by a file is a write; a directory made again is the same one.
                     if (n is Dir sub)
                     {
                         Walk(sub, p, orig);
@@ -1482,11 +1800,11 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
 
                 if (n is Dir made)
                 {
-                    Clear(p); // a write needs no room yet: writes come after every rename
+                    Clear(p); // A write needs no room yet, because writes come after every rename.
                     ops.Add(new(MountChangeKind.Mkdir, p));
                     Walk(made, p, null);
                 }
-                else if (n is FileNode { Loader: null } f) // shortcut: a placeholder moved in from another mount is left out
+                else if (n is FileNode { Loader: null } f) // shortcut: A placeholder moved in from another mount is left out.
                 {
                     var version = this.Base.ContainsKey(p) || this._absent.Contains(p) ? null : this._expected.GetValueOrDefault(p);
                     writes.Add(new(MountChangeKind.Write, p, Version: version, Content: f.Raw));
@@ -1533,7 +1851,7 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
                     var now = await this.StatAsync(c.Path).ConfigureAwait(false);
                     if (c.Kind == MountChangeKind.Mkdir || (c.Kind != MountChangeKind.Write && now is { IsDir: true }))
                     {
-                        if ((now != null) != (c.Kind != MountChangeKind.Mkdir)) // directories: only whether they exist
+                        if ((now != null) != (c.Kind != MountChangeKind.Mkdir)) // For directories, only whether they exist matters.
                         {
                             throw new MountConflictException($"{c.Path}: {(now != null ? "already exists" : "missing")}");
                         }
@@ -1574,7 +1892,9 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
         return new(applied);
     }
 
-    /// <summary>What a change applied to the source becomes the mount's new starting point.</summary>
+    /// <summary>
+    /// Makes a change that was applied to the source part of the mount's new starting point.
+    /// </summary>
     private void Applied(MountChange c, string? version)
     {
         foreach (var p in new[] { c.Path, c.To })
@@ -1613,40 +1933,48 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
         }
     }
 
-    /// <summary>Each path and (entry, still unlisted), parents first: what a snapshot taken in this process restores from.</summary>
+    /// <summary>
+    /// Gets each path with its entry and whether it is still unlisted, parents first: what a snapshot taken in this
+    /// process restores from.
+    /// </summary>
     public List<KeyValuePair<string, (MountEntry Entry, bool Unlisted)>> Listing() =>
-        [.. this.Base.Where(kv => kv.Key != "/").OrderBy(kv => kv.Key, StringComparer.Ordinal) // ordinal order puts every directory before what is below it
+        [.. this.Base.Where(kv => kv.Key != "/").OrderBy(kv => kv.Key, StringComparer.Ordinal) // Ordinal order puts every directory before what is below it.
             .Select(kv => new KeyValuePair<string, (MountEntry, bool)>(kv.Key, (kv.Value.Entry, kv.Value.Node is Dir { Unlisted: not null })))];
 
     private static string Msg(string key, params (string Name, string Value)[] values) => CommandSpec.Message("mount", key, values);
 }
 
-/// <summary>A shell's mounts (Shell.MountAsync and friends call these), the sources the host mounted (by type and id, with the
-/// mode it chose), and, while recording, the source exchanges of the current call.</summary>
+/// <summary>
+/// Manages a shell's mounts (<see cref="Shell.MountAsync"/> and the related members call into it), the sources the host
+/// mounted (by type and ID, with the mode it chose) and, while recording, the source exchanges of the current call.
+/// </summary>
 internal sealed class MountManager(Shell shell)
 {
-    internal const int MaxDepth = 32; // directories below the mount point that are listed
+    internal const int MaxDepth = 32; // How many directory levels below the mount point are listed.
     private const int MaxNameBytes = 255;
-    internal const int MaxVersion = 1024; // characters in a version
-    internal static int ListBudget = 2000; // entries one listing pass reads before it leaves the directories still to go as "not listed yet"
-    internal static readonly TimeSpan ListSeconds = TimeSpan.FromSeconds(5); // and the time it may take
-    internal const int FetchAtOnce = 4; // files fetched at the same time
+    internal const int MaxVersion = 1024; // The most characters in a version.
+    internal static int ListBudget = 2000; // The entries one listing pass reads before it leaves the remaining directories as "not listed yet".
+    internal static readonly TimeSpan ListSeconds = TimeSpan.FromSeconds(5); // The time one listing pass may take.
+    internal const int FetchAtOnce = 4; // The number of files fetched at the same time.
 
-    // commands that never read a file's content: nothing is fetched before them (they may still list a directory)
+    // Commands that never read a file's content: nothing is fetched before them, though they may still list a directory.
     private static readonly HashSet<string> s_noContent = ["ls", "find", "stat", "du", "df", "tree", "cd", "pwd", "test", "[", "mkdir", "rmdir", "rm", "mv", "touch",
         "mount", "chmod", "chown", "chgrp", "ln", "realpath", "readlink", "basename", "dirname", "echo", "printf", "true", "false", "date", "sleep", "seq"];
-    // commands that walk a directory they are given: everything below it is listed first
+    // Commands that walk a directory they are given: everything below it is listed first.
     private static readonly HashSet<string> s_deep = ["find", "du", "tree", "grep", "egrep", "fgrep", "rg", "cp", "tar", "zip", "rm", "diff", "chmod", "chown", "chgrp",
         "to-markdown", "wc", "cat"];
 
     public readonly Shell Shell = shell;
     public readonly List<MountPoint> Items = [];
-    public Dictionary<(string Type, string Id), (IMountSource Source, MountMode Mode, HashSet<string> Paths)> Sources = []; // the host's sources, the modes and mount points it chose
+    public Dictionary<(string Type, string Id), (IMountSource Source, MountMode Mode, HashSet<string> Paths)> Sources = []; // The host's sources, with the modes and mount points it chose.
     private readonly AsyncLocal<CancellationToken> _hostToken = new();
 
-    /// <summary>The token of the host's call in progress (MountAsync and the others), which every source call also honours.</summary>
+    /// <summary>
+    /// Gets the token of the host's call in progress (<see cref="Shell.MountAsync"/> and the others), which every
+    /// source call also honors.
+    /// </summary>
     public CancellationToken HostToken => this._hostToken.Value;
-    public List<MountExchange>? ReplayAnswers; // a replay's recorded exchanges: answered instead of any source
+    public List<MountExchange>? ReplayAnswers; // A replay's recorded exchanges, which answer instead of any source.
     private List<MountExchange> _log = [];
 
     public void Log(MountExchange x)
@@ -1670,13 +1998,17 @@ internal sealed class MountManager(Shell shell)
         }
     }
 
-    /// <summary>The mount holding a machine path.</summary>
+    /// <summary>
+    /// Finds the mount that holds a machine path.
+    /// </summary>
     public MountPoint? Find(string path) => this.Items.Find(m => path == m.Path || path.StartsWith(m.Path + "/", StringComparison.Ordinal));
 
     public MountPoint Get(string path) =>
         this.Items.Find(m => m.Path == VirtualFileSystem.Normalize("/", path)) ?? throw new ArgumentException($"{path}: not a mount point");
 
-    /// <summary>The source and mode a restored mount gets: the host's (never the file's mode), or a replay's answers.</summary>
+    /// <summary>
+    /// Gets the source and mode a restored mount gets: the host's (never the mode in the file), or a replay's answers.
+    /// </summary>
     private (IMountSource? Source, MountMode Mode) SourceFor(string type, string id, string path, MountMode mode) =>
         this.ReplayAnswers != null ? (new ReplaySource(this.ReplayAnswers, path, type, id), mode)
         : this.Sources.TryGetValue((type, id), out var s) ? (s.Source, s.Mode) : (null, mode);
@@ -1685,7 +2017,7 @@ internal sealed class MountManager(Shell shell)
 
     public async Task MountAsync(string path, IMountSource source, MountMode mode, CancellationToken cancellationToken = default)
     {
-        this._hostToken.Value = cancellationToken; // set in this async method: its callees see it, its caller doesn't
+        this._hostToken.Value = cancellationToken; // Set in this async method, so its callees see it and its caller doesn't.
         if (!Enum.IsDefined(mode))
         {
             throw new ArgumentException($"{mode}: the mode is one of read-only, staged, live");
@@ -1732,7 +2064,7 @@ internal sealed class MountManager(Shell shell)
         var mount = new MountPoint(this, path, source, mode);
         if (old != null)
         {
-            mount.Held = old.Held; // still the host's to accept
+            mount.Held = old.Held; // Still the host's to accept.
         }
 
         var root = mount.Build();
@@ -1800,7 +2132,7 @@ internal sealed class MountManager(Shell shell)
         try { await m.GrowAsync([("/", root, 0)], ListBudget).ConfigureAwait(false); }
         catch when (listing != null)
         {
-            // failed or cancelled: the files as they were, so the agent's changes are not lost
+            // It failed or was canceled: put the files back as they were, so the agent's changes are not lost.
             m.Build(listing);
             m.Replay(changes);
             throw;
@@ -1815,14 +2147,19 @@ internal sealed class MountManager(Shell shell)
         return await this.Get(path).ApplyAsync(changes).ConfigureAwait(false);
     }
 
-    /// <summary>The pending changes, each with the source's note for the host.</summary>
+    /// <summary>
+    /// Gets the pending changes, each with the source's note for the host.
+    /// </summary>
     public IReadOnlyList<MountChange> Pending(string path)
     {
         var m = this.Get(path);
         return [.. m.Changes().Select(c => m.Source?.Note(c) is { } note ? c with { Note = note } : c)];
     }
 
-    /// <summary>Drops the agent's changes (and, with <paramref name="held"/>, a loaded snapshot's): the files are the source's again.</summary>
+    /// <summary>
+    /// Drops the agent's changes (and, when <paramref name="held"/> is set, a loaded snapshot's), so that the files are
+    /// the source's again.
+    /// </summary>
     public void Discard(string path, bool held = true)
     {
         var m = this.Get(path);
@@ -1837,7 +2174,9 @@ internal sealed class MountManager(Shell shell)
         }
     }
 
-    /// <summary>Makes a loaded snapshot's changes the agent's: in the files, and in PendingChanges.</summary>
+    /// <summary>
+    /// Makes a loaded snapshot's changes the agent's, both in the files and in <see cref="Shell.PendingChanges"/>.
+    /// </summary>
     public async Task AcceptAsync(string path, CancellationToken cancellationToken = default)
     {
         this._hostToken.Value = cancellationToken;
@@ -1855,13 +2194,18 @@ internal sealed class MountManager(Shell shell)
 
     // ----- around commands -----
 
-    /// <summary>At the start of a call: lists the mounts a restore brought back, within the listing budget. A listing that fails
-    /// leaves the mount unavailable for this call (tried again at the next); the call itself goes on.</summary>
+    /// <summary>
+    /// At the start of a call, lists the mounts a restore brought back, within the listing budget.
+    /// </summary>
+    /// <remarks>
+    /// A listing that fails leaves the mount unavailable for this call (it is tried again at the next one); the call
+    /// itself goes on.
+    /// </remarks>
     public async Task PrepareAsync()
     {
         foreach (var m in this.Items.ToList())
         {
-            if (m.Available && m.Source!.Volatile) { await m.RelistAsync(keep: true).ConfigureAwait(false); continue; } // it may have changed since the last call
+            if (m.Available && m.Source!.Volatile) { await m.RelistAsync(keep: true).ConfigureAwait(false); continue; } // It may have changed since the last call.
             if (!(m.Stale && m.Source != null))
             {
                 continue;
@@ -1905,10 +2249,15 @@ internal sealed class MountManager(Shell shell)
         return output;
     }
 
-    /// <summary>Lists and fetches what a command is about to use: the paths it names (a directory: one level, or everything below
-    /// for a command that walks it), the file it redirects from or appends to, and the working directory only for a recursive
-    /// grep given no path. Commands that read no content only list. A file moved out of its mount by `mv` is fetched first,
-    /// so its content is never lost.</summary>
+    /// <summary>
+    /// Lists and fetches what a command is about to use: the paths it names (for a directory, one level, or everything
+    /// below it for a command that walks it), the file it redirects from or appends to, and the working directory, but
+    /// only for a recursive grep given no path.
+    /// </summary>
+    /// <remarks>
+    /// Commands that read no content only list. A file moved out of its mount by <c>mv</c> is fetched first, so its
+    /// content is never lost.
+    /// </remarks>
     public async Task BeforeAsync(string name, IReadOnlyList<string> argv, TextWriter? err = null, string? redirect = null)
     {
         var fs = this.Shell.Fs;
@@ -1921,11 +2270,11 @@ internal sealed class MountManager(Shell shell)
 
         if (redirect == null && argv[0].Contains('/'))
         {
-            paths.AddRange(this.Named(argv[0])); // a script run by its path
+            paths.AddRange(this.Named(argv[0])); // A script run by its path.
         }
 
         bool deep = s_deep.Contains(name) || Recursive(argv);
-        bool content = redirect != null ? name != ">" : !s_noContent.Contains(name); // `>` replaces the file: only the way to it is listed
+        bool content = redirect != null ? name != ">" : !s_noContent.Contains(name); // `>` replaces the file, so only the way to it is listed.
         var outOf = new HashSet<string>(StringComparer.Ordinal);
         if (name == "mv" && paths.Count >= 2)
         {
@@ -1954,7 +2303,9 @@ internal sealed class MountManager(Shell shell)
         }
     }
 
-    /// <summary>After a command: lists and fetches what it missed.</summary>
+    /// <summary>
+    /// After a command, lists and fetches what it missed.
+    /// </summary>
     public async Task AfterAsync()
     {
         foreach (var m in this.Items.ToList())
@@ -1977,9 +2328,14 @@ internal sealed class MountManager(Shell shell)
         }
     }
 
-    /// <summary>Live mode: applies the changes made so far (after a command's redirections are written, and when the call ends).
-    /// A change that fails is reported once and left pending; the changes after it are still tried, and it is tried again only
-    /// once it changes.</summary>
+    /// <summary>
+    /// In live mode, applies the changes made so far, after a command's redirections are written and when the call
+    /// ends.
+    /// </summary>
+    /// <remarks>
+    /// A change that fails is reported once and left pending. The changes after it are still tried, and it is tried
+    /// again only once it changes.
+    /// </remarks>
     public async Task SettleAsync(TextWriter err)
     {
         foreach (var m in this.Items.ToList())
@@ -2002,26 +2358,29 @@ internal sealed class MountManager(Shell shell)
                 m.Stuck.Add(r.Failed);
                 var where = m.Machine(r.Failed.Path);
                 var reason = m.LastSafe ?? CommandSpec.Message("mount", "sourceFailed");
-                err.WriteLine("mount: " + (m.Source!.Volatile ? CommandSpec.Message("mount", "refused", ("path", where), ("reason", r.Conflict ? "conflict" : reason)) // dropped below, not pending
+                err.WriteLine("mount: " + (m.Source!.Volatile ? CommandSpec.Message("mount", "refused", ("path", where), ("reason", r.Conflict ? "conflict" : reason)) // Dropped below, not pending.
                     : r.Conflict ? CommandSpec.Message("mount", "conflict", ("path", where), ("dir", m.Path))
                     : CommandSpec.Message("mount", "failed", ("path", where), ("reason", reason), ("dir", m.Path))));
                 todo = [.. r.NotTried];
             }
             if (tried && m.Source!.Volatile)
             {
-                // what a write did is only known by listing again; a write that failed was reported above and is dropped
+                // What a write did is only known by listing again; a write that failed was reported above and is dropped.
                 m.Stuck = [];
                 await m.RelistAsync(keep: false).ConfigureAwait(false);
                 continue;
             }
             var current = m.Changes();
-            m.Stuck = [.. m.Stuck.Where(current.Contains)]; // applied, discarded or changed since: no longer stuck
+            m.Stuck = [.. m.Stuck.Where(current.Contains)]; // Applied, discarded or changed since, so no longer stuck.
         }
     }
 
     // ----- snapshots and recordings -----
 
-    /// <summary>The filesystem (a copy for a snapshot) without what is inside a mount: a snapshot keeps the mount's definition instead.</summary>
+    /// <summary>
+    /// Removes what is inside the mounts from a filesystem (a copy, for a snapshot), because a snapshot keeps each
+    /// mount's definition instead.
+    /// </summary>
     public VirtualFileSystem Outside(VirtualFileSystem copy)
     {
         using var _ = copy.AsRoot();
@@ -2029,24 +2388,31 @@ internal sealed class MountManager(Shell shell)
         {
             if (copy.Exists(m.Path, follow: false))
             {
-                copy.Delete(m.Path, recursive: true); // a copy's directories are all listed
+                copy.Delete(m.Path, recursive: true); // A copy's directories are all listed.
             }
         }
 
         return copy;
     }
 
-    /// <summary>Each mount's definition and changes, and (in memory only, never saved) its listing, so restoring the snapshot in
-    /// this process needs no source call and keeps the agent's changes.</summary>
+    /// <summary>
+    /// Captures each mount's definition and changes, and its listing (in memory only, never saved), so that restoring
+    /// the snapshot in this process needs no source call and keeps the agent's changes.
+    /// </summary>
     public List<SavedMount> Capture() => [.. this.Items.Select(m => new SavedMount(m.Path, m.Mode, m.Type, m.Id, m.Changes(), [.. m.Held], m.Available ? m.Listing() : null))];
 
-    /// <summary>A snapshot may attach a source the host mounted only where the host mounted it (snapshot paths never repeat or
-    /// overlap, so at most once there): a file naming another path is refused before anything changes.</summary>
+    /// <summary>
+    /// Checks that a snapshot attaches a source the host mounted only where the host mounted it, refusing a file that
+    /// names another path before anything changes.
+    /// </summary>
+    /// <remarks>
+    /// Snapshot paths never repeat or overlap, so each source is attached at most once there.
+    /// </remarks>
     public void Check(IReadOnlyList<SavedMount> saved)
     {
         if (this.ReplayAnswers != null)
         {
-            return; // a replay's sources are its recorded answers
+            return; // A replay's sources are its recorded answers.
         }
 
         foreach (var d in saved)
@@ -2059,9 +2425,14 @@ internal sealed class MountManager(Shell shell)
         }
     }
 
-    /// <summary>After the files were replaced: the snapshot's mounts with the host's sources and modes. A snapshot taken in this
-    /// process brings its listing and changes back as they were; one loaded from a file is listed at the next call, and its
-    /// changes wait for the host (AcceptSnapshotChangesAsync), never applied or shown as the agent's on their own.</summary>
+    /// <summary>
+    /// After the files have been replaced, restores the snapshot's mounts with the host's sources and modes.
+    /// </summary>
+    /// <remarks>
+    /// A snapshot taken in this process brings its listing and changes back as they were. One loaded from a file is
+    /// listed at the next call, and its changes wait for the host (<see cref="Shell.AcceptSnapshotChangesAsync"/>);
+    /// they are never applied or shown as the agent's on their own.
+    /// </remarks>
     public void Restore(IReadOnlyList<SavedMount> saved)
     {
         this.Check(saved);
@@ -2072,7 +2443,7 @@ internal sealed class MountManager(Shell shell)
             var m = new MountPoint(this, d.Path, source, mode) { Type = d.Type, Id = d.Id };
             this.Items.Add(m);
             m.Held = [.. d.Held, .. d.Listing != null && source != null ? [] : d.Changes];
-            m.Trusted = this.ReplayAnswers != null; // a replay's sources are its recorded answers: nothing real to protect
+            m.Trusted = this.ReplayAnswers != null; // A replay's sources are its recorded answers, so there is nothing real to protect.
             if (source == null)
             {
                 m.Unavailable(CommandSpec.Message("mount", "unavailable", ("source", $"{m.Type}:{m.Id}")));
@@ -2090,7 +2461,10 @@ internal sealed class MountManager(Shell shell)
         }
     }
 
-    /// <summary>What the mounts hold when a recording starts, as the exchanges a replay's first listing and reads answer from.</summary>
+    /// <summary>
+    /// Gets what the mounts hold when a recording starts, as the exchanges that a replay's first listing and reads are
+    /// answered from.
+    /// </summary>
     public List<MountExchange> StartExchanges()
     {
         var output = new List<MountExchange>();
@@ -2144,7 +2518,10 @@ internal sealed class MountManager(Shell shell)
 
     internal static MountMode? ParseMode(string? s) => s switch { "read-only" => MountMode.ReadOnly, "staged" => MountMode.Staged, "live" => MountMode.Live, _ => null };
 
-    /// <summary>What the agent may see of a source's error: a <see cref="MountSourceException"/>'s text, else "the source failed".</summary>
+    /// <summary>
+    /// Gets what the agent may see of a source's error: a <see cref="MountSourceException"/>'s text, or otherwise "the
+    /// source failed".
+    /// </summary>
     internal static string SafeText(Exception e) => e switch
     {
         MountSourceException m => m.Message is { Length: > 0 } t ? t : CommandSpec.Message("mount", "sourceFailed"),
@@ -2155,7 +2532,9 @@ internal sealed class MountManager(Shell shell)
     private static bool Recursive(IReadOnlyList<string> argv) =>
         argv.Skip(1).Any(a => a is "--recursive" or "--dereference-recursive" || (a.StartsWith('-') && !a.StartsWith("--") && (a.Contains('r') || a.Contains('R'))));
 
-    /// <summary>An entry a source listed that can be a file: a plain name, sane size and version.</summary>
+    /// <summary>
+    /// Checks that an entry a source listed can be a file: a plain name, and a sane size and version.
+    /// </summary>
     internal static bool Valid(MountEntry? e) =>
         e is { Name: { } n, Version: { } v } && n is not ("" or "." or "..") && !n.Contains('/') && !n.Contains('\0')
         && Encoding.UTF8.GetByteCount(n) <= MaxNameBytes && e.Size is null or >= 0 && v.Length <= MaxVersion;
@@ -2196,7 +2575,9 @@ internal sealed class MountManager(Shell shell)
         }
     }
 
-    /// <summary>A directory and every directory below it, breadth first.</summary>
+    /// <summary>
+    /// Gets a directory and every directory below it, breadth first.
+    /// </summary>
     internal static List<Dir> DirsUnder(Dir d)
     {
         var output = new List<Dir>();
@@ -2217,7 +2598,9 @@ internal sealed class MountManager(Shell shell)
         return output;
     }
 
-    /// <summary>Empties a directory (the caller is root), whatever is listed or not in it.</summary>
+    /// <summary>
+    /// Empties a directory, whatever is listed or not in it; the caller acts as root.
+    /// </summary>
     internal static void DropChildren(VirtualFileSystem fs, string path)
     {
         var n = fs.Find(path, follow: false);
@@ -2245,7 +2628,9 @@ internal sealed class MountManager(Shell shell)
 
     private static readonly UTF8Encoding s_strict = new(false, throwOnInvalidBytes: true);
 
-    /// <summary>Puts fetched content into a placeholder without marking it changed by the agent.</summary>
+    /// <summary>
+    /// Puts fetched content into a placeholder without marking it as changed by the agent.
+    /// </summary>
     internal static void Fill(VirtualFileSystem fs, FileNode node, byte[] data)
     {
         try { node.Content = s_strict.GetString(data); node.Data = null; }
@@ -2265,7 +2650,9 @@ internal sealed class MountManager(Shell shell)
     }
 }
 
-/// <summary>Answers a replay's questions from the recorded exchanges of one mount, never the real source.</summary>
+/// <summary>
+/// Answers a replay's questions from the recorded exchanges of one mount, never from the real source.
+/// </summary>
 internal sealed class ReplaySource : IMountSource
 {
     private readonly Dictionary<(string Op, string Path, string? To), List<MountExchange>> _answers = [];
@@ -2306,7 +2693,7 @@ internal sealed class ReplaySource : IMountSource
             var x = q[0];
             if (q.Count > 1)
             {
-                q.RemoveAt(0); // the last answer repeats
+                q.RemoveAt(0); // The last answer repeats.
             }
 
             if (x.Conflict)

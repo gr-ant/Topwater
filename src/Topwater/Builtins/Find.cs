@@ -9,10 +9,18 @@ using System.Threading.Tasks;
 
 namespace Topwater;
 
-/// <summary>find with real expressions: ( ) ! -not -a -o, tests, and actions (-print -print0 -exec -delete).</summary>
+/// <summary>
+/// Implements <c>find</c> with full expressions: <c>( ) ! -not -a -o</c>, tests, and actions (<c>-print</c>, <c>-print0</c>,
+/// <c>-exec</c>, <c>-delete</c>).
+/// </summary>
 internal sealed class Find
 {
-    /// <param name="Follow">Whether tests see what a symbolic link leads to (-L, or -H for a starting point) rather than the link.</param>
+    /// <summary>
+    /// One entry that the walk visits.
+    /// </summary>
+    /// <param name="Follow">
+    /// Whether tests see what a symbolic link leads to (with <c>-L</c>, or <c>-H</c> for a starting point) rather than the link itself.
+    /// </param>
     private sealed record Entry(string Abs, string Name, string Display, int Depth, string Start, bool Follow);
     private sealed class QuitSignal : Exception;
     private delegate Task<bool> Pred(Entry e);
@@ -30,9 +38,9 @@ internal sealed class Find
 
     private async Task<int> RunCoreAsync()
     {
-        // -version (or --version) anywhere in the expression: print the version, run nothing
+        // When -version (or --version) appears anywhere in the expression, print the version and run nothing.
         if (this._ctx.Args.Any(x => x is "-version" or "--version")) { this._ctx.Stdout.WriteLine(CommandSpec.Of("find").Version); return 0; }
-        // -P (the default) never follows symbolic links, -H only those named as starting points, -L all of them
+        // -P (the default) never follows symbolic links, -H follows only those named as starting points, and -L follows all of them.
         var options = this._ctx.Args.TakeWhile(x => x is "-P" or "-H" or "-L").ToList();
         char mode = options.LastOrDefault("-P")[1];
         var starts = this._ctx.Args.Skip(options.Count).TakeWhile(x => !x.StartsWith('-') && x != "!" && x != "(").ToList();
@@ -50,10 +58,10 @@ internal sealed class Find
 
         int code = 0;
         var fs = this._ctx.Fs;
-        var above = new List<(string Real, string Display)>(); // directories being walked, so -L stops at a link back up
+        var above = new List<(string Real, string Display)>(); // The directories being walked, so that -L stops at a link that leads back up.
         async Task Walk(string abs, string display, int depth, string start, bool follow)
         {
-            this._ctx.CancellationToken.ThrowIfCancellationRequested(); // -L can make the walk far bigger than the tree: the call's time limit
+            this._ctx.CancellationToken.ThrowIfCancellationRequested(); // -L can make the walk far bigger than the tree, so the call's time limit is checked here.
             this._prune = false;
             bool dir = fs.IsDirectory(abs, follow);
             var real = dir && follow ? fs.RealPath(abs, out _) ?? abs : abs;
@@ -116,7 +124,7 @@ internal sealed class Find
 
     private bool Is(string s) => this._p < this._args.Count && this._args[this._p] == s;
 
-    // a chain of -o or -a is one list, and !s are counted: nested closures, as deep as the chain is long, overflowed the stack
+    // A chain of -o or -a is one list, and repeated !s are counted. Nested closures, as deep as the chain is long, overflowed the stack.
     private Pred ParseOr()
     {
         var parts = new List<Pred> { this.ParseAnd() };
@@ -186,14 +194,20 @@ internal sealed class Find
         ['F'] = "yyyy-MM-dd", ['+'] = "yyyy-MM-dd'+'HH:mm:ss'.0000000000'", ['a'] = "ddd", ['b'] = "MMM", ['y'] = "yy", ['D'] = "MM/dd/yy", ['R'] = "HH:mm",
     };
 
-    /// <summary>The entry's status: what a link leads to when following, unless it leads nowhere (then the link, as find -L does).</summary>
+    /// <summary>
+    /// Gets the entry's status: what a link leads to when following links, unless it leads nowhere, in which case the link
+    /// itself (as <c>find -L</c> does).
+    /// </summary>
     private FileStat Stat(Entry e) => this._ctx.Fs.Stat(e.Abs, e.Follow && this._ctx.Fs.Exists(e.Abs));
 
     private static char Type(FileStat st) => st.IsSymlink ? 'l' : st.IsDirectory ? 'd' : 'f';
 
     private static readonly Regex s_printfSpec = new(@"\G%([-+ #0]*)(\d*)(?:\.(\d+))?");
 
-    /// <summary>find -printf: %p %f %h %P %s %d %y %m %M %u %g %k %t %T@ %Tk ... with optional width, plus \n \t \0 escapes.</summary>
+    /// <summary>
+    /// Formats an entry for <c>find -printf</c>: <c>%p %f %h %P %s %d %y %m %M %u %g %k %t %T@ %Tk</c> and the like, each with an
+    /// optional width, plus the <c>\n \t \0</c> escapes.
+    /// </summary>
     private string Printf(string fmt, Entry e)
     {
         var st = this.Stat(e);
@@ -288,7 +302,7 @@ internal sealed class Find
                 {
                     throw new ShellException(CommandSpec.Message("find", "unknownType", ("predicate", tok), ("value", t)));
                 }
-                // -xtype: the other view of a link (what it leads to under -P, the link itself under -L)
+                // -xtype tests the other view of a link: what it leads to under -P, or the link itself under -L.
                 return e => T(Type(this.Stat(tok == "-type" ? e : e with { Follow = !e.Follow })) == t[0]);
             }
             case "-maxdepth": this._maxDepth = int.Parse(Arg()); return _ => T(true);

@@ -7,13 +7,19 @@ using System.Threading.Tasks;
 
 namespace Topwater;
 
-/// <summary>The single tool definition to give the model. Wire its "command" input to <see cref="Shell.RunAsync"/>.</summary>
+/// <summary>
+/// Provides the single tool definition to give the model. Wire its <c>command</c> input to <see cref="Shell.RunAsync"/>.
+/// </summary>
 public static class BashTool
 {
-    /// <summary>The tool's name: "bash".</summary>
+    /// <summary>
+    /// The tool's name, <c>bash</c>.
+    /// </summary>
     public const string Name = "bash";
 
-    /// <summary>The tool's description for the model.</summary>
+    /// <summary>
+    /// The tool's description for the model.
+    /// </summary>
     public const string Description =
         "Run a command in a sandboxed Linux shell (bash). The working directory, environment variables and files persist between calls. " +
         "Standard command-line tools are available (ls, cat, grep, sed, awk, jq, find, sort, diff, git, ...); git works on local repositories. " +
@@ -25,9 +31,14 @@ public static class BashTool
     private const string NoNetwork = "Python, network access and package installation are not. ";
 
     /// <summary>
-    /// <see cref="Description"/> for this shell: with web access (<see cref="Shell.AllowWeb(WebPolicy)"/>) it names the sites and methods
-    /// <c>curl</c> and <c>wget</c> can reach (the first 20 sites) instead of saying there is no network, and it names each mounted folder.
+    /// Gets the <see cref="Description"/> tailored to a shell.
     /// </summary>
+    /// <remarks>
+    /// When the shell has web access (<see cref="Shell.AllowWeb(WebPolicy)"/>), the text names the sites (the first 20) and methods
+    /// that <c>curl</c> and <c>wget</c> can reach instead of saying there is no network. It also names each mounted folder.
+    /// </remarks>
+    /// <param name="shell">The shell the description is for.</param>
+    /// <returns>The tool description for <paramref name="shell"/>.</returns>
     public static string DescriptionFor(Shell shell)
     {
         var text = Description;
@@ -40,7 +51,9 @@ public static class BashTool
         return text + MountSentences(shell);
     }
 
-    /// <summary>One sentence per mount (docs/mounts.md), so the model knows the folders from outside are there.</summary>
+    /// <summary>
+    /// Builds one sentence per mount (see docs/mounts.md), so the model knows the folders from outside are there.
+    /// </summary>
     private static string MountSentences(Shell shell) => string.Concat(shell.Mounts.OrderBy(m => m.Path, StringComparer.Ordinal).Select(m => m.Mode switch
     {
         MountMode.ReadOnly => $" `{m.Path}` is a folder from outside, read-only.",
@@ -48,7 +61,9 @@ public static class BashTool
         _ => $" `{m.Path}` is a folder from outside; your changes there are saved to it after each command.",
     }));
 
-    /// <summary>The tool's input schema: one required string, "command".</summary>
+    /// <summary>
+    /// The tool's input schema: one required string property, <c>command</c>.
+    /// </summary>
     public const string InputSchemaJson = """
         {
           "type": "object",
@@ -59,7 +74,14 @@ public static class BashTool
         }
         """;
 
-    /// <summary>Runs the model's command and returns the text to send back as the tool result.</summary>
+    /// <summary>
+    /// Runs the model's command and returns the text to send back as the tool result.
+    /// </summary>
+    /// <param name="shell">The shell that runs the command.</param>
+    /// <param name="command">The command line the model asked to run.</param>
+    /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
+    /// <returns>The command's output, formatted as a tool result.</returns>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
     public static Task<string> ExecuteAsync(Shell shell, string command, CancellationToken cancellationToken = default) =>
         OffContext.Run(async () => (await shell.RunAsync(command, cancellationToken).ConfigureAwait(false)).ToToolOutput());
 }

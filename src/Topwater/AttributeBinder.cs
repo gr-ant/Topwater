@@ -17,16 +17,30 @@ using System.Threading.Tasks;
 namespace Topwater;
 
 /// <summary>
-/// Exposes a method as a shell command. Parameters become <c>--kebab-case</c> options (and positionals, in order);
-/// bool parameters become flags. Use <see cref="DescriptionAttribute"/> on parameters for --help text.
-/// Return string (stdout), int (exit code), Task of either, or any object (printed as JSON).
+/// Exposes a method as a shell command.
 /// </summary>
+/// <remarks>
+/// <para>
+/// The method's parameters become <c>--kebab-case</c> options, and can also be given as positional arguments, in order.
+/// <see langword="bool"/> parameters become flags. Put a <see cref="DescriptionAttribute"/> on a parameter to give it
+/// <c>--help</c> text.
+/// </para>
+/// <para>
+/// The method can return a <see langword="string"/> (written to standard output), an <see langword="int"/> (the exit code), a
+/// <see cref="Task"/> of either, or any other object, which is printed as JSON.
+/// </para>
+/// </remarks>
+/// <param name="name">The name the command is registered under.</param>
 [AttributeUsage(AttributeTargets.Method)]
 public sealed class CommandAttribute(string name) : Attribute
 {
-    /// <summary>The command name.</summary>
+    /// <summary>
+    /// Gets the command name.
+    /// </summary>
     public string Name { get; } = name;
-    /// <summary>The command's one-line summary.</summary>
+    /// <summary>
+    /// Gets or sets the command's one-line summary.
+    /// </summary>
     public string Description { get; set; } = "";
 }
 

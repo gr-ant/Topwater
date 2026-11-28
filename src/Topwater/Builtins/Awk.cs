@@ -10,11 +10,18 @@ using System.Text.RegularExpressions;
 namespace Topwater;
 
 /// <summary>
-/// awk: patterns, ranges, BEGIN/END, fields, associative arrays, if/while/do/for/for-in, print/printf (with > / >> files),
-/// user-defined functions, getline (from the input or a file), RS (one character, a regex, or "" for paragraph mode)
-/// and the common built-ins. Mirrors python/src/topwater/commands/awk.py.
-/// shortcut: no pipes to/from commands (print | "cmd", "cmd" | getline); add them if agents need them.
+/// Implements <c>awk</c>: patterns, ranges, <c>BEGIN</c>/<c>END</c>, fields, associative arrays, <c>if</c>/<c>while</c>/<c>do</c>/<c>for</c>/<c>for-in</c>,
+/// <c>print</c>/<c>printf</c> (including <c>&gt;</c> and <c>&gt;&gt;</c> to files), user-defined functions, <c>getline</c> (from the input or
+/// from a file), <c>RS</c> (one character, a regular expression, or "" for paragraph mode) and the common built-in functions.
 /// </summary>
+/// <remarks>
+/// <para>
+/// This mirrors python/src/topwater/commands/awk.py.
+/// </para>
+/// <para>
+/// shortcut: There are no pipes to or from commands (<c>print | "cmd"</c>, <c>"cmd" | getline</c>); add them if agents need them.
+/// </para>
+/// </remarks>
 internal static class Awk
 {
     public static void Register(Shell shell) => shell.Register("awk", ctx => new AwkRunner(ctx).Run());
@@ -22,7 +29,8 @@ internal static class Awk
 
 internal readonly struct AV
 {
-    // Kind: 0 number, 1 string, 2 strnum (input data: numeric if it looks numeric), 3 uninitialized
+    // The kind K is 0 for a number, 1 for a string, 2 for a strnum (input data, numeric when it looks numeric) and 3 for
+    // an uninitialized value.
     public readonly string? S;
     public readonly double N;
     public readonly byte K;
@@ -61,7 +69,10 @@ internal readonly struct AV
 
 internal static class AwkFormat
 {
-    /// <summary>Like gawk, integral values print as integers however large; others use the given %g-style format.</summary>
+    /// <summary>
+    /// Formats a number for output. As in gawk, an integral value prints as an integer however large it is; any other value
+    /// uses the given %g-style format.
+    /// </summary>
     public static string Number(double v, string? fmt = null) =>
         double.IsFinite(v) && v == Math.Floor(v)
             ? (Math.Abs(v) < 9e18 ? ((long)v).ToString(CultureInfo.InvariantCulture) : new System.Numerics.BigInteger(v).ToString(CultureInfo.InvariantCulture))
@@ -69,7 +80,7 @@ internal static class AwkFormat
 
     public static string E(double v, int prec, bool upper)
     {
-        var s = v.ToString((upper ? "E" : "e") + prec, CultureInfo.InvariantCulture); // 1.234560e+005
+        var s = v.ToString((upper ? "E" : "e") + prec, CultureInfo.InvariantCulture); // For example 1.234560e+005.
         int i = s.IndexOfAny(['e', 'E']);
         int exp = int.Parse(s[(i + 1)..], CultureInfo.InvariantCulture);
         return s[..(i + 1)] + (exp < 0 ? "-" : "+") + Math.Abs(exp).ToString("00", CultureInfo.InvariantCulture);
@@ -79,7 +90,7 @@ internal static class AwkFormat
     {
         if (double.IsNaN(v))
         {
-            return "-nan"; // shortcut: mawk shows x86's default NaN (0/0, x%0, log(-1)) as -nan; a negated one would be nan
+            return "-nan"; // shortcut: mawk shows x86's default NaN (0/0, x%0, log(-1)) as -nan, but a negated NaN would print as nan.
         }
 
         if (double.IsInfinity(v))
@@ -144,7 +155,7 @@ internal static class AwkFormat
             {
                 case 'd' or 'i':
                     var n = arg.ToNum();
-                    // shortcut: out-of-range values (inf from x/0) clamp to the long range; mawk prints its own large numbers there
+                    // shortcut: Out-of-range values (inf from x/0) are clamped to the long range, where mawk prints its own large numbers.
                     long l = double.IsNaN(n) ? 0 : (long)Math.Clamp(Math.Truncate(n), -9.2e18, 9.2e18);
                     sign = l < 0 ? "-" : flags.Contains('+') ? "+" : flags.Contains(' ') ? " " : "";
                     body = Math.Abs(l).ToString(CultureInfo.InvariantCulture);
@@ -183,7 +194,7 @@ internal static class AwkFormat
                     numeric = false;
                     body = arg.K == 0 ? ((char)(int)arg.N).ToString() : arg.ToStr() is { Length: > 0 } cs ? cs[..1] : "";
                     break;
-                default: // s
+                default: // The %s conversion.
                     numeric = false;
                     body = arg.ToStr();
                     if (prec is { } sp && sp < body.Length)
@@ -234,7 +245,9 @@ internal sealed class AwkRunner
     private sealed record ConcatN(Node L, Node R) : Node;
     private sealed record CallN(string Name, List<Node> Args) : Node;
     private sealed record UserCallN(string Name, List<Node> Args) : Node;
-    /// <summary>getline [var] [&lt; file]; Cmd is set for `cmd | getline`.</summary>
+    /// <summary>
+    /// A <c>getline [var] [&lt; file]</c> expression. <c>Cmd</c> is set for <c>cmd | getline</c>.
+    /// </summary>
     private sealed record GetlineN(Node? Target, Node? File, Node? Cmd) : Node;
 
     private abstract record Stmt;
@@ -245,13 +258,13 @@ internal sealed class AwkRunner
     private sealed record WhileS(Node C, Stmt Body, bool DoWhile) : Stmt;
     private sealed record ForS(Stmt? Init, Node? C, Stmt? Step, Stmt Body) : Stmt;
     private sealed record ForInS(string Var, string Array, Stmt Body) : Stmt;
-    private sealed record SimpleS(string Kind, Node? Arg) : Stmt; // next, exit, break, continue
+    private sealed record SimpleS(string Kind, Node? Arg) : Stmt; // One of next, exit, break or continue.
     private sealed record DeleteS(string Array, List<Node>? Keys) : Stmt;
     private sealed record ReturnS(Node? Value) : Stmt;
 
     private sealed class Rule
     {
-        public string Kind = "main"; // BEGIN | END | main
+        public string Kind = "main"; // One of BEGIN, END or main.
         public Node? Pattern, Pattern2;
         public BlockS? Action;
         public bool InRange;
@@ -263,13 +276,15 @@ internal sealed class AwkRunner
     private sealed class ContinueEx : Exception;
     private sealed class ReturnEx(AV value) : Exception { public AV Value { get; } = value; }
 
-    /// <summary>A user function call: parameters are locals; array arguments are passed by reference.</summary>
+    /// <summary>
+    /// A call of a user-defined function. Its parameters are locals, and array arguments are passed by reference.
+    /// </summary>
     private sealed class Frame(IEnumerable<string> parameters)
     {
         public readonly HashSet<string> Params = [.. parameters];
         public readonly Dictionary<string, AV> Scalars = new(StringComparer.Ordinal);
         public readonly Dictionary<string, Dictionary<string, AV>> Arrays = new(StringComparer.Ordinal);
-        public readonly Dictionary<string, string> Pending = new(StringComparer.Ordinal); // parameter -> unset global passed for it
+        public readonly Dictionary<string, string> Pending = new(StringComparer.Ordinal); // Maps a parameter to the unset global passed for it.
     }
 
     private readonly CommandContext _ctx;
@@ -283,7 +298,7 @@ internal sealed class AwkRunner
     private long _iterations;
     private Dictionary<string, (List<string> Params, BlockS Body)> _functions = [];
     private readonly List<Frame> _frames = [];
-    private IEnumerator<string> _input = Enumerable.Empty<string>().GetEnumerator(); // the main input's records, shared by the rules and getline
+    private IEnumerator<string> _input = Enumerable.Empty<string>().GetEnumerator(); // The main input's records, shared by the rules and getline.
     private readonly Dictionary<string, IEnumerator<string>> _getlineFiles = new(StringComparer.Ordinal);
 
     public AwkRunner(CommandContext ctx) => this._ctx = ctx;
@@ -417,7 +432,10 @@ internal sealed class AwkRunner
         return true;
     }
 
-    /// <summary>The main input: records of each file operand in turn (var=value operands are applied when reached), or stdin.</summary>
+    /// <summary>
+    /// Gets the main input: the records of each file operand in turn, or of standard input when there are none. A
+    /// <c>var=value</c> operand is applied when it is reached.
+    /// </summary>
     private IEnumerable<string> InputRecords(List<string> operands)
     {
         bool readAny = false;
@@ -467,7 +485,7 @@ internal sealed class AwkRunner
         var main = rules.Where(r => r.Kind == "main").ToList();
         while (this._input.MoveNext())
         {
-            this._ctx.CancellationToken.ThrowIfCancellationRequested(); // slow patterns over many records: the call's time limit
+            this._ctx.CancellationToken.ThrowIfCancellationRequested(); // Slow patterns over many records stop at the call's time limit.
             this._vars["NR"] = AV.Num(this._vars["NR"].ToNum() + 1);
             this._vars["FNR"] = AV.Num(this._vars["FNR"].ToNum() + 1);
             this.SetRecord(this._input.Current);
@@ -492,7 +510,10 @@ internal sealed class AwkRunner
         }
     }
 
-    /// <summary>Splits input into records on RS: newline, one character, a regex, or "" (blank-line separated paragraphs).</summary>
+    /// <summary>
+    /// Splits input into records on <c>RS</c>: a newline, one character, a regular expression, or "" for paragraphs separated by
+    /// blank lines.
+    /// </summary>
     private List<string> Records(string text)
     {
         var rs = this._vars["RS"].ToStr();
@@ -547,7 +568,9 @@ internal sealed class AwkRunner
 
     // ---------- variables & fields ----------
 
-    /// <summary>The current function frame when name is one of its parameters, else null.</summary>
+    /// <summary>
+    /// Gets the current function frame when <paramref name="name"/> is one of its parameters, or <see langword="null"/> otherwise.
+    /// </summary>
     private Frame? Local(string name) => this._frames.Count > 0 && this._frames[^1].Params.Contains(name) ? this._frames[^1] : null;
 
     private bool IsArray(string name) => this.Local(name) is { } f ? f.Arrays.ContainsKey(name) : this._arrays.ContainsKey(name);
@@ -605,7 +628,7 @@ internal sealed class AwkRunner
     private void SetRecord(string line)
     {
         var fs = this._vars["FS"].ToStr();
-        if (this._vars["RS"].ToStr().Length == 0 && fs != " ") // paragraph mode: newline always separates fields too
+        if (this._vars["RS"].ToStr().Length == 0 && fs != " ") // In paragraph mode a newline always separates fields too.
         {
             fs = fs.Length == 0 ? "\n" : $"(?:{(fs.Length > 1 ? fs : Regex.Escape(fs))})|\n";
         }
@@ -614,7 +637,9 @@ internal sealed class AwkRunner
         this._fields.AddRange(this.SplitFields(line, fs));
     }
 
-    /// <summary>Number to string with CONVFMT (integers stay integers).</summary>
+    /// <summary>
+    /// Converts a value to a string, formatting a number with <c>CONVFMT</c>. Integers stay integers.
+    /// </summary>
     private string Str(AV v) => v.K == 0 ? AwkFormat.Number(v.N, this._vars["CONVFMT"].ToStr() is { Length: > 0 } f ? f : null) : v.ToStr();
 
     private List<string> SplitFields(string s, string fs)
@@ -841,7 +866,10 @@ internal sealed class AwkRunner
 
     private LimitExceeded TooLarge() => Shell.TooLarge("awk: string", this._ctx.Shell.Options.MaxStringBytes, "build smaller strings or print as you go");
 
-    /// <summary>Runs a loop body; false means `break`.</summary>
+    /// <summary>
+    /// Runs a loop body.
+    /// </summary>
+    /// <returns><see langword="false"/> when the body ran <c>break</c>.</returns>
     private bool Loop(Stmt body)
     {
         if (++this._iterations > 10_000_000)
@@ -961,7 +989,7 @@ internal sealed class AwkRunner
         "+" => l + r,
         "-" => l - r,
         "*" => l * r,
-        "/" => l / r, // mawk (Ubuntu's awk): IEEE results, inf or -nan, not an error
+        "/" => l / r, // mawk (Ubuntu's awk) gives IEEE results, inf or -nan, rather than an error.
         "%" => r == 0 ? double.NaN : l % r,
         "^" or "**" => Math.Pow(l, r),
         _ => throw this.Err($"unknown operator {op}"),
@@ -1030,7 +1058,7 @@ internal sealed class AwkRunner
                 var target = a.Count > 2 ? a[2] : new FieldN(new NumN(0));
                 var src = this.Get(target).ToStr();
                 int count = 0, pos = 0;
-                // one builder rather than Regex.Replace, which holds a string per match until the end
+                // Use one builder rather than Regex.Replace, which holds a string per match until the end.
                 var sb = new StringBuilder();
                 for (var m = re.Match(src); m.Success; m = m.NextMatch())
                 {
@@ -1122,11 +1150,11 @@ internal sealed class AwkRunner
             var (param, arg) = (fn.Params[i], c.Args[i]);
             if (arg is VarN v && this.IsArray(v.Name))
             {
-                frame.Arrays[param] = this.Array(v.Name); // arrays are passed by reference
+                frame.Arrays[param] = this.Array(v.Name); // Arrays are passed by reference.
             }
             else if (arg is VarN g && this.Local(g.Name) == null && !this._vars.ContainsKey(g.Name) && g.Name != "NF")
             {
-                frame.Pending[param] = g.Name; // may become a global array
+                frame.Pending[param] = g.Name; // This may become a global array.
             }
             else
             {
@@ -1321,7 +1349,7 @@ internal sealed class AwkRunner
                     var kind = s_keywords.Contains(w) ? TK.Keyword : s_funcs.Contains(w) ? TK.Func : TK.Name;
                     if (kind == TK.Name && j < s.Length && s[j] == '(')
                     {
-                        kind = TK.Call; // a user-defined function call: no space allowed before the (
+                        kind = TK.Call; // A user-defined function call allows no space before the (.
                     }
 
                     toks.Add(new(kind, w));
@@ -1692,7 +1720,9 @@ internal sealed class AwkRunner
 
         private bool StartsConcat() => this.Peek.Kind is TK.Num or TK.Str or TK.Name or TK.Func or TK.Call or TK.Regex || this.IsOp("$") || this.IsOp("(");
 
-        /// <summary>The optional variable after getline.</summary>
+        /// <summary>
+        /// Parses the optional variable after <c>getline</c>.
+        /// </summary>
         private Node? GetlineTarget()
         {
             if (this.Peek.Kind != TK.Name && !this.IsOp("$"))

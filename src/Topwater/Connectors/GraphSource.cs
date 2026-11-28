@@ -1,10 +1,10 @@
 // Copyright (c) Grant Miller. Licensed under the MIT License.
 
-// OneDrive and SharePoint through Microsoft Graph as a mount source (docs/connectors/graph.md, design in
-// docs/connectors/graph-design.md). A drive (a OneDrive, or one document library) is its folders and files, Office documents
-// as their real bytes. A site is a folder of its document libraries, its lists and its subsites, by name; when two of them
-// share a name, the list gets " (list)" and the subsite " (site)". A list is a folder of items, each `Title.md` holding the
-// item's columns as front matter. The token never reaches the agent, and is never sent anywhere but the Graph API.
+// OneDrive and SharePoint through Microsoft Graph, as a mount source (docs/connectors/graph.md; the design is in
+// docs/connectors/graph-design.md). A drive (a OneDrive, or one document library) shows its folders and files, with Office
+// documents as their real bytes. A site is a folder of its document libraries, lists and subsites, by name; when two of them
+// share a name, the list gets " (list)" and the subsite " (site)". A list is a folder of items, each a `Title.md` file that
+// holds the item's columns as front matter. The token never reaches the agent and is never sent anywhere but the Graph API.
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -22,50 +22,80 @@ using Headers = System.Collections.Generic.List<System.Collections.Generic.KeyVa
 
 namespace Topwater.Connectors;
 
-/// <summary>What <see cref="GraphSource"/> mounts and how it reaches Microsoft Graph. Give exactly one of <see cref="Site"/> and
-/// <see cref="Drive"/>.</summary>
+/// <summary>
+/// Says what a <see cref="GraphSource"/> mounts and how it reaches Microsoft Graph.
+/// </summary>
+/// <remarks>
+/// Give exactly one of <see cref="Site"/> and <see cref="Drive"/>.
+/// </remarks>
 [System.Diagnostics.CodeAnalysis.Experimental("TW001")]
 public sealed class GraphOptions
 {
-    /// <summary>A SharePoint site: its web URL (https://contoso.sharepoint.com/sites/Team), "host:/sites/Team", or its Graph id.</summary>
+    /// <summary>
+    /// Gets the SharePoint site to mount: its web URL (https://contoso.sharepoint.com/sites/Team), "host:/sites/Team", or its
+    /// Graph id.
+    /// </summary>
     public string? Site { get; init; }
-    /// <summary>One drive: a drive id, or "me" for the signed-in user's OneDrive.</summary>
+    /// <summary>
+    /// Gets the one drive to mount: a drive id, or "me" for the signed-in user's OneDrive.
+    /// </summary>
     public string? Drive { get; init; }
-    /// <summary>Your name for the mount in snapshots (default: <see cref="Site"/> or <see cref="Drive"/>); never a secret.</summary>
+    /// <summary>
+    /// Gets your name for the mount in snapshots. It defaults to <see cref="Site"/> or <see cref="Drive"/>, and must never be
+    /// a secret.
+    /// </summary>
     public string? Id { get; init; }
-    /// <summary>Sends the requests (tests pass a fake). Default: the network, never following redirects and refusing internal
-    /// addresses, like the shell's web access. A handler that follows redirects is refused.</summary>
+    /// <summary>
+    /// Gets the handler that sends the requests (tests pass a fake).
+    /// </summary>
+    /// <remarks>
+    /// The default is the network, never following redirects and refusing internal addresses, like the shell's web access. A
+    /// handler that follows redirects is refused.
+    /// </remarks>
     public HttpMessageHandler? Transport { get; init; }
-    /// <summary>The time limit of one request.</summary>
+    /// <summary>
+    /// Gets the time limit of one request.
+    /// </summary>
     public TimeSpan Timeout { get; init; } = TimeSpan.FromSeconds(60);
-    /// <summary>The Graph endpoint; must be https.</summary>
+    /// <summary>
+    /// Gets the Graph endpoint, which must be https.
+    /// </summary>
     public string ApiUrl { get; init; } = GraphSource.Graph;
-    /// <summary>Requests a second at most (null: no spacing).</summary>
+    /// <summary>
+    /// Gets the most requests a second, or <see langword="null"/> for no spacing.
+    /// </summary>
     public double? Rate { get; init; }
 }
 
 /// <summary>
-/// A OneDrive or SharePoint document library, or a SharePoint site with its libraries, lists and subsites, as a mount source
-/// (docs/connectors/graph.md). <c>token</c> returns a current access token for Microsoft Graph and is asked before every
-/// request; signing in is the host's job.
+/// A mount source for a OneDrive or SharePoint document library, or a SharePoint site with its libraries, lists and subsites
+/// (docs/connectors/graph.md).
+/// </summary>
+/// <remarks>
+/// The <c>token</c> callback returns a current access token for Microsoft Graph and is asked before every request; signing
+/// in is the host's job.
+/// </remarks>
+/// <example>
 /// <code>
 /// await shell.MountAsync("/mnt/sp", new GraphSource(GetTokenAsync, new() { Site = "https://contoso.sharepoint.com/sites/Team" }), MountMode.Staged);
 /// </code>
-/// </summary>
+/// </example>
 [System.Diagnostics.CodeAnalysis.Experimental("TW001")]
 public sealed partial class GraphSource : IMountSource
 {
-    /// <summary>The Microsoft Graph v1.0 endpoint, the default <see cref="GraphOptions.ApiUrl"/>.</summary>
+    /// <summary>
+    /// The Microsoft Graph v1.0 endpoint, which is the default <see cref="GraphOptions.ApiUrl"/>.
+    /// </summary>
     public const string Graph = "https://graph.microsoft.com/v1.0";
-    internal const int SimpleUpload = 4 * 1024 * 1024; // bytes a single PUT may send; more goes through an upload session
-    internal const int Chunk = 10 * 320 * 1024; // an upload session's chunk: a multiple of 320 KiB
-    internal const int Page = 200; // entries asked for per page
-    internal const int MaxListRequests = 50; // pages one listing may take
-    internal static int MaxSiteDepth = 8; // subsites below the mounted site that are shown (tests lower it)
-    internal const int MaxPath = 400; // characters in a decoded SharePoint path, the library's own path included
-    internal const long MaxCopyBytes = 250_000_000; // what a move between libraries may copy
+    internal const int SimpleUpload = 4 * 1024 * 1024; // The bytes a single PUT may send; more goes through an upload session.
+    internal const int Chunk = 10 * 320 * 1024; // An upload session's chunk, which must be a multiple of 320 KiB.
+    internal const int Page = 200; // The entries asked for per page.
+    internal const int MaxListRequests = 50; // The pages one listing may take.
+    internal static int MaxSiteDepth = 8; // How many levels of subsites below the mounted site are shown (tests lower it).
+    internal const int MaxPath = 400; // The characters in a decoded SharePoint path, the library's own path included.
+    internal const long MaxCopyBytes = 250_000_000; // The bytes a move between libraries may copy.
     internal const int MaxCopyEntries = 1000;
-    internal const int MaxItemBytes = 1_000_000; // a list item file
+    internal const int MaxItemBytes = 1_000_000; // The size of a list item file.
     internal const int MaxVersion = 1024;
     private const string Select = "id,name,size,eTag,cTag,lastModifiedDateTime,folder,file";
 
@@ -76,7 +106,7 @@ public sealed partial class GraphSource : IMountSource
 
     private const string Illegal = "\"*:<>?/\\|";
     private static readonly HashSet<string> s_reserved = ["CON", "PRN", "AUX", "NUL", .. Enumerable.Range(0, 10).SelectMany(i => new[] { $"COM{i}", $"LPT{i}" }), ".LOCK", "DESKTOP.INI"];
-    // columns every list has that say nothing about the item, or that the file name already shows (Title)
+    // The columns every list has that say nothing about the item, or that the file name already shows (Title).
     private static readonly HashSet<string> s_skip = ["Title", "ContentType", "Attachments", "Edit", "LinkTitle", "LinkTitleNoMenu", "DocIcon", "ItemChildCount",
         "FolderChildCount", "AppAuthor", "AppEditor", "ComplianceAssetId"];
     private static readonly HashSet<string> s_setBySharePoint = ["ID", "Created", "Modified", "Author", "Editor"];
@@ -132,13 +162,13 @@ public sealed partial class GraphSource : IMountSource
         ["copyTooMany"] = "{path}: too many entries to move between libraries (over {max}); move it in SharePoint",
         ["copyTooLarge"] = "{path}: too large to move between libraries (over {max} bytes); move it in SharePoint",
         ["copiedNotDeleted"] = "{path}: copied to {to}, but the original could not be deleted: {reason}",
-        // not an error: what Note(change) tells the host about a move between libraries, lists or sites
+        // Not an error: what Note(change) tells the host about a move between libraries, lists or sites.
         ["crossMove"] = "copy + delete: {path} moves to another library, list or site; the copy gets a new id and loses version "
                         + "history and sharing",
     };
-    // the {why} of "readOnlyColumn"
+    // The {why} of "readOnlyColumn".
     internal static readonly Dictionary<string, string> ReadOnly = new() { ["sharepoint"] = "set by SharePoint", ["type"] = "a {type} column, not editable here" };
-    // the {what} of "expected" for each column type
+    // The {what} of "expected" for each column type.
     internal static readonly Dictionary<string, string> Expected = new()
     {
         ["text"] = "text",
@@ -152,26 +182,34 @@ public sealed partial class GraphSource : IMountSource
 
     private static string M(string key, params (string, object)[] values) => Fill(Messages[key], values);
 
-    /// <summary>A path that names nothing.</summary>
+    /// <summary>
+    /// The error for a path that names nothing.
+    /// </summary>
     private sealed class Missing(string message) : MountSourceException(message);
 
-    /// <summary>A name at a site's level: a library (drive), a list or a subsite.</summary>
+    /// <summary>
+    /// A name at a site's level: a library (drive), a list or a subsite.
+    /// </summary>
     private sealed record Container(string Kind, string Id, string Prefix = "");
 
     private sealed record SiteNames(List<KeyValuePair<string, Container>> Order, Dictionary<string, Container> ByName);
 
-    /// <summary>What a path names. Kind: site, drive (a path in a library), list (the list's folder), item (a list item file) or
-    /// new-in-site. Top: the mount path of the library, list or site it is in, which tells whether a move crosses one.</summary>
+    /// <summary>
+    /// What a path names. Kind is site, drive (a path in a library), list (the list's folder), item (a list item file) or
+    /// new-in-site. Top is the mount path of the library, list or site the path is in, which tells whether a move crosses one.
+    /// </summary>
     private sealed record Loc(string Kind, string Top, string Site = "", string Drive = "", string List = "", string Rel = "/", string Prefix = "");
 
-    /// <summary>Key: the front matter's name (the display name; the internal name when two share one). Name: the key in an
-    /// item's fields. ReadOnly: why it can't be changed here, "" when it can.</summary>
+    /// <summary>
+    /// A list column. Key is its name in the front matter (the display name, or the internal name when two columns share one).
+    /// Name is the key in an item's fields. ReadOnly says why it can't be changed here, or is "" when it can.
+    /// </summary>
     private sealed record Column(string Key, string Name, string Type, string ReadOnly, string[] Choices, bool FreeChoice, long? MaxLength);
 
     private sealed class ListData
     {
         public volatile List<Column> Columns = [];
-        public volatile Dictionary<string, string> Names = new(StringComparer.Ordinal); // file name -> item id, as last listed; replaced, never changed
+        public volatile Dictionary<string, string> Names = new(StringComparer.Ordinal); // File name to item id, as last listed; replaced, never changed.
 
         public void Change(Action<Dictionary<string, string>> change)
         {
@@ -182,12 +220,23 @@ public sealed partial class GraphSource : IMountSource
     private readonly string? _siteRef, _driveRef;
     private readonly string _apiUrl;
     private Loc? _root;
-    private readonly ConcurrentDictionary<string, SiteNames> _containers = new(StringComparer.Ordinal); // a site's mount path -> its names
-    private readonly ConcurrentDictionary<string, ListData> _lists = new(StringComparer.Ordinal); // list id -> columns and item names
+    private readonly ConcurrentDictionary<string, SiteNames> _containers = new(StringComparer.Ordinal); // A site's mount path to its names.
+    private readonly ConcurrentDictionary<string, ListData> _lists = new(StringComparer.Ordinal); // A list id to its columns and item names.
 
     internal ConnectorApi Api { get; }
 
-    /// <summary>Mounts the site or drive <paramref name="options"/> names. <paramref name="token"/> supplies a Graph access token when a request needs one; the agent never sees it.</summary>
+    /// <summary>
+    /// Initializes a new instance of the <see cref="GraphSource"/> class for the site or drive that <paramref name="options"/> names.
+    /// </summary>
+    /// <param name="token">
+    /// Supplies a Graph access token whenever a request needs one. The agent never sees the token.
+    /// </param>
+    /// <param name="options">What to mount and how to reach Microsoft Graph.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="token"/> or <paramref name="options"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="options"/> gives both or neither of <see cref="GraphOptions.Site"/> and <see cref="GraphOptions.Drive"/>,
+    /// or its <see cref="GraphOptions.ApiUrl"/> is not an https URL.
+    /// </exception>
     public GraphSource(Func<CancellationToken, ValueTask<string>> token, GraphOptions options)
     {
         ArgumentNullException.ThrowIfNull(token);
@@ -224,14 +273,19 @@ public sealed partial class GraphSource : IMountSource
     private Task<JsonObject> CallAsync(string method, string url, JsonObject? body, Headers? headers, CancellationToken ct) =>
         this.Api.JsonAsync(method, url.StartsWith("https://", StringComparison.Ordinal) ? url : this._apiUrl + url, body, headers, ct);
 
-    /// <summary>A GET whose 404 is null.</summary>
+    /// <summary>
+    /// Sends a GET, returning <see langword="null"/> for a 404.
+    /// </summary>
     private async Task<JsonObject?> GetAsync(string url, CancellationToken ct)
     {
         try { return await this.CallAsync("GET", url, null, null, ct).ConfigureAwait(false); }
         catch (ApiError e) when (e.Status == 404) { return null; }
     }
 
-    /// <summary>The `value` of every page, following @odata.nextLink only back to the same API, up to <paramref name="max"/>.</summary>
+    /// <summary>
+    /// Collects the <c>value</c> of every page, up to <paramref name="max"/> entries, following @odata.nextLink only back to
+    /// the same API.
+    /// </summary>
     private async Task<List<JsonObject>> PagesAsync(string url, int max, CancellationToken ct)
     {
         var output = new List<JsonObject>();
@@ -271,7 +325,9 @@ public sealed partial class GraphSource : IMountSource
         _ => new MountSourceException(M("refused", ("path", path), ("reason", e.Text.Length > 0 ? e.Text : e.Code.Length > 0 ? e.Code : e.Status.ToString(CultureInfo.InvariantCulture)))),
     };
 
-    /// <summary>Runs an operation; an error answer that nothing more specific caught becomes the agent's message for the path.</summary>
+    /// <summary>
+    /// Runs an operation. An error answer that nothing more specific caught becomes the agent's message for the path.
+    /// </summary>
     private static async Task<T> GuardAsync<T>(string path, Func<Task<T>> run)
     {
         try { return await run().ConfigureAwait(false); }
@@ -309,8 +365,10 @@ public sealed partial class GraphSource : IMountSource
 
     private static string Sortable(JsonNode? n) => Str(n) ?? n?.ToJsonString() ?? "None";
 
-    /// <summary>A site's libraries, lists and subsites by name (libraries keep their name; on a clash a list gets " (list)" and a
-    /// subsite " (site)"; what is still taken gets " (2)").</summary>
+    /// <summary>
+    /// Gets a site's libraries, lists and subsites by name. Libraries keep their name; on a clash a list gets " (list)" and a
+    /// subsite " (site)", and a name that is still taken gets " (2)".
+    /// </summary>
     private async Task<SiteNames> SiteNamesAsync(string sitePath, string siteId, int depth, bool fresh, CancellationToken ct)
     {
         if (!fresh && this._containers.TryGetValue(sitePath, out var known))
@@ -350,7 +408,7 @@ public sealed partial class GraphSource : IMountSource
                     var template = (Str(info["template"]) ?? "").ToLowerInvariant();
                     if (Truthy(info["hidden"]) || template.Contains("library") || template.Contains("catalog"))
                     {
-                        continue; // libraries are drives; hidden and system lists are left out
+                        continue; // Libraries are drives; hidden and system lists are left out.
                     }
                 }
                 var title = Str(row["displayName"]);
@@ -420,7 +478,10 @@ public sealed partial class GraphSource : IMountSource
         return new Loc("site", sitePath, Site: site);
     }
 
-    /// <summary>The library, list or site a path is in, from what was listed (no request); null when not known.</summary>
+    /// <summary>
+    /// Finds the library, list or site a path is in, from what was listed, without a request.
+    /// </summary>
+    /// <returns>Its mount path, or <see langword="null"/> when it is not known.</returns>
     private string? TopOf(string path)
     {
         if (this._root is null || this._root.Kind == "drive")
@@ -448,9 +509,15 @@ public sealed partial class GraphSource : IMountSource
         return sitePath;
     }
 
-    /// <summary>What the host should know about a change before applying it: a rename between two libraries, lists or sites is a
-    /// copy and a delete (the copy gets a new id, without the original's version history, sharing or metadata). Null otherwise.
-    /// Needs only what was listed, never a request.</summary>
+    /// <summary>
+    /// Says what the host should know about a change before applying it.
+    /// </summary>
+    /// <remarks>
+    /// A rename between two libraries, lists or sites is a copy and a delete: the copy gets a new id, without the original's
+    /// version history, sharing or metadata. This needs only what was listed, never a request.
+    /// </remarks>
+    /// <param name="change">The pending change.</param>
+    /// <returns>A note for a move between libraries, lists or sites; otherwise <see langword="null"/>.</returns>
     public string? Note(MountChange change)
     {
         if (change.Kind != MountChangeKind.Rename || change.To is null)
@@ -464,7 +531,9 @@ public sealed partial class GraphSource : IMountSource
 
     // ----- drive requests -----
 
-    /// <summary>The URL of a path in a drive, addressed by path: /drives/D/root or /drives/D/root:/a/b:, plus a tail.</summary>
+    /// <summary>
+    /// Builds the URL of a path in a drive, addressed by path (/drives/D/root or /drives/D/root:/a/b:), plus a tail.
+    /// </summary>
     private static string Dp(Loc loc, string? rel = null, string tail = "")
     {
         rel ??= loc.Rel;
@@ -479,7 +548,7 @@ public sealed partial class GraphSource : IMountSource
         rel ??= loc.Rel;
         if (got is null || (rel != "/" && Str(got["name"]) != rel[(rel.LastIndexOf('/') + 1)..]))
         {
-            return null; // SharePoint matches names without case; another case is another name here
+            return null; // SharePoint matches names without regard to case, but here another case is another name.
         }
 
         return got;
@@ -589,7 +658,7 @@ public sealed partial class GraphSource : IMountSource
             {
                 v = Copy(((item[c.Name == "Author" ? "createdBy" : "lastModifiedBy"] as JsonObject)?["user"] as JsonObject)?["displayName"]);
             }
-            else if (c.Name == "ID") // not among an item's fields: its id
+            else if (c.Name == "ID") // Not among an item's fields: it is the item's id.
             {
                 v = Str(item["id"]) is { } id && id.Length is > 0 and < 19 && id.All(char.IsAsciiDigit) ? JsonValue.Create(long.Parse(id, CultureInfo.InvariantCulture)) : null;
             }
@@ -608,7 +677,9 @@ public sealed partial class GraphSource : IMountSource
         return Encoding.UTF8.GetBytes(FrontMatter(values, ro.Count > 0 ? "read-only: " + string.Join(", ", ro) : null));
     }
 
-    /// <summary>The fields to send for an item file: those whose value differs from the current file's.</summary>
+    /// <summary>
+    /// Gets the fields to send for an item file: those whose value differs from the current file's.
+    /// </summary>
     private static JsonObject Fields(string path, ListData data, string text, byte[]? current)
     {
         var (fm, body) = SplitFrontMatter(path, text);
@@ -629,7 +700,7 @@ public sealed partial class GraphSource : IMountSource
 
             if ((now is not null && now.TryGetValue(key, out var was) && Same(was, v)) || (current is null && (c.ReadOnly.Length > 0 || v is null)))
             {
-                continue; // a new item: what SharePoint sets is left to it
+                continue; // For a new item, what SharePoint sets is left to it.
             }
 
             if (c.ReadOnly.Length > 0)
@@ -782,7 +853,7 @@ public sealed partial class GraphSource : IMountSource
                 throw new MountSourceException(M("downloadNotHttps", ("path", path)));
             }
 
-            (status, _, raw) = await this.Api.SendAsync("GET", where, null, null, ct, auth: false, limit: maxBytes).ConfigureAwait(false); // pre-signed: no token
+            (status, _, raw) = await this.Api.SendAsync("GET", where, null, null, ct, auth: false, limit: maxBytes).ConfigureAwait(false); // Pre-signed, so no token.
         }
         if (status == 404)
         {
@@ -854,7 +925,7 @@ public sealed partial class GraphSource : IMountSource
             {
                 var part = data[start..Math.Min(data.Length, start + Chunk)];
                 var range = $"bytes {start}-{start + part.Length - 1}/{data.Length}";
-                var (status, _, raw) = await this.Api.SendAsync("PUT", url, part, H(("Content-Range", range)), ct, auth: false).ConfigureAwait(false); // pre-signed
+                var (status, _, raw) = await this.Api.SendAsync("PUT", url, part, H(("Content-Range", range)), ct, auth: false).ConfigureAwait(false); // Pre-signed.
                 if (status is 200 or 201)
                 {
                     return this.Api.Answer(status, raw);
@@ -869,13 +940,15 @@ public sealed partial class GraphSource : IMountSource
         }
         catch
         {
-            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(10)); // the call may be out of time; the session goes anyway
+            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(10)); // The call may be out of time; the session is removed anyway.
             try { await this.Api.SendAsync("DELETE", url, null, null, cleanup.Token, auth: false).ConfigureAwait(false); } catch (Exception) { }
             throw;
         }
     }
 
-    /// <summary>Where a path that may not exist yet would go: its parent must exist.</summary>
+    /// <summary>
+    /// Finds where a path that may not exist yet would go. Its parent must exist.
+    /// </summary>
     private async Task<Loc> WhereNewAsync(string path, CancellationToken ct)
     {
         try { return await this.WhereAsync(path, ct).ConfigureAwait(false); }
@@ -1155,28 +1228,36 @@ public sealed partial class GraphSource : IMountSource
             long? size = Int(it["size"]) is >= 0 and var n ? n : null;
             return new MountEntry(name, false, size, When(it), Tag(it));
         }
-        return null; // a OneNote notebook, a link or anything else that is neither a file nor a folder
+        return null; // A OneNote notebook, a link, or anything else that is neither a file nor a folder.
     }
 
-    /// <summary>A JSON integer, or null (a fraction, a string, anything else).</summary>
+    /// <summary>
+    /// Reads a JSON integer, or returns <see langword="null"/> for anything else (a fraction, a string, ...).
+    /// </summary>
     private static long? Int(JsonNode? n) => IsNumber(n) && long.TryParse(n!.ToJsonString(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var v) ? v : null;
 
     private static DateTime? When(JsonObject it) =>
         DateTimeOffset.TryParse(Str(it["lastModifiedDateTime"]), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var t) ? t.UtcDateTime : null;
 
     private static string Text(JsonNode? v) => Text(Str(v));
-    /// <summary>A file's version: its cTag (changes with the content only), else its eTag.</summary>
+    /// <summary>
+    /// Gets a file's version: its cTag (which changes with the content only), or else its eTag.
+    /// </summary>
     private static string Tag(JsonObject it) => Text(Str(it["cTag"]) is { Length: > 0 } c ? c : Str(it["eTag"]));
     private static string Text(string? s) => s is null ? "" : s.Length > MaxVersion ? s[..MaxVersion] : s;
 
     private static bool OkId(string? v) => v is not null && IdPattern().IsMatch(v);
 
-    /// <summary>An id from a response or the host, checked before it goes into a URL's path.</summary>
+    /// <summary>
+    /// Checks an id from a response or the host before it goes into a URL's path.
+    /// </summary>
     private static string SafeId(string? v) => OkId(v) ? v! : throw new MountSourceException(M("badId"));
 
     private static string WebPath(string? url) => url is not null && Uri.TryCreate(url, UriKind.Absolute, out var u) ? Uri.UnescapeDataString(u.AbsolutePath) : "";
 
-    /// <summary>The Graph URL of a site from its web URL (https://host/sites/x), host:/sites/x, or its id.</summary>
+    /// <summary>
+    /// Builds the Graph URL of a site from its web URL (https://host/sites/x), host:/sites/x, or its id.
+    /// </summary>
     internal static string SiteUrl(string site)
     {
         if (site.StartsWith("https://", StringComparison.Ordinal))

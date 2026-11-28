@@ -7,10 +7,13 @@ using System.Threading.Tasks;
 namespace Topwater;
 
 /// <summary>
-/// Public async entry points run through here. Called from a thread with a synchronization context (WinForms, WPF, MAUI,
-/// Avalonia), the work moves to the thread pool: a host that blocks on the task must not deadlock, the interpreter must not
-/// freeze the UI, and host commands must not capture the context. Without one it runs as is.
+/// Runs the work behind the public async entry points.
 /// </summary>
+/// <remarks>
+/// When the caller's thread has a synchronization context (WinForms, WPF, MAUI, Avalonia), the work moves to the thread pool,
+/// so that a host blocking on the task does not deadlock, the interpreter does not freeze the UI, and host commands do not
+/// capture the context. Without a context, the work runs as it is.
+/// </remarks>
 internal static class OffContext
 {
     private static bool OnContext => SynchronizationContext.Current is not null || TaskScheduler.Current != TaskScheduler.Default;

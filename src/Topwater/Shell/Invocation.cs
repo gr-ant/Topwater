@@ -1,6 +1,6 @@
 // Copyright (c) Grant Miller. Licensed under the MIT License.
 
-// Shell: simple commands, Invoke, script files, PATH and hash lookup, functions. See docs/architecture.md.
+// The shell's simple commands, Invoke, script files, PATH and hash lookup, and functions. See docs/architecture.md.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -22,7 +22,7 @@ public sealed partial class Shell
         this._lineno = c.Line;
         if (this.Traps.Count > 0 && !this._inDebugTrap && this.Traps.TryGetValue("DEBUG", out var debug) && debug.Length > 0)
         {
-            // shortcut: the DEBUG trap runs before simple commands only, not before (( )), [[ ]], for and case
+            // shortcut: the DEBUG trap runs only before simple commands, not before (( )), [[ ]], for and case.
             this._inDebugTrap = true;
             var status = this.LastExitCode;
             try { await this.RunScriptTextAsync(debug, io, subshell: false, ct).ConfigureAwait(false); }
@@ -53,13 +53,13 @@ public sealed partial class Shell
                 }
 
                 if (words.Count > 0) { assigned.Add((a.Name, v, a.Append)); continue; }
-                // with no command, assignments apply left to right: IFS=, parts=($csv) splits on the comma
+                // With no command, assignments apply left to right, so IFS=, parts=($csv) splits on the comma.
                 this.SetVar(a.Name, v, a.Append);
             }
             catch (ShellException e) when (words.Count == 0 && e.Message.EndsWith("readonly variable"))
             {
                 io.Err.WriteLine($"{this.ErrPrefix}{e.Message}");
-                throw new ExitSignal(1); // like bash, assigning a read-only variable ends the script
+                throw new ExitSignal(1); // As in bash, assigning a read-only variable ends the script.
             }
         }
 
@@ -69,17 +69,17 @@ public sealed partial class Shell
             {
                 this.SetVar(k, v, append);
             }
-            // only a command substitution leaves its exit code behind; `$empty` alone is a successful no-op
+            // Only a command substitution leaves its exit code behind; `$empty` alone is a successful no-op.
             return c.Words.Concat(c.Assignments.Select(a => a.Value)).Any(w => w.Parts.Any(p => p is CommandSubPart)) ? this.LastExitCode : 0;
         }
 
         if (this.Aliases.TryGetValue(argv[0], out var alias))
         {
-            // an alias holding a pipeline or list is shell text, not just words
+            // An alias that holds a pipeline or a list is shell text, not just words.
             if (assigned.Count == 0 && alias.IndexOfAny(['|', ';', '&', '<', '>']) >= 0 && this.Aliases.Remove(argv[0]))
             {
                 try { return await this.RunScriptTextAsync(alias + " " + string.Join(' ', argv.Skip(1).Select(Printf.ShellQuote)), io, subshell: false, ct).ConfigureAwait(false); }
-                finally { this.Aliases[argv[0]] = alias; }   // removed while it runs so it can't expand itself
+                finally { this.Aliases[argv[0]] = alias; }   // The alias is removed while it runs so it can't expand itself.
             }
 
             argv = [.. await this.ExpandWordsAsync(Parser.ParseWords(alias), io, ct).ConfigureAwait(false), .. argv.Skip(1)];
@@ -96,12 +96,12 @@ public sealed partial class Shell
                 return await this.InvokeAsync(argv, io, ct).ConfigureAwait(false);
             }
 
-            // VAR=x cmd: the variable only exists for that command
+            // In VAR=x cmd, the variable exists only for that command.
             var saved = assigned.ToDictionary(a => a.Name, a => (Value: this.Environment.TryGetValue(a.Name, out var v) ? v : null, Attrs: this.VarAttrs.GetValueOrDefault(a.Name)));
             foreach (var (k, v, append) in assigned)
             {
                 this.Environment[k] = append ? this.Environment.GetValueOrDefault(k) + v : v;
-                this.SetAttrs(k, "x"); // exported to the command
+                this.SetAttrs(k, "x"); // The variable is exported to the command.
             }
             try { return await this.InvokeAsync(argv, io, ct).ConfigureAwait(false); }
             finally
@@ -131,7 +131,10 @@ public sealed partial class Shell
         finally { this._lastArg = argv[^1]; }
     }
 
-    /// <summary>`local x="a b" y=$(cmd)`: arguments that look like assignments are expanded as assignments (no splitting).</summary>
+    /// <summary>
+    /// Expands the arguments of a declaration such as <c>local x="a b" y=$(cmd)</c>: arguments that look like assignments are
+    /// expanded as assignments, without word splitting.
+    /// </summary>
     private async Task<List<string>> ExpandDeclarationAsync(List<Word> words, Io io, CancellationToken ct)
     {
         var argv = new List<string>();
@@ -149,13 +152,20 @@ public sealed partial class Shell
         return argv;
     }
 
-    /// <summary>bash's own "command not found" line, and nothing else (the tool description already points at `help`).</summary>
+    /// <summary>
+    /// Writes bash's own "command not found" line and nothing else, since the tool description already points at <c>help</c>.
+    /// </summary>
     private void ReportNotFound(Io io, string name) =>
         io.Err.WriteLine(this.ErrPrefix + CommandSpec.Format(CommandSpec.Diagnostics.CommandNotFound, ("command", name)));
 
     // ---------- invoke ----------
 
-    /// <param name="skipFunctions">`command ls` / `builtin cd`: run the command itself even when a function has its name.</param>
+    /// <summary>
+    /// Runs a command by name: a function, a builtin or a program file.
+    /// </summary>
+    /// <param name="skipFunctions">
+    /// <see langword="true"/> for <c>command ls</c> or <c>builtin cd</c>: run the command itself even when a function has its name.
+    /// </param>
     internal async Task<int> InvokeAsync(IReadOnlyList<string> argv, Io io, CancellationToken ct, bool skipFunctions = false)
     {
         var name = argv[0];
@@ -196,7 +206,7 @@ public sealed partial class Shell
                 }
                 if (found.Contains('/'))
                 {
-                    this.Hashed[name] = (found, 1); // bash leaves a name found through an empty PATH entry out of the table
+                    this.Hashed[name] = (found, 1); // bash leaves a name found through an empty PATH entry out of the table.
                 }
             }
             if (this.StubCommand(found) is not { } registered)
@@ -253,7 +263,7 @@ public sealed partial class Shell
         }
         catch (RegexMatchTimeoutException) when (DateTime.UtcNow >= this._callDeadline - TimeSpan.FromMilliseconds(50))
         {
-            throw new OperationCanceledException();  // the match ran into the call's time limit
+            throw new OperationCanceledException();  // The match ran into the call's time limit.
         }
         catch (RegexMatchTimeoutException) { throw new LimitExceeded("pattern matching took too long", "regex_timeout"); }
         catch (Exception e) when (e is FormatException or OverflowException)
@@ -294,8 +304,8 @@ public sealed partial class Shell
             var line = text[2..(text.IndexOf('\n') is var nl and >= 0 ? nl : text.Length)].Trim();
             if (!Regex.IsMatch(line, @"(^|/|\s)(ba)?sh(\s|$)"))
             {
-                // the hand-off can lead back to this script (#!/usr/bin/env self), so it counts as a nesting level; no command
-                // runs between levels, so ExecCommandAsync's stack check would never see this recursion
+                // The hand-off can lead back to this script (#!/usr/bin/env self), so it counts as a nesting level. No command
+                // runs between levels, so ExecCommandAsync's stack check would never see this recursion.
                 if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
                 {
                     throw new LimitExceeded("maximum nesting level exceeded", "nesting");
@@ -313,7 +323,10 @@ public sealed partial class Shell
         return await this.RunScriptTextAsync(text, io, subshell: true, ct, argv.Skip(1).ToList(), new NewProcess(name, name)).ConfigureAwait(false);
     }
 
-    /// <summary>The script a script file's #! line hands it to (resolved), or null when that is a program or there is none.</summary>
+    /// <summary>
+    /// Returns the resolved script that a script file's #! line hands it to, or <see langword="null"/> when the line names a
+    /// program or there is no such line.
+    /// </summary>
     private string? ScriptInterpreter(string path)
     {
         if (!this.Fs.CanRead(path) || this.StubCommand(path) != null)
@@ -331,13 +344,15 @@ public sealed partial class Shell
         return first.Length > 0 && this.ResolvePath(first) is var abs && this.Fs.IsFile(abs) && this.Fs.CanExecute(abs) && this.StubCommand(abs) == null ? abs : null;
     }
 
-    /// <summary>A #! line naming another program: like the kernel, run it with its one optional argument, the script and the
-    /// script's arguments, when it is one of the shell's commands.</summary>
+    /// <summary>
+    /// Runs the program a #! line names, when it is one of the shell's commands. As the kernel does, it passes the line's one
+    /// optional argument, then the script and the script's arguments.
+    /// </summary>
     private async Task<int> RunInterpreterAsync(string name, string line, IReadOnlyList<string> argv, Io io, CancellationToken ct)
     {
         var parts = line.Split([' ', '\t'], 2);
         var opt = parts.Length > 1 ? parts[1].Trim() : "";
-        // an interpreter that is itself a script runs as one; like Linux, at most four such levels (a loop never ends otherwise)
+        // An interpreter that is itself a script runs as one. As on Linux, at most four such levels are allowed, since a loop would never end otherwise.
         if (this.StubCommand(parts[0]) == null && this.ResolvePath(parts[0]) is var interp && this.Fs.IsFile(interp) && this.Fs.CanExecute(interp))
         {
             int levels = 0;
@@ -363,7 +378,7 @@ public sealed partial class Shell
         {
             return await this.InvokeAsync([program, .. words, name, .. argv.Skip(1)], io, ct, skipFunctions: true).ConfigureAwait(false);
         }
-        // shortcut: env in a #! line only looks the program up on PATH; env's own options are not supported
+        // shortcut: env in a #! line only looks the program up on PATH and does not support env's own options.
         if (words.Count == 0 || !this.IsUnfiled(words[0]) && !this.SearchPathAll(words[0]).Any())
         {
             io.Err.WriteLine($"{parts[0]}: \u2018{(words.Count > 0 ? words[0] : "")}\u2019: No such file or directory");
@@ -379,11 +394,16 @@ public sealed partial class Shell
 
     // ---------- lookup ----------
 
-    /// <summary>A registered command with no program file (a shell-only builtin, or an app command added where there is no
-    /// /usr/bin): it runs whatever PATH says.</summary>
+    /// <summary>
+    /// Returns whether <paramref name="name"/> is a registered command with no program file (a shell-only builtin, or an app
+    /// command added where there is no /usr/bin), which runs whatever PATH says.
+    /// </summary>
     internal bool IsUnfiled(string name) => this._commands.ContainsKey(name) && !name.Contains('/') && !this.Fs.IsFile("/usr/bin/" + name) && !this.Fs.IsFile("/bin/" + name);
 
-    /// <summary>The registered command a program file stands for, or null when <paramref name="path"/> is not one of the stubs.</summary>
+    /// <summary>
+    /// Returns the registered command a program file stands for, or <see langword="null"/> when <paramref name="path"/> is not
+    /// one of the stubs.
+    /// </summary>
     internal string? StubCommand(string path)
     {
         var abs = this.ResolvePath(path);
@@ -396,15 +416,23 @@ public sealed partial class Shell
         return this._commands.ContainsKey(name) ? name : null;
     }
 
-    /// <summary>Where PATH would have <paramref name="name"/>, directory by directory, as written; an empty entry is the cwd, and a
-    /// leading ~ is expanded as bash does during the search.
-    /// A wholly empty PATH searches the cwd for the bare name, which bash runs as typed and leaves out of the hash table.</summary>
+    /// <summary>
+    /// Lists where PATH would have <paramref name="name"/>, directory by directory, as written. An empty entry is the working
+    /// directory, and a leading ~ is expanded as bash does during the search.
+    /// </summary>
+    /// <remarks>
+    /// A PATH that is wholly empty searches the working directory for the bare name, which bash runs as typed and leaves out of
+    /// the hash table.
+    /// </remarks>
     private IEnumerable<string> PathCandidates(string name) =>
         this.Environment.GetValueOrDefault("PATH", "") == "" ? [name] : this.Environment.GetValueOrDefault("PATH", "").Split(':').Select(d => this.TildePrefix(d) is { } t ? t.Home + d[t.Length..] : d)
             .Select(d => d.Length == 0 ? "./" + name : d.TrimEnd('/') + "/" + name);
 
-    /// <summary>PATH search as bash does it: the first executable regular file named <paramref name="name"/> in a directory the
-    /// agent can search, else the first one that isn't executable (running it says "Permission denied"), else null.</summary>
+    /// <summary>
+    /// Searches PATH as bash does. Returns the first executable regular file named <paramref name="name"/> in a directory the
+    /// agent can search; failing that, the first such file that isn't executable (running it says "Permission denied");
+    /// otherwise <see langword="null"/>.
+    /// </summary>
     internal string? SearchPath(string name)
     {
         string? denied = null;
@@ -426,11 +454,15 @@ public sealed partial class Shell
         return denied;
     }
 
-    /// <summary>`type -a`, `which -a`: every executable regular file named <paramref name="name"/> on PATH.</summary>
+    /// <summary>
+    /// Lists every executable regular file named <paramref name="name"/> on PATH, for <c>type -a</c> and <c>which -a</c>.
+    /// </summary>
     internal IEnumerable<string> SearchPathAll(string name) =>
         this.PathCandidates(name).Where(p => this.ResolvePath(p) is var abs && this.Fs.IsFile(abs) && this.Fs.CanExecute(abs));
 
-    /// <summary>The hash table's entry for <paramref name="name"/>, counting a hit; the table empties first if PATH changed.</summary>
+    /// <summary>
+    /// Returns the hash table's entry for <paramref name="name"/> and counts a hit. The table is emptied first if PATH changed.
+    /// </summary>
     internal string? HashLookup(string name)
     {
         this.SyncHashed();
@@ -449,8 +481,10 @@ public sealed partial class Shell
         if (path != this._hashedFor) { this.Hashed.Clear(); this._hashedFor = path; }
     }
 
-    /// <summary>`type`, `command -v`: the program <paramref name="name"/> runs, from the hash table (counting a hit) or PATH; an
-    /// app command with no program file is reported in /usr/bin as before.</summary>
+    /// <summary>
+    /// Finds the program <paramref name="name"/> runs, for <c>type</c> and <c>command -v</c>, from the hash table (counting a
+    /// hit) or from PATH. An app command with no program file is reported in /usr/bin, as before.
+    /// </summary>
     internal (string Path, bool Hashed)? Locate(string name)
     {
         if (name.Contains('/'))
@@ -471,7 +505,9 @@ public sealed partial class Shell
         return this.IsAppOnly(name) ? ("/usr/bin/" + name, false) : null;
     }
 
-    /// <summary>`type -a`, `which`: every program file <paramref name="name"/> could run, in PATH order.</summary>
+    /// <summary>
+    /// Lists every program file <paramref name="name"/> could run, in PATH order, for <c>type -a</c> and <c>which</c>.
+    /// </summary>
     internal List<string> LocateAll(string name)
     {
         if (name.Contains('/'))
@@ -488,7 +524,10 @@ public sealed partial class Shell
         return all;
     }
 
-    /// <summary>A command the host registered without a program file (not a built-in that only lives in the shell, like hash or time).</summary>
+    /// <summary>
+    /// Returns whether <paramref name="name"/> is a command the host registered without a program file (as opposed to a
+    /// built-in that lives only in the shell, like hash or time).
+    /// </summary>
     internal bool IsAppOnly(string name) =>
         this.IsUnfiled(name) && !(CommandSpec.Commands.TryGetValue(name, out var c) && (c.ShellBuiltin || !c.ProgramFile) && this.IsBuiltin(name));
 
@@ -516,7 +555,7 @@ public sealed partial class Shell
         {
             this._errWhere.RemoveAt(this._errWhere.Count - 1);
             this._lineno = line;
-            // shadowed values come back without passing ChargeVariable, so they count again
+            // Shadowed values come back without passing through ChargeVariable, so they are counted again.
             foreach (var (k, v) in this._localArrays.Pop())
             {
                 if (v == null) { this.Arrays.Remove(k); } else { this.Arrays[k] = v; this._variableChars += v.Items.Sum(e => (long)e.Key.Length + e.Value.Length); }
@@ -537,7 +576,7 @@ public sealed partial class Shell
             this.Positional = savedPos;
             this._funcNames.RemoveAt(this._funcNames.Count - 1);
         }
-        // a RETURN trap set inside the function runs as it returns
+        // A RETURN trap set inside the function runs as the function returns.
         if (this.Traps.TryGetValue("RETURN", out var trap) && trap != onReturn && trap.Length > 0)
         {
             this.Traps.Remove("RETURN");
@@ -548,13 +587,19 @@ public sealed partial class Shell
 
     internal bool InFunction => this._locals.Count > 0;
 
-    /// <summary>True for a built-in command (not one the app registered or replaced).</summary>
+    /// <summary>
+    /// Returns whether <paramref name="name"/> is a built-in command, not one the app registered or replaced.
+    /// </summary>
     internal bool IsBuiltin(string name) => this._builtinNames?.Contains(name) == true;
 
-    /// <summary>set -x: an argument as bash traces it, quoted only when it needs to be.</summary>
+    /// <summary>
+    /// Formats an argument as bash's <c>set -x</c> traces it, quoted only when it needs to be.
+    /// </summary>
     private static string TraceQuote(string s) => s.Length > 0 && s.All(ch => char.IsAsciiLetterOrDigit(ch) || "_./=:,+@%^-".Contains(ch)) ? s : QuoteValue(s);
 
-    /// <summary>${x@Q}: single quotes, or $'...' when the text holds control characters.</summary>
+    /// <summary>
+    /// Quotes a value as <c>${x@Q}</c> does: in single quotes, or as <c>$'...'</c> when the text holds control characters.
+    /// </summary>
     internal static string QuoteValue(string s) =>
         s.Any(ch => ch < 32 || ch == 127) ? Printf.ShellQuote(s) : "'" + s.Replace("'", "'\\''") + "'";
 }

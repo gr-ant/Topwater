@@ -13,14 +13,20 @@ using System.Text.RegularExpressions;
 namespace Topwater;
 
 /// <summary>
-/// tar, gzip/gunzip/zcat, zip/unzip over the virtual filesystem. Archive bytes cross pipes and redirects as <see cref="ByteText"/>.
-/// Archives are untrusted: extraction never leaves the target directory (no `..`, absolute names are made relative, nothing is
-/// written under or hard-linked through a symbolic link the archive made, hard links only reach entries already there), and every extraction or
-/// decompression stops with an error past <see cref="ShellOptions.MaxExtractBytes"/> / <see cref="ShellOptions.MaxExtractEntries"/>.
+/// The archive commands: <c>tar</c>, <c>gzip</c>/<c>gunzip</c>/<c>zcat</c> and <c>zip</c>/<c>unzip</c>, over the virtual file
+/// system. Archive bytes cross pipes and redirects as <see cref="ByteText"/>.
 /// </summary>
+/// <remarks>
+/// Archives are untrusted. Extraction never leaves the target directory: <c>..</c> is refused, absolute names are made relative,
+/// nothing is written under or hard-linked through a symbolic link the archive made, and hard links only reach entries already
+/// there. Every extraction or decompression stops with an error past <see cref="ShellOptions.MaxExtractBytes"/> or
+/// <see cref="ShellOptions.MaxExtractEntries"/>.
+/// </remarks>
 internal static partial class Builtins
 {
-    /// <summary>What one extraction or decompression may still produce.</summary>
+    /// <summary>
+    /// Tracks what one extraction or decompression may still produce.
+    /// </summary>
     private sealed class ExtractBudget(ShellOptions o, int exitCode)
     {
         private long _bytes = o.MaxExtractBytes;
@@ -54,8 +60,10 @@ internal static partial class Builtins
             return ms.ToArray();
         }
 
-        /// <summary>Refuses a zip that states or holds more entries than one extraction may have, before the zip
-        /// reader builds an object for every entry (a disk of 47-byte directory records holds millions).</summary>
+        /// <summary>
+        /// Refuses a zip that states or holds more entries than one extraction may have, before the zip reader builds an
+        /// object for every entry (a disk of 47-byte directory records holds millions of them).
+        /// </summary>
         public void ZipEntries(MemoryStream zip)
         {
             if (ShellSnapshot.ZipEntryCount(zip, o.MaxExtractEntries) <= o.MaxExtractEntries)
@@ -81,7 +89,10 @@ internal static partial class Builtins
         return ms.ToArray();
     }
 
-    /// <summary>Decompresses gzip data (all members); null with <paramref name="error"/> set (gzip's wording) if it's corrupt.</summary>
+    /// <summary>
+    /// Decompresses gzip data, all members included. Returns <see langword="null"/>, with <paramref name="error"/> set
+    /// to gzip's wording, when the data is corrupt.
+    /// </summary>
     private static byte[]? GunzipBytes(byte[] data, ExtractBudget budget, out string error)
     {
         error = "";
@@ -89,7 +100,7 @@ internal static partial class Builtins
         {
             using var z = new GZipStream(new MemoryStream(data), CompressionMode.Decompress);
             var plain = budget.Read(z);
-            // GZipStream returns what it has for a cut-off stream; a complete one ends with its last member's CRC-32 and size
+            // GZipStream returns what it has for a cut-off stream; a complete one ends with its last member's CRC-32 and size.
             if (data.Length >= 18 && BitConverter.ToUInt32(data, data.Length - 4) is var n && n <= plain.Length
                 && Crc32(plain.AsSpan(plain.Length - (int)n)) == BitConverter.ToUInt32(data, data.Length - 8))
             {
@@ -125,7 +136,9 @@ internal static partial class Builtins
         return ~c;
     }
 
-    /// <summary>Header plus trailer bytes of a gzip member, which gzip leaves out of its ratio.</summary>
+    /// <summary>
+    /// Counts the header and trailer bytes of a gzip member, which gzip leaves out of its ratio.
+    /// </summary>
     private static int GzipOverhead(byte[] d)
     {
         int flags = d.Length > 3 ? d[3] : 0, i = 10;
@@ -157,7 +170,10 @@ internal static partial class Builtins
 
     private static void WriteBytes(TextWriter w, byte[] data) => w.Write(ByteText.Decode(data));
 
-    /// <summary>The leading part GNU tar strips from a member name: leading slashes, or everything through the last `..`.</summary>
+    /// <summary>
+    /// Gets the leading part GNU tar strips from a member name: leading slashes, or everything through the last
+    /// <c>..</c>.
+    /// </summary>
     private static string TarPrefix(string name)
     {
         int cut = 0;
@@ -186,8 +202,10 @@ internal static partial class Builtins
         return name[..cut];
     }
 
-    /// <summary>--exclude: a pattern (whose * also matches /) against the whole name or any run of its components, so `sub`
-    /// leaves out d/sub and everything under it.</summary>
+    /// <summary>
+    /// Applies <c>--exclude</c>: matches a pattern (whose <c>*</c> also matches <c>/</c>) against the whole name or any run
+    /// of its components, so <c>sub</c> leaves out <c>d/sub</c> and everything under it.
+    /// </summary>
     private static bool TarExcluded(string name, List<Regex> patterns)
     {
         var parts = name.Split('/', StringSplitOptions.RemoveEmptyEntries);
@@ -205,7 +223,10 @@ internal static partial class Builtins
         return false;
     }
 
-    /// <summary>--transform: each s/REGEX/REPLACEMENT/FLAGS (any delimiter, several joined by ;) as (regex, replacement, all, nth).</summary>
+    /// <summary>
+    /// Parses <c>--transform</c>: each <c>s/REGEX/REPLACEMENT/FLAGS</c> (with any delimiter, several joined by <c>;</c>)
+    /// becomes a (regex, replacement, all, nth) rule.
+    /// </summary>
     private static List<(Regex Rx, string Repl, bool All, int Nth)> TarTransforms(IReadOnlyList<string> exprs)
     {
         ShellException Bad(string key, params (string, string)[] values) =>
@@ -263,7 +284,7 @@ internal static partial class Builtins
                     {
                         digits += c;
                     }
-                    else if ("gixsSrRhH".Contains(c)) // s/r/h (which names it applies to) are accepted; it applies to all
+                    else if ("gixsSrRhH".Contains(c)) // The s, r and h flags (which names a rule applies to) are accepted; it applies to all.
                     {
                         all |= c == 'g';
                         icase |= c == 'i';
@@ -293,7 +314,10 @@ internal static partial class Builtins
         return rules;
     }
 
-    /// <summary>Applies the --transform rules in order. In a replacement &amp; is the match, \N a group, \&amp; a plain &amp;.</summary>
+    /// <summary>
+    /// Applies the <c>--transform</c> rules in order. In a replacement, <c>&amp;</c> is the match, <c>\N</c> a group and
+    /// <c>\&amp;</c> a plain <c>&amp;</c>.
+    /// </summary>
     private static string TarRename(string name, List<(Regex Rx, string Repl, bool All, int Nth)> rules)
     {
         static string Expand(Match m, string repl)
@@ -326,7 +350,10 @@ internal static partial class Builtins
         return name;
     }
 
-    /// <summary>--owner/--group NAME[:ID]: (id, name); a bare number is an id, a bare name gets its id when known.</summary>
+    /// <summary>
+    /// Parses <c>--owner</c> or <c>--group</c> <c>NAME[:ID]</c> into an id and a name. A bare number is an id, and a bare
+    /// name gets its id when that is known.
+    /// </summary>
     private static (int Id, string Name) TarIds(string? value, string user, string fatal)
     {
         if (value == null)
@@ -347,7 +374,7 @@ internal static partial class Builtins
         {
             return (known.GetValueOrDefault(name, 1000), name);
         }
-        // shortcut: ids past 7 octal digits are refused (GNU tar stores them in base 256)
+        // shortcut: Ids past 7 octal digits are refused (GNU tar stores them in base 256).
         if (!Digits(ident) || ident.TrimStart('0').Length > 7 || int.Parse(ident, CultureInfo.InvariantCulture) > 0x1FFFFF)
         {
             throw new ShellException(CommandSpec.Message("tar", "badId", ("value", ident)) + "\ntar: " + fatal, 2);
@@ -379,7 +406,7 @@ internal static partial class Builtins
         var args = ctx.Args.ToList();
         if (args.Count > 0 && args[0].Length > 0 && args[0][0] != '-')
         {
-            // old style: `tar czf out.tgz dir`, where f and C take the words after the bundle, in order
+            // The old style, as in `tar czf out.tgz dir`, where f and C take the words after the bundle, in order.
             var bundle = args[0];
             var rest = args.Skip(1).ToList();
             args = [];
@@ -419,7 +446,7 @@ internal static partial class Builtins
         var fs = ctx.Fs;
         string Fatal(string msg) => msg + "\ntar: " + CommandSpec.Message("tar", "unrecoverable");
         var dir = ctx.ResolvePath(a.Value('C') ?? ".");
-        // without -C the working directory is only needed for relative names, so a deleted one still lists /abs.tar
+        // Without -C the working directory is only needed for relative names, so a deleted one still lists /abs.tar.
         if (a.Value('C') is { } cdir && !fs.IsDirectory(dir))
         {
             throw new ShellException(Fatal(CommandSpec.Message("tar", "cannotOpen", ("file", cdir), ("errno", fs.Exists(dir) ? "Not a directory" : fs.WhyMissing(dir)))), 2);
@@ -451,7 +478,7 @@ internal static partial class Builtins
             var verbose = archive == "-" ? ctx.Stderr : ctx.Stdout;
             var ms = new MemoryStream();
             bool stripped = false;
-            var linked = new List<(string Path, string Member)>(); // files with several names already stored
+            var linked = new List<(string Path, string Member)>(); // Files with several names that are already stored.
             var unrecoverable = CommandSpec.Message("tar", "unrecoverable");
             var owner = TarIds(a.Value('\u0003'), ctx.Shell.Options.User, unrecoverable);
             var group = TarIds(a.Value('\u0004'), ctx.Shell.Options.User, unrecoverable);
@@ -461,7 +488,7 @@ internal static partial class Builtins
                 {
                     if (path == archivePath)
                     {
-                        return; // the archive itself, as GNU tar skips it
+                        return; // The archive itself, which GNU tar also skips.
                     }
 
                     if (excludes.Count > 0 && TarExcluded(name, excludes))
@@ -477,12 +504,12 @@ internal static partial class Builtins
 
                     try
                     {
-                        var st = fs.Stat(path, follow: false); // a symbolic link is stored as one, never followed
+                        var st = fs.Stat(path, follow: false); // A symbolic link is stored as a link, never followed.
                         if (st.IsDirectory)
                         {
                             member = member.TrimEnd('/') + "/";
                         }
-                        // a file with several names: the first goes in whole, later ones as links to it
+                        // For a file with several names, the first goes in whole and later ones as links to it.
                         var first = st.Links > 1 && !st.IsDirectory ? linked.FirstOrDefault(l => fs.SameFile(l.Path, path, follow: false)).Member : null;
                         var type = st.IsDirectory ? TarEntryType.Directory : first != null ? TarEntryType.HardLink : st.IsSymlink ? TarEntryType.SymbolicLink : TarEntryType.RegularFile;
                         int uid = st.Owner == "root" ? 0 : 1000, gid = uid;
@@ -558,7 +585,7 @@ internal static partial class Builtins
                     }
                 }
             }
-            ms.SetLength(Math.Max(1, (ms.Length + 10239) / 10240) * 10240); // GNU tar's default blocking factor: 20 records
+            ms.SetLength(Math.Max(1, (ms.Length + 10239) / 10240) * 10240); // GNU tar's default blocking factor of 20 records.
             var bytes = a.Has('z') ? GzipBytes(ms.ToArray(), CompressionLevel.Optimal) : ms.ToArray();
             if (archivePath == null)
             {
@@ -608,7 +635,7 @@ internal static partial class Builtins
         }
 
         var budget = new ExtractBudget(ctx.Shell.Options, 2);
-        var made = new HashSet<string>(StringComparer.Ordinal); // symbolic links this extraction created
+        var made = new HashSet<string>(StringComparer.Ordinal); // The symbolic links this extraction created.
         bool ThroughMadeLink(string path)
         {
             for (var p = VirtualFileSystem.GetParent(path); p.Length > dir.Length && p != "/"; p = VirtualFileSystem.GetParent(p))
@@ -624,8 +651,8 @@ internal static partial class Builtins
         var wanted = a.Positional.Select(p => p.TrimEnd('/')).ToList();
         var found = new bool[wanted.Count];
         var announced = new HashSet<string>();
-        // a --transform result, with any leading / or ../ it produced stripped (and said once), as GNU tar does: the check
-        // against leaving the target directory runs on the name that is written
+        // A --transform result has any leading / or ../ it produced stripped (and reported once), as GNU tar does, so the
+        // check against leaving the target directory runs on the name that is written.
         string[] Renamed(string name, string key)
         {
             var output = rules.Count > 0 ? TarRename(name, rules) : name;
@@ -656,7 +683,7 @@ internal static partial class Builtins
 
             if (e.EntryType == TarEntryType.GlobalExtendedAttributes)
             {
-                continue; // pax global header (git archive): metadata only
+                continue; // A pax global header (from git archive) holds metadata only.
             }
 
             budget.Entry();
@@ -706,7 +733,7 @@ internal static partial class Builtins
                 var (uname, gname) = e is PosixTarEntry p ? (p.UserName, p.GroupName) : ("", "");
                 var ug = numeric ? $"{e.Uid.ToString(CultureInfo.InvariantCulture)}/{e.Gid.ToString(CultureInfo.InvariantCulture)}" : $"{(uname is "" ? e.Uid.ToString(CultureInfo.InvariantCulture) : uname)}/{(gname is "" ? e.Gid.ToString(CultureInfo.InvariantCulture) : gname)}";
                 var size = (isFile ? e.Length : 0).ToString(CultureInfo.InvariantCulture);
-                ugWidth = Math.Max(ugWidth, ug.Length + 1 + size.Length); // grows like GNU tar's, so later columns stay aligned
+                ugWidth = Math.Max(ugWidth, ug.Length + 1 + size.Length); // Grows as GNU tar's does, so later columns stay aligned.
                 var link = e.EntryType switch { TarEntryType.SymbolicLink => " -> " + e.LinkName, TarEntryType.HardLink => " link to " + e.LinkName[linkPrefix.Length..], _ => "" };
                 ctx.Stdout.WriteLine($"{type}{VirtualFileSystem.FormatMode(false, (int)e.Mode)[1..]} {ug}{size.PadLeft(ugWidth - ug.Length)} {e.ModificationTime.UtcDateTime:yyyy-MM-dd HH:mm} {name}{link}");
                 continue;
@@ -749,8 +776,8 @@ internal static partial class Builtins
                 {
                     info.WriteLine(name);
                 }
-                // like GNU tar's placeholders for links: nothing lands under (or links to something under) a symbolic link this
-                // archive made, so a crafted member can't use one to write outside the target directory
+                // Like GNU tar's placeholders for links: nothing lands under (or links to something under) a symbolic link this
+                // archive made, so a crafted member can't use one to write outside the target directory.
                 if (ThroughMadeLink(target))
                 {
                     throw new ShellException($"{target}: Not a directory");
@@ -758,30 +785,30 @@ internal static partial class Builtins
 
                 if (!fs.IsDirectory(dir))
                 {
-                    throw new ShellException($"{target}: No such file or directory"); // the working directory was deleted
+                    throw new ShellException($"{target}: No such file or directory"); // The working directory was deleted.
                 }
 
                 if (e.EntryType != TarEntryType.Directory && fs.Exists(target, follow: false) && !fs.IsDirectory(target, follow: false))
                 {
-                    fs.Delete(target); // a member replaces what is there, never writes through a link
+                    fs.Delete(target); // A member replaces what is there and never writes through a link.
                 }
 
                 switch (e.EntryType)
                 {
                     case TarEntryType.Directory:
-                        fs.CreateDirectory(target, parents: true); // shortcut: the archived directory mode isn't restored, so read-only dirs can't block their own contents
+                        fs.CreateDirectory(target, parents: true); // shortcut: The archived directory mode isn't restored, so read-only directories can't block their own contents.
                         break;
                     case TarEntryType.RegularFile or TarEntryType.V7RegularFile or TarEntryType.ContiguousFile:
                         var bytes = e.DataStream == null ? [] : budget.Read(e.DataStream);
                         fs.CreateDirectory(VirtualFileSystem.GetParent(target), parents: true);
                         fs.WriteAllBytes(target, bytes);
-                        fs.Chmod(target, (int)e.Mode & 0x1FF & ~fs.Umask); // shortcut: no -p, so the umask always applies, as for a non-root user
+                        fs.Chmod(target, (int)e.Mode & 0x1FF & ~fs.Umask); // shortcut: There is no -p, so the umask always applies, as for a non-root user.
                         fs.SetModifiedTime(target, e.ModificationTime.UtcDateTime);
                         break;
                     case TarEntryType.HardLink:
                         var linkParts = e.LinkName[linkPrefix.Length..].Split('/', StringSplitOptions.RemoveEmptyEntries);
                         var linkTarget = VirtualFileSystem.Normalize(dir, string.Join('/', Renamed(string.Join('/', linkParts.Skip(strip)), "removingLeadingLink")));
-                        // only to a file this archive (or the target dir) already holds, never through a link it made
+                        // Only to a file this archive (or the target directory) already holds, never through a link it made.
                         if (linkParts.Length <= strip || !fs.Exists(linkTarget, follow: false) || fs.IsDirectory(linkTarget, follow: false) || linkTarget == target || ThroughMadeLink(linkTarget))
                         {
                             Fail(CommandSpec.Message("tar", "cannotHardLink", ("name", name), ("target", string.Join('/', linkParts))));
@@ -876,7 +903,7 @@ internal static partial class Builtins
             }
             if (!IsGzip(data))
             {
-                if (a.Has('f') && toStdout) { WriteBytes(ctx.Stdout, data); continue; } // gzip -dcf passes plain data through
+                if (a.Has('f') && toStdout) { WriteBytes(ctx.Stdout, data); continue; } // gzip -dcf passes plain data through.
                 NotGzip(shown);
                 continue;
             }
@@ -916,7 +943,7 @@ internal static partial class Builtins
 
         return code;
 
-        // writes the result next to the source with its mode and time, and removes the source unless -k
+        // Writes the result next to the source with its mode and time, and removes the source unless -k is given.
         void Replace(string from, string to, byte[] bytes)
         {
             var st = fs.Stat(from);
@@ -959,15 +986,15 @@ internal static partial class Builtins
         try
         {
             using var zip = new ZipArchive(ms, ZipArchiveMode.Update, leaveOpen: true);
-            var walking = new HashSet<string>(StringComparer.Ordinal); // real paths of the directories being added
+            var walking = new HashSet<string>(StringComparer.Ordinal); // The real paths of the directories being added.
             void Add(string name, string path)
             {
                 if (path == archivePath || !fs.Exists(path))
                 {
-                    return; // a dangling link has nothing to store
+                    return; // A dangling link has nothing to store.
                 }
 
-                ctx.CancellationToken.ThrowIfCancellationRequested(); // following links, -r can walk far more than the tree: the call's time limit
+                ctx.CancellationToken.ThrowIfCancellationRequested(); // Following links, -r can walk far more than the tree, so honour the call's time limit.
                 var st = fs.Stat(path);
                 var entryName = string.Join('/', name.Split('/').Where(p => p is not ("" or "."))) + (st.IsDirectory ? "/" : "");
                 if (entryName != "/")
@@ -993,7 +1020,7 @@ internal static partial class Builtins
                 }
                 if (st.IsDirectory && (a.Has('r') || entryName == "/"))
                 {
-                    // zip follows links to directories: one leading back up the tree would never end
+                    // zip follows links to directories, and one leading back up the tree would never end.
                     if (fs.RealPath(path, out _) is not { } real || !walking.Add(real))
                     {
                         return;
@@ -1181,7 +1208,7 @@ internal static partial class Builtins
                         {
                             continue;
                         }
-                        // shortcut: no interactive stdin, so the prompt always reads EOF, as unzip does with </dev/null
+                        // shortcut: There is no interactive stdin, so the prompt always reads EOF, as unzip does with </dev/null.
                         ctx.Stderr.WriteLine(CommandSpec.Message("unzip", "replacePrompt", ("file", shown)));
                         none = true;
                         code = Math.Max(code, 1);
@@ -1195,7 +1222,7 @@ internal static partial class Builtins
                         fs.Chmod(target, mode);
                     }
 
-                    fs.SetModifiedTime(target, DateTime.SpecifyKind(e.LastWriteTime.DateTime, DateTimeKind.Utc)); // zip and this machine both keep UTC clock digits
+                    fs.SetModifiedTime(target, DateTime.SpecifyKind(e.LastWriteTime.DateTime, DateTimeKind.Utc)); // Both zip and this machine keep UTC clock digits.
                     if (!quiet)
                     {
                         ctx.Stdout.WriteLine($"{(e.CompressedLength == e.Length ? " extracting" : "  inflating")}: {shown,-22}  ");

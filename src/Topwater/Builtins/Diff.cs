@@ -1,6 +1,7 @@
 // Copyright (c) Grant Miller. Licensed under the MIT License.
 
-// diff: the line diff engine and its output formats (the command is registered with the text commands). See docs/architecture.md.
+// The diff command: its line diff engine and output formats. The command itself is registered with the text commands.
+// See docs/architecture.md.
 
 using System;
 using System.Collections.Generic;
@@ -35,7 +36,7 @@ internal static class Diff
         {
             return Dirs(ctx, a, an, bn, 0);
         }
-        // a directory and a file: compare the file with the one of the same name in the directory
+        // With a directory and a file, compare the file with the file of the same name inside the directory.
         if (IsDir(an))
         {
             an = Join(an, VirtualFileSystem.GetName(bn));
@@ -50,12 +51,15 @@ internal static class Diff
 
     private static string Join(string dir, string name) => dir.EndsWith('/') ? dir + name : dir + "/" + name;
 
-    /// <summary>Two directories: entries only one side has, then each common one in name order (subdirectories with -r).</summary>
+    /// <summary>
+    /// Compares two directories: it reports entries that only one side has, then compares each common entry in name order,
+    /// descending into subdirectories with <c>-r</c>.
+    /// </summary>
     private static int Dirs(CommandContext ctx, Args a, string an, string bn, int depth)
     {
         if (depth > 64)
         {
-            throw new ShellException(CommandSpec.Message("diff", "tooLarge"), 2); // shortcut: a symlink loop ends here, not with GNU's loop message
+            throw new ShellException(CommandSpec.Message("diff", "tooLarge"), 2); // shortcut: A symlink loop ends here, not with GNU's loop message.
         }
 
         var fs = ctx.Fs;
@@ -100,7 +104,9 @@ internal static class Diff
         return code;
     }
 
-    /// <summary>The line GNU diff prints before each differing pair in a directory: the options as typed, then both names.</summary>
+    /// <summary>
+    /// Builds the line GNU diff prints before each differing pair in a directory: the options as typed, then both names.
+    /// </summary>
     private static string Header(CommandContext ctx, Args a, string x, string y)
     {
         var options = ctx.Args.ToList();
@@ -176,7 +182,12 @@ internal static class Diff
         return 1;
     }
 
-    /// <summary>LCS diff. shortcut: O(n*m) memory; switch to Myers if agents diff large files.</summary>
+    /// <summary>
+    /// Computes a longest-common-subsequence diff of two lists of lines.
+    /// </summary>
+    /// <remarks>
+    /// shortcut: This takes O(n*m) memory; switch to Myers' algorithm if agents diff large files.
+    /// </remarks>
     private static List<(Op Op, int A, int B)> Compute(List<string> x, List<string> y)
     {
         if ((long)x.Count * y.Count > 25_000_000)
@@ -210,7 +221,7 @@ internal static class Diff
                 ops.Add((Op.Delete, a++, b));
             }
         }
-        // emit deletions before insertions inside each change block, like GNU diff
+        // Put deletions before insertions inside each change block, as GNU diff does.
         for (int i = 0; i < ops.Count;)
         {
             if (ops[i].Item1 == Op.Equal) { i++; continue; }
@@ -297,7 +308,7 @@ internal static class Diff
             var hunk = ops.GetRange(start, end - start);
             int aLen = hunk.Count(o => o.Op != Op.Insert), bLen = hunk.Count(o => o.Op != Op.Delete);
             int aStart = hunk.Min(o => o.A) + (aLen > 0 ? 1 : 0), bStart = hunk.Min(o => o.B) + (bLen > 0 ? 1 : 0);
-            static string Range(int start, int len) => len == 1 ? $"{start}" : $"{start},{len}"; // GNU leaves out a count of 1
+            static string Range(int start, int len) => len == 1 ? $"{start}" : $"{start},{len}"; // GNU leaves out a count of 1.
             w.WriteLine($"@@ -{Range(aStart, aLen)} +{Range(bStart, bLen)} @@");
             foreach (var o in hunk)
             {

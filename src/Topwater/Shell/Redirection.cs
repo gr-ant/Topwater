@@ -1,6 +1,6 @@
 // Copyright (c) Grant Miller. Licensed under the MIT License.
 
-// Shell: redirections, file descriptors and the output writers. See docs/architecture.md.
+// The shell's redirections, file descriptors and output writers. See docs/architecture.md.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -17,11 +17,14 @@ public sealed partial class Shell
 {
     // ---------- writers ----------
 
-    /// <summary>Buffers a command's output (a pipeline stage, $(...), the call's stdout); past the string limit the call stops.</summary>
+    /// <summary>
+    /// Buffers a command's output (a pipeline stage, <c>$(...)</c>, or the call's standard output). Writing past the string limit
+    /// stops the call.
+    /// </summary>
     internal class CappedWriter(Shell shell, long? limit = null) : StringWriter
     {
         private readonly long _limit = limit ?? shell.Options.MaxStringBytes;
-        protected Shell Owner => shell; // for subclasses, so they don't capture the shell a second time
+        protected Shell Owner => shell; // Lets subclasses reach the shell without capturing it a second time.
         protected virtual void Full() => throw shell.TooLarge("output", "write to a file in smaller pieces or filter earlier in the pipeline");
         private void Check(long adding)
         {
@@ -39,7 +42,10 @@ public sealed partial class Shell
         public override void WriteLine(StringBuilder? value) { this.Check((value?.Length ?? 0) + this.CoreNewLine.Length); base.WriteLine(value); }
     }
 
-    /// <summary>A redirect's file: buffered, but written through every megabyte, so the filesystem's cap (not the string limit) bounds it.</summary>
+    /// <summary>
+    /// The file a redirect writes to. It is buffered but written through every megabyte, so the file system's cap, not the string
+    /// limit, bounds it.
+    /// </summary>
     private sealed class FileSink(Shell shell, string path) : CappedWriter(shell, 1 << 20)
     {
         public string Path { get; } = path;
@@ -47,19 +53,21 @@ public sealed partial class Shell
         protected override void Full()
         {
             var text = this.ToString();
-            this.GetStringBuilder().Clear(); // dropped even if the disk is full, so a loop writing to a full disk doesn't grow the buffer
+            this.GetStringBuilder().Clear(); // Dropped even when the disk is full, so a loop writing to a full disk doesn't grow the buffer.
             this.Owner.Fs.AppendAllText(this.Path, text);
         }
 
         public override void Write(string? value)
         {
             if (value is not { Length: >= 1 << 20 }) { base.Write(value); return; }
-            this.Full(); // a big write (cat of a big file) goes straight to the file instead of through the buffer
+            this.Full(); // A big write (such as cat of a big file) goes straight to the file instead of through the buffer.
             this.Owner.Fs.AppendAllText(this.Path, value);
         }
     }
 
-    /// <summary>A file opened by `exec >file`: written through, so later commands in the same call can read it.</summary>
+    /// <summary>
+    /// A file opened by <c>exec &gt;file</c>. It is written through, so later commands in the same call can read it.
+    /// </summary>
     private sealed class FileAppender(VirtualFileSystem fs, string path) : TextWriter
     {
         public override Encoding Encoding => Encoding.UTF8;
@@ -74,7 +82,9 @@ public sealed partial class Shell
         public override void Write(char[] buffer, int index, int count) => this.Write(new string(buffer, index, count));
     }
 
-    /// <summary>A shell's stdout or stderr as `exec` sees it: what it points at can be changed for the rest of the shell.</summary>
+    /// <summary>
+    /// A shell's standard output or standard error as <c>exec</c> sees it. What it points at can be changed for the rest of the shell.
+    /// </summary>
     internal sealed class SwitchWriter(TextWriter target) : TextWriter
     {
         public TextWriter Target { get; set; } = target;
@@ -105,7 +115,7 @@ public sealed partial class Shell
                             : throw new ShellException(CommandSpec.Format(CommandSpec.Diagnostics.RedirectFailed, ("target", target), ("reason", int.TryParse(target, out _) ? CommandSpec.Errno.EBADF : CommandSpec.Diagnostics.AmbiguousRedirect)));
                         io = WithFd(io, r.Fd, dup);
                         break;
-                    default: // > >> >| &> &>>
+                    default: // Covers >, >>, >|, &> and &>>.
                         var w = await this.OpenOutputAsync(r, io, ct, path => { var sink = new FileSink(this, path); sinks.Add(sink); return sink; }).ConfigureAwait(false);
                         io = r.Op.StartsWith('&') ? io with { Out = w, Err = w } : WithFd(io, r.Fd, w);
                         break;
@@ -139,7 +149,10 @@ public sealed partial class Shell
         catch (ShellException e) { throw new ShellException($"{target}: {e.Message[(e.Message.LastIndexOf(": ", StringComparison.Ordinal) + 2)..]}"); }
     }
 
-    /// <summary>The writer for > >> >| &amp;> &amp;>>: /dev/null, /dev/stdout, /dev/stderr, or a file made by <paramref name="open"/>.</summary>
+    /// <summary>
+    /// Opens the writer for <c>&gt;</c>, <c>&gt;&gt;</c>, <c>&gt;|</c>, <c>&amp;&gt;</c> or <c>&amp;&gt;&gt;</c>: /dev/null,
+    /// /dev/stdout, /dev/stderr, or a file made by <paramref name="open"/>.
+    /// </summary>
     private async Task<TextWriter> OpenOutputAsync(Redirect r, Io io, CancellationToken ct, Func<string, TextWriter> open)
     {
         var target = await this.ExpandSingleAsync(r.Target!, io, ct).ConfigureAwait(false);
@@ -180,12 +193,15 @@ public sealed partial class Shell
             {
                 this.Fs.WriteAllText(path, "");
             }
-        } // truncate on open, like bash
+        } // Truncate on open, as bash does.
         catch (ShellException e) { throw new ShellException($"{target}: {e.Message[(e.Message.LastIndexOf(": ", StringComparison.Ordinal) + 2)..]}"); }
         return open(path);
     }
 
-    /// <summary>What fd n refers to: 0 a StdinBuffer, 1 and 2 writers, 3+ whatever `exec` or this command opened; null if closed.</summary>
+    /// <summary>
+    /// Gets what file descriptor <paramref name="n"/> refers to: a <see cref="StdinBuffer"/> for 0, writers for 1 and 2, and for 3 or
+    /// more whatever <c>exec</c> or this command opened. Returns <see langword="null"/> when the descriptor is closed.
+    /// </summary>
     private object? Descriptor(int n, Io io) => n switch
     {
         0 => io.Stdin,
@@ -195,10 +211,17 @@ public sealed partial class Shell
     };
 
     /// <summary>
-    /// `exec` with only redirections: they last for the rest of the shell. fds 1 and 2 are retargeted through the
-    /// SwitchWriter each (sub)shell starts with; files opened this way are written through as text arrives.
-    /// shortcut: inside a command that has its own redirections (`{ exec >f; } 2>x`) the change is ignored.
+    /// Runs <c>exec</c> with only redirections, which then last for the rest of the shell.
     /// </summary>
+    /// <remarks>
+    /// <para>
+    /// File descriptors 1 and 2 are retargeted through the <see cref="SwitchWriter"/> that each shell or subshell starts with. Files
+    /// opened this way are written through as text arrives.
+    /// </para>
+    /// <para>
+    /// shortcut: Inside a command that has its own redirections (<c>{ exec &gt;f; } 2&gt;x</c>), the change is ignored.
+    /// </para>
+    /// </remarks>
     private async Task<int> ExecRedirectsAsync(List<Redirect> redirects, Io io, CancellationToken ct)
     {
         foreach (var r in redirects)
@@ -222,7 +245,7 @@ public sealed partial class Shell
                 }
 
                 int named = r.FdVariable == null ? r.Fd
-                    : target == null ? (int.TryParse(this.GetVariable(r.FdVariable), out var open) ? open : -1) // {fd}>&- closes the fd it names
+                    : target == null ? (int.TryParse(this.GetVariable(r.FdVariable), out var open) ? open : -1) // {fd}>&- closes the descriptor the variable names.
                     : Enumerable.Range(10, 100).First(n => !this.Fds.ContainsKey(n));
                 if (r.FdVariable != null && target != null)
                 {
@@ -266,7 +289,10 @@ public sealed partial class Shell
         return 0;
     }
 
-    /// <summary>`read -u N` / `mapfile -u N`: the input opened on fd N by `exec N&lt;file`, or null.</summary>
+    /// <summary>
+    /// Gets the input that <c>exec N&lt;file</c> opened on descriptor <paramref name="fd"/>, for <c>read -u N</c> and
+    /// <c>mapfile -u N</c>, or <see langword="null"/> when there is none.
+    /// </summary>
     internal StdinBuffer? InputFd(int fd) => this.Fds.GetValueOrDefault(fd) as StdinBuffer;
 
     private static Io WithFd(Io io, int fd, object target) => fd switch

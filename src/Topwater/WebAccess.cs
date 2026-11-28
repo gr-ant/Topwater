@@ -18,52 +18,109 @@ using System.Threading.Tasks;
 namespace Topwater;
 
 /// <summary>
-/// The web access a shell's <c>curl</c> and <c>wget</c> get through <see cref="Shell.AllowWeb(WebPolicy)"/>. Without one the machine has
-/// no network: every host fails to resolve. See docs/web.md.
+/// Describes the web access that a shell's <c>curl</c> and <c>wget</c> get through <see cref="Shell.AllowWeb(WebPolicy)"/>.
 /// </summary>
+/// <remarks>
+/// Without a policy the machine has no network, and every host fails to resolve. See docs/web.md.
+/// </remarks>
 public sealed class WebPolicy
 {
-    /// <summary>Host names the agent may reach: <c>api.github.com</c> exactly, or <c>*.wikipedia.org</c> for its subdomains (not the
-    /// name itself), on the scheme's default port (443, or 80 for http); <c>name:8443</c> allows that port instead.</summary>
+    /// <summary>
+    /// Gets the host names the agent may reach.
+    /// </summary>
+    /// <remarks>
+    /// An entry is an exact name such as <c>api.github.com</c>, or <c>*.wikipedia.org</c> for that name's subdomains (but not the
+    /// name itself). Hosts are reached on the scheme's default port (443, or 80 for http); <c>name:8443</c> allows that port
+    /// instead.
+    /// </remarks>
     public IReadOnlyList<string> Domains { get; init; } = [];
-    /// <summary>HTTP methods the agent may use; GET also allows HEAD.</summary>
+    /// <summary>
+    /// Gets the HTTP methods the agent may use. GET also allows HEAD.
+    /// </summary>
     public IReadOnlyList<string> Methods { get; init; } = ["GET"];
-    /// <summary>Permit plain <c>http://</c> as well as <c>https://</c>.</summary>
+    /// <summary>
+    /// Gets a value indicating whether plain <c>http://</c> is permitted as well as <c>https://</c>.
+    /// </summary>
     public bool AllowHttp { get; init; }
-    /// <summary>A response body is cut here (read as it streams in, never whole) and the command fails.</summary>
+    /// <summary>
+    /// Gets the most bytes of a response body. The body is read as it streams in, never whole; past this size it is
+    /// cut and the command fails.
+    /// </summary>
     public long MaxResponseBytes { get; init; } = 10_000_000;
-    /// <summary>Requests (each redirect counts) in one tool call.</summary>
+    /// <summary>
+    /// Gets the most requests in one tool call. Each redirect counts as a request.
+    /// </summary>
     public int MaxRequestsPerCall { get; init; } = 20;
-    /// <summary>Requests over the shell's life.</summary>
+    /// <summary>
+    /// Gets the most requests over the shell's lifetime.
+    /// </summary>
     public int MaxRequests { get; init; } = 500;
-    /// <summary>Time limit for each request; the call's own limit (MaxCallDuration) still applies.</summary>
+    /// <summary>
+    /// Gets the time limit for each request. The call's own limit (<see cref="ShellOptions.MaxCallDuration"/>) still
+    /// applies.
+    /// </summary>
     public TimeSpan Timeout { get; init; } = TimeSpan.FromSeconds(30);
-    /// <summary>The most redirects one command follows; each is checked against this policy like the first URL.</summary>
+    /// <summary>
+    /// Gets the most redirects one command follows. Each one is checked against this policy, as the first URL is.
+    /// </summary>
     public int MaxRedirects { get; init; } = 10;
-    /// <summary>The Authorization header for a host (an exact name in <see cref="Domains"/>; <c>name:port</c> for another port
-    /// than the default), called in host code for every request to it. The agent never sees it, cannot replace it, and it is
-    /// scrubbed from what comes back.</summary>
+    /// <summary>
+    /// Gets the functions that supply the Authorization header for a host.
+    /// </summary>
+    /// <remarks>
+    /// The key is an exact name in <see cref="Domains"/>, or <c>name:port</c> for a port other than the default. The function is
+    /// called in host code for every request to that host. The agent never sees the header, cannot replace it, and it is
+    /// scrubbed from what comes back.
+    /// </remarks>
     public Dictionary<string, Func<string>> Credentials { get; init; } = new(StringComparer.OrdinalIgnoreCase);
-    /// <summary>A refused host says "Blocked by the web policy: ... (allowed: ...)" (the default). False: it fails like an unknown
-    /// host or an unreachable address, as on a machine with no network.</summary>
+    /// <summary>
+    /// Gets a value indicating whether a refused host explains itself.
+    /// </summary>
+    /// <remarks>
+    /// When <see langword="true"/> (the default), a refused host says "Blocked by the web policy: ... (allowed: ...)". When
+    /// <see langword="false"/>, it fails like an unknown host or an unreachable address, as on a machine with no network.
+    /// </remarks>
     public bool ExplainBlocked { get; init; } = true;
-    /// <summary>Sends the requests instead of the network (tests, proxies). It must not follow redirects or keep cookies, and
-    /// should not use a proxy you did not choose. The private-address check happens where the name is resolved, so a handler
-    /// that connects somewhere itself must do it.</summary>
+    /// <summary>
+    /// Gets the handler that sends the requests instead of the network, for tests or proxies.
+    /// </summary>
+    /// <remarks>
+    /// The handler must not follow redirects or keep cookies, and should not use a proxy you did not choose. The private-address
+    /// check happens where the name is resolved, so a handler that connects somewhere itself must make that check.
+    /// </remarks>
     public HttpMessageHandler? Handler { get; init; }
 }
 
-/// <summary>One request a recorded call made and what came back (or how it failed), stored so a replay never touches the network.</summary>
+/// <summary>
+/// One request a recorded call made and what came back (or how it failed), stored so that a replay never touches the network.
+/// </summary>
+/// <param name="Method">The HTTP method of the request.</param>
+/// <param name="Url">The URL the request went to.</param>
+/// <param name="Status">The response status code, or 0 when no response came.</param>
+/// <param name="Reason">The response's reason phrase.</param>
+/// <param name="Headers">The response headers, in the order they came.</param>
+/// <param name="Body">The response body.</param>
 public sealed record WebExchange(string Method, string Url, int Status, string Reason, IReadOnlyList<KeyValuePair<string, string>> Headers, byte[] Body)
 {
-    /// <summary>How the request failed instead (resolve, blocked, connect, timeout, tls, recv; partial: the body ended before its
-    /// Content-Length or last chunk; reset: the connection was reset during the body; weird: an unreadable status line or
-    /// header; empty: closed before any response); null when it got an answer. With a status (partial, reset) the body ended
-    /// early, and is what came.</summary>
+    /// <summary>
+    /// Gets how the request failed, or <see langword="null"/> when it got an answer.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The value is one of <c>resolve</c>, <c>blocked</c>, <c>connect</c>, <c>timeout</c>, <c>tls</c> or <c>recv</c>; <c>partial</c>
+    /// (the body ended before its Content-Length or last chunk); <c>reset</c> (the connection was reset during the body);
+    /// <c>weird</c> (an unreadable status line or header); or <c>empty</c> (the connection closed before any response).
+    /// </para>
+    /// <para>
+    /// When there is also a status (<c>partial</c> or <c>reset</c>), the body ended early and holds what came.
+    /// </para>
+    /// </remarks>
     public string? Error { get; init; }
 }
 
-/// <summary>Why a request failed; each command turns it into its own message and exit status.</summary>
+/// <summary>
+/// Why a request failed. Each command turns it into its own message and exit status.
+/// </summary>
 internal enum WebError { BadUrl, BadHostname, Protocol, Resolve, Connect, Timeout, Tls, Recv, Partial, Reset, Weird, Empty, TooLarge, Redirects, Policy, Replay, BadHeader }
 
 internal sealed class WebFailure(WebError kind, string host = "", int port = 0, string? blocked = null) : Exception(kind.ToString())
@@ -71,22 +128,31 @@ internal sealed class WebFailure(WebError kind, string host = "", int port = 0, 
     public WebError Kind { get; } = kind;
     public string Host { get; } = host;
     public int Port { get; } = port;
-    /// <summary>Set when the policy refused it: what an explaining message says.</summary>
+    /// <summary>
+    /// Set when the policy refused the request: what an explaining message says.
+    /// </summary>
     public string? Blocked { get; init; } = blocked;
     public string Detail { get; init; } = "";
-    /// <summary>What the host's own code threw, for <see cref="ShellOptions.OnHostError"/> only: it may describe the secret.</summary>
+    /// <summary>
+    /// What the host's own code threw. It is for <see cref="ShellOptions.OnHostError"/> only, since it may describe
+    /// the secret.
+    /// </summary>
     public Exception? HostError { get; init; }
 }
 
-/// <summary>A URL as Topwater reads it, the same in every port: http or https, a host (IPv4 in any inet_aton form is
-/// canonical dotted quad), a port and the path with its query. User info is kept for basic auth, never as the host.</summary>
+/// <summary>
+/// A URL as Topwater reads it, the same in every port: http or https, a host (IPv4 in any <c>inet_aton</c> form becomes
+/// a canonical dotted quad), a port, and the path with its query. User info is kept for basic auth, never used as the host.
+/// </summary>
 internal sealed record WebUrl(string Scheme, string Host, int Port, string PathAndQuery, string? UserInfo, byte[]? Ip)
 {
     public bool DefaultPort => this.Port == (this.Scheme == "https" ? 443 : 80);
     public string HostForUrl => this.Host.Contains(':') ? $"[{this.Host}]" : this.Host;
     public override string ToString() => $"{this.Scheme}://{this.HostForUrl}{(this.DefaultPort ? "" : ":" + this.Port)}{this.PathAndQuery}";
 
-    /// <summary>Parses <paramref name="text"/>; a missing scheme means http, as in curl. Throws <see cref="WebFailure"/>.</summary>
+    /// <summary>
+    /// Parses <paramref name="text"/>. A missing scheme means http, as in curl. Throws <see cref="WebFailure"/>.
+    /// </summary>
     public static WebUrl Parse(string text)
     {
         int sep = text.IndexOf("://", StringComparison.Ordinal);
@@ -120,7 +186,7 @@ internal sealed record WebUrl(string Scheme, string Host, int Port, string PathA
         }
 
         string? user = null;
-        int at = authority.IndexOf('@'); // the first @, as curl reads it: "a@b@host" has the host "b@host", which is refused
+        int at = authority.IndexOf('@'); // The first @, as curl reads it: "a@b@host" has the host "b@host", which is refused.
         if (at >= 0) { user = authority[..at]; authority = authority[(at + 1)..]; }
         string host, portText = "";
         if (authority.StartsWith('['))
@@ -177,7 +243,10 @@ internal sealed record WebUrl(string Scheme, string Host, int Port, string PathA
         return p;
     }
 
-    /// <summary>A redirect's Location against this URL: absolute, scheme-relative, absolute-path or relative.</summary>
+    /// <summary>
+    /// Resolves a redirect's Location against this URL. It may be absolute, scheme-relative, absolute-path or
+    /// relative.
+    /// </summary>
     public WebUrl Resolve(string location)
     {
         if (location.Contains("://"))
@@ -201,10 +270,15 @@ internal sealed record WebUrl(string Scheme, string Host, int Port, string PathA
     }
 }
 
-/// <summary>Which addresses the agent may never reach, whatever the policy says.</summary>
+/// <summary>
+/// Decides which addresses the agent may never reach, whatever the policy says.
+/// </summary>
 internal static class WebAddresses
 {
-    /// <summary>IPv4 the way inet_aton reads it: 1 to 4 parts, each decimal, 0x hex or 0 octal (127.1, 2130706433, 0x7f.0.0.1).</summary>
+    /// <summary>
+    /// Parses IPv4 the way <c>inet_aton</c> reads it: 1 to 4 parts, each decimal, <c>0x</c> hex or <c>0</c> octal
+    /// (as in 127.1, 2130706433 or 0x7f.0.0.1).
+    /// </summary>
     public static byte[]? ParseIPv4(string s)
     {
         var parts = s.Split('.');
@@ -264,8 +338,11 @@ internal static class WebAddresses
     public static byte[]? ParseIPv6(string s) =>
         s.Contains(':') && !s.Contains('%') && IPAddress.TryParse(s, out var a) && a.AddressFamily == AddressFamily.InterNetworkV6 ? a.GetAddressBytes() : null;
 
-    /// <summary>Loopback, private, link-local (169.254.169.254, the cloud metadata service), CGNAT, multicast, reserved,
-    /// unspecified, documentation and benchmarking ranges; for IPv6 also ULA, site-local, Teredo, and any IPv4 it embeds.</summary>
+    /// <summary>
+    /// Returns whether an address is blocked: loopback, private, link-local (including 169.254.169.254, the cloud
+    /// metadata service), CGNAT, multicast, reserved, unspecified, documentation and benchmarking ranges. For IPv6 it also
+    /// blocks ULA, site-local and Teredo addresses, and checks any IPv4 address it embeds.
+    /// </summary>
     public static bool IsBlocked(byte[] a)
     {
         if (a.Length == 4)
@@ -273,7 +350,7 @@ internal static class WebAddresses
             byte x = a[0], y = a[1];
             return x is 0 or 10 or 127 || x >= 224 || x == 100 && (y & 0xC0) == 64 || x == 169 && y == 254 || x == 172 && (y & 0xF0) == 16
                 || x == 192 && y == 168 || x == 192 && y == 0 && a[2] is 0 or 2 || x == 198 && (y & 0xFE) == 18 || x == 198 && y == 51 && a[2] == 100
-                || x == 203 && y == 0 && a[2] == 113 || x == 192 && y == 88 && a[2] == 99 || x == 168 && y == 63 && a[2] == 129 && a[3] == 16; // 6to4 relay, Azure host
+                || x == 203 && y == 0 && a[2] == 113 || x == 192 && y == 88 && a[2] == 99 || x == 168 && y == 63 && a[2] == 129 && a[3] == 16; // The 6to4 relay and the Azure host address.
         }
         if (a.Length != 16)
         {
@@ -283,81 +360,90 @@ internal static class WebAddresses
         bool Zero(int from, int to) { for (int i = from; i < to; i++) { if (a[i] != 0) { return false; } } return true; }
         if (Zero(0, 10) && a[10] == 0xff && a[11] == 0xff)
         {
-            return IsBlocked(a[12..]);               // ::ffff:a.b.c.d
+            return IsBlocked(a[12..]);               // ::ffff:a.b.c.d (IPv4-mapped).
         }
 
         if (Zero(0, 12))
         {
-            return true;                                                               // ::, ::1, ::a.b.c.d
+            return true;                                                               // ::, ::1 and ::a.b.c.d.
         }
 
         if (Zero(0, 8) && a[8] == 0xff && a[9] == 0xff && a[10] == 0 && a[11] == 0)
         {
-            return true;    // ::ffff:0:a.b.c.d, IPv4-translated
+            return true;    // ::ffff:0:a.b.c.d, IPv4-translated.
         }
 
         if (a[0] == 0x01 && Zero(1, 8))
         {
-            return true;                                                // 100::/64 discard
+            return true;                                                // 100::/64, discard.
         }
 
         if (a[0] == 0x20 && a[1] == 0x01 && a[2] == 0 && (a[3] & 0xF0) == 0x20)
         {
-            return true;        // 2001:20::/28 ORCHIDv2
+            return true;        // 2001:20::/28, ORCHIDv2.
         }
 
         if (a[0] == 0x3f && a[1] == 0xff && (a[2] & 0xF0) == 0)
         {
-            return true;                        // 3fff::/20 documentation
+            return true;                        // 3fff::/20, documentation.
         }
 
         if (a[0] == 0x5f && a[1] == 0x00)
         {
-            return true;                                              // 5f00::/16 SRv6
+            return true;                                              // 5f00::/16, SRv6.
         }
 
         if (a[0] == 0 && a[1] == 0x64 && a[2] == 0xff && a[3] == 0x9b)
         {
-            return IsBlocked(a[12..]);   // 64:ff9b::/96 NAT64
+            return IsBlocked(a[12..]);   // 64:ff9b::/96, NAT64.
         }
 
         if (a[0] == 0x20 && a[1] == 0x02)
         {
-            return IsBlocked(a[2..6]);                                // 2002::/16 6to4
+            return IsBlocked(a[2..6]);                                // 2002::/16, 6to4.
         }
 
         if (a[0] == 0x20 && a[1] == 0x01 && (a[2] == 0 && a[3] == 0 || a[2] == 0x0d && a[3] == 0xb8))
         {
-            return true; // Teredo, documentation
+            return true; // Teredo and documentation.
         }
 
-        return (a[0] & 0xFE) == 0xFC || a[0] == 0xFE && (a[1] & 0xC0) is 0x80 or 0xC0 || a[0] == 0xFF; // ULA, link/site-local, multicast
+        return (a[0] & 0xFE) == 0xFC || a[0] == 0xFE && (a[1] & 0xC0) is 0x80 or 0xC0 || a[0] == 0xFF; // ULA, link-local, site-local and multicast.
     }
 }
 
 internal sealed record WebResponse(WebUrl Url, string Method, int Status, string Reason, List<KeyValuePair<string, string>> Headers, byte[] Body, bool Truncated)
 {
-    /// <summary>partial or reset: the body ended early, and is what came.</summary>
+    /// <summary>
+    /// <c>partial</c> or <c>reset</c> when the body ended early; the body is then what came.
+    /// </summary>
     public string? Error { get; init; }
 
     public string? Header(string name) => this.Headers.FirstOrDefault(h => h.Key.Equals(name, StringComparison.OrdinalIgnoreCase)).Value;
 }
 
-/// <summary>One shell's web access: the policy, its counters, and the exchanges of the current call (for recordings), or the
-/// recorded exchanges a replay serves instead of the network.</summary>
+/// <summary>
+/// One shell's web access: the policy, its counters and the exchanges of the current call (for recordings), or the
+/// recorded exchanges that a replay serves instead of the network.
+/// </summary>
 internal sealed class WebSession
 {
     public const int MaxHeaderBytes = 64 * 1024;
-    public const int MaxRequestBytes = 1_000_000; // shortcut: fixed upload cap like RegisterApi's; make it a policy option when a host needs more
+    public const int MaxRequestBytes = 1_000_000; // shortcut: A fixed upload cap, like RegisterApi's. Make it a policy option when a host needs more.
     private static readonly HashSet<string> s_droppedHeaders = new(StringComparer.OrdinalIgnoreCase)
         { "Host", "Content-Length", "Transfer-Encoding", "Connection", "Keep-Alive", "Upgrade", "TE", "Trailer", "Proxy-Authorization", "Proxy-Connection" };
 
     private static readonly SocketsHttpHandler s_defaultHandler = PinnedHandler();
 
-    /// <summary>The network handler: no redirects, cookies, proxy or decompression, and every connection pinned to a checked
-    /// address. Tests pass their own (through <see cref="WebPolicy.Handler"/>) with <paramref name="resolve"/> instead of DNS
-    /// and <paramref name="allowLoopback"/>, which SKIPS the check for loopback addresses: never for an agent's shell. A
-    /// per-handler choice, so nothing switches the check off for any other shell.</summary>
+    /// <summary>
+    /// Creates the network handler: no redirects, cookies, proxy or decompression, and every connection pinned to a checked
+    /// address.
+    /// </summary>
+    /// <remarks>
+    /// Tests pass their own handler (through <see cref="WebPolicy.Handler"/>) made with <paramref name="resolve"/> in place of DNS
+    /// and with <paramref name="allowLoopback"/>, which SKIPS the check for loopback addresses and must never be used for an
+    /// agent's shell. The choice is per handler, so nothing switches the check off for any other shell.
+    /// </remarks>
     internal static SocketsHttpHandler PinnedHandler(Func<string, IPAddress[]>? resolve = null, bool allowLoopback = false) => new()
     {
         AllowAutoRedirect = false, UseCookies = false, UseProxy = false, AutomaticDecompression = DecompressionMethods.None,
@@ -366,8 +452,10 @@ internal sealed class WebSession
         ResponseHeaderEncodingSelector = (_, _) => NulMarkedLatin1.Instance,
     };
 
-    /// <summary>Latin-1 with NUL read as U+2400: .NET 10 turns a NUL in a response header into a space, and curl refuses the
-    /// response (U+2400 cannot come from Latin-1, so the mark is unambiguous).</summary>
+    /// <summary>
+    /// Latin-1 with NUL read as U+2400. .NET 10 turns a NUL in a response header into a space, but curl refuses such a
+    /// response; U+2400 cannot come from Latin-1, so the mark is unambiguous.
+    /// </summary>
     private sealed class NulMarkedLatin1 : Encoding
     {
         public static readonly NulMarkedLatin1 Instance = new();
@@ -396,7 +484,9 @@ internal sealed class WebSession
     }
     private static readonly HttpClient s_defaultClient = new(s_defaultHandler) { Timeout = System.Threading.Timeout.InfiniteTimeSpan };
 
-    /// <summary>A shell with no policy: no host is allowed, and each fails like a name that does not resolve.</summary>
+    /// <summary>
+    /// The policy of a shell with no web access: no host is allowed, and each fails like a name that does not resolve.
+    /// </summary>
     internal static readonly WebPolicy NoNetwork = new() { ExplainBlocked = false };
 
     private readonly HttpClient _client;
@@ -408,7 +498,9 @@ internal sealed class WebSession
     private int _replayAt, _total, _thisCall;
 
     public WebPolicy Policy { get; }
-    /// <summary>Serves a recording's responses instead of the network.</summary>
+    /// <summary>
+    /// Gets a value indicating whether the session serves a recording's responses instead of the network.
+    /// </summary>
     public bool IsReplay => this._replay != null;
 
     public WebSession(WebPolicy policy, IReadOnlyList<WebExchange>? replay = null)
@@ -480,11 +572,16 @@ internal sealed class WebSession
         this._replay = replay;
     }
 
-    /// <summary>A new tool call: its request count starts again, and its exchanges are collected afresh.</summary>
+    /// <summary>
+    /// Starts a new tool call: its request count starts again, and its exchanges are collected afresh.
+    /// </summary>
     public void BeginCall() { lock (this._log) { this._thisCall = 0; this._log.Clear(); } }
     public List<WebExchange> TakeLog() { lock (this._log) { var l = this._log.ToList(); this._log.Clear(); return l; } }
 
-    /// <summary>"name" or "name:port", lower-cased, without a final dot; null when the port is not a number from 1 to 65535.</summary>
+    /// <summary>
+    /// Parses "name" or "name:port", lower-cased and without a final dot. Returns <see langword="null"/> when the port
+    /// is not a number from 1 to 65535.
+    /// </summary>
     private static (string Name, int? Port)? HostPort(string text)
     {
         var t = text.Trim().ToLowerInvariant();
@@ -507,7 +604,10 @@ internal sealed class WebSession
     private bool Allowed(WebUrl url) => this._domains.Any(d => (d.Wild ? url.Ip == null && url.Host.EndsWith(d.Name, StringComparison.Ordinal) : url.Host == d.Name)
         && (d.Port is { } p ? p == url.Port : url.DefaultPort));
 
-    /// <summary>The credential for this URL's host and port: "host:port", or "host" on the scheme's default port.</summary>
+    /// <summary>
+    /// Gets the credential for this URL's host and port: the one for "host:port", or for "host" on the scheme's
+    /// default port.
+    /// </summary>
     public Func<string>? CredentialFor(WebUrl url) =>
         this._credentials.TryGetValue($"{url.Host}:{url.Port}", out var a) ? a : url.DefaultPort && this._credentials.TryGetValue(url.Host, out a) ? a : null;
 
@@ -521,8 +621,10 @@ internal sealed class WebSession
 
     private string Explain(string why) => this.Policy.ExplainBlocked ? why : null!;
 
-    /// <summary>Whether the policy lets <paramref name="method"/> go to this URL's host, port and scheme (nothing is sent, nothing
-    /// counted). Throws <see cref="WebFailure"/>.</summary>
+    /// <summary>
+    /// Checks whether the policy lets <paramref name="method"/> go to this URL's host, port and scheme. Nothing is sent
+    /// and nothing is counted. Throws <see cref="WebFailure"/> when it is refused.
+    /// </summary>
     public void Check(WebUrl url, string method)
     {
         if (url.Ip is { } ip && WebAddresses.IsBlocked(ip))
@@ -537,7 +639,7 @@ internal sealed class WebSession
 
         if (!this.Allowed(url))
         {
-            throw new WebFailure(WebError.Connect, url.Host, url.Port, this.Explain(this.NotAllowed(url))); // an IP, or a port not listed
+            throw new WebFailure(WebError.Connect, url.Host, url.Port, this.Explain(this.NotAllowed(url))); // An IP address, or a port that is not listed.
         }
 
         if (url.Scheme == "http" && !this.Policy.AllowHttp)
@@ -551,8 +653,11 @@ internal sealed class WebSession
         }
     }
 
-    /// <summary>Checks the URL against the policy, then sends one request (no redirects), with the policy's credential for its host
-    /// unless <paramref name="withCredential"/> is false. Throws <see cref="WebFailure"/>.</summary>
+    /// <summary>
+    /// Checks the URL against the policy, then sends one request without following redirects. The policy's credential
+    /// for the host is added unless <paramref name="withCredential"/> is <see langword="false"/>. Throws
+    /// <see cref="WebFailure"/>.
+    /// </summary>
     public async Task<WebResponse> SendAsync(WebUrl url, string method, List<KeyValuePair<string, string>> headers, byte[]? body, TimeSpan timeout, CancellationToken ct, bool withCredential = true)
     {
         this.Check(url, method);
@@ -587,12 +692,13 @@ internal sealed class WebSession
         var auth = withCredential ? this.CredentialFor(url) : null;
         if (auth != null)
         {
-            // the agent cannot replace it, nor ask for pieces of a page that shows it (two ranges that split it pass the scrub)
+            // The agent cannot replace the credential, nor ask for pieces of a page that shows it (two ranges that split it
+            // would pass the scrub).
             sent.RemoveAll(h => h.Key is var k && (k.Equals("Authorization", StringComparison.OrdinalIgnoreCase) || k.Equals("Range", StringComparison.OrdinalIgnoreCase)
                 || k.Equals("If-Range", StringComparison.OrdinalIgnoreCase)));
             string credential;
             try { credential = auth() ?? ""; }
-            catch (Exception e) { throw new WebFailure(WebError.Policy, blocked: Reason("reasonNoCredential", ("host", url.Host))) { HostError = e }; } // the message may describe the secret
+            catch (Exception e) { throw new WebFailure(WebError.Policy, blocked: Reason("reasonNoCredential", ("host", url.Host))) { HostError = e }; } // The message may describe the secret.
             if (credential.Any(char.IsControl))
             {
                 throw new WebFailure(WebError.Policy, blocked: Reason("reasonBadCredential", ("host", url.Host)));
@@ -613,15 +719,15 @@ internal sealed class WebSession
         }
         else
         {
-            // past the cap by the longest secret, so a credential cut in half at the cap is still scrubbed
+            // Read past the cap by the length of the longest secret, so a credential cut in half at the cap is still scrubbed.
             long cap = this.Policy.MaxResponseBytes + (secrets.Length > 0 ? secrets[0].Length : 0);
             exchange = await this.ExchangeAsync(url, method, sent, body, timeout, cap, ct).ConfigureAwait(false);
-            // from a host with a credential nothing of a cut body is kept: the cut may split the credential
+            // From a host with a credential, nothing of a cut body is kept, since the cut may split the credential.
             if (auth != null && exchange is { Status: not 0, Error: not null })
             {
                 exchange = exchange with { Status = 0, Reason = "", Headers = [], Body = [] };
             }
-            // a compressed body would pass the scrub and be decoded later (curl --compressed, gunzip): decode it first
+            // A compressed body would pass the scrub and be decoded later (by curl --compressed or gunzip), so decode it first.
             if (auth != null && exchange.Status != 0)
             {
                 exchange = Decoded(exchange, cap);
@@ -696,7 +802,7 @@ internal sealed class WebSession
 
             if (list.Any(h => h.Value.AsSpan().IndexOfAny('\0', '\u2400') >= 0))
             {
-                return Failed("weird"); // as curl, and as Node's parser
+                return Failed("weird"); // As curl does, and as Node's parser does.
             }
 
             var buffer = new MemoryStream();
@@ -713,8 +819,8 @@ internal sealed class WebSession
                         buffer.Write(chunk, 0, (int)Math.Min(n, cap + 1 - buffer.Length));
                     }
                 }
-                // a body that ended early keeps what came; nothing of a malformed one (a bad chunk size: .NET loses the bytes of
-                // the read that finds it) or of a reset is kept
+                // A body that ended early keeps what came. Nothing is kept of a malformed body (with a bad chunk size, .NET
+                // loses the bytes of the read that finds it) or of a reset one.
                 catch (HttpIOException e) when (e.HttpRequestError == HttpRequestError.ResponseEnded) { cut = "partial"; }
                 catch (IOException e) when (e.InnerException is SocketException { SocketErrorCode: SocketError.ConnectionReset }) { cut = "reset"; }
             }
@@ -724,7 +830,7 @@ internal sealed class WebSession
         catch (OperationCanceledException) { return Failed("timeout"); }
         catch (HttpRequestException e) when (e.HttpRequestError is HttpRequestError.ResponseEnded or HttpRequestError.InvalidResponse)
         {
-            // closed before a status line; or a status line or header it cannot read
+            // The connection closed before a status line, or sent a status line or header that cannot be read.
             return Failed(e.HttpRequestError == HttpRequestError.ResponseEnded ? "empty" : "weird");
         }
         catch (Exception e) when (e is HttpRequestException or IOException or SocketException or AuthenticationException or WebFailure)
@@ -750,8 +856,10 @@ internal sealed class WebSession
         }
     }
 
-    /// <summary>The body with its gzip or deflate Content-Encoding undone (at most <paramref name="cap"/> + 1 bytes, so the cap still
-    /// shows), and that header and Content-Length removed; a "recv" failure for another encoding or corrupt data.</summary>
+    /// <summary>
+    /// Undoes the body's gzip or deflate Content-Encoding (to at most <paramref name="cap"/> + 1 bytes, so the cap still
+    /// shows) and removes that header and Content-Length. Another encoding, or corrupt data, becomes a "recv" failure.
+    /// </summary>
     private static WebExchange Decoded(WebExchange x, long cap)
     {
         var encoding = x.Headers.FirstOrDefault(h => h.Key.Equals("Content-Encoding", StringComparison.OrdinalIgnoreCase)).Value?.Trim().ToLowerInvariant();
@@ -773,9 +881,14 @@ internal sealed class WebSession
         };
     }
 
-    /// <summary>gzip, or zlib-wrapped deflate, decoded to at most <paramref name="max"/> bytes (more is cut); null when corrupt,
-    /// and when <paramref name="whole"/> also when the stream stops before its end (its trailer does not match what was decoded):
-    /// a stream cut short decodes to a prefix that may end inside a credential. curl --compressed decodes what came.</summary>
+    /// <summary>
+    /// Decodes gzip, or zlib-wrapped deflate, to at most <paramref name="max"/> bytes; anything more is cut.
+    /// </summary>
+    /// <remarks>
+    /// Returns <see langword="null"/> when the data is corrupt. When <paramref name="whole"/> is set, it also returns
+    /// <see langword="null"/> when the stream stops before its end (its trailer does not match what was decoded), because a stream
+    /// cut short decodes to a prefix that may end inside a credential. <c>curl --compressed</c> decodes what came.
+    /// </remarks>
     internal static byte[]? Inflate(byte[] data, bool gzip, long max, bool whole = true)
     {
         byte[] output;
@@ -795,9 +908,9 @@ internal sealed class WebSession
         catch (InvalidDataException) { return null; }
         if (!whole || output.Length >= max)
         {
-            return output; // at the cap the rest is not decoded, and is cut anyway
+            return output; // At the cap the rest is not decoded, and it would be cut anyway.
         }
-        // .NET stops quietly where a cut stream ends; the trailer tells: gzip's CRC-32 and length, zlib's Adler-32
+        // .NET stops quietly where a cut stream ends, so check the trailer: gzip's CRC-32 and length, or zlib's Adler-32.
         var t = data.AsSpan();
         bool ok = gzip ? t.Length >= 18 && BinaryPrimitives.ReadUInt32LittleEndian(t[^8..]) == Crc32(output) && BinaryPrimitives.ReadUInt32LittleEndian(t[^4..]) == (uint)output.Length
             : t.Length >= 6 && BinaryPrimitives.ReadUInt32BigEndian(t[^4..]) == Adler32(output);
@@ -829,8 +942,10 @@ internal sealed class WebSession
         return data;
     }
 
-    /// <summary>Resolves the name once, refuses it if any address is internal, and connects to an address it checked: the
-    /// TLS handshake and Host header still use the name, and nothing resolves it a second time (DNS rebinding).</summary>
+    /// <summary>
+    /// Resolves the name once, refuses it if any address is internal, and connects to an address it checked. The TLS
+    /// handshake and Host header still use the name, and nothing resolves it a second time, which defeats DNS rebinding.
+    /// </summary>
     private static async ValueTask<Stream> ConnectPinnedAsync(SocketsHttpConnectionContext context, Func<string, IPAddress[]>? resolve, bool allowLoopback, CancellationToken ct)
     {
         var host = context.DnsEndPoint.Host;
@@ -860,9 +975,9 @@ internal sealed class WebSession
     }
 
     /// <summary>
-    /// Sends <paramref name="method"/> to <paramref name="url"/>, following redirects when <paramref name="follow"/> (up to
-    /// <paramref name="maxRedirects"/>, never more than the policy's), each hop checked again. <paramref name="onHop"/> sees
-    /// every response, the final one included. Throws <see cref="WebFailure"/>.
+    /// Sends <paramref name="method"/> to <paramref name="url"/>, following redirects when <paramref name="follow"/> is set (up to
+    /// <paramref name="maxRedirects"/>, never more than the policy allows), and checks each hop again. <paramref name="onHop"/>
+    /// sees every response, the final one included. Throws <see cref="WebFailure"/>.
     /// </summary>
     public async Task<(WebResponse Response, int Redirects)> FetchAsync(WebUrl url, string method, string? forcedMethod, List<KeyValuePair<string, string>> headers, byte[]? body,
         bool follow, int maxRedirects, TimeSpan timeout, Action<WebResponse>? onHop, CancellationToken ct, bool credential = true)
@@ -871,7 +986,7 @@ internal sealed class WebSession
         var origin = (url.Scheme, url.Host, url.Port);
         for (int redirects = 0; ; redirects++)
         {
-            // the agent's own Authorization and Cookie stay with the origin it gave them for, as curl does
+            // The agent's own Authorization and Cookie headers stay with the origin it gave them for, as curl does.
             var hopHeaders = (url.Scheme, url.Host, url.Port) == origin ? headers
                 : headers.Where(h => !h.Key.Equals("Authorization", StringComparison.OrdinalIgnoreCase) && !h.Key.Equals("Cookie", StringComparison.OrdinalIgnoreCase)).ToList();
             var response = await this.SendAsync(url, forcedMethod ?? method, hopHeaders, body, timeout, ct, credential).ConfigureAwait(false);

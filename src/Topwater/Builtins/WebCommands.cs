@@ -10,7 +10,9 @@ using System.Threading.Tasks;
 
 namespace Topwater;
 
-/// <summary>curl and wget over the shell's <see cref="WebSession"/>; without one every host fails to resolve.</summary>
+/// <summary>
+/// Provides curl and wget over the shell's <see cref="WebSession"/>. Without a session, every host fails to resolve.
+/// </summary>
 internal static partial class Builtins
 {
     private static readonly WebSession s_noNetwork = new(WebSession.NoNetwork);
@@ -45,7 +47,9 @@ internal static partial class Builtins
         return headers;
     }
 
-    /// <summary>The last path segment of the URL, as -O and wget name the file (empty for a directory).</summary>
+    /// <summary>
+    /// Returns the last path segment of the URL, which -O and wget use to name the file; it is empty for a directory.
+    /// </summary>
     private static string RemoteName(WebUrl url)
     {
         var path = url.PathAndQuery.Split('?')[0];
@@ -68,13 +72,18 @@ internal static partial class Builtins
     private const string CurlFlags = "GLiIOfsSvkhV\u0006\u0008\u0013\u0014\u0017\u0018\u0019\u001b";
     private const string CurlValued = "dXHAuowm\u0001\u0002\u0003\u0004\u0005\u0007\u0010\u0011\u0012\u0015\u0016\u001a";
 
-    // what --proto names: the protocols curl 8.5 on Ubuntu knows (Topwater itself only speaks http and https)
+    // The names --proto accepts: the protocols curl 8.5 on Ubuntu knows. Topwater itself speaks only http and https.
     private static readonly string[] s_curlProtocols = ["dict", "file", "ftp", "ftps", "gopher", "gophers", "http", "https", "imap", "imaps", "ldap", "ldaps", "mqtt",
         "pop3", "pop3s", "rtmp", "rtmpe", "rtmps", "rtmpt", "rtmpte", "rtmpts", "rtsp", "scp", "sftp", "smb", "smbs", "smtp", "smtps", "telnet", "tftp", "ws", "wss"];
 
-    /// <summary>--proto and --proto-redir: from <paramref name="start"/>, each comma-separated name added (+ or none), removed (-) or
-    /// made the only one (=); "all" is every protocol. An unknown name gets a warning and is skipped; null when a sign other
-    /// than these, or none of a name, makes it a usage error.</summary>
+    /// <summary>
+    /// Applies a --proto or --proto-redir value to <paramref name="start"/>. Each comma-separated name is added (with + or no
+    /// sign), removed (-) or made the only one (=), and "all" stands for every protocol.
+    /// </summary>
+    /// <remarks>
+    /// An unknown name gets a warning and is skipped. The result is <see langword="null"/> when a sign other than these, or a
+    /// sign with no name, makes the value a usage error.
+    /// </remarks>
     private static HashSet<string>? ProtoSet(string spec, IEnumerable<string> start, Action<string> warn)
     {
         var set = new HashSet<string>(start, StringComparer.Ordinal);
@@ -119,7 +128,9 @@ internal static partial class Builtins
         return set;
     }
 
-    /// <summary>curl's "Warning: " lines, wrapped at 79 columns (the width curl assumes when stderr is not a terminal).</summary>
+    /// <summary>
+    /// Formats curl's "Warning: " lines, wrapped at 79 columns (the width curl assumes when stderr is not a terminal).
+    /// </summary>
     private static string CurlWarning(string text)
     {
         const int Width = 79 - 9;
@@ -243,7 +254,7 @@ internal static partial class Builtins
         }
         var timeout = maxTime > 0 && Seconds(maxTime) < web.Policy.Timeout ? Seconds(maxTime) : web.Policy.Timeout;
 
-        // --retry, --retry-delay, --retry-max-time: whole seconds, not negative
+        // --retry, --retry-delay and --retry-max-time take whole seconds that are not negative.
         var retry = new long[3];
         foreach (var (key, value, name) in opts.Where(o => o.Key is '\u0010' or '\u0011' or '\u0012'))
         {
@@ -280,7 +291,7 @@ internal static partial class Builtins
             }
         }
 
-        // the body: -d values joined with &, as curl does
+        // The body is the -d values joined with &, as curl does.
         var parts = new List<byte[]>();
         bool json = false, anyData = false;
         foreach (var (key, value, name) in opts.Where(o => o.Key is 'd' or '\u0001' or '\u0002' or '\u0003' or '\u0004'))
@@ -368,7 +379,7 @@ internal static partial class Builtins
         {
             var output = outputs.Count > 0 ? outputs.Dequeue() : ('\0', null);
             var sinceFirst = ctx.Shell.StartTimer();
-            double waited = 0; // seconds slept between tries: a timer may wake a hair early, the waits still count in full
+            double waited = 0; // The seconds slept between tries. A timer may wake a hair early; the waits still count in full.
             int code = 0, redirects = 0;
             WebResponse? last = null;
             Dictionary<string, string> vars = [];
@@ -381,8 +392,8 @@ internal static partial class Builtins
                 string? target = null;
                 bool retriable = true;
                 var hops = new List<(WebResponse Response, double At, int RequestBytes)>();
-                ctx.CancellationToken.ThrowIfCancellationRequested(); // on a virtual clock the waits take no time: the call's limit ends the tries
-                var clock = ctx.Shell.StartTimer(); // the shell's clock, so a recording on a virtual one replays
+                ctx.CancellationToken.ThrowIfCancellationRequested(); // On a virtual clock the waits take no time, so the call's limit is what ends the tries.
+                var clock = ctx.Shell.StartTimer(); // The shell's clock is used so that a recording made on a virtual clock replays.
                 try
                 {
                     if (query != null)
@@ -412,7 +423,7 @@ internal static partial class Builtins
                     void OnHop(WebResponse r)
                     {
                         last = r;
-                        // shortcut: the body counts toward the first request only; a 303 drops it, other redirects resend it
+                        // shortcut: the body counts toward the first request only, though a 303 drops it and other redirects resend it.
                         var request = $"{r.Method} {r.Url.PathAndQuery} HTTP/1.1\r\nHost: {r.Url.HostForUrl}{(r.Url.DefaultPort ? "" : ":" + r.Url.Port)}\r\n"
                             + string.Concat(sent.Select(h => $"{h.Key}: {h.Value}\r\n")) + (body != null && hops.Count == 0 ? $"Content-Length: {body.Length}\r\n" : "") + "\r\n";
                         hops.Add((r, clock().TotalSeconds, Encoding.UTF8.GetByteCount(request) + (body != null && hops.Count == 0 ? body.Length : 0)));
@@ -436,7 +447,7 @@ internal static partial class Builtins
                         {
                             buffer.Write(Encoding.UTF8.GetBytes(StatusBlock(r)));
                         }
-                        // --proto-redir (and --proto) decide where a redirect may lead
+                        // --proto-redir (and --proto) decide where a redirect may lead.
                         if (follow && r.Status is 301 or 302 or 303 or 307 or 308 && r.Header("Location") is { Length: > 0 } location
                             && r.Url.Resolve(location).Scheme is var next && !(protocols.Contains(next) && redirProtocols.Contains(next)))
                         {
@@ -491,7 +502,7 @@ internal static partial class Builtins
                     }
 
                     (code, message) = CurlError(f, web.Policy.ExplainBlocked);
-                    retriable = f.Blocked == null && f.Kind != WebError.Replay; // the web policy's answer would not change
+                    retriable = f.Blocked == null && f.Kind != WebError.Replay; // The web policy's answer would not change.
                 }
                 if (buffer.Length > 0)
                 {
@@ -516,12 +527,12 @@ internal static partial class Builtins
                     ["size_request"] = hops.Sum(h => h.RequestBytes).ToString(CultureInfo.InvariantCulture),
                     ["speed_download"] = (total > 0 ? (long)(size / total) : 0).ToString(CultureInfo.InvariantCulture),
                     ["speed_upload"] = (total > 0 && hops.Count > 0 ? (long)(upload / total) : 0).ToString(CultureInfo.InvariantCulture),
-                    // the phases before the first response byte are not timed apart
+                    // The phases before the first response byte are not timed separately.
                     ["time_total"] = Secs(total), ["time_namelookup"] = Secs(0), ["time_connect"] = Secs(0), ["time_appconnect"] = Secs(0), ["time_pretransfer"] = Secs(0),
                     ["time_starttransfer"] = Secs(hops.Count > 0 ? hops[^1].At : 0), ["time_redirect"] = Secs(hops.Count > 1 ? hops[^2].At : 0),
                 };
 
-                // --retry: a timeout or unresolved name, a refused connection (--retry-connrefused), a transient HTTP status, or anything (--retry-all-errors)
+                // --retry retries a timeout or unresolved name, a refused connection (with --retry-connrefused), a transient HTTP status, or anything (with --retry-all-errors).
                 string? why = !retriable || tries >= retries ? null
                     : code is 6 or 28 ? "retryTimeout"
                     : code == 7 && retryRefused ? "retryRefused"
@@ -533,22 +544,22 @@ internal static partial class Builtins
                 }
 
                 long wait = retryDelay > 0 ? retryDelay : Math.Min(600, 1L << (int)Math.Min(tries, 10));
-                // an HTTP retry waits at least the Retry-After seconds (shortcut: the HTTP-date form is not read)
+                // An HTTP retry waits at least the Retry-After seconds. shortcut: the HTTP-date form of Retry-After is not read.
                 if (why == "retryHttp" && long.TryParse(last?.Header("Retry-After"), NumberStyles.None, CultureInfo.InvariantCulture, out var after) && after > wait)
                 {
                     wait = after;
                 }
 
-                if (!Has('s')) // -S brings back errors, not warnings
+                if (!Has('s')) // -S brings back errors, not warnings.
                 {
                     ctx.Stderr.Write(CurlWarning(CommandSpec.Message("curl", "retrying", ("why", CommandSpec.Message("curl", why)), ("seconds", wait.ToString(CultureInfo.InvariantCulture)),
                         ("left", (retries - tries).ToString(CultureInfo.InvariantCulture)))));
                 }
 
-                await ctx.Shell.SleepAsync(TimeSpan.FromSeconds(Math.Min(wait, 86400)), ctx.CancellationToken).ConfigureAwait(false); // a longer wait never ends before the call does
+                await ctx.Shell.SleepAsync(TimeSpan.FromSeconds(Math.Min(wait, 86400)), ctx.CancellationToken).ConfigureAwait(false); // A longer wait would never end before the call does.
                 waited += Math.Min(wait, 86400);
             }
-            exit = code; // without --fail-early, the last URL's status
+            exit = code; // Without --fail-early, the exit code is the last URL's status.
             if (Last('w') is { } format)
             {
                 ctx.Stdout.Write(WriteOut(ctx, format, last, redirects, code, method, forced, vars));
@@ -562,7 +573,10 @@ internal static partial class Builtins
         return exit;
     }
 
-    /// <summary>A response whose body ended early (written as far as it came): closed, or reset.</summary>
+    /// <summary>
+    /// Returns curl's exit code and message for a response whose body ended early (it was written as far as it came), because
+    /// the connection was closed or reset.
+    /// </summary>
     private static (int Code, string Message) CutShort(WebResponse r)
     {
         if (r.Error == "reset")
@@ -624,7 +638,10 @@ internal static partial class Builtins
         return ms.ToArray();
     }
 
-    /// <summary>--data-urlencode: "name=value" encodes the value, "=value" and "value" encode it all; space is +.</summary>
+    /// <summary>
+    /// Encodes a --data-urlencode value: "name=value" encodes the value only, while "=value" and "value" encode all of it. A space
+    /// becomes +.
+    /// </summary>
     private static string UrlEncodeData(string s)
     {
         int eq = s.IndexOf('=');
@@ -726,7 +743,7 @@ internal static partial class Builtins
                 for (int j = 1; j < arg.Length; j++)
                 {
                     char c = arg[j];
-                    // -nv and -nc: wget's two-letter short options
+                    // -nv and -nc are wget's two-letter short options.
                     if (c == 'n' && j + 1 < arg.Length && arg[j + 1] is 'v' or 'c') { opts.Add((arg[++j] == 'v' ? '\u0006' : '\u0007', null)); continue; }
                     if (!"OqSUThVPt".Contains(c))
                     {
@@ -815,7 +832,7 @@ internal static partial class Builtins
             SetHeader(headers, h[..colon].Trim(), h[(colon + 1)..].Trim());
         }
 
-        // -O FILE is created before anything is fetched, and every body is appended to it
+        // -O FILE is created before anything is fetched, and every body is appended to it.
         string? document = Last('O');
         if (document is { } doc && doc != "-")
         {
@@ -824,8 +841,8 @@ internal static partial class Builtins
         }
 
         string Now() => ctx.Shell.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
-        void Say(string line) { if (!quiet && !brief) { ctx.Stderr.WriteLine(line); } } // the full report
-        void Note(string line) { if (!quiet) { ctx.Stderr.WriteLine(line); } } // also under -nv
+        void Say(string line) { if (!quiet && !brief) { ctx.Stderr.WriteLine(line); } } // The full report.
+        void Note(string line) { if (!quiet) { ctx.Stderr.WriteLine(line); } } // Also shown under -nv.
         int exit = 0;
         foreach (var raw in urls)
         {
@@ -838,7 +855,7 @@ internal static partial class Builtins
                 exit = 1;
                 continue;
             }
-            // the file a download is saved to: -O, or the URL's last segment (index.html), under -P
+            // The file a download is saved to: the -O file, or else the URL's last segment (or index.html), under the -P directory.
             string FileFor(WebUrl u) => RemoteName(u) is { Length: > 0 } name ? (prefix ?? "") + Uri.UnescapeDataString(name) : (prefix ?? "") + "index.html";
             if (noClobber && document == null && !spider && ctx.Fs.Exists(ctx.ResolvePath(FileFor(url))))
             {
@@ -939,7 +956,7 @@ internal static partial class Builtins
                     }
                     Say("");
                     var size = r.Body.Length.ToString(CultureInfo.InvariantCulture) + (length != null ? "/" + length : "");
-                    if (r.Error != null) // the body ended early: kept as far as it came
+                    if (r.Error != null) // The body ended early; it is kept as far as it came.
                     {
                         Note(M(r.Error == "reset" ? "readError" : "closed", ("time", Now()), ("size", r.Body.Length.ToString(CultureInfo.InvariantCulture))));
                         Say("");

@@ -1,6 +1,6 @@
 // Copyright (c) Grant Miller. Licensed under the MIT License.
 
-// Shell: word expansion, parameters, arithmetic, substitution and field splitting. See docs/architecture.md.
+// Shell: word expansion, parameters, arithmetic, substitution and field splitting. See docs/architecture.md for the layout.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -28,10 +28,12 @@ public sealed partial class Shell
         _ => "",
     };
 
-    /// <summary>Expands $(cmd), `cmd` and ${...} inside an arithmetic expression, then evaluates it.</summary>
+    /// <summary>
+    /// Expands <c>$(cmd)</c>, <c>`cmd`</c> and <c>${...}</c> inside an arithmetic expression, then evaluates it.
+    /// </summary>
     private async Task<long> EvalArithAsync(string expr, Io io, CancellationToken ct)
     {
-        // each level of $(( $(( ... )) )) re-reads what is inside it, so unbounded nesting is quadratic work
+        // Each level of $(( $(( ... )) )) rereads what is inside it, so unbounded nesting would be quadratic work.
         if (++this._arithDepth > 100) { this._arithDepth = 0; throw new LimitExceeded("arithmetic is nested too deeply", "nesting"); }
         try { return Arith.Eval(this, expr.IndexOfAny(['$', '`']) < 0 ? expr : await this.ExpandSingleAsync(new Word(new Lexer(expr).LexQuoted(null)), io, ct).ConfigureAwait(false)); }
         finally
@@ -42,7 +44,9 @@ public sealed partial class Shell
             }
         }
     }
-    /// <summary>$(( )): unlike (( )) and let, an error here ends the script, as in bash.</summary>
+    /// <summary>
+    /// Evaluates <c>$(( ))</c>. Unlike <c>(( ))</c> and <c>let</c>, an error here ends the script, as in bash.
+    /// </summary>
     private async Task<long> ArithExpansionAsync(string expr, Io io, CancellationToken ct)
     {
         try { return await this.EvalArithAsync(expr, io, ct).ConfigureAwait(false); }
@@ -51,14 +55,23 @@ public sealed partial class Shell
 
     // ---------- parameters ----------
 
-    /// <summary>${x@}: the text bash names is the whole word, or the whole double-quoted string the expansion is in.</summary>
-    /// <param name="ends">A bad @ operator on a set variable ends the script (127); any other drops the rest of the line.</param>
+    /// <summary>
+    /// Signals a bad substitution such as <c>${x@}</c>. The text bash names in the message is the whole word, or the whole
+    /// double-quoted string the expansion is in.
+    /// </summary>
+    /// <param name="text">The text the message names.</param>
+    /// <param name="ends">
+    /// Whether the script ends (status 127), as for a bad <c>@</c> operator on a set variable; any other bad substitution
+    /// drops the rest of the line.
+    /// </param>
     internal sealed class BadSubstitution(string text, bool ends = false) : FatalError(CommandSpec.Format(CommandSpec.Diagnostics.BadSubstitution, ("text", text)), 127)
     {
         public bool Ends { get; } = ends;
     }
 
-    /// <summary>Reports a bad substitution and unwinds as bash does: the script ends, or the rest of the line is dropped.</summary>
+    /// <summary>
+    /// Reports a bad substitution and unwinds as bash does: either the script ends or the rest of the line is dropped.
+    /// </summary>
     private Exception BadSubstitutionStop(Io io, string message, bool ends)
     {
         if (ends)
@@ -71,7 +84,9 @@ public sealed partial class Shell
         return new LineAbort();
     }
 
-    /// <summary>Expands parts[i]; a bad substitution there ends the script, naming the word or quoted string around it.</summary>
+    /// <summary>
+    /// Expands <c>parts[i]</c>. A bad substitution there ends the script, naming the word or quoted string around it.
+    /// </summary>
     private async Task<string> ExpandPartInAsync(IReadOnlyList<WordPart> parts, int i, Io io, CancellationToken ct)
     {
         try { return await this.ExpandPartAsync(parts[i], io, ct).ConfigureAwait(false); }
@@ -84,12 +99,15 @@ public sealed partial class Shell
                 for (a = i; a > 0 && InString(parts[a - 1]); a--) { }
                 for (b = i; b + 1 < parts.Count && InString(parts[b + 1]); b++) { }
             }
-            // shortcut: rebuilt from the parsed parts, so $x reads ${x} and quotes inside an unquoted word are gone; keep source spans if that matters
+            // shortcut: the text is rebuilt from the parsed parts, so $x reads ${x} and quotes inside an unquoted word are lost.
+            // Keep source spans if that ever matters.
             throw this.BadSubstitutionStop(io, CommandSpec.Format(CommandSpec.Diagnostics.BadSubstitution, ("text", new Word(parts.Skip(a).Take(b - a + 1).ToList()).ToString())), e.Ends);
         }
     }
 
-    /// <summary>An expansion error that ends a non-interactive bash: the shell exits (a subshell with status 1).</summary>
+    /// <summary>
+    /// Handles an expansion error that ends a non-interactive bash: the shell exits, or a subshell exits with status 1.
+    /// </summary>
     private ExitSignal Fatal(Io io, string message, int code)
     {
         io.Err.WriteLine($"{this.ErrPrefix}{message}");
@@ -100,14 +118,20 @@ public sealed partial class Shell
     private static readonly Regex s_indirectRe = new(@"^!([A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*#?$!-])(.*)$", RegexOptions.Singleline);
     private static readonly Regex s_prefixRe = new(@"^!([A-Za-z_][A-Za-z0-9_]*)[*@]$");
 
-    /// <summary>${p-w} ${p:-w} ${p=w} ${p:=w} ${p+w} ${p:+w} ${p?w} ${p:?w}: the operator and the word; null for any other operator.</summary>
+    /// <summary>
+    /// Splits <c>${p-w}</c>, <c>${p:-w}</c>, <c>${p=w}</c>, <c>${p:=w}</c>, <c>${p+w}</c>, <c>${p:+w}</c>, <c>${p?w}</c> and
+    /// <c>${p:?w}</c> into the operator and the word. Returns <see langword="null"/> for any other operator.
+    /// </summary>
     private static (string Op, string Word)? DefaultOp(string rest)
     {
         int n = rest.Length > 0 && rest[0] == ':' ? 2 : 1;
         return rest.Length >= n && rest[n - 1] is '-' or '=' or '+' or '?' ? (rest[..n], rest[n..]) : null;
     }
 
-    /// <summary>${!name...}: the expression with name's value in its place; null if expr is not an indirection.</summary>
+    /// <summary>
+    /// Resolves <c>${!name...}</c> to the expression with the value of <c>name</c> in its place. Returns
+    /// <see langword="null"/> if <paramref name="expr"/> is not an indirection.
+    /// </summary>
     private string? IndirectTarget(string expr)
     {
         if (expr.Length < 2 || expr[0] != '!' || s_prefixRe.IsMatch(expr) || ArrayRef(expr) is { Keys: true } || s_indirectRe.Match(expr) is not { Success: true } m)
@@ -118,7 +142,7 @@ public sealed partial class Shell
         var name = m.Groups[1].Value;
         if (this.HasAttr(name, 'n'))
         {
-            return null; // ${!ref} of a nameref is the name it refers to
+            return null; // ${!ref} of a nameref is the name it refers to.
         }
 
         var target = this.GetVariable(name);
@@ -130,7 +154,10 @@ public sealed partial class Shell
         return target + m.Groups[2].Value;
     }
 
-    /// <summary>The word of ${x op word}, lexed once per distinct text: quotes in it apply, and inside "..." a ' is literal.</summary>
+    /// <summary>
+    /// Gets the word of <c>${x op word}</c>, lexed once per distinct text. Quotes in it apply, and inside <c>"..."</c> a
+    /// <c>'</c> is literal.
+    /// </summary>
     private Word ParamWord(string text, bool quoted)
     {
         if (this._paramWords.TryGetValue((text, quoted), out var w))
@@ -150,7 +177,10 @@ public sealed partial class Shell
 
     private Task<string> ParamWordAsync(string text, bool quoted, Io io, CancellationToken ct) => this.ExpandSingleAsync(this.ParamWord(text, quoted), io, ct);
 
-    /// <summary>The text of ${x/pat/rep}'s replacement as a .NET replacement: an unquoted &amp; stands for the match (bash 5.2).</summary>
+    /// <summary>
+    /// Turns the replacement of <c>${x/pat/rep}</c> into a .NET replacement string. An unquoted <c>&amp;</c> stands for the
+    /// match, as in bash 5.2.
+    /// </summary>
     private async Task<string> ReplacementAsync(string text, bool quoted, Io io, CancellationToken ct)
     {
         var sb = new StringBuilder();
@@ -168,7 +198,10 @@ public sealed partial class Shell
         return sb.ToString();
     }
 
-    /// <summary>${name}, ${#name}, ${name:-x}, ${name%pat}, ${name/a/b}, ${name:1:2}, ${name^^}, ${name@Q}, ${!name} ...</summary>
+    /// <summary>
+    /// Expands a parameter expression: <c>${name}</c>, <c>${#name}</c>, <c>${name:-x}</c>, <c>${name%pat}</c>,
+    /// <c>${name/a/b}</c>, <c>${name:1:2}</c>, <c>${name^^}</c>, <c>${name@Q}</c>, <c>${!name}</c> and the rest.
+    /// </summary>
     private async Task<string> ExpandParameterAsync(string expr, Io io, CancellationToken ct, bool quoted = false)
     {
         if (expr.Length > 1 && expr[0] == '!')
@@ -198,7 +231,7 @@ public sealed partial class Shell
 
             return (this.GetElement(counted.Name, await this.SubscriptAsync(counted.Sub, io, ct).ConfigureAwait(false)) ?? "").Length.ToString(CultureInfo.InvariantCulture);
         }
-        // as one string, ${a[*]} joins with the first character of IFS and ${a[@]} with a space
+        // As one string, ${a[*]} joins with the first character of IFS and ${a[@]} joins with a space.
         if (await this.ArrayElementsAsync(expr, io, ct, quoted).ConfigureAwait(false) is { } all)
         {
             return string.Join(ArrayRef(expr)!.Value.Sub == "*" ? this.IfsJoiner : " ", all);
@@ -208,7 +241,7 @@ public sealed partial class Shell
         {
             string? element;
             try { element = this.GetElement(one.Name, await this.SubscriptAsync(one.Sub, io, ct).ConfigureAwait(false)); }
-            catch (ShellException e) when (e is not FatalError) { io.Err.WriteLine($"{this.ErrPrefix}{e.Message}"); element = null; } // like bash: reported, and the expansion is empty
+            catch (ShellException e) when (e is not FatalError) { io.Err.WriteLine($"{this.ErrPrefix}{e.Message}"); element = null; } // As in bash, the error is reported and the expansion is empty.
             return await this.ElementOpAsync(element, one.Tail, io, ct, quoted).ConfigureAwait(false);
         }
         if (expr.Length > 1 && expr[0] == '#')
@@ -233,7 +266,7 @@ public sealed partial class Shell
         var defaultOp = DefaultOp(rest);
         if (defaultOp == null)
         {
-            this.CheckSet(name, io); // defaults handle unset variables
+            this.CheckSet(name, io); // The defaults handle unset variables.
         }
 
         if (rest.Length == 0)
@@ -304,7 +337,7 @@ public sealed partial class Shell
             {
                 body = body[1..];
             }
-            // the pattern ends at the first unquoted '/'; after `//` a leading '/' is part of the pattern
+            // The pattern ends at the first unquoted '/'. After `//`, a leading '/' is part of the pattern.
             int slash = -1;
             for (int i = mode == '/' && body.StartsWith('/') ? 1 : 0; i < body.Length; i++)
             {
@@ -315,14 +348,14 @@ public sealed partial class Shell
             }
             var pat = Glob.ToRegexBody(await this.PatternAsync(this.ParamWord(slash < 0 ? body : body[..slash], quoted), io, ct).ConfigureAwait(false), slashes: true);
             var rep = slash < 0 ? "" : await this.ReplacementAsync(body[(slash + 1)..], quoted, io, ct).ConfigureAwait(false);
-            // an empty pattern matches nothing, except at an anchor: ${x/#/pre-} and ${x/%/-post} add to the ends
+            // An empty pattern matches nothing, except at an anchor: ${x/#/pre-} and ${x/%/-post} add to the ends.
             if (pat.Length == 0)
             {
                 return mode == '#' ? rep.Replace("$$", "$") + value : mode == '%' ? value + rep.Replace("$$", "$") : value;
             }
 
             var re = Glob.Cached(mode == '#' ? "^(?:" + pat + ")" : mode == '%' ? "(?:" + pat + ")$" : pat, RegexOptions.Singleline);
-            // ${x//?/$x} grows with the square of x: refuse before building it
+            // ${x//?/$x} grows with the square of x, so refuse it before building it.
             if (mode == '/' && value.Length + (long)rep.Length * (value.Length + 1) > this.Options.MaxStringBytes
                 && value.Length + (long)rep.Length * re.Count(value) > this.Options.MaxStringBytes)
             {
@@ -333,7 +366,8 @@ public sealed partial class Shell
         }
         if (rest[0] is '^' or ',' or '~')
         {
-            // ${x^} ${x^^} ${x,} ${x,,} ${x~} ${x~~}, optionally only for characters matching a pattern: ${x^^[aeiou]}
+            // Case changes: ${x^}, ${x^^}, ${x,}, ${x,,}, ${x~} and ${x~~}, optionally only for characters matching a
+            // pattern, as in ${x^^[aeiou]}.
             bool every = rest.Length > 1 && rest[1] == rest[0];
             var only = rest.Length > (every ? 2 : 1) ? Glob.ToRegex(await this.PatternAsync(this.ParamWord(rest[(every ? 2 : 1)..], quoted), io, ct).ConfigureAwait(false), slashes: true) : null;
             var chars = value.ToCharArray();
@@ -401,13 +435,15 @@ public sealed partial class Shell
         }
         if (rest == "@" && !this.IsSet(name))
         {
-            return ""; // bash looks at the operator only when there is a value
+            return ""; // Bash looks at the operator only when there is a value.
         }
 
         throw new BadSubstitution("${" + expr + "}", ends: rest.StartsWith('@'));
     }
 
-    /// <summary>set -u: expanding an unset variable is an error that ends the (sub)shell, like bash.</summary>
+    /// <summary>
+    /// Applies <c>set -u</c>: expanding an unset variable is an error that ends the shell or subshell, as in bash.
+    /// </summary>
     private void CheckSet(string name, Io io)
     {
         if (!this.Nounset || name is "@" or "*" || this.IsSet(name))
@@ -420,8 +456,10 @@ public sealed partial class Shell
 
     // ---------- substitution ----------
 
-    /// <summary>&lt;(cmd): writes cmd's output to /dev/fd/N (removed after the tool call) and returns that path.</summary>
-    /// <summary>$(...) and &lt;(...) run in a subshell that, as in bash, does not inherit set -e (unless shopt inherit_errexit).</summary>
+    /// <summary>
+    /// Runs <c>$(...)</c> and <c>&lt;(...)</c> in a subshell that, as in bash, does not inherit <c>set -e</c> unless
+    /// <c>shopt inherit_errexit</c> is on.
+    /// </summary>
     private async Task<int> RunSubstitutionAsync(string source, Io io, CancellationToken ct)
     {
         var errexit = this.Errexit;
@@ -434,6 +472,10 @@ public sealed partial class Shell
         finally { this.Errexit = errexit; }
     }
 
+    /// <summary>
+    /// Runs <c>&lt;(cmd)</c>: writes the output of <c>cmd</c> to <c>/dev/fd/N</c>, which is removed after the tool call, and
+    /// returns that path.
+    /// </summary>
     private async Task<string> ProcessSubstitutionAsync(string source, Io io, CancellationToken ct)
     {
         var output = new CappedWriter(this);
@@ -449,7 +491,7 @@ public sealed partial class Shell
 
     private async Task<string> CaptureAsync(string source, Io io, CancellationToken ct)
     {
-        if (ReadFileWord(source) is { } fileWord) // $(< file) is the file's contents
+        if (ReadFileWord(source) is { } fileWord) // $(< file) is the file's contents.
         {
             var target = await this.ExpandSingleAsync(fileWord, io, ct).ConfigureAwait(false);
             try
@@ -470,7 +512,9 @@ public sealed partial class Shell
         return output.ToString().TrimEnd('\n');
     }
 
-    /// <summary>The file word of `$(&lt; file)`, or null when the substitution is anything else.</summary>
+    /// <summary>
+    /// Gets the file word of <c>$(&lt; file)</c>, or <see langword="null"/> when the substitution is anything else.
+    /// </summary>
     private static Word? ReadFileWord(string source)
     {
         if (!source.Contains('<'))
@@ -487,7 +531,9 @@ public sealed partial class Shell
 
     // ---------- words ----------
 
-    /// <summary>Expands a word without field splitting or globbing (redirect targets, heredocs, case subjects).</summary>
+    /// <summary>
+    /// Expands a word without field splitting or globbing, as for redirection targets, here-documents and case subjects.
+    /// </summary>
     internal async Task<string> ExpandSingleAsync(Word word, Io io, CancellationToken ct)
     {
         var sb = new StringBuilder();
@@ -511,7 +557,10 @@ public sealed partial class Shell
 
     private static readonly Regex s_assignmentTilde = new(@"(?<=^|:)~([A-Za-z0-9_.-]*)(?=/|:|$)");
 
-    /// <summary>An assignment's value: one string, with ~ expanded at the start and after each ':' (PATH=~/bin:~/x).</summary>
+    /// <summary>
+    /// Expands an assignment's value into one string, with <c>~</c> expanded at the start and after each <c>:</c>, as in
+    /// <c>PATH=~/bin:~/x</c>.
+    /// </summary>
     internal async Task<string> ExpandAssignmentAsync(Word word, Io io, CancellationToken ct)
     {
         var sb = new StringBuilder();
@@ -528,7 +577,9 @@ public sealed partial class Shell
         return sb.ToString();
     }
 
-    /// <summary>Expands a word into a glob pattern: quoted text is escaped, unquoted text keeps its wildcards.</summary>
+    /// <summary>
+    /// Expands a word into a glob pattern: quoted text is escaped, and unquoted text keeps its wildcards.
+    /// </summary>
     internal async Task<string> PatternAsync(Word word, Io io, CancellationToken ct)
     {
         var sb = new StringBuilder();
@@ -540,7 +591,10 @@ public sealed partial class Shell
         return sb.ToString();
     }
 
-    /// <summary>~, ~user, ~+ and ~-: the directory they name, or null for an unknown user.</summary>
+    /// <summary>
+    /// Gets the directory that <c>~</c>, <c>~user</c>, <c>~+</c> or <c>~-</c> names, or <see langword="null"/> for an
+    /// unknown user.
+    /// </summary>
     private string? TildeValue(string user) => user switch
     {
         "" => this.Environment.GetValueOrDefault("HOME", "/"),
@@ -551,7 +605,10 @@ public sealed partial class Shell
         _ => null,
     };
 
-    /// <summary>A leading ~ or ~user (up to the first '/'): its directory and how many characters it spans.</summary>
+    /// <summary>
+    /// Reads a leading <c>~</c> or <c>~user</c>, up to the first <c>/</c>, and returns its directory and how many characters it
+    /// spans.
+    /// </summary>
     private (string Home, int Length)? TildePrefix(string text)
     {
         if (text.Length == 0 || text[0] != '~')
@@ -569,9 +626,15 @@ public sealed partial class Shell
     }
 
     /// <summary>
-    /// Splits text on IFS like bash: IFS whitespace runs collapse and are trimmed at the ends, every other IFS character
-    /// delimits one field. maxFields &gt; 0 leaves the rest of the line in the last field (`read a b`).
+    /// Splits text on IFS as bash does: runs of IFS whitespace collapse and are trimmed at the ends, and every other IFS
+    /// character delimits one field.
     /// </summary>
+    /// <param name="text">The text to split.</param>
+    /// <param name="ifs">The field separators.</param>
+    /// <param name="maxFields">
+    /// When greater than 0, the most fields to make; the rest of the line goes into the last field, as for <c>read a b</c>.
+    /// </param>
+    /// <returns>The fields.</returns>
     internal static List<string> SplitFields(string text, string ifs, int maxFields = 0)
     {
         if (ifs.Length == 0)
@@ -597,7 +660,7 @@ public sealed partial class Shell
         var fields = Glob.Cached(sep, RegexOptions.None).Split(text, Math.Max(0, maxFields)).ToList();
         if (maxFields <= 0 && other.Length > 0 && fields.Count > 0 && fields[^1].Length == 0)
         {
-            fields.RemoveAt(fields.Count - 1); // "a,b," is two fields
+            fields.RemoveAt(fields.Count - 1); // "a,b," is two fields.
         }
 
         return fields;
@@ -611,8 +674,9 @@ public sealed partial class Shell
     }
 
     /// <summary>
-    /// An unquoted ${p:-word} or ${p:+word} whose word applies: the word's parts, so quotes inside the word still keep
-    /// it from being split (${v:-"a b"} is one field). Null when p's own value applies.
+    /// Gets the word's parts for an unquoted <c>${p:-word}</c> or <c>${p:+word}</c> whose word applies, so quotes inside the
+    /// word still keep it from being split (<c>${v:-"a b"}</c> is one field). Returns <see langword="null"/> when the value of
+    /// <c>p</c> itself applies.
     /// </summary>
     private async Task<IReadOnlyList<WordPart>?> AlternativeWordAsync(string expr, Io io, CancellationToken ct)
     {
@@ -631,14 +695,14 @@ public sealed partial class Shell
         {
             return op[^1] == '-' ? null : [];
         }
-        // the word's unquoted text is split like any expansion's
+        // The word's unquoted text is split like that of any expansion.
         return this.ParamWord(word, false).Parts.Select(p => p is LiteralPart { Quoted: false } l ? new ExpandedTextPart(l.Text) : p).ToList();
     }
 
     internal async Task<List<string>> ExpandWordsAsync(IEnumerable<Word> words, Io io, CancellationToken ct)
     {
         var result = new List<string>();
-        long total = 0; // all the words together, so {1..10000}$big can't multiply a big value
+        long total = 0; // Counts all the words together, so {1..10000}$big can't multiply a big value.
         foreach (var word in words.SelectMany(Brace.Expand))
         {
             var fields = new List<Field>();
@@ -660,7 +724,7 @@ public sealed partial class Shell
 
                 cur.HasContent = true;
             }
-            // unquoted $VAR / $(cmd) / $((...)): split into fields on $IFS
+            // An unquoted $VAR, $(cmd) or $((...)) is split into fields on $IFS.
             void AddSplit(string text)
             {
                 var ifs = this.Ifs;
@@ -685,7 +749,8 @@ public sealed partial class Shell
                     End();
                 }
             }
-            // "$@" / "${a[@]}": one field per item, and none at all when there are none; unquoted, each item is split
+            // "$@" and "${a[@]}" give one field per item, and none at all when there are no items. Unquoted, each item is
+            // split as well.
             void AddEach(IReadOnlyList<string> items, bool quoted)
             {
                 for (int k = 0; k < items.Count; k++)
@@ -716,7 +781,7 @@ public sealed partial class Shell
                     if (name == "@" || name == "*" && !vp.Quoted) { AddEach(this.Positional, vp.Quoted); continue; }
                     if (name is ['@' or '*', ':', .. var slice] && DefaultOp(name[1..]) == null)
                     {
-                        // ${@:2} and ${@:2:3} slice the parameters, not the characters; ${@:0} starts at $0
+                        // ${@:2} and ${@:2:3} slice the parameters, not the characters, and ${@:0} starts at $0.
                         var spec = slice.Split(':', 2);
                         List<string> all = ["bash", .. this.Positional];
                         long from = await this.EvalArithAsync(spec[0], io, ct).ConfigureAwait(false);
@@ -759,7 +824,7 @@ public sealed partial class Shell
                 {
                     if (i == 0 && !part.Quoted && this.TildePrefix(text) is var (home, length))
                     {
-                        AddText(home, true); // the home path is never globbed
+                        AddText(home, true); // The home path is never globbed.
                         text = text[length..];
                         if (text.Length == 0)
                         {

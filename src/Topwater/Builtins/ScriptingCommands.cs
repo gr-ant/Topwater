@@ -1,6 +1,6 @@
 // Copyright (c) Grant Miller. Licensed under the MIT License.
 
-// Scripting builtins: echo, printf, test, bash, source, help, type, exit, set, trap, eval, command... See docs/architecture.md.
+// Scripting builtins: echo, printf, test, bash, source, help, type, exit, set, trap, eval, command and more. See docs/architecture.md.
 
 using System;
 using System.Collections.Generic;
@@ -11,7 +11,10 @@ namespace Topwater;
 
 internal static partial class Builtins
 {
-    /// <summary>Part of bash itself rather than a program in /usr/bin (for `type`, `command -v` and the "bash: " error prefix).</summary>
+    /// <summary>
+    /// Determines whether a command is part of bash itself rather than a program in /usr/bin, as <c>type</c>,
+    /// <c>command -v</c> and the "bash: " error prefix need to know.
+    /// </summary>
     internal static bool IsShellBuiltin(Shell shell, string name) => CommandSpec.Commands.TryGetValue(name, out var c) && c.ShellBuiltin && shell.IsBuiltin(name);
 
     private static int ParseCount(CommandContext ctx, int fallback) =>
@@ -30,7 +33,10 @@ internal static partial class Builtins
 
     private static readonly HashSet<string> s_shellKeywords = ["if", "then", "else", "elif", "fi", "case", "esac", "for", "select", "while", "until", "do", "done", "in", "function", "time", "{", "}", "!", "[[", "]]", "coproc"];
 
-    /// <summary>`type NAME` / `command -V NAME`: what the name runs, or false (with a message) when nothing.</summary>
+    /// <summary>
+    /// Implements <c>type NAME</c> and <c>command -V NAME</c>: says what the name runs.
+    /// </summary>
+    /// <returns><see langword="false"/>, after writing a message, when the name runs nothing.</returns>
     internal static bool Describe(CommandContext ctx, string a, bool all)
     {
         var sh = ctx.Shell;
@@ -103,7 +109,7 @@ internal static partial class Builtins
                 args.RemoveAt(0);
             }
             var text = string.Join(' ', args);
-            if (escapes && text.IndexOf("\\c", StringComparison.Ordinal) is var stop and >= 0) { text = text[..stop]; newline = false; } // \c: print nothing more
+            if (escapes && text.IndexOf("\\c", StringComparison.Ordinal) is var stop and >= 0) { text = text[..stop]; newline = false; } // \c means print nothing more.
             ctx.Stdout.Write(escapes ? Unescape(text, keepUnknown: true, echo: true) : text);
             if (newline)
             {
@@ -132,7 +138,7 @@ internal static partial class Builtins
             var text = Printf.Format(args[0], args.Skip(1).ToList(), errors, ctx.Shell.Now);
             foreach (var e in errors)
             {
-                ctx.Stderr.WriteLine(ctx.Shell.ErrPrefix + e); // bash reports them as it goes, then writes the text
+                ctx.Stderr.WriteLine(ctx.Shell.ErrPrefix + e); // bash reports the errors as it goes, then writes the text.
             }
 
             if (variable == null)
@@ -230,14 +236,14 @@ internal static partial class Builtins
             var args = ctx.Args.ToList();
             var sh = ctx.Shell;
             bool isBash = ctx.Name is "bash" or "sh", command = false, login = false;
-            // bash's own options: -c, and -e -u -x -o pipefail ... which the new shell starts with
+            // bash's own options: -c, plus -e, -u, -x, -o pipefail and the like, which the new shell starts with.
             var options = new List<(string Name, bool On)>();
             int i = 0;
             for (; isBash && i < args.Count && args[i].Length > 1 && args[i][0] is '-' or '+'; i++)
             {
                 var f = args[i];
                 if (f == "--") { i++; break; }
-                if (f.StartsWith("--")) { login |= f == "--login"; continue; } // --norc, --noprofile
+                if (f.StartsWith("--")) { login |= f == "--login"; continue; } // Such as --norc and --noprofile.
                 foreach (var c in f[1..])
                 {
                     if (c == 'c')
@@ -282,7 +288,7 @@ internal static partial class Builtins
             try { text = ctx.Fs.ReadAllText(ctx.ResolvePath(args[0])); }
             catch (ShellException e)
             {
-                // a new bash reports its missing script itself, so without a line; source reports it at its own line
+                // A new bash reports its missing script itself, so without a line number; source reports it at its own line.
                 ctx.Stderr.WriteLine($"{(isBash ? "bash: " : ctx.Shell.ErrPrefix)}{args[0]}: {e.Message[(e.Message.LastIndexOf(": ", StringComparison.Ordinal) + 2)..]}");
                 return isBash ? 127 : 1;
             }
@@ -293,7 +299,7 @@ internal static partial class Builtins
 
             sh.SourceDepth++;
             try { return await sh.RunScriptTextAsync(text, io, subshell: false, ctx.CancellationToken, args.Count > 1 ? args.Skip(1).ToList() : null, sourced: args[0]).ConfigureAwait(false); }
-            catch (ReturnSignal r) { return r.Code; }   // `return` in a sourced file ends that file only
+            catch (ReturnSignal r) { return r.Code; }   // `return` in a sourced file ends only that file.
             finally { sh.SourceDepth--; }
         };
         shell.Register("bash", runScript);
@@ -327,7 +333,7 @@ internal static partial class Builtins
         {
             if (ctx.Args.Count > 0 && !int.TryParse(ctx.Args[0], out _))
             {
-                // bash still exits, with status 2
+                // bash still exits, with status 2.
                 ctx.Stderr.WriteLine($"{ctx.Shell.ErrPrefix}exit: " + CommandSpec.Message("exit", "numericArgument", ("value", ctx.Args[0])));
                 throw new ExitSignal(2);
             }
@@ -360,8 +366,8 @@ internal static partial class Builtins
 
         shell.Register("trap", ctx =>
         {
-            // EXIT runs when the tool call or script ends, ERR after a failing command, RETURN as a function returns;
-            // other signals never arrive here
+            // EXIT runs when the tool call or script ends, ERR after a failing command, and RETURN as a function returns.
+            // Other signals never arrive here.
             var args = ctx.Args.Where(a => a != "--").ToList();
             var traps = ctx.Shell.Traps;
             static string Name(string sig)
@@ -411,7 +417,7 @@ internal static partial class Builtins
             var a = Args.Parse(ctx.Args, CommandSpec.Of("shopt"));
             if (a.Has('o'))
             {
-                // shopt -o: the set -o options
+                // shopt -o works on the set -o options.
                 foreach (var n in a.Positional)
                 {
                     if (!ctx.Shell.SetOption(n, a.Has('s')) && (a.Has('s') || a.Has('u')))
@@ -505,7 +511,7 @@ internal static partial class Builtins
                     {
                         if (i + 1 >= args.Count)
                         {
-                            // set -o / set +o alone: list the options (as commands for +o)
+                            // set -o or set +o alone lists the options (as commands for +o).
                             foreach (var (n, value) in sh.OptionList)
                             {
                                 ctx.Stdout.WriteLine(on ? $"{n,-15}\t{(value ? "on" : "off")}" : $"set {(value ? '-' : '+')}o {n}");
@@ -525,7 +531,7 @@ internal static partial class Builtins
                     }
                     else if (!"abhkmnpvBEHPT".Contains(c))
                     {
-                        throw new ShellException(CommandSpec.Message("set", "builtinInvalidOption", ("option", $"{a[0]}{c}")), 2); // accepted, no effect here
+                        throw new ShellException(CommandSpec.Message("set", "builtinInvalidOption", ("option", $"{a[0]}{c}")), 2); // The listed ones are accepted and have no effect here.
                     }
                 }
             }
@@ -549,7 +555,7 @@ internal static partial class Builtins
             var args = ctx.Args.Count > 2 ? ctx.Args.Skip(2).ToList() : sh.Positional;
             bool silent = spec.StartsWith(':');
             int optind = int.TryParse(sh.GetVariable("OPTIND"), out var oi) && oi > 0 ? oi : 1;
-            // where we are inside a group of options like -abc; restarts when the script resets OPTIND
+            // Where we are inside a group of options like -abc. It restarts when the script resets OPTIND.
             int pos = sh.GetoptsState.Optind == optind ? sh.GetoptsState.Pos : 1;
             int Done(int code, string result)
             {
@@ -602,7 +608,7 @@ internal static partial class Builtins
 
         shell.Register("exec", async ctx =>
         {
-            // exec with only redirections is handled by the shell; with a command, the command's status ends the shell
+            // exec with only redirections is handled by the shell. With a command, the command's status ends the shell.
             var args = ctx.Args.SkipWhile(a => a is "-c" or "-l").ToList();
             if (args.Count == 0)
             {
@@ -653,7 +659,7 @@ internal static partial class Builtins
                 ctx.Stderr.WriteLine($"{sh.ErrPrefix}hash: " + CommandSpec.Message("hash", "builtinOptionArgument", ("option", show ? "-t" : "-d")));
                 return 1;
             }
-            // -l: each entry as the command that would hash it again
+            // -l prints each entry as the command that would hash it again.
             static string Reusable(string name, string path) => $"builtin hash -p {path} {name}";
             if (list && names.Count == 0)
             {
@@ -725,8 +731,8 @@ internal static partial class Builtins
 
             if (!describe && args.Count < ctx.Args.Count)
             {
-                // -p: search the system's standard PATH instead of the user's
-                // shortcut: the hash table is emptied by the PATH switch, as if PATH had been assigned
+                // -p searches the system's standard PATH instead of the user's.
+                // shortcut: the hash table is emptied by the PATH switch, as if PATH had been assigned.
                 var env = ctx.Shell.Environment;
                 var saved = env.GetValueOrDefault("PATH");
                 env["PATH"] = "/bin:/usr/bin";
@@ -792,7 +798,7 @@ internal static class Test
             "-d" => fs.IsDirectory(path),
             "-s" => fs.IsFile(path) && fs.Stat(path).Size > 0,
             "-L" or "-h" => fs.IsSymlink(path),
-            "-b" or "-c" or "-p" or "-S" or "-t" or "-g" or "-u" or "-k" => false, // no devices, pipes, sockets, terminals or special bits
+            "-b" or "-c" or "-p" or "-S" or "-t" or "-g" or "-u" or "-k" => false, // There are no devices, pipes, sockets, terminals or special bits.
             "-O" or "-G" or "-N" => fs.Exists(path),
             "-v" => shell.IsVariableSet(arg),
             "-o" => shell.OptionList.Any(o => o.Name == arg && o.On),
@@ -802,7 +808,9 @@ internal static class Test
 
     private static readonly HashSet<string> s_binaryOps = ["=", "==", "!=", "<", ">", "-eq", "-ne", "-lt", "-le", "-gt", "-ge", "-nt", "-ot", "-ef"];
 
-    /// <summary>-nt / -ot: a missing file is older than any existing one, as in bash.</summary>
+    /// <summary>
+    /// Implements <c>-nt</c> and <c>-ot</c>. As in bash, a missing file is older than any existing one.
+    /// </summary>
     internal static bool Newer(Shell sh, string left, string right)
     {
         DateTime? Time(string p) => sh.Fs.Exists(sh.ResolvePath(p)) ? sh.Fs.Stat(sh.ResolvePath(p)).Modified : null;
@@ -830,7 +838,10 @@ internal static class Test
         return op switch { "-eq" => l == r, "-ne" => l != r, "-lt" => l < r, "-le" => l <= r, "-gt" => l > r, _ => l >= r };
     }
 
-    /// <summary>test / [ ]: POSIX rules for up to 3 arguments, then ! ( ) -a -o with the usual precedence.</summary>
+    /// <summary>
+    /// Evaluates the arguments of <c>test</c> or <c>[ ]</c>: POSIX rules for up to three arguments, then <c>!</c>,
+    /// <c>( )</c>, <c>-a</c> and <c>-o</c> with the usual precedence.
+    /// </summary>
     public static bool Evaluate(CommandContext ctx, List<string> a)
     {
         int n = a.Count;

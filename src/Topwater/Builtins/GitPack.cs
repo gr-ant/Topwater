@@ -11,13 +11,18 @@ using static Topwater.GitCore;
 
 namespace Topwater;
 
-/// <summary>Objects, commits and delta bases one command keeps for reuse, under a single byte budget per repository: an
-/// entry over a quarter of it is not kept, and the whole cache is dropped when the next entry would not fit.</summary>
+/// <summary>
+/// Holds the objects, commits and delta bases one command keeps for reuse, under a single byte budget per repository.
+/// </summary>
+/// <remarks>
+/// An entry larger than a quarter of the budget is not kept, and the whole cache is dropped when the next entry would not
+/// fit.
+/// </remarks>
 internal sealed class GitObjectCache(long budget = GitPack.CacheBytes)
 {
     private readonly Dictionary<string, object> _items = new(StringComparer.Ordinal);
     private long _used;
-    public static long Peak;  // the most any cache has held, for tests
+    public static long Peak;  // The most any cache has held, for tests.
 
     public object? Get(string key) => this._items.TryGetValue(key, out var v) ? v : null;
 
@@ -38,19 +43,33 @@ internal sealed class GitObjectCache(long budget = GitPack.CacheBytes)
     }
 }
 
-/// <summary>A broken pack entry; the caller names the object it was looking for.</summary>
+/// <summary>
+/// Signals a broken pack entry; the caller names the object it was looking for.
+/// </summary>
 internal sealed class GitPackCorrupt : Exception;
 
-/// <summary>Reading git packfiles (.git/objects/pack/*.pack with their v2 .idx), as `git clone` and `git gc` leave them.
-/// Read only: new objects are still written loose. A pack is agent-controlled input, so both checksums are verified on
-/// load, every offset and size is checked, delta chains are bounded and walked without recursion, and inflated sizes stay
-/// under the shell's string limit. A port of python/src/topwater/commands/gitpack.py.</summary>
+/// <summary>
+/// Reads git packfiles (<c>.git/objects/pack/*.pack</c> with their version 2 <c>.idx</c>), as <c>git clone</c> and
+/// <c>git gc</c> leave them.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Packs are only read: new objects are still written loose.
+/// </para>
+/// <para>
+/// A pack is input the agent controls, so both checksums are verified on load, every offset and size is checked, delta
+/// chains are bounded and walked without recursion, and inflated sizes stay under the shell's string limit.
+/// </para>
+/// <para>
+/// This is a port of python/src/topwater/commands/gitpack.py.
+/// </para>
+/// </remarks>
 internal sealed class GitPack
 {
-    public const int MaxChain = 4096;  // deltas on top of one base (real git refuses to write deeper than 4095)
+    public const int MaxChain = 4096;  // The most deltas on top of one base; real git refuses to write chains deeper than 4095.
     public const int MaxPacks = 256;
-    public const int MaxNames = 1_000_000;  // objects named by all the packs of one repository
-    public const long CacheBytes = 64 << 20;  // object contents one repository keeps for reuse, all caches together
+    public const int MaxNames = 1_000_000;  // The most objects named by all the packs of one repository.
+    public const long CacheBytes = 64 << 20;  // The bytes of object contents one repository keeps for reuse, across all its caches.
     private static readonly string?[] s_kinds = [null, "commit", "tree", "blob", "tag"];
 
     private readonly byte[] _pack;
@@ -132,7 +151,7 @@ internal sealed class GitPack
 
         if (n * 2 > pack.Length - 32L)
         {
-            throw BadPack(ipath, "packTooMany");  // every entry takes at least two bytes
+            throw BadPack(ipath, "packTooMany");  // Every entry takes at least two bytes.
         }
 
         int count32 = (int)n;
@@ -192,7 +211,12 @@ internal sealed class GitPack
         return output;
     }
 
-    /// <summary>The object's kind and contents; GitPackCorrupt for a broken entry (the caller still verifies the id).</summary>
+    /// <summary>
+    /// Reads an object's kind and contents.
+    /// </summary>
+    /// <param name="sha">The object's id.</param>
+    /// <returns>The object's kind and contents.</returns>
+    /// <exception cref="GitPackCorrupt">The entry is broken. The caller still verifies the id.</exception>
     public (string Kind, byte[] Data) Read(string sha)
     {
         try { return this.Unpack(this.Offsets[sha]); }
@@ -204,7 +228,7 @@ internal sealed class GitPack
     private (string, byte[]) Unpack(long off)
     {
         var p = this._pack;
-        var chain = new List<(long Entry, long Pos, long Size)>();  // newest first
+        var chain = new List<(long Entry, long Pos, long Size)>();  // Newest first.
         var seen = new HashSet<long>();
         string kind;
         byte[] data;
@@ -244,7 +268,7 @@ internal sealed class GitPack
                 this.Remember(off, kind, data);
                 break;
             }
-            if (typ == 6)  // offset delta: the base is earlier in this pack
+            if (typ == 6)  // An offset delta: the base is earlier in this pack.
             {
                 c = p[pos++];
                 long back = c & 0x7F;
@@ -263,7 +287,7 @@ internal sealed class GitPack
                     throw new GitPackCorrupt();
                 }
             }
-            else if (typ == 7)  // reference delta: the base is named by its id (in this pack)
+            else if (typ == 7)  // A reference delta: the base is named by its id, in this pack.
             {
                 if (pos + 20 > p.Length)
                 {
@@ -308,7 +332,7 @@ internal sealed class GitPack
         while (true)
         {
             this._check();
-            // never more than one byte past the stated size
+            // Never read more than one byte past the stated size.
             int want = (int)Math.Min(buf.Length, size + 1 - ms.Length);
             if (want <= 0)
             {
@@ -354,7 +378,17 @@ internal sealed class GitPack
         }
     }
 
-    /// <summary>Rebuilds an object from its base and a delta: a header (base size, result size), then copy and insert steps.</summary>
+    /// <summary>
+    /// Rebuilds an object from its base and a delta.
+    /// </summary>
+    /// <remarks>
+    /// A delta is a header (the base size and the result size) followed by copy and insert steps.
+    /// </remarks>
+    /// <param name="baseData">The base object's contents.</param>
+    /// <param name="delta">The delta.</param>
+    /// <param name="limit">The largest result allowed, in bytes.</param>
+    /// <param name="check">A callback run periodically during the work, so the caller can stop it.</param>
+    /// <returns>The rebuilt object's contents.</returns>
     public static byte[] ApplyDelta(byte[] baseData, byte[] delta, long limit, Action check)
     {
         int i = 0;
@@ -375,7 +409,7 @@ internal sealed class GitPack
             }
 
             int c = delta[i++];
-            if ((c & 0x80) != 0)  // copy from the base: offset and size bytes present per bit
+            if ((c & 0x80) != 0)  // Copy from the base; each bit says whether an offset or size byte follows.
             {
                 long off = 0, size = 0;
                 for (int k = 0; k < 4; k++)
@@ -407,7 +441,7 @@ internal sealed class GitPack
                 Array.Copy(baseData, off, output, len, size);
                 len += size;
             }
-            else if (c != 0)  // insert the next c bytes of the delta
+            else if (c != 0)  // Insert the next c bytes of the delta.
             {
                 if (i + c > n || len + c > dst)
                 {
