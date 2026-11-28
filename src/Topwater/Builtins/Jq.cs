@@ -31,7 +31,7 @@ namespace Topwater;
 /// This mirrors python/src/topwater/commands/jq.py.
 /// </para>
 /// <para>
-/// shortcut: there is no <c>def</c>, <c>label</c>/<c>break</c>, <c>input</c>/<c>inputs</c>, or strftime-style date
+/// shortcut: there is no <c>label</c>/<c>break</c>, <c>input</c>/<c>inputs</c>, or strftime-style date
 /// builtins (only <c>now</c>, <c>todate</c> and <c>fromdate</c>); add them if agents need them.
 /// </para>
 /// </remarks>
