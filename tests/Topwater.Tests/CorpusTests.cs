@@ -27,7 +27,7 @@ public class CorpusTests
 
     private static bool Skipped(string id) => s_skips.ContainsKey(id) || s_skips.ContainsKey(id[..id.LastIndexOf('-')])
         // shortcut: .NET 9 and later deflate with zlib-ng, so zip reports 55% where Info-ZIP says 53% (TypeScript skips it
-        // too); upgrade if zip gets its own deflate
+        // too). Upgrade if zip gets its own deflate.
         || (Environment.Version.Major >= 9 && id == "archives-084");
 
     public static IEnumerable<object[]> Ids() => s_cases.Keys.Where(id => !Skipped(id)).Select(id => new object[] { id });

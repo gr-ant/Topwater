@@ -228,7 +228,7 @@ internal sealed class WikiSource(string space, Dictionary<string, string> pages)
 {
     private readonly Dictionary<string, byte[]> _pages = pages.ToDictionary(p => p.Key, p => System.Text.Encoding.UTF8.GetBytes(p.Value));
     public string Type => "wiki";
-    public string Id => space;                       // saved in snapshots: never the token
+    public string Id => space;                       // Saved in snapshots, so never the token.
     public MountCapabilities Capabilities => MountCapabilities.Write | MountCapabilities.Delete;
 
     private static string ETag(byte[] data) => Convert.ToHexString(SHA1.HashData(data))[..12].ToLowerInvariant();

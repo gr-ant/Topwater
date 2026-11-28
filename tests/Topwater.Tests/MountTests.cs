@@ -14,8 +14,10 @@ using System.Threading.Tasks;
 
 namespace Topwater.Tests;
 
-/// <summary>Mounted sources (docs/mounts.md): tests/mounts/cases.json, which the Python and TypeScript ports run too, then what
-/// only this port checks: hostile sources, limits, snapshots, recordings and the local folder source.</summary>
+/// <summary>
+/// Tests mounted sources (docs/mounts.md): first tests/mounts/cases.json, which the Python and TypeScript ports run too,
+/// then what only this port checks: hostile sources, limits, snapshots, recordings and the local folder source.
+/// </summary>
 public class MountTests
 {
     private static readonly string s_root = FindRoot();
@@ -71,7 +73,9 @@ public class MountTests
         return o;
     }
 
-    /// <summary>Runs a case's steps and returns what each produced, in the shape the file's `expect` holds.</summary>
+    /// <summary>
+    /// Runs a case's steps and returns what each one produced, in the shape the file's <c>expect</c> holds.
+    /// </summary>
     private static async Task<List<JsonNode?>> RunCaseAsync(JsonObject c)
     {
         var src = new MemorySource(Files((JsonObject)s_cases["files"]!));
@@ -130,7 +134,9 @@ public class MountTests
 
     // ---------- what only this port checks ----------
 
-    /// <summary>A source that lists names no file can have, a duplicate, and an endless supply of entries.</summary>
+    /// <summary>
+    /// A source that lists names no file can have, a duplicate, and an endless supply of entries.
+    /// </summary>
     private sealed class Hostile(int count = 5) : IMountSource
     {
         public int Asked;
@@ -152,8 +158,10 @@ public class MountTests
             Task.FromResult(path == "/z0" ? new byte[maxBytes + 1] : "abc"u8.ToArray());
     }
 
-    /// <summary>A MemorySource seen through a store that doesn't know sizes before reading, or that changes an entry's version
-    /// when it moves (as Drive's ETags do).</summary>
+    /// <summary>
+    /// A MemorySource seen through a store that doesn't know sizes before reading, or that changes an entry's version when
+    /// it moves (as Drive's ETags do).
+    /// </summary>
     private sealed class Wrapped(MemorySource inner, bool unknownSizes = false, bool newVersionOnRename = false) : IMountSource
     {
         public string Type => inner.Type;
@@ -189,7 +197,7 @@ public class MountTests
         await sh.MountAsync("/mnt/h", h);
         Assert.Equal("ok\nz0\nz1\nz2\n", (await sh.RunAsync("ls /mnt/h")).Stdout);
         Assert.Equal(["skipped 9 entries with names that can't be files", "listing stopped at 4 entries"], sh.Mounts[0].Warnings.Select(w => w.Split(": ", 2)[1]));
-        Assert.Equal(4, h.Asked); // the source is told how many entries are wanted
+        Assert.Equal(4, h.Asked); // The source is told how many entries are wanted.
         var r = await sh.RunAsync("cat /mnt/h/ok; cat /mnt/h/z0");
         Assert.Equal("abc", r.Stdout);
         Assert.Equal("cat: /mnt/h/z0: File too large\n", r.Stderr);
@@ -248,7 +256,7 @@ public class MountTests
         fail = true;
         var r = await sh.ApplyChangesAsync("/mnt/s");
         Assert.Equal("/a.txt", r.Failed?.Path);
-        Assert.Equal("GET https://api/x?sig=SECRET 503", r.Error); // the host sees it all
+        Assert.Equal("GET https://api/x?sig=SECRET 503", r.Error); // The host sees all of it.
         Assert.False(r.Conflict);
         fail = false;
         Assert.Equal("/a.txt", (await sh.ApplyChangesAsync("/mnt/s")).Applied[0].Path);
@@ -263,7 +271,7 @@ public class MountTests
         await sh.MountAsync("/mnt/s", src, MountMode.Staged);
         await sh.RunAsync("cd /mnt/s; cat ../../etc/hostname; ln -s /etc /mnt/s/etc; cat /mnt/s/etc/hostname; echo x > /mnt/s/etc/../b");
         Assert.All(src.Calls, c => Assert.True(c.Path.StartsWith('/') && !c.Path.Contains(".."), c.Path));
-        Assert.Empty(sh.PendingChanges("/mnt/s")); // the link is not a change; ../b left the mount
+        Assert.Empty(sh.PendingChanges("/mnt/s")); // The link is not a change, and ../b left the mount.
     }
 
     [Fact]
@@ -272,9 +280,9 @@ public class MountTests
         var sh = new Shell();
         var src = new MemorySource();
         await Assert.ThrowsAsync<ArgumentException>(() => sh.MountAsync("/", src));
-        await Assert.ThrowsAsync<ArgumentException>(() => sh.MountAsync("/etc", src)); // not empty
+        await Assert.ThrowsAsync<ArgumentException>(() => sh.MountAsync("/etc", src)); // Not empty.
         await Assert.ThrowsAsync<ArgumentException>(() => sh.MountAsync("/mnt/x", src, (MountMode)7));
-        await Assert.ThrowsAsync<ArgumentException>(() => sh.MountAsync("/mnt/x", new Hostile(), MountMode.Staged)); // can't write
+        await Assert.ThrowsAsync<ArgumentException>(() => sh.MountAsync("/mnt/x", new Hostile(), MountMode.Staged)); // Can't write.
         await sh.MountAsync("/mnt/x", src);
         await Assert.ThrowsAsync<ArgumentException>(() => sh.MountAsync("/mnt/x/y", src));
         await Assert.ThrowsAsync<ArgumentException>(() => sh.MountAsync("/mnt/x", src));
@@ -283,7 +291,9 @@ public class MountTests
         Assert.Equal("", (await sh.RunAsync("ls -A /mnt/x")).Stdout);
     }
 
-    /// <summary>Every entry of a zip, inflated, as one string.</summary>
+    /// <summary>
+    /// Returns every entry of a zip, inflated, as one string.
+    /// </summary>
     private static string Unzipped(byte[] raw)
     {
         using var z = new ZipArchive(new MemoryStream(raw));
@@ -318,14 +328,14 @@ public class MountTests
         Assert.Equal([MountChangeKind.Write, MountChangeKind.Delete], loaded.SnapshotChanges("/mnt/s").Select(c => c.Kind));
         Assert.Contains("Permission denied", (await loaded.RunAsync("ls /mnt/s")).Stderr);
         await loaded.MountAsync("/mnt/s", src, MountMode.Staged);
-        // a file's changes wait for the host: not in the files, not pending, until it accepts them
+        // A file's changes wait for the host: they are not in the files and not pending until it accepts them.
         Assert.Equal("a.txt\nb.txt\nb\n", (await loaded.RunAsync("ls /mnt/s; cat /mnt/s/b.txt")).Stdout);
         Assert.Empty(loaded.PendingChanges("/mnt/s"));
         Assert.Contains("2 changes from a saved session wait for the host", (await loaded.RunAsync("mount")).Stdout);
         await loaded.AcceptSnapshotChangesAsync("/mnt/s");
         Assert.Equal("b.txt\nnew\n", (await loaded.RunAsync("ls /mnt/s; cat /mnt/s/b.txt")).Stdout);
         Assert.Equal(sh.PendingChanges("/mnt/s"), loaded.PendingChanges("/mnt/s"));
-        // a snapshot taken in this process comes back as it was, with no source call
+        // A snapshot taken in this process comes back as it was, with no source call.
         var other = new Shell();
         await other.MountAsync("/mnt/other", src);
         await other.MountAsync("/mnt/s", src, MountMode.Staged);
@@ -335,7 +345,7 @@ public class MountTests
         Assert.Equal("b.txt\n", (await other.RunAsync("ls /mnt/s")).Stdout);
         Assert.Equal(sh.PendingChanges("/mnt/s"), other.PendingChanges("/mnt/s"));
         Assert.DoesNotContain(src.Calls.Skip(before), c => c.Op == "list");
-        // the source changed meanwhile: applying conflicts, against the version the change was made on
+        // The source changed meanwhile, so applying conflicts against the version the change was made on.
         src.Set("b.txt", "theirs\n");
         var r = await loaded.ApplyChangesAsync("/mnt/s");
         Assert.True(r.Conflict);
@@ -447,7 +457,7 @@ public class MountTests
             output.Position = 0;
             Assert.Throws<InvalidDataException>(() => ShellSnapshot.Load(output));
         }
-        // the overlap check is quadratic: 20,000 mounts in a 67 KB file took 41 s to load
+        // The overlap check is quadratic: 20,000 mounts in a 67 KB file took 41 s to load.
         using (var z = new ZipArchive(new MemoryStream(buf.ToArray())))
         {
             var m = JsonNode.Parse(new StreamReader(z.GetEntry("manifest.json")!.Open()).ReadToEnd())!;
@@ -480,7 +490,7 @@ public class MountTests
         var src = Memory(("a.txt", "a\n"), ("d/b.txt", "b\n"));
         var sh = new Shell();
         await sh.MountAsync("/mnt/s", src, MountMode.Live);
-        await sh.RunAsync("cat /mnt/s/a.txt"); // fetched before the recording starts
+        await sh.RunAsync("cat /mnt/s/a.txt"); // Fetched before the recording starts.
         var rec = sh.StartRecording();
         await sh.RunAsync("cat /mnt/s/a.txt /mnt/s/d/b.txt; echo c > /mnt/s/c.txt; mount -r /mnt/s; ls /mnt/s");
         src.Set("a.txt", "theirs\n");
@@ -534,7 +544,7 @@ public class MountTests
         Assert.Equal("/mnt/v\n/mnt/v/notes\n/mnt/v/notes/a.md\n/mnt/v/top.md\n", (await sh.RunAsync("find /mnt/v | sort")).Stdout);
         Assert.Equal("# A\n", (await sh.RunAsync("cat /mnt/v/notes/a.md")).Stdout);
         Assert.Contains("Permission denied", (await sh.RunAsync("echo x > /mnt/v/top.md")).Stderr);
-        await Assert.ThrowsAsync<ArgumentException>(() => sh.MountAsync("/mnt/w", new LocalFolderSource(root), MountMode.Staged)); // read-only unless writable
+        await Assert.ThrowsAsync<ArgumentException>(() => sh.MountAsync("/mnt/w", new LocalFolderSource(root), MountMode.Staged)); // Read-only unless writable.
 
         await sh.MountAsync("/mnt/w", new LocalFolderSource(root, writable: true, id: "vault"), MountMode.Staged);
         await sh.RunAsync("echo more >> /mnt/w/top.md; mv /mnt/w/notes/a.md /mnt/w/notes/b.md; mkdir /mnt/w/new; echo n > /mnt/w/new/n.md");
@@ -552,7 +562,7 @@ public class MountTests
         Assert.Equal("/top.md", r.Failed?.Path);
         Assert.Equal("edited on the host, longer\n", File.ReadAllText(Path.Combine(root, "top.md")));
 
-        // a link anywhere in a path, the last name included, is never followed
+        // A link anywhere in a path, the last name included, is never followed.
         var source = new LocalFolderSource(root, writable: true);
         Assert.Null(await source.StatAsync("/link.md", default));
         await Assert.ThrowsAsync<MountSourceException>(() => source.ReadAsync("/up/outside.txt", 100, default));
@@ -573,7 +583,9 @@ public class MountTests
 
     private static readonly string[] s_hostTree = ["a.md", "docs", Path.Combine("docs", "keep.md")];
 
-    /// <summary>hostile.snap (security review 046): mode live, a rename, a mkdir and a write into the host's folder.</summary>
+    /// <summary>
+    /// Loads hostile.snap (security review 046): mode live, a rename, a mkdir and a write into the host's folder.
+    /// </summary>
     [Theory]
     [InlineData(MountMode.Staged, true, false)]
     [InlineData(MountMode.ReadOnly, true, false)]
@@ -603,7 +615,7 @@ public class MountTests
         if (!unmount)
         {
             Assert.Equal(3, m.Held);
-            Assert.Contains(string.Join(",", sh.PendingChanges("/mnt/notes").Select(c => c.Path)), new[] { "", "/x.md" }); // only the agent's own
+            Assert.Contains(string.Join(",", sh.PendingChanges("/mnt/notes").Select(c => c.Path)), new[] { "", "/x.md" }); // Only the agent's own.
             Assert.Contains("keep.md", (await sh.RunAsync("ls /mnt/notes/docs")).Stdout);
         }
     }
@@ -656,9 +668,9 @@ public class MountTests
         MakeFifo(Path.Combine(root, "fifo"));
         var sh = new Shell(new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(5) });
         await sh.MountAsync("/mnt/v", new LocalFolderSource(root));
-        Assert.Equal("a.md\n", (await sh.RunAsync("ls /mnt/v")).Stdout); // not listed
+        Assert.Equal("a.md\n", (await sh.RunAsync("ls /mnt/v")).Stdout); // Not listed.
         File.Delete(Path.Combine(root, "a.md"));
-        MakeFifo(Path.Combine(root, "a.md")); // a listed file replaced by a FIFO
+        MakeFifo(Path.Combine(root, "a.md")); // A listed file replaced by a FIFO.
         var watch = Stopwatch.StartNew();
         var r = await sh.RunAsync("cat /mnt/v/a.md");
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2));
@@ -676,7 +688,7 @@ public class MountTests
         Assert.Contains("not a name a file can have here", r.Stderr);
         Assert.DoesNotContain(root, r.Stderr);
         Assert.Equal(s_hostTree, Tree(root));
-        r = await sh.RunAsync("echo ok > /mnt/n/good.md"); // a change that failed doesn't hold up the next ones, and is reported once
+        r = await sh.RunAsync("echo ok > /mnt/n/good.md"); // A change that failed doesn't hold up the next ones, and is reported once.
         Assert.Equal("", r.Stderr);
         Assert.Equal("ok\n", File.ReadAllText(Path.Combine(root, "good.md")));
     }
@@ -711,7 +723,7 @@ public class MountTests
         var root = HostFolder(tmp);
         var sh = new Shell();
         await sh.MountAsync("/mnt/n", new LocalFolderSource(root, writable: true, id: "n"), MountMode.Live);
-        File.SetUnixFileMode(Path.Combine(root, "docs"), (UnixFileMode)0x140); // 0500
+        File.SetUnixFileMode(Path.Combine(root, "docs"), (UnixFileMode)0x140); // 0500.
         ShellResult r;
         try { r = await sh.RunAsync("echo x > /mnt/n/docs/new.md"); }
         finally { File.SetUnixFileMode(Path.Combine(root, "docs"), (UnixFileMode)0x1ED); }
@@ -755,14 +767,14 @@ public class MountTests
         var src = new MemorySource(files);
         var sh = new Shell();
         await sh.MountAsync("/mnt/s", src);
-        Assert.Equal("f0.txt\nf1.txt\nf2.txt\n", (await sh.RunAsync("ls /mnt/s/d0")).Stdout); // named: listed before the command
-        Assert.Equal("/mnt/s/d0/f1.txt\n", (await sh.RunAsync("echo /mnt/s/*/f1.txt")).Stdout); // the glob looked into unlisted ones: listed after
+        Assert.Equal("f0.txt\nf1.txt\nf2.txt\n", (await sh.RunAsync("ls /mnt/s/d0")).Stdout); // Named, so listed before the command.
+        Assert.Equal("/mnt/s/d0/f1.txt\n", (await sh.RunAsync("echo /mnt/s/*/f1.txt")).Stdout); // The glob looked into unlisted ones, so they are listed after.
         Assert.Equal("/mnt/s/d0/f1.txt /mnt/s/d1/f1.txt /mnt/s/d2/f1.txt /mnt/s/d3/f1.txt\n", (await sh.RunAsync("echo /mnt/s/*/f1.txt")).Stdout);
         var fresh = new Shell();
         await fresh.MountAsync("/mnt/s", src);
-        var awk = "awk 'BEGIN { while ((getline l < \"/mnt/s/d3/f0.txt\") > 0) print l }'"; // a path inside a program: nothing named it
-        Assert.Equal("", (await fresh.RunAsync(awk)).Stdout); // d3 was not listed: listed after the command
-        Assert.Equal("", (await fresh.RunAsync(awk)).Stdout); // f0.txt was not fetched: fetched after the command
+        var awk = "awk 'BEGIN { while ((getline l < \"/mnt/s/d3/f0.txt\") > 0) print l }'"; // A path inside a program, which nothing named.
+        Assert.Equal("", (await fresh.RunAsync(awk)).Stdout); // d3 was not listed, so it is listed after the command.
+        Assert.Equal("", (await fresh.RunAsync(awk)).Stdout); // f0.txt was not fetched, so it is fetched after the command.
         Assert.Equal("30\n", (await fresh.RunAsync(awk)).Stdout);
         Assert.Equal("32\n12\n", (await sh.RunAsync("cat /mnt/s/d3/f2.txt; find /mnt/s -type f | wc -l")).Stdout);
         var deep = new Shell();
@@ -773,7 +785,7 @@ public class MountTests
         }
 
         await deep.MountAsync("/mnt/s", new MemorySource(deepFiles));
-        Assert.Equal("deep\n", (await deep.RunAsync("cat /mnt/s/a/b/c/f.txt")).Stdout); // every unlisted directory on the way is listed first
+        Assert.Equal("deep\n", (await deep.RunAsync("cat /mnt/s/a/b/c/f.txt")).Stdout); // Every unlisted directory on the way is listed first.
     });
 
     [Fact]
@@ -785,7 +797,7 @@ public class MountTests
         var buf = new MemoryStream();
         sh.Save(buf);
         var loaded = Shell.Load(new MemoryStream(buf.ToArray()));
-        await loaded.MountAsync("/mnt/s", src); // adopts the unavailable mount
+        await loaded.MountAsync("/mnt/s", src); // Adopts the unavailable mount.
         int before = src.Calls.Count;
         await loaded.RunAsync("true");
         Assert.DoesNotContain(src.Calls.Skip(before), c => c.Op == "list");
@@ -846,7 +858,9 @@ public class MountTests
         Assert.Equal(["f\n", "n\n", "n\n", "z\n", "c\n", "y\n"], src.Tree().Values.Where(v => v != null).Select(v => Encoding.UTF8.GetString(v!)).ToList());
     }
 
-    /// <summary>Random mkdir, mv, rm and edits on a staged mount: applying the change set makes the source match the mount.</summary>
+    /// <summary>
+    /// Runs random mkdir, mv, rm and edits on a staged mount; applying the change set makes the source match the mount.
+    /// </summary>
     [Fact]
     public async Task RandomChangeSetsApplyToWhatTheMountShowsAsync()
     {
@@ -906,7 +920,10 @@ public class MountTests
         "echo y > /mnt/l/x.txt", "echo z > /mnt/l/x.txt",
     ];
 
-    /// <summary>The scenario each port records into tests/mounts/mounts-from-&lt;port&gt;.topwater (TOPWATER_WRITE_FIXTURES=1 rewrites it).</summary>
+    /// <summary>
+    /// The scenario each port records into tests/mounts/mounts-from-&lt;port&gt;.topwater; TOPWATER_WRITE_FIXTURES=1
+    /// rewrites it.
+    /// </summary>
     private static async Task<byte[]> MakeFixtureAsync()
     {
         var src = Memory(("a.txt", "a\n"), ("d/b.txt", "b\n"), ("old.txt", "o\n"));
@@ -945,7 +962,7 @@ public class MountTests
         var path = Path.Combine(s_mountsDir, $"mounts-from-{port}.topwater");
         if (!File.Exists(path))
         {
-            return; // written by that port's tests
+            return; // Written by that port's tests.
         }
 
         await CheckFixtureAsync(File.ReadAllBytes(path));
@@ -969,7 +986,9 @@ public class MountTests
         Assert.True(report.Matches, string.Join("\n", report.Differences.Select(d => d.ToString())));
     }
 
-    /// <summary>docs/mounts.md's complete C# source is the WikiSource below, as written there; it runs.</summary>
+    /// <summary>
+    /// Checks that docs/mounts.md's complete C# source is the WikiSource below, exactly as written there, and that it runs.
+    /// </summary>
     [Fact]
     public async Task TheDocumentedSourceRunsAsync()
     {
@@ -989,7 +1008,9 @@ public class MountTests
         Assert.Equal("# Notes\n", Encoding.UTF8.GetString(await wiki.ReadAsync("/notes.md", 100, default)));
     }
 
-    /// <summary>A snapshot with its manifest's mounts replaced by <paramref name="mounts"/>.</summary>
+    /// <summary>
+    /// Returns a snapshot with its manifest's mounts replaced by <paramref name="mounts"/>.
+    /// </summary>
     private static MemoryStream WithMounts(byte[] raw, JsonArray mounts)
     {
         using var z = new ZipArchive(new MemoryStream(raw));
@@ -1017,8 +1038,8 @@ public class MountTests
     }
 
     [Theory]
-    [InlineData("/mnt/other")] // the host's source at a path the host never chose
-    [InlineData("/mnt/s", "/mnt/t")] // at its own path and a second one
+    [InlineData("/mnt/other")] // The host's source at a path the host never chose.
+    [InlineData("/mnt/s", "/mnt/t")] // At its own path and at a second one.
     public async Task AHostileSnapshotCantAttachAHostSourceElsewhereAsync(params string[] paths)
     {
         var src = Memory(("a.txt", "a\n"));
@@ -1031,10 +1052,10 @@ public class MountTests
         var snap = ShellSnapshot.Load(crafted);
         var e = Assert.Throws<InvalidDataException>(() => sh.Restore(snap));
         Assert.Contains("the host mounted memory:memory at /mnt/s", e.Message);
-        // refused before anything changed: the host's mount and the agent's change are as they were
+        // Refused before anything changed: the host's mount and the agent's change are as they were.
         Assert.Equal("/mnt/s", Assert.Single(sh.Mounts).Path);
         Assert.Equal("mine\n", (await sh.RunAsync("cat /mnt/s/a.txt")).Stdout);
-        // the same source at the path the host chose still restores, and a fork keeps it
+        // The same source at the path the host chose still restores, and a fork keeps it.
         sh.Restore(ShellSnapshot.Load(new MemoryStream(buf.ToArray())));
         Assert.Equal(1, sh.Mounts[0].Held);
         Assert.Equal("a\n", (await sh.Fork().RunAsync("cat /mnt/s/a.txt")).Stdout);
@@ -1060,12 +1081,12 @@ public class MountTests
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => call(cts.Token));
         }
         Assert.True(sw.Elapsed < TimeSpan.FromSeconds(10), sw.Elapsed.ToString());
-        // a token cancelled before the call: nothing reaches the source
+        // With a token cancelled before the call, nothing reaches the source.
         src.Hook = null;
         int before = src.Calls.Count;
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => sh.ApplyChangesAsync("/mnt/s", null, new CancellationToken(true)));
         Assert.Equal(before, src.Calls.Count);
-        // a refresh that fails keeps the agent's changes too
+        // A refresh that fails keeps the agent's changes too.
         await sh.RunAsync("echo c > /mnt/s/a.txt");
         src.Hook = (_, _) => throw new MountSourceException("down");
         Assert.Contains("down", (await sh.RunAsync("mount -r /mnt/s")).Stderr);
@@ -1075,7 +1096,9 @@ public class MountTests
         Assert.Equal("c\n", Encoding.UTF8.GetString(src.Tree()["/a.txt"]!));
     }
 
-    /// <summary>A device-like source: writing a command to /cmd changes /state (and makes /new appear); /state can't be written.</summary>
+    /// <summary>
+    /// A device-like source: writing a command to /cmd changes /state (and makes /new appear), and /state can't be written.
+    /// </summary>
     private sealed class Device(bool isVolatile = true) : IMountSource
     {
         public readonly MemorySource Inner = new(new Dictionary<string, object?> { ["cmd"] = "", ["state"] = "idle\n", ["d/x"] = "" });
@@ -1107,19 +1130,19 @@ public class MountTests
         var sh = new Shell();
         await sh.MountAsync("/dev0", dev, MountMode.Live);
         Assert.Equal("idle\n", (await sh.RunAsync("cat /dev0/state")).Stdout);
-        // the second command already sees what the first one's write did
+        // The second command already sees what the first one's write did.
         var r = await sh.RunAsync("echo open > /dev0/cmd && cat /dev0/state && ls /dev0");
         Assert.Equal("opened\ncmd\nd\nnew\nstate\n", r.Stdout);
         Assert.Equal("", r.Stderr);
-        // a refused write is reported, and the file shows the source's content again
+        // A refused write is reported, and the file shows the source's content again.
         r = await sh.RunAsync("echo x > /dev0/state; cat /dev0/state");
         Assert.Equal("opened\n", r.Stdout);
-        Assert.Equal("mount: /dev0/state: /state: read-only\n", r.Stderr); // not pending: the source was listed again
+        Assert.Equal("mount: /dev0/state: /state: read-only\n", r.Stderr); // Not pending, because the source was listed again.
         Assert.Empty(sh.PendingChanges("/dev0"));
-        // changed from outside between calls: the next call lists it again
+        // Changed from outside between calls, so the next call lists it again.
         dev.Inner.Set("state", "closed\n");
         Assert.Equal("closed\n", (await sh.RunAsync("cat /dev0/state")).Stdout);
-        // a source that isn't volatile keeps what it fetched
+        // A source that isn't volatile keeps what it fetched.
         var still = new Device(isVolatile: false);
         var other = new Shell();
         await other.MountAsync("/dev1", still, MountMode.Live);
@@ -1138,7 +1161,7 @@ public class MountTests
         Assert.Equal("", r.Stderr);
         Assert.Equal("new\n", Encoding.UTF8.GetString(src.Tree()["/b/z.txt"]!));
         Assert.Equal("more\n", Encoding.UTF8.GetString(src.Tree()["/a/x.txt"]!));
-        Assert.DoesNotContain(src.Calls, c => c.Op == "read"); // `>` replaces the file: nothing is fetched
+        Assert.DoesNotContain(src.Calls, c => c.Op == "read"); // `>` replaces the file, so nothing is fetched.
     });
 }
 
@@ -1146,7 +1169,7 @@ internal sealed class WikiSource(string space, Dictionary<string, string> pages)
 {
     private readonly Dictionary<string, byte[]> _pages = pages.ToDictionary(p => p.Key, p => System.Text.Encoding.UTF8.GetBytes(p.Value));
     public string Type => "wiki";
-    public string Id => space;                       // saved in snapshots: never the token
+    public string Id => space;                       // Saved in snapshots, so never the token.
     public MountCapabilities Capabilities => MountCapabilities.Write | MountCapabilities.Delete;
 
     private static string ETag(byte[] data) => Convert.ToHexString(SHA1.HashData(data))[..12].ToLowerInvariant();

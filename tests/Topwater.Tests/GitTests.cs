@@ -13,9 +13,11 @@ using System.Threading.Tasks;
 
 namespace Topwater.Tests;
 
-/// <summary>git: identity, deterministic ids on the virtual clock, and hostile repositories (corrupt or oversized objects,
+/// <summary>
+/// Tests git: identity, deterministic ids on the virtual clock, and hostile repositories (corrupt or oversized objects,
 /// bad indexes, links inside .git, tree entries that point outside the work tree). The everyday behaviour is pinned by
-/// tests/corpus/git.jsonl; python/tests/test_git.py has the same checks.</summary>
+/// tests/corpus/git.jsonl; python/tests/test_git.py has the same checks.
+/// </summary>
 public class GitTests
 {
     private const string Ident = "export GIT_AUTHOR_NAME=A GIT_AUTHOR_EMAIL=a@example.com GIT_COMMITTER_NAME=A GIT_COMMITTER_EMAIL=a@example.com "
@@ -40,7 +42,9 @@ public class GitTests
         return ms.ToArray();
     }
 
-    /// <summary>Writes an object the way a hostile repository could (raw: the stored bytes, whatever they hash to).</summary>
+    /// <summary>
+    /// Writes an object the way a hostile repository could: raw, as the stored bytes, whatever they hash to.
+    /// </summary>
     private static string Put(Shell sh, string kind, byte[] body, byte[]? raw = null)
     {
         byte[] data = [.. Encoding.ASCII.GetBytes($"{kind} {body.Length}\0"), .. body];
@@ -61,8 +65,8 @@ public class GitTests
     [Fact]
     public async Task DiffsOfHugeFilesAndCommitsStayBoundedAsync()
     {
-        // a line was three strings: git show of a 30 MB file of short lines took 2.75 GB, and a commit naming that blob at 200
-        // paths grew without end
+        // A line used to be three strings: git show of a 30 MB file of short lines took 2.75 GB, and a commit naming that blob at
+        // 200 paths grew without end.
         var sh = await RepoAsync();
         sh.Fs.WriteAllText("/tmp/w/big", string.Concat(Enumerable.Repeat("a\n", 1_100_000)));
         var r = await sh.RunAsync("git add big; git commit -qm big; git show > /dev/null; echo $?");
@@ -79,8 +83,8 @@ public class GitTests
     [Fact]
     public async Task ConfigContinuationsAndManyPackedBranchesHonourTheTimeLimitAsync()
     {
-        // joining continued lines was quadratic (59 s from a 350 KB config), and branch -vv parsed packed-refs once per
-        // branch (98 s for 5,000): neither checked the call's time limit
+        // Joining continued lines was quadratic (59 s for a 350 KB config), and branch -vv parsed packed-refs once per branch
+        // (98 s for 5,000). Neither checked the call's time limit.
         var sh = await RepoAsync(new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(20) });
         sh.Fs.AppendAllText("/tmp/w/.git/config", "[core]\n" + string.Concat(Enumerable.Repeat("a = b\\\n", 50_000)) + "a = c\n");
         var (r, took) = await TestHost.Timed(() => sh.RunAsync("git config core.a"));
@@ -97,7 +101,7 @@ public class GitTests
     [Fact]
     public async Task FsckBoundsTheLinksItKeepsAsync()
     {
-        // fsck kept every tree entry as a new string until the end: 8 trees of 800,000 entries (a 15 MB repo) took 2.1 GB
+        // The fsck command kept every tree entry as a new string until the end: 8 trees of 800,000 entries (a 15 MB repo) took 2.1 GB.
         var sh = await RepoAsync();
         var blob = new byte[20];
         foreach (var prefix in new[] { "a", "b" })
@@ -167,7 +171,7 @@ public class GitTests
     public async Task AnOversizedObjectStopsAtTheStringLimitAsync()
     {
         var sh = await RepoAsync(new ShellOptions { MaxStringBytes = 1 << 20 });
-        var sha = Put(sh, "blob", new byte[4 << 20]);  // inflates past the limit: never held whole
+        var sha = Put(sh, "blob", new byte[4 << 20]);  // Inflates past the limit, so it is never held whole.
         var r = await sh.RunAsync($"git cat-file -s {sha}");
         Assert.Equal(128, r.ExitCode);
         Assert.Contains("too large", r.Stderr);
@@ -270,7 +274,9 @@ public class GitTests
         return data;
     }
 
-    /// <summary>tests/git/packs.json (made by tests/git/make_packs.py), shared with the other ports.</summary>
+    /// <summary>
+    /// Runs tests/git/packs.json (made by tests/git/make_packs.py), which the other ports share.
+    /// </summary>
     [Theory]
     [MemberData(nameof(PackCases))]
     public async Task PackfilesGoodAndHostileAsync(string name)
@@ -278,7 +284,7 @@ public class GitTests
         var c = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "git", "packs.json"))).RootElement
             .EnumerateArray().First(x => x.GetProperty("name").GetString() == name);
         bool bound = c.TryGetProperty("cacheBound", out var cb) && cb.GetBoolean();
-        // the cache case builds twenty 32 MB objects, slow under load
+        // The cache case builds twenty 32 MB objects, which is slow under load.
         double limit = c.TryGetProperty("timeLimit", out var tl) ? tl.GetDouble() : bound ? 60 : 10;
         var sh = await RepoAsync(new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(limit) });
         sh.Fs.CreateDirectory("/tmp/w/.git/objects/pack", true);
@@ -291,14 +297,14 @@ public class GitTests
         }
         GitObjectCache.Peak = 0;
         long baseline = GC.GetTotalMemory(true), peak = 0;
-        using var sampler = bound ? new Timer(_ => { var m = GC.GetTotalMemory(true); if (m > Interlocked.Read(ref peak)) { Interlocked.Exchange(ref peak, m); } }, null, 0, 50) : null;  // live memory: a forced collection per sample
+        using var sampler = bound ? new Timer(_ => { var m = GC.GetTotalMemory(true); if (m > Interlocked.Read(ref peak)) { Interlocked.Exchange(ref peak, m); } }, null, 0, 50) : null;  // Live memory: a forced collection per sample.
         var watch = System.Diagnostics.Stopwatch.StartNew();
         var r = await sh.RunAsync(c.GetProperty("script").GetString()!);
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(bound ? 30 : (c.TryGetProperty("timeLimit", out _) ? limit : 2) + 3));
         Assert.True(c.GetProperty("exitCode").GetInt32() == r.ExitCode, r.Stderr);
         if (bound)
         {
-            // every cache of the repository shares one budget, so twenty 32 MB objects are never all held at once
+            // Every cache of the repository shares one budget, so twenty 32 MB objects are never all held at once.
             Assert.InRange(GitObjectCache.Peak, 1, GitPack.CacheBytes);
             Assert.True(Interlocked.Read(ref peak) - baseline < 400L << 20, $"{(Interlocked.Read(ref peak) - baseline) >> 20} MB");
         }
@@ -344,7 +350,9 @@ public class GitTests
         Assert.Contains("could be both a local file and a tracking branch", r.Stderr);
     }
 
-    /// <summary>A pack of whole (undeltified) objects with its v2 index, as git would write it.</summary>
+    /// <summary>
+    /// Builds a pack of whole (undeltified) objects with its v2 index, as git would write it.
+    /// </summary>
     private static (byte[] Pack, byte[] Idx) BuildPack(List<(string Kind, byte[] Data)> objects)
     {
         var types = new Dictionary<string, int> { ["commit"] = 1, ["tree"] = 2, ["blob"] = 3, ["tag"] = 4 };
@@ -394,7 +402,7 @@ public class GitTests
     {
         var sh = await RepoAsync();
         await sh.RunAsync("echo b > g && git add g && git commit -qm two");
-        // pack everything the way git gc would leave it: objects only in a pack
+        // Pack everything the way git gc would leave it, with the objects only in a pack.
         var objects = new List<(string, byte[])>();
         foreach (var sha in (await sh.RunAsync("find .git/objects -type f | cut -d/ -f3,4 | tr -d /")).Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {

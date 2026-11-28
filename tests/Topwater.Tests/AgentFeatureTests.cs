@@ -5,7 +5,9 @@ using System.Threading.Tasks;
 
 namespace Topwater.Tests;
 
-/// <summary>Features agents reach for most: control flow, expansions, awk, diff and everyday utilities.</summary>
+/// <summary>
+/// Features agents reach for most: control flow, expansions, awk, diff and everyday utilities.
+/// </summary>
 public class AgentFeatureTests
 {
     private static async Task<string> OutAsync(Shell shell, string cmd)
@@ -20,11 +22,11 @@ public class AgentFeatureTests
     {
         var sh = new Shell().Register("greet", ctx => { ctx.Stdout.WriteLine("app " + string.Join(' ', ctx.Args)); return 0; });
         Assert.Equal("app a\n/usr/bin/greet\n", await OutAsync(sh, "greet a; command -v greet"));
-        // a script earlier on PATH shadows it, as a wrapper would
+        // A script earlier on PATH shadows it, as a wrapper would.
         await OutAsync(sh, "mkdir -p ~/bin && printf '#!/bin/sh\\necho wrapped; /usr/bin/greet \"$@\"\\n' > ~/bin/greet && chmod +x ~/bin/greet");
         Assert.Equal("wrapped\napp b\n", await OutAsync(sh, "PATH=~/bin:$PATH greet b"));
         Assert.Equal(127, (await sh.RunAsync("PATH=/nowhere greet")).ExitCode);
-        // shell builtins have no program file and keep working whatever PATH holds
+        // Shell builtins have no program file and keep working whatever PATH holds.
         Assert.Equal("x\n", await OutAsync(sh, "PATH=/nowhere; cd /tmp; echo x"));
     }
 
@@ -36,7 +38,7 @@ public class AgentFeatureTests
     {
         var sh = new Shell();
         await OutAsync(sh, $"mkdir b; {setup}; chmod +x b/foo");
-        // under a deadline, so a regression fails the test instead of hanging it
+        // Run under a deadline, so a regression fails the test instead of hanging it.
         var r = await Task.Run(() => sh.RunAsync("PATH=$PWD/b:$PATH foo")).WaitAsync(TimeSpan.FromSeconds(60));
         Assert.Equal(1, r.ExitCode);
         Assert.Contains("[stopped: maximum script nesting level exceeded (100).", r.ToToolOutput());
@@ -48,7 +50,7 @@ public class AgentFeatureTests
     {
         var sh = new Shell();
         await OutAsync(sh, "mkdir -p ~/bin b && printf 'echo hi\\n' > ~/bin/x && printf 'echo b\\n' > b/y && chmod +x ~/bin/x b/y");
-        // a ~ at the start of a PATH entry is expanded during the search
+        // A ~ at the start of a PATH entry is expanded during the search.
         Assert.Equal("hi\nx is hashed (/home/agent/bin/x)\n", await OutAsync(sh, "PATH=\"~/bin:$PATH\"; x; type x"));
         Assert.Equal("builtin hash -p /home/agent/bin/x x\n", await OutAsync(sh, "hash -l"));
         Assert.Equal("builtin hash -p /home/agent/bin/x x\n", await OutAsync(sh, "hash -lt x"));
@@ -58,7 +60,7 @@ public class AgentFeatureTests
             var r = await sh.RunAsync("hash -" + o);
             Assert.Equal((1, $"bash: line 1: hash: -{o[^1]}: option requires an argument\n"), (r.ExitCode, r.Stderr));
         }
-        // a hashed program whose directory can no longer be searched
+        // A hashed program whose directory can no longer be searched.
         var d = await sh.RunAsync("PATH=$PWD/b:$PATH; y; chmod 000 b; y; echo $?; chmod 755 b");
         Assert.Equal(("b\n126\n", "bash: line 1: /home/agent/b/y: Permission denied\n"), (d.Stdout, d.Stderr));
     }
@@ -142,19 +144,21 @@ public class AgentFeatureTests
         Assert.Equal("", await OutAsync(sh, "grep -rIl ELF /usr/bin; ls -d /var/tmp /opt >/dev/null"));
     }
 
-    /// <summary>Gaps found by running Gemini against the shell (examples/gemini_harness.py).</summary>
+    /// <summary>
+    /// Gaps found by running Gemini against the shell (examples/gemini_harness.py).
+    /// </summary>
     [Fact]
     public async Task GapsFoundByRealModelAsync()
     {
         var sh = new Shell();
         await OutAsync(sh, "mkdir -p project/src && touch project/src/a.py project/src/b.py project/README.md");
-        // the script Gemini wrote: read -d '' + find -print0 + process substitution
+        // The script Gemini wrote: read -d '' with find -print0 and process substitution.
         await OutAsync(sh, "cat << 'EOF' > ~/backup.sh\n#!/bin/bash\nset -e\nBACKUP_DIR=\"$HOME/backup\"\nmkdir -p \"$BACKUP_DIR\"\ncount=0\n" +
                       "while IFS= read -r -d '' file; do\n    cp \"$file\" \"$BACKUP_DIR/\"\n    count=$((count + 1))\n" +
                       "done < <(find \"$HOME/project\" -type f -name \"*.py\" -print0)\necho \"$count\"\nEOF\nchmod +x ~/backup.sh");
         Assert.Equal("2\n", await OutAsync(sh, "~/backup.sh"));
         Assert.Equal("a.py\nb.py\n", await OutAsync(sh, "ls backup"));
-        Assert.Equal("", await OutAsync(sh, "ls /dev/fd")); // process-substitution files are cleaned up
+        Assert.Equal("", await OutAsync(sh, "ls /dev/fd")); // Process-substitution files are cleaned up.
 
         Assert.Equal("project/README.md\nproject/src/a.py\nproject/src/b.py\n", await OutAsync(sh, "find project -name '*.md' -o -name '*.py' | sort"));
         Assert.Equal("project/src\n", await OutAsync(sh, "find project -type d ! -name project"));
@@ -175,12 +179,14 @@ public class AgentFeatureTests
         Assert.Equal("project/src/a.py:x\n", await OutAsync(sh, "mkdir -p project/node_modules; echo x > project/node_modules/z.py; echo x > project/n.txt; grep -r --include='*.py' --exclude=b.py --exclude-dir={node_modules,.git} x project"));
     }
 
-    /// <summary>The agent is a regular, non-root user.</summary>
+    /// <summary>
+    /// The agent is a regular, non-root user.
+    /// </summary>
     [Fact]
     public async Task RegularUserPermissionsAsync()
     {
         var sh = new Shell();
-        // chmod on the agent's own files is real and visible
+        // chmod on the agent's own files is real and visible.
         await OutAsync(sh, "printf 'echo ran' > s.sh");
         var r = await sh.RunAsync("./s.sh");
         Assert.Equal((126, "bash: line 1: ./s.sh: Permission denied\n"), (r.ExitCode, r.Stderr));
@@ -189,7 +195,7 @@ public class AgentFeatureTests
         Assert.Equal("640 agent\n", await OutAsync(sh, "chmod 640 s.sh; stat -c '%a %U' s.sh"));
         Assert.Equal("ok\n", await OutAsync(sh, "[ -x /usr/bin/grep ] && [ ! -w /etc/passwd ] && [ -w ~ ] && echo ok"));
 
-        // system areas belong to root
+        // System areas belong to root.
         foreach (var (cmd, err) in new[]
         {
             ("echo x > /etc/motd", "bash: line 1: /etc/motd: Permission denied\n"),
@@ -204,14 +210,14 @@ public class AgentFeatureTests
             Assert.True(r.ExitCode != 0 && r.Stderr == err, $"{cmd}: [{r.ExitCode}] {r.Stderr}");
         }
         Assert.True(sh.Fs.IsFile("/usr/bin/grep"));
-        Assert.Contains("root:x:0:0", await OutAsync(sh, "cat /etc/passwd"));               // still readable
-        Assert.Equal("drwxrwxrwt root\n", await OutAsync(sh, "stat -c '%A %U' /tmp"));      // shared scratch space
+        Assert.Contains("root:x:0:0", await OutAsync(sh, "cat /etc/passwd"));               // It is still readable.
+        Assert.Equal("drwxrwxrwt root\n", await OutAsync(sh, "stat -c '%A %U' /tmp"));      // Shared scratch space.
         Assert.Equal("x\n", await OutAsync(sh, "echo x > /tmp/f && cat /tmp/f"));
-        r = await sh.RunAsync("find / -name shadow");                                  // unreadable dirs are reported, not fatal
+        r = await sh.RunAsync("find / -name shadow");                                  // Unreadable directories are reported, not fatal.
         Assert.Equal((1, "find: \u2018/proc/tty/driver\u2019: Permission denied\nfind: \u2018/root\u2019: Permission denied\n" +
             "find: \u2018/var/cache/apt/archives/partial\u2019: Permission denied\nfind: \u2018/var/cache/ldconfig\u2019: Permission denied\n"), (r.ExitCode, r.Stderr));
 
-        // the app itself is unrestricted, and files it creates belong to the directory's owner
+        // The app itself is unrestricted, and files it creates belong to the directory's owner.
         sh.Fs.WriteAllText("/etc/app.conf", "mode=prod");
         sh.Fs.WriteAllText("/home/agent/notes.txt", "hi");
         Assert.Equal("root\nagent\n", await OutAsync(sh, "stat -c %U /etc/app.conf ~/notes.txt"));
@@ -228,7 +234,9 @@ public class AgentFeatureTests
     }
 }
 
-/// <summary>Details a model checks when it is deciding whether the machine is real.</summary>
+/// <summary>
+/// Details a model checks when it is deciding whether the machine is real.
+/// </summary>
 public class RealismTests
 {
     [Fact]
@@ -248,7 +256,7 @@ public class RealismTests
 
         Assert.Equal("ok\n", (await sh.RunAsync("eval 'echo ok'; cd /tmp && export X=1 && type cd >/dev/null")).Stdout);
 
-        // nothing outside the agent's own areas looks recently modified
+        // Nothing outside the agent's own areas looks recently modified.
         await sh.RunAsync("echo hi > ~/new.txt");
         Assert.Equal("/home/agent\n/home/agent/new.txt\n", (await sh.RunAsync("find / -mmin -120 -not -path '/tmp*' -not -path '/var/tmp*' -not -path '/proc*' -not -path '/sys' -not -path '/run' 2>/dev/null | sort")).Stdout);
     }
@@ -276,7 +284,7 @@ public class LivedInMachineTests
         Assert.Contains("topwater", await Out("cat /etc/hosts"));
         Assert.Contains("agent:x:1000:", await Out("cat /etc/group"));
 
-        // programs are not all the same suspicious 16 bytes
+        // Programs are not all the same suspicious 16 bytes.
         long grep = long.Parse(await Out("stat -c %s /usr/bin/grep")), orders = long.Parse(await Out("stat -c %s /usr/bin/orders"));
         Assert.True(grep > 10_000 && orders > 10_000 && grep != orders);
     }

@@ -7,10 +7,16 @@ using System.Text;
 
 namespace Topwater.Tests;
 
-/// <summary>Hand-made tar pieces for hostile header tests: a raw header block, and a stream that makes a huge entry's data as it is read.</summary>
+/// <summary>
+/// Hand-made tar pieces for the hostile header tests: a raw header block, and a stream that produces a huge entry's data as
+/// it is read.
+/// </summary>
 internal static class TarHeaders
 {
-    /// <summary>One 512-byte header block with <paramref name="type"/> and <paramref name="size"/>; GNU magic for 'L' and 'K', ustar otherwise.</summary>
+    /// <summary>
+    /// Builds one 512-byte header block with <paramref name="type"/> and <paramref name="size"/>, using the GNU magic for
+    /// 'L' and 'K' and ustar otherwise.
+    /// </summary>
     public static byte[] Header(string name, char type, long size)
     {
         var h = new byte[512];
@@ -28,7 +34,10 @@ internal static class TarHeaders
         return h;
     }
 
-    /// <summary>A forward-only stream: <paramref name="head"/>, then <paramref name="fill"/> bytes of 'a', then <paramref name="tail"/>. Counts what was read.</summary>
+    /// <summary>
+    /// A forward-only stream of <paramref name="head"/>, then <paramref name="fill"/> bytes of 'a', then
+    /// <paramref name="tail"/>. It counts what was read.
+    /// </summary>
     public sealed class Generated(byte[] head, long fill, byte[] tail) : Stream
     {
         private long _pos;
@@ -55,10 +64,13 @@ internal static class TarHeaders
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
-    /// <summary>A tar whose first entry is a <paramref name="type"/> header ('L', 'K' or 'x') holding <paramref name="size"/> bytes, then <paramref name="rest"/>.</summary>
+    /// <summary>
+    /// Builds a tar whose first entry is a <paramref name="type"/> header ('L', 'K' or 'x') holding
+    /// <paramref name="size"/> bytes, followed by <paramref name="rest"/>.
+    /// </summary>
     public static Generated Huge(char type, long size, byte[] rest)
     {
-        // 'x': one record "<size> path=aaa...a\n" (its length counts its own digits); 'L' and 'K': a name of 'a's and a NUL
+        // For 'x', one record "<size> path=aaa...a\n" (its length counts its own digits); for 'L' and 'K', a name of 'a's and a NUL.
         var prefix = type == 'x' ? Encoding.ASCII.GetBytes($"{size} path=") : [];
         byte[] end = type == 'x' ? [(byte)'\n'] : [0];
         var head = Header(type == 'x' ? "PaxHeaders/f" : "././@LongLink", type, size).Concat(prefix).ToArray();

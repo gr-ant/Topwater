@@ -5,12 +5,17 @@ using System.Threading.Tasks;
 
 namespace Topwater.Tests;
 
-/// <summary>Permission holes from the filesystem review; each expectation is what real Linux and coreutils do for a non-root user.</summary>
+/// <summary>
+/// Tests the permission holes found in the filesystem review. Each expectation is what real Linux and coreutils do for a
+/// non-root user.
+/// </summary>
 public class PermissionTests
 {
     private static int Oct(string s) => Convert.ToInt32(s, 8);
 
-    /// <summary>The app puts a readable file in root's private home and a root-owned tree with one secret in /srv.</summary>
+    /// <summary>
+    /// Makes a shell where the app has put a readable file in root's private home and a root-owned tree with one secret in /srv.
+    /// </summary>
     private static Shell Setup()
     {
         var sh = new Shell();
@@ -23,7 +28,7 @@ public class PermissionTests
         return sh;
     }
 
-    [Theory] // hole 1: every ancestor needs search permission
+    [Theory] // Hole 1: every ancestor needs search permission.
     [InlineData("cat /root/notes.txt", "cat: /root/notes.txt: Permission denied\n")]
     [InlineData("cat /root/missing", "cat: /root/missing: Permission denied\n")]
     [InlineData("cat < /root/notes.txt", "bash: line 1: /root/notes.txt: Permission denied\n")]
@@ -44,7 +49,7 @@ public class PermissionTests
         var sh = Setup();
         var r = await sh.RunAsync(cmd);
         Assert.True(r.ExitCode != 0 && r.Stdout == "" && r.Stderr == err, $"{cmd}: [{r.ExitCode}] {r.Stdout}|{r.Stderr}");
-        Assert.Equal("private\n", sh.Fs.ReadAllText("/root/notes.txt")); // the app still reads it
+        Assert.Equal("private\n", sh.Fs.ReadAllText("/root/notes.txt")); // The app still reads it.
     }
 
     [Fact]
@@ -55,7 +60,7 @@ public class PermissionTests
         Assert.Equal("ok\n", (await sh.RunAsync("[ -d /root ] && [ ! -r /root ] && echo ok")).Stdout);
     }
 
-    [Fact] // a directory that is readable but not searchable lists names, but nothing behind them
+    [Fact] // A directory that is readable but not searchable lists names, but nothing behind them.
     public async Task ReadOnlyDirectoryListsButDoesNotOpenAsync()
     {
         var sh = Setup();
@@ -65,7 +70,7 @@ public class PermissionTests
         Assert.Equal("cat: /srv/app/readme: Permission denied\n", r.Stderr);
     }
 
-    [Fact] // hole 2
+    [Fact] // Hole 2.
     public async Task CopyRecursiveSkipsUnreadableChildrenAsync()
     {
         var sh = Setup();
@@ -79,7 +84,7 @@ public class PermissionTests
         Assert.False(sh.Fs.Exists("/home/agent/s"));
     }
 
-    [Fact] // cp over a file the agent may write but does not own keeps the file (and its owner), like writing into it
+    [Fact] // cp over a file the agent may write but does not own keeps the file and its owner, like writing into it.
     public async Task CopyOntoExistingFileKeepsOwnerAsync()
     {
         var sh = Setup();
@@ -89,7 +94,7 @@ public class PermissionTests
         Assert.Equal("new\nroot 666\n", (await sh.RunAsync("cat /tmp/shared; stat -c '%U %a' /tmp/shared")).Stdout);
     }
 
-    [Fact] // hole 3: in a sticky directory only the entry's owner (or the directory's) may delete or rename it
+    [Fact] // Hole 3: in a sticky directory only the entry's owner (or the directory's) may delete or rename it.
     public async Task StickyTmpAsync()
     {
         var sh = Setup();
@@ -113,7 +118,7 @@ public class PermissionTests
         Assert.Equal("ok\n", (await sh.RunAsync("echo a > /tmp/mine && mv /tmp/mine /tmp/mine2 && rm /tmp/mine2 && echo b > /tmp/rootdir/f && rm /tmp/rootdir/f && echo ok")).Stdout);
     }
 
-    [Fact] // item 4: directory write permission governs creating, removing and renaming entries
+    [Fact] // Item 4: directory write permission governs creating, removing and renaming entries.
     public async Task DirectoryWritePermissionAsync()
     {
         var sh = Setup();
@@ -134,13 +139,13 @@ public class PermissionTests
             Assert.True(r.ExitCode != 0 && r.Stderr == err, $"{cmd}: [{r.ExitCode}] {r.Stderr}");
         }
         Assert.Equal("b\nc\n", (await sh.RunAsync("cat ro/b ro/sub/c")).Stdout);
-        // a directory moved to a new parent must itself be writable (its ".." changes)
+        // A directory moved to a new parent must itself be writable, because its ".." changes.
         var m = await sh.RunAsync("chmod 755 ro; mv ro/sub other");
         Assert.Equal("mv: cannot move 'ro/sub' to 'other': Permission denied\n", m.Stderr);
         Assert.Equal("ok\n", (await sh.RunAsync("chmod 755 ro/sub && mv ro/sub other && echo ok")).Stdout);
     }
 
-    [Fact] // a file the agent can't write but whose directory it owns: `>` is denied, unlink-and-recreate is allowed
+    [Fact] // For a file the agent can't write but whose directory it owns, `>` is denied and unlink-and-recreate is allowed.
     public async Task ReplaceUnwritableFileInOwnDirectoryAsync()
     {
         var sh = Setup();
@@ -151,7 +156,7 @@ public class PermissionTests
         Assert.Equal("agent root\nagent agent\n", (await sh.RunAsync("stat -c '%U' ~ | tr '\\n' ' '; stat -c %U ~/cfg; rm ~/cfg && echo agent > ~/cfg && cat ~/cfg | tr '\\n' ' '; stat -c %U ~/cfg")).Stdout);
     }
 
-    [Fact] // chmod/chown on files the agent doesn't own
+    [Fact] // chmod and chown on files the agent doesn't own.
     public async Task ChmodChownNeedOwnershipAsync()
     {
         var sh = Setup();
@@ -160,17 +165,17 @@ public class PermissionTests
         Assert.Equal(Oct("600"), sh.Fs.Stat("/srv/app/secret").Mode);
     }
 
-    [Fact] // hole 5: while the agent's command awaits, the app's own calls are not restricted
+    [Fact] // Hole 5: while the agent's command awaits, the app's own calls are not restricted.
     public async Task AppIsUnrestrictedWhileAgentCommandAwaitsAsync()
     {
         var sh = Setup();
         var run = sh.RunAsync("sleep 0.3");
-        sh.Fs.WriteAllText("/etc/app.conf", "x");                    // was: Permission denied, because RunAs was "agent"
+        sh.Fs.WriteAllText("/etc/app.conf", "x");                    // This was "Permission denied", because RunAs was "agent".
         Assert.Equal("private\n", sh.Fs.ReadAllText("/root/notes.txt"));
         using (sh.Fs.AsRoot()) { }
         await run;
         Assert.Null(sh.Fs.RunAs);
-        // a command the app registered still runs as the agent, as before
+        // A command the app registered still runs as the agent, as before.
         sh.Register("peek", ctx => { ctx.Stdout.WriteLine(ctx.Fs.CanRead("/root/notes.txt")); return 0; });
         Assert.Equal("False\n", (await sh.RunAsync("peek")).Stdout);
     }

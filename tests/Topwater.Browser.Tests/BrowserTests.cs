@@ -13,7 +13,9 @@ using Microsoft.Playwright;
 
 namespace Topwater.Browser.Tests;
 
-/// <summary>The browser source (docs/browser.md) against a real Chromium, every page served from memory.</summary>
+/// <summary>
+/// Tests the browser source (docs/browser.md) against a real Chromium, with every page served from memory.
+/// </summary>
 [Collection("browser")]
 public sealed class BrowserTests(BrowserFixture fixture) : IAsyncLifetime
 {
@@ -133,7 +135,7 @@ public sealed class BrowserTests(BrowserFixture fixture) : IAsyncLifetime
         Assert.Equal("a@b.c\n********\n", await OutAsync(sh, $"echo a@b.c > {e}/textbox-email/value && echo hunter2 > {e}/textbox-password/value && cat {e}/textbox-email/value {e}/textbox-password/value"));
         Assert.DoesNotContain("hunter2", await OutAsync(sh, "cat /web/tree.txt /web/forms/login/fields.json"));
         Assert.Equal("1\nSweden\n", await OutAsync(sh, $"echo 1 > {e}/checkbox-remember-me/checked; echo Sweden > {e}/combobox-country/value; cat {e}/checkbox-remember-me/checked {e}/combobox-country/value"));
-        // the POST answers 303 with a cookie: the page follows it, and the cookie comes back
+        // The POST answers 303 with a cookie: the page follows it, and the cookie comes back.
         var r = await OutAsync(sh, $"echo 1 > {e}/button-sign-in/click && cat /web/url /web/title /web/text.md");
         Assert.StartsWith("https://app.test/account\nAccount\n", r);
         Assert.Contains("email=a%40b.c&password=hunter2&remember=on&country=Sweden", r);
@@ -148,10 +150,10 @@ public sealed class BrowserTests(BrowserFixture fixture) : IAsyncLifetime
         Assert.Equal(["Email", "Password", "Remember me", "Country"], fields.Select(f => f.Key));
         Assert.Equal("Norway", fields["Country"]!.GetValue<string>());
         Assert.False(fields["Remember me"]!.GetValue<bool>());
-        // a field the form doesn't have changes nothing
+        // A field the form doesn't have changes nothing.
         var bad = await sh.RunAsync("echo '{\"Email\": \"x\", \"Phone\": \"1\"}' > /web/forms/login/fields.json");
         Assert.Contains("Phone: no such field (the fields are Email, Password, Remember me, Country)", bad.Stderr);
-        // a required field left empty: the submit says so
+        // A required field is left empty, and the submit says so.
         Assert.Contains("the form is not complete: Email: ", (await sh.RunAsync("echo > /web/forms/login/submit")).Stderr);
         var r = await OutAsync(sh, """echo '{"Email": "q@r.s", "Password": "pw", "Remember me": true, "Country": "Sweden"}' > /web/forms/login/fields.json && echo > /web/forms/login/submit && cat /web/title /web/text.md""");
         Assert.StartsWith("Account\n", r);
@@ -263,7 +265,7 @@ public sealed class BrowserTests(BrowserFixture fixture) : IAsyncLifetime
         var status = await OutAsync(sh, "cat /web/status");
         Assert.Contains("refused: https://evil.test/pixel.png: Blocked by the web policy: evil.test is not an allowed host", status);
         Assert.Contains("refused: wss://app.test/live: WebSockets are not offered to the page", status);
-        // Chromium itself won't open a local file from a web page; were it asked to, the route would refuse the file: scheme
+        // Chromium itself won't open a local file from a web page; if it were asked to, the route would refuse the file: scheme.
         Assert.Equal("https://app.test/mixed\n", (await sh.RunAsync("echo 1 > /web/elements/link-secrets/click; cat /web/url")).Stdout);
         Assert.Contains("evil.test is not an allowed host", (await sh.RunAsync("echo https://app.test/mixed > /web/url; echo 1 > /web/elements/link-away/click; cat /web/status")).Stdout);
         Assert.Contains(site.Seen, s => s == "GET https://cdn.test/ok.png");
@@ -277,7 +279,7 @@ public sealed class BrowserTests(BrowserFixture fixture) : IAsyncLifetime
         var r = await sh.RunAsync("echo x > /web/title; echo x > /web/elements/link-next-page/role; cat /web/title");
         Assert.Contains("mount: /web/title: title can't be written; the files to write here are url, back, forward, reload, dialog", r.Stderr);
         Assert.Contains("mount: /web/elements/link-next-page/role: role can't be written; the files to write here are click, press", r.Stderr);
-        Assert.Equal("Shop\n", r.Stdout); // the file shows the page again
+        Assert.Equal("Shop\n", r.Stdout); // The file shows the page again.
         Assert.Contains("mount: /web/elements/button-sign-in/value: no such file on the page", (await sh.RunAsync("echo 1 > /web/elements/button-sign-in/value")).Stderr);
         Assert.Contains("Denmark: not one of the options (Norway, Sweden)", (await sh.RunAsync("echo Denmark > /web/elements/combobox-country/value")).Stderr);
     }
@@ -309,7 +311,7 @@ public sealed class BrowserTests(BrowserFixture fixture) : IAsyncLifetime
         var r = await sh.RunAsync("echo https://app.test/slow > /web/url");
         Assert.True(clock.Elapsed < TimeSpan.FromSeconds(8), clock.Elapsed.ToString());
         Assert.NotEqual(0, r.ExitCode);
-        await Task.Delay(TimeSpan.FromSeconds(3)); // the navigation's own timeout ends it
+        await Task.Delay(TimeSpan.FromSeconds(3)); // The navigation's own timeout ends it.
         var after = await sh.RunAsync("echo https://app.test/ > /web/url; cat /web/title");
         Assert.True(after.Stdout.Contains("Shop"), after.Stderr + after.Stdout + after.ExitCode);
     }
@@ -346,14 +348,14 @@ public sealed class BrowserTests(BrowserFixture fixture) : IAsyncLifetime
         Assert.Equal("Gallery\n", await OutAsync(sh, "echo https://app.test/gallery > /web/url; cat /web/title"));
         Assert.Equal(61, site.Seen.Count(s => s.StartsWith("GET https://app.test/", StringComparison.Ordinal) && s != "GET https://app.test/"));
         long kept = GC.GetTotalMemory(forceFullCollection: true) - before;
-        // 120 MB of images went by; what stays (about 50 MB, the same for 30 images) doesn't grow with them
+        // 120 MB of images went by; what stays (about 50 MB, the same as for 30 images) doesn't grow with them.
         Assert.True(kept < 100_000_000, $"{kept / 1_000_000} MB kept");
     }
 
     [ChromiumFact]
     public async Task APageCannotLiftTheLimitsByReplacingBuiltInsAsync()
     {
-        // the source's scripts run beside the page's, which can replace what they call
+        // The source's scripts run beside the page's, which can replace what they call.
         var site = new Site().Page("https://app.test/", """
             <title>Tamper</title><form aria-label="F"><textarea aria-label="Note"></textarea></form>
             <script>
@@ -364,7 +366,7 @@ public sealed class BrowserTests(BrowserFixture fixture) : IAsyncLifetime
         var options = Options(site);
         options = new() { Policy = options.Policy, MaxValueLength = 1000, MaxTextBytes = 50_000 };
         var (sh, _) = await this.OpenAsync(site, options: options);
-        Assert.Equal("1001\n", await OutAsync(sh, "wc -c < /web/elements/textbox-note/value")); // and a newline
+        Assert.Equal("1001\n", await OutAsync(sh, "wc -c < /web/elements/textbox-note/value")); // The text plus a newline.
         Assert.True(int.Parse(await OutAsync(sh, "wc -c < /web/forms/f/fields.json")) < 1100);
     }
 
@@ -439,7 +441,7 @@ public sealed class BrowserTests(BrowserFixture fixture) : IAsyncLifetime
         Assert.Equal("browser:page on /web type browser (rw,live,no-delete,no-rename,no-mkdir)\n", (await sh.RunAsync("mount")).Stdout.Split('\n')[0] + "\n");
     }
 
-    // ---------- speed: skipped resources, the cache, settling ----------
+    // ---------- Speed: skipped resources, the cache, settling ----------
 
     [ChromiumFact]
     public async Task ImagesMediaAndFontsAreAnsweredWithoutARequestAsync()
@@ -451,10 +453,10 @@ public sealed class BrowserTests(BrowserFixture fixture) : IAsyncLifetime
             """;
         var site = new Site().Page("https://app.test/", Page);
         var (sh, _) = await this.OpenAsync(site);
-        Assert.Contains("loaded 1", await OutAsync(sh, "cat /web/text.md")); // a blank image, so the page's load handlers run
+        Assert.Contains("loaded 1", await OutAsync(sh, "cat /web/text.md")); // A blank image, so the page's load handlers run.
         Assert.Contains("img \"A fish\"", await OutAsync(sh, "cat /web/tree.txt"));
         Assert.Equal(["GET https://app.test/"], site.Seen);
-        Assert.DoesNotContain("refused", await OutAsync(sh, "cat /web/status")); // skipped by choice: not a policy refusal
+        Assert.DoesNotContain("refused", await OutAsync(sh, "cat /web/status")); // Skipped by choice, not a policy refusal.
         site = new Site().Page("https://app.test/", Page);
         (sh, _) = await this.OpenAsync(site, options: Options(site, images: true));
         Assert.Contains(site.Seen, s => s == "GET https://app.test/a.png");
@@ -498,13 +500,13 @@ public sealed class BrowserTests(BrowserFixture fixture) : IAsyncLifetime
         Assert.Equal("Two\n", await OutAsync(sh, "echo https://app.test/two > /web/url; cat /web/title"));
         int Count(string name) => site.Seen.Count(s => s.EndsWith("/" + name + ".js", StringComparison.Ordinal));
         Assert.Equal(1, Count("lib"));
-        Assert.Equal(2, Count("moved")); // kept only under the URL that answered, never under one that redirected
+        Assert.Equal(2, Count("moved")); // Kept only under the URL that answered, never under one that redirected.
         foreach (var name in new[] { "nostore", "private", "cookie", "vary", "cred" })
         {
             Assert.True(Count(name) == 2, name);
         }
 
-        await source.DisposeAsync(); // empties the cache
+        await source.DisposeAsync(); // Empties the cache.
     }
 
     [ChromiumFact]
@@ -531,8 +533,8 @@ public sealed class BrowserTests(BrowserFixture fixture) : IAsyncLifetime
         var (sh, _) = await this.OpenAsync(site, "https://app.test/a", Options(site, cacheBytes: 1500));
         Assert.Contains("refused: https://evil.test/x.js", await OutAsync(sh, "echo https://app.test/b > /web/url; echo https://app.test/a > /web/url; cat /web/status"));
         Assert.DoesNotContain(site.Seen, s => s.Contains("evil.test"));
-        Assert.Equal(2, site.Seen.Count(s => s.EndsWith("/big.js", StringComparison.Ordinal))); // larger than the cache
-        Assert.Equal(2, site.Seen.Count(s => s.EndsWith("/a.js", StringComparison.Ordinal))); // b.js pushed it out
+        Assert.Equal(2, site.Seen.Count(s => s.EndsWith("/big.js", StringComparison.Ordinal))); // Larger than the cache.
+        Assert.Equal(2, site.Seen.Count(s => s.EndsWith("/a.js", StringComparison.Ordinal))); // b.js pushed it out.
     }
 
     [ChromiumFact]
@@ -548,7 +550,7 @@ public sealed class BrowserTests(BrowserFixture fixture) : IAsyncLifetime
         var (sh, _) = await this.OpenAsync(site);
         var clock = Stopwatch.StartNew();
         Assert.Contains("changed here", await OutAsync(sh, "echo 1 > /web/elements/button-local/click; cat /web/text.md"));
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(1.5), clock.Elapsed.ToString()); // SettleTimeout is 3 s
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(1.5), clock.Elapsed.ToString()); // SettleTimeout is 3 s.
         clock.Restart();
         Assert.Contains("from the server", await OutAsync(sh, "echo 1 > /web/elements/button-remote/click; cat /web/text.md"));
         Assert.True(clock.Elapsed < TimeSpan.FromSeconds(3), clock.Elapsed.ToString());
@@ -564,7 +566,7 @@ public sealed class BrowserTests(BrowserFixture fixture) : IAsyncLifetime
             """);
         var (sh, _) = await this.OpenAsync(site);
         Assert.Equal("textbox-box\n", await OutAsync(sh, "ls /web/elements"));
-        Assert.Equal("textbox-box\n", await OutAsync(sh, "ls /web/elements")); // unchanged: the same tree
+        Assert.Equal("textbox-box\n", await OutAsync(sh, "ls /web/elements")); // Unchanged: the same tree.
         await Task.Delay(2000);
         Assert.Equal("button-late\ntextbox-box\n", await OutAsync(sh, "ls /web/elements"));
         Assert.Contains("set by a script", await OutAsync(sh, "cat /web/tree.txt"));

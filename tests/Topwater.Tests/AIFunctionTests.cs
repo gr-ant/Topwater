@@ -11,7 +11,9 @@ using Topwater.AI;
 
 namespace Topwater.Tests;
 
-/// <summary>The shell as a Microsoft.Extensions.AI function.</summary>
+/// <summary>
+/// Tests the shell as a Microsoft.Extensions.AI function.
+/// </summary>
 public class AIFunctionTests
 {
     private static Task<object?> Call(AIFunction f, object command) => f.InvokeAsync(new AIFunctionArguments { ["command"] = command }).AsTask();
@@ -31,7 +33,7 @@ public class AIFunctionTests
     {
         var f = new Shell().AsAIFunction();
         Assert.Equal("(no output)", await Call(f, "cd /tmp && x=5 && echo hi > a.txt"));
-        Assert.Equal("/tmp\nhi\n", await Call(f, JsonDocument.Parse("\"pwd; cat a.txt\"").RootElement));   // how providers pass arguments
+        Assert.Equal("/tmp\nhi\n", await Call(f, JsonDocument.Parse("\"pwd; cat a.txt\"").RootElement));   // This is how providers pass arguments.
         Assert.Equal("cat: nope: No such file or directory\n[exit code 1]", await Call(f, "cat nope"));
         Assert.Contains("[exit code 2]", (string)(await f.InvokeAsync(new AIFunctionArguments()))!);
     }
@@ -48,7 +50,7 @@ public class AIFunctionTests
     public async Task ParallelCallsAreSerialisedAsync()
     {
         var shell = new Shell();
-        // two functions over one shell share its lock
+        // Two functions over one shell share its lock.
         var (a, b) = (shell.AsAIFunction(), shell.AsAIFunction());
         await Task.WhenAll(Enumerable.Range(0, 40).Select(i => Task.Run(() => Call(i % 2 == 0 ? a : b,
             $"n=$(cat /tmp/n 2>/dev/null || echo 0); for j in 1 2 3 4 5 6 7 8 9 10; do :; done; echo $((n + 1)) > /tmp/n; cd /home/agent; echo {i} >> log"))));
@@ -56,7 +58,9 @@ public class AIFunctionTests
         Assert.Equal(40, shell.Fs.ReadAllText("/home/agent/log").Split('\n', StringSplitOptions.RemoveEmptyEntries).Length);
     }
 
-    /// <summary>A model that asks for one bash call, then answers with what the tool returned.</summary>
+    /// <summary>
+    /// A model that asks for one bash call, then answers with what the tool returned.
+    /// </summary>
     private sealed class FakeModel : IChatClient
     {
         public List<string> ToolsOffered { get; } = [];
@@ -81,7 +85,7 @@ public class AIFunctionTests
         var model = new FakeModel();
         IChatClient innerClient = model;
 
-        // the docs/integrations.md example, verbatim from here down
+        // The docs/integrations.md example, verbatim from here down.
         var shell = new Shell();
         shell.Fs.WriteAllText("/home/agent/notes.txt", "one\ntwo\n");
 
@@ -92,7 +96,7 @@ public class AIFunctionTests
         var response = await client.GetResponseAsync(history, options);
         history.AddMessages(response);
         Console.WriteLine(response.Text);
-        // end of the example
+        // End of the example.
 
         Assert.Equal("The tool said: 2\n[exit code 3]", response.Text);
         Assert.Equal(["bash", "bash"], model.ToolsOffered);

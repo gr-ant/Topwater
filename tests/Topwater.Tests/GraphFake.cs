@@ -17,12 +17,19 @@ using System.Threading.Tasks;
 namespace Topwater.Tests;
 
 /// <summary>
-/// A stateful stand-in for Microsoft Graph (v1.0), as an HttpMessageHandler for GraphSource: sites with subsites, document
-/// libraries with folders and files (eTag and cTag, children paging, path addressing, content through a pre-signed download
-/// redirect, simple PUT and upload sessions, PATCH rename and move, DELETE, conflict behaviour, If-Match), and lists with
-/// columns and items (eTags, fields PATCH, read-only columns), plus faults to inject. It answers the way the real service did
-/// when it was checked (docs/connectors/graph-design.md, "The fake and the shared cases"); tests/connectors/graph/cases.json
-/// runs against it.
+/// A stateful stand-in for Microsoft Graph (v1.0), written as an <see cref="HttpMessageHandler"/> for <c>GraphSource</c>.
+/// </summary>
+/// <remarks>
+/// <para>
+/// It models sites with subsites; document libraries with folders and files (eTag and cTag, paged children, path addressing,
+/// content through a pre-signed download redirect, simple PUT and upload sessions, PATCH rename and move, DELETE, conflict
+/// behaviour and If-Match); and lists with columns and items (eTags, PATCH of fields, read-only columns). Faults can be injected.
+/// </para>
+/// <para>
+/// It answers the way the real service did when it was checked (docs/connectors/graph-design.md, "The fake and the shared
+/// cases"); tests/connectors/graph/cases.json runs against it.
+/// </para>
+/// </remarks>
 /// </summary>
 public sealed class GraphFake : HttpMessageHandler
 {
@@ -95,18 +102,18 @@ public sealed class GraphFake : HttpMessageHandler
     private readonly Dictionary<string, (string Drive, string? Item, string Parent, string Name, MemoryStream Data)> _sessions = [];
     public List<(string Method, string Path)> Requests = [];
     private readonly List<Fault> _faults = [];
-    public List<string> Leaks = []; // URLs outside the API that were sent the bearer token
+    public List<string> Leaks = []; // The URLs outside the API that were sent the bearer token.
     public string DownloadHost = "https://" + Host; // where content redirects to
-    public int PageSize = 200; // the most one page holds
-    public string? NextLinkOverride; // a next link to send instead of the real one (hostile tests)
-    public string? Me; // the drive /me/drive is
+    public int PageSize = 200; // The most items one page holds.
+    public string? NextLinkOverride; // A next link to send instead of the real one, for hostile tests.
+    public string? Me; // The drive that /me/drive resolves to.
     public string RootSite = "";
     private int _n;
     private readonly object _lock = new();
 
     public GraphFake(string token = "secret-token") => this.Token = token;
 
-    // ----- building and inspecting -----
+    // ----- Building and inspecting -----
 
     private int NextId() => ++this._n;
     public string Stamp() => this.Clock.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
@@ -160,7 +167,9 @@ public sealed class GraphFake : HttpMessageHandler
         return iid;
     }
 
-    /// <summary>A file (content) or a folder (null) at path, with the folders above it.</summary>
+    /// <summary>
+    /// Adds a file (when content is given) or a folder (when it is null) at the path, with the folders above it.
+    /// </summary>
     public string Add(string drive, string path, byte[]? content)
     {
         var cur = this.Drives[drive].Root;
@@ -256,7 +265,10 @@ public sealed class GraphFake : HttpMessageHandler
         return iid;
     }
 
-    /// <summary>{site, libraries: {name: {path: text, "folder/": null}}, lists: {name: {columns, items: [fields]}}, subsites: {name: tree}}</summary>
+    /// <summary>
+    /// Builds a fake from a tree shaped as <c>{site, libraries: {name: {path: text, "folder/": null}}, lists: {name: {columns,
+    /// items: [fields]}}, subsites: {name: tree}}</c>.
+    /// </summary>
     public static GraphFake FromTree(JsonObject tree, string token = "secret-token")
     {
         var fake = new GraphFake(token);
@@ -305,7 +317,9 @@ public sealed class GraphFake : HttpMessageHandler
         return cur;
     }
 
-    /// <summary>Someone else changes a file.</summary>
+    /// <summary>
+    /// Changes a file as someone else would.
+    /// </summary>
     public void Edit(string drive, string path, string content)
     {
         lock (this._lock)
@@ -321,7 +335,10 @@ public sealed class GraphFake : HttpMessageHandler
         }
     }
 
-    /// <summary>The next <paramref name="times"/> requests of <paramref name="method"/> whose URL path matches the regex get this answer instead.</summary>
+    /// <summary>
+    /// Makes the next <paramref name="times"/> requests of <paramref name="method"/> whose URL path matches the
+    /// <paramref name="path"/> regex get this answer instead.
+    /// </summary>
     public void AddFault(string method, string path, int status, IEnumerable<KeyValuePair<string, string>>? headers = null, string? body = null, int times = 1)
     {
         lock (this._lock)
@@ -337,7 +354,9 @@ public sealed class GraphFake : HttpMessageHandler
         }
     }
 
-    /// <summary>Every site, library path and list item, one a line: what tests compare (the same text as the Python fake's).</summary>
+    /// <summary>
+    /// Lists every site, library path and list item, one per line. Tests compare this text, which matches the Python fake's.
+    /// </summary>
     public string Outline()
     {
         var output = new List<string>();
@@ -394,7 +413,9 @@ public sealed class GraphFake : HttpMessageHandler
         return string.Join("\n", output) + "\n";
     }
 
-    /// <summary>Python's repr of a string.</summary>
+    /// <summary>
+    /// Formats a string as Python's <c>repr</c> would.
+    /// </summary>
     private static string PyRepr(string s)
     {
         char q = s.Contains('\'') && !s.Contains('"') ? '"' : '\'';
@@ -416,7 +437,9 @@ public sealed class GraphFake : HttpMessageHandler
         return sb.Append(q).ToString();
     }
 
-    /// <summary>Python's json.dumps (", " and ": " between items, non-ASCII escaped) of a value.</summary>
+    /// <summary>
+    /// Formats a value as Python's <c>json.dumps</c> would: ", " and ": " between items, and non-ASCII characters escaped.
+    /// </summary>
     private static string PyJson(JsonNode? n) => n switch
     {
         null => "null",
@@ -426,7 +449,7 @@ public sealed class GraphFake : HttpMessageHandler
         _ => n.ToJsonString(),
     };
 
-    // ----- the transport -----
+    // ----- The transport -----
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
@@ -534,7 +557,7 @@ public sealed class GraphFake : HttpMessageHandler
     private static HttpResponseMessage Ok(int status, JsonNode? data, params (string, string)[] headers) =>
         Respond(status, headers.Select(h => KeyValuePair.Create(h.Item1, h.Item2)), data);
 
-    // ----- routes -----
+    // ----- Routes -----
 
     private HttpResponseMessage Route(string method, string path, Dictionary<string, string> q, Dictionary<string, string> hdr, JsonObject? data, byte[]? raw, string url)
     {
@@ -758,7 +781,7 @@ public sealed class GraphFake : HttpMessageHandler
         return output;
     }
 
-    // ----- drive items -----
+    // ----- Drive items -----
 
     private List<string> ChildrenOf(string iid) =>
         [.. this.Items.Values.Where(v => v.Parent == iid).OrderBy(v => v.Name.ToLowerInvariant(), StringComparer.Ordinal).Select(v => v.Id)];
@@ -840,7 +863,7 @@ public sealed class GraphFake : HttpMessageHandler
     {
         if (iid != null)
         {
-            this.Items[iid].E++; // a folder's eTag changes with what it holds
+            this.Items[iid].E++; // A folder's eTag changes with what it holds.
         }
     }
 
@@ -883,7 +906,10 @@ public sealed class GraphFake : HttpMessageHandler
         }
     }
 
-    /// <summary>(the item or null, its parent's id or "", its name, what follows: "", "/children", "/content", ...)</summary>
+    /// <summary>
+    /// Resolves a drive path to the item (or null), its parent's id (or ""), its name, and what follows it: "", "/children",
+    /// "/content" and so on.
+    /// </summary>
     private (string? Item, string Parent, string Name, string Tail) Resolve(Drive d, string rest)
     {
         if (rest == "/root" || rest.StartsWith("/root/", StringComparison.Ordinal))

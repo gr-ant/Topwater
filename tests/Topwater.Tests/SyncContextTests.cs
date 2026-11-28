@@ -23,13 +23,15 @@ namespace Topwater.Tests;
 /// </summary>
 public class SyncContextTests
 {
-    /// <summary>A UI thread: one thread runs everything posted to its context, in order. While it blocks, nothing runs.</summary>
+    /// <summary>
+    /// A UI thread: one thread runs everything posted to its context, in order. While it blocks, nothing runs.
+    /// </summary>
     private sealed class UiContext : SynchronizationContext
     {
         private readonly BlockingCollection<(SendOrPostCallback Callback, object? State)> _queue = new();
         public override void Post(SendOrPostCallback d, object? state)
         {
-            try { this._queue.Add((d, state)); } catch (InvalidOperationException) { } // after the thread ended: dropped, as on a closed window
+            try { this._queue.Add((d, state)); } catch (InvalidOperationException) { } // After the thread has ended the call is dropped, as on a closed window.
         }
         public override void Send(SendOrPostCallback d, object? state) => throw new NotSupportedException();
         public void Pump()
@@ -42,7 +44,9 @@ public class SyncContextTests
         public void Complete() => this._queue.CompleteAdding();
     }
 
-    /// <summary>Runs <paramref name="body"/> on a fresh UI thread; a hang fails the test instead of the suite.</summary>
+    /// <summary>
+    /// Runs <paramref name="body"/> on a fresh UI thread; a hang fails the test instead of the suite.
+    /// </summary>
     private static void OnUiThread(Action body)
     {
         var context = new UiContext();
@@ -67,7 +71,9 @@ public class SyncContextTests
         }
     }
 
-    /// <summary>What a UI host writes: block on the task.</summary>
+    /// <summary>
+    /// What a UI host writes: block on the task.
+    /// </summary>
     private static T Block<T>(Task<T> task)
     {
         Assert.True(task.Wait(TimeSpan.FromSeconds(5)), "deadlock: the task waits for the blocked UI thread");
@@ -121,7 +127,7 @@ public class SyncContextTests
     {
         var sh = new Shell();
         using var rec = sh.StartRecording();
-        sh.RunAsync("sleep 0.05; echo hi > a.txt; cat a.txt").GetAwaiter().GetResult(); // called off the UI thread
+        sh.RunAsync("sleep 0.05; echo hi > a.txt; cat a.txt").GetAwaiter().GetResult(); // Called off the UI thread.
         return rec.Recording;
     }
 

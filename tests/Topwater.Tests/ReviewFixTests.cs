@@ -4,7 +4,10 @@ using System.Threading.Tasks;
 
 namespace Topwater.Tests;
 
-/// <summary>Regression tests for behaviour that differed from real bash / GNU tools. The tabular cases are in tests/corpus/review-fixes.jsonl.</summary>
+/// <summary>
+/// Regression tests for behaviour that differed from real bash and GNU tools. The tabular cases are in
+/// tests/corpus/review-fixes.jsonl.
+/// </summary>
 public class ReviewFixTests
 {
     [Fact]
@@ -18,7 +21,7 @@ public class ReviewFixTests
     [Fact]
     public async Task DateBeyondWhatThePortHoldsIsAnInvalidDateAsync()
     {
-        // GNU accepts @99999999999999 (year 3170843); here it is refused with touch's own message, never an exception's
+        // GNU accepts @99999999999999 (year 3170843). Here it is refused with touch's own message, never an exception's.
         var r = await new Shell().RunAsync("cd /tmp && touch -d @99999999999999 f; echo $?; ls f");
         Assert.Equal("touch: invalid date format ‘@99999999999999’\n", r.Stderr[..r.Stderr.IndexOf('\n')] + "\n");
         Assert.StartsWith("1\n", r.Stdout);

@@ -15,7 +15,9 @@ using Topwater.Replay;
 
 namespace Topwater.Tests;
 
-/// <summary>Recordings: capture, save/load, exact replay, difference reports, re-recording, and the docker target.</summary>
+/// <summary>
+/// Tests recordings: capturing, saving and loading, exact replay, difference reports, re-recording, and the docker target.
+/// </summary>
 public class RecordingTests
 {
     private static ShellOptions Deterministic => new() { StartTime = new DateTimeOffset(2026, 3, 4, 5, 6, 7, TimeSpan.Zero), RandomSeed = 42 };
@@ -45,7 +47,7 @@ public class RecordingTests
         Assert.Equal("7\nf1\n", r.Calls[2].Stdout);
         Assert.Equal(127, r.Calls[2].ExitCode);
         Assert.Equal(3, r.Calls[3].ExitCode);
-        Assert.Contains("alpha", (await r.CreateShell().RunAsync("cat notes.txt")).Stdout); // the start holds the app's files
+        Assert.Contains("alpha", (await r.CreateShell().RunAsync("cat notes.txt")).Stdout); // The start state holds the app's files.
     }
 
     [Fact]
@@ -85,7 +87,9 @@ public class RecordingTests
         return reader.ReadToEnd();
     }
 
-    /// <summary>A saved .topwater file with its zip edited.</summary>
+    /// <summary>
+    /// Returns a saved .topwater file with its zip edited.
+    /// </summary>
     private static byte[] Tamper(byte[] file, Action<ZipArchive> edit)
     {
         var ms = new MemoryStream();
@@ -105,7 +109,9 @@ public class RecordingTests
         w.Write(text);
     }
 
-    /// <summary>The file with history.jsonl's header line edited.</summary>
+    /// <summary>
+    /// Returns the file with the header line of history.jsonl edited.
+    /// </summary>
     private static byte[] TamperHeader(byte[] file, Action<JsonNode> edit)
     {
         var lines = Entry(file, "history.jsonl").Split('\n');
@@ -128,17 +134,17 @@ public class RecordingTests
         {
             var names = zip.Entries.Select(e => e.FullName).Where(n => !n.StartsWith("blobs/")).Order(StringComparer.Ordinal);
             Assert.Equal(["checkpoints/0.json", "checkpoints/2.json", "checkpoints/4.json", "history.jsonl", "manifest.json"], names);
-            // blobs are shared: the start's notes.txt is stored once for every checkpoint
+            // Blobs are shared: the start's notes.txt is stored once for every checkpoint.
             Assert.Single(zip.Entries, e => e.FullName.StartsWith("blobs/") && new StreamReader(e.Open()).ReadToEnd() == "alpha\nbeta\n");
         }
         var lines = Entry(file, "history.jsonl").TrimEnd('\n').Split('\n');
-        Assert.Equal(5, lines.Length); // header + one line per call
+        Assert.Equal(5, lines.Length); // The header plus one line per call.
         Assert.StartsWith("{\"format\":\"topwater-history\",\"version\":1,", lines[0]);
         Assert.Contains("\"startTime\":\"2026-03-04T05:06:07.0000000Z\"", lines[0]);
         Assert.Contains("\"randomSeed\":42", lines[0]);
         Assert.Contains("\"time\":\"2026-03-04T05:06:07.0000000Z\"", lines[1]);
         Assert.Contains("\"files\":[\"/home/agent/proj\",\"/home/agent/proj/r.txt\",\"/tmp/tmp.72SYu7MDwn\"]", lines[1]);
-        Assert.Contains("\"time\":\"2026-03-04T05:06:07.0000000Z\"", lines[2]); // the virtual clock moves only with sleep
+        Assert.Contains("\"time\":\"2026-03-04T05:06:07.0000000Z\"", lines[2]); // The virtual clock moves only with sleep.
         Assert.Contains("\"time\":\"2026-03-04T05:06:12.0000000Z\"", lines[3]);
         Assert.DoesNotContain("\"files\"", lines[2]);
         Assert.Equal(Entry(file, "checkpoints/4.json"), Entry(file, "manifest.json"));
@@ -148,14 +154,14 @@ public class RecordingTests
         Assert.Equal(r.Calls.Select(c => c.Time), loaded.Calls.Select(c => c.Time));
         Assert.Equal(r.Calls.Select(c => string.Join(' ', c.Files ?? [])), loaded.Calls.Select(c => string.Join(' ', c.Files ?? [])));
         Assert.True((await loaded.ReplayAsync()).Matches);
-        // a stream that can't seek, and a path
+        // A stream that can't seek, and a path.
         AssertSame(r, Recording.Load(new SnapshotTests.ForwardOnly(file)));
         var path = Path.Combine(Directory.CreateTempSubdirectory("topwater-rec-").FullName, "run.topwater");
         try
         {
             r.Save(path);
             AssertSame(r, Recording.Load(path));
-            // as a snapshot it is the machine after the last call
+            // Loaded as a snapshot, it is the machine after the last call.
             using var f = File.OpenRead(path);
             Assert.Equal("/home/agent/proj\n", (await Shell.Load(f).RunAsync("pwd")).Stdout);
         }
@@ -165,7 +171,7 @@ public class RecordingTests
     [Fact]
     public async Task Lists_the_files_each_call_changedAsync()
     {
-        var sh = new Shell(Deterministic); // the clock stands still, so only the calls' own changes count
+        var sh = new Shell(Deterministic); // The clock stands still, so only the calls' own changes count.
         sh.Fs.WriteAllText("/home/agent/a", "1");
         using var rec = sh.StartRecording();
         await sh.RunAsync("cat a; ls");
@@ -174,7 +180,7 @@ public class RecordingTests
         Assert.Null(rec.Recording.Calls[0].Files is { Count: > 0 } ? "changed" : null);
         Assert.Equal(["/home/agent/a", "/home/agent/d", "/home/agent/d/l"], rec.Recording.Calls[1].Files!);
         Assert.Equal(["/home/agent/a", "/home/agent/d"], rec.Recording.Calls[2].Files!);
-        // only the last call keeps its snapshot (the end state) unless SnapshotEvery or SnapshotNow asks for more
+        // Only the last call keeps its snapshot (the end state), unless SnapshotEvery or SnapshotNow asks for more.
         Assert.Equal([false, false, true], rec.Recording.Calls.Select(c => c.SnapshotAfter != null));
     }
 
@@ -191,7 +197,7 @@ public class RecordingTests
     }
 
     [Theory]
-    // anything but InvalidDataException escaped the old format's reader, and the CLI crashed with a stack trace
+    // Exceptions other than InvalidDataException used to escape the old format's reader, and the CLI crashed with a stack trace.
     [InlineData("web", "{\"domains\":[null]}")]
     [InlineData("web", "{\"domains\":[\"a.example\"],\"methods\":[null]}")]
     [InlineData("appCommands", "[null]")]
@@ -212,7 +218,7 @@ public class RecordingTests
         Assert.Null(embedded.Calls[0].Files);
         Assert.True((await embedded.ReplayAsync()).Matches);
 
-        // the side-car layout: snapshots as zips in <name>.snapshots/, the lines naming them
+        // The side-car layout: snapshots are zips in <name>.snapshots/, and the lines name them.
         var dir = Directory.CreateTempSubdirectory("topwater-rec-").FullName;
         try
         {
@@ -236,9 +242,9 @@ public class RecordingTests
             var side = Recording.Load(path);
             Assert.Equal(embedded.Calls.Select(c => c with { SnapshotAfter = null }), side.Calls.Select(c => c with { SnapshotAfter = null }));
             Assert.True((await side.ReplayAsync()).Matches);
-            Assert.Throws<InvalidDataException>(() => Recording.Load(File.OpenRead(path))); // side-car refs need the path
+            Assert.Throws<InvalidDataException>(() => Recording.Load(File.OpenRead(path))); // Side-car references need the path.
 
-            // converting: Save writes the same recording as a .topwater file
+            // Converting: Save writes the same recording as a .topwater file.
             var converted = LoadBytes(Bytes(side));
             AssertSame(side, converted);
             Assert.True((await converted.ReplayAsync()).Matches);
@@ -276,7 +282,7 @@ public class RecordingTests
         {
             Assert.Contains("unexpected entry", Assert.Throws<InvalidDataException>(() => LoadBytes(Tamper(file, z => Put(z, name, "{}")))).Message);
         }
-        // a checkpoint is checked like any snapshot
+        // A checkpoint is checked like any snapshot.
         Assert.Contains("not a valid Topwater snapshot: bad cwd", Assert.Throws<InvalidDataException>(() =>
             LoadBytes(Tamper(file, z => Put(z, "checkpoints/0.json", Entry(file, "checkpoints/0.json").Replace("\"cwd\":\"/home/agent\"", "\"cwd\":\"../x\""))))).Message);
     }
@@ -296,12 +302,12 @@ public class RecordingTests
         Assert.Equal(d.MaxCallDuration, raised.MaxCallDuration);
         Assert.Equal(d.MaxFileSystemBytes, raised.MaxFileSystemBytes);
         Assert.Equal(d.MaxStringBytes, raised.MaxStringBytes);
-        Assert.Equal(0, raised.MaxExtractBytes);    // lowered, never below zero
-        Assert.Equal(10, raised.MaxExtractEntries); // lowered
+        Assert.Equal(0, raised.MaxExtractBytes);    // Lowered, never below zero.
+        Assert.Equal(10, raised.MaxExtractEntries); // Lowered.
         var tight = LoadBytes(file, new ShellOptions { MaxLoopIterations = 50 });
         Assert.Equal(50, tight.CreateShell().Options.MaxLoopIterations);
 
-        // no time limit, in the caller's limits or the file's
+        // No time limit, in either the caller's limits or the file's.
         var unlimited = new ShellOptions { MaxCallDuration = Timeout.InfiniteTimeSpan };
         Assert.Equal(TimeSpan.FromMinutes(2), LoadBytes(file, unlimited).MaxCallDuration);
         Assert.Equal(TimeSpan.FromSeconds(3), LoadBytes(TamperHeader(file, h => h["options"]!["maxCallDurationMs"] = 3000), unlimited).MaxCallDuration);
@@ -344,14 +350,14 @@ public class RecordingTests
     [Fact]
     public async Task Caps_the_number_and_total_size_of_snapshotsAsync()
     {
-        // old recordings: snapshots embedded in the lines
+        // Old recordings: snapshots embedded in the lines.
         var lines = File.ReadAllLines(Fixture("basics.jsonl"));
         var withSnapshot = lines.Skip(1).First(l => l.Contains("\"snapshot\""));
         string Text(int calls) => lines[0] + "\n" + string.Concat(Enumerable.Repeat(withSnapshot + "\n", calls));
         Assert.Contains("more than 1000 snapshots", Assert.Throws<InvalidDataException>(() => Recording.Load(new MemoryStream(Encoding.UTF8.GetBytes(Text(Recording.MaxSnapshots))))).Message);
         Assert.Equal(Recording.MaxSnapshots - 1, Recording.Load(new MemoryStream(Encoding.UTF8.GetBytes(Text(Recording.MaxSnapshots - 1)))).Calls.Count);
 
-        // .topwater files: checkpoints
+        // .topwater files: checkpoints.
         var sh = new Shell();
         var rec = sh.StartRecording();
         for (int i = 0; i < Recording.MaxSnapshots; i++)
@@ -362,11 +368,11 @@ public class RecordingTests
         rec.Stop();
         var file = Bytes(rec.Recording);
         var start = Entry(file, "checkpoints/0.json");
-        byte[] WithCheckpoints(int n) => Tamper(file, z => { for (int i = 1; i < n - 1; i++) { Put(z, $"checkpoints/{i}.json", start); } }); // with 0 and the last call's
+        byte[] WithCheckpoints(int n) => Tamper(file, z => { for (int i = 1; i < n - 1; i++) { Put(z, $"checkpoints/{i}.json", start); } }); // Together with call 0's and the last call's.
         Assert.Equal(Recording.MaxSnapshots, LoadBytes(WithCheckpoints(Recording.MaxSnapshots)).Calls.Count);
         Assert.Contains("more than 1000 checkpoints", Assert.Throws<InvalidDataException>(() => LoadBytes(WithCheckpoints(Recording.MaxSnapshots + 1))).Message);
 
-        // each snapshot is within the limit, all of them together are not
+        // Each snapshot is within the limit; all of them together are not.
         var big = new Shell(new ShellOptions { MaxFileSystemBytes = 4096 });
         big.Fs.WriteAllText("/home/agent/big.txt", new string('x', 1500));
         using (var r = big.StartRecording(new RecordingOptions { SnapshotEvery = 1 }))
@@ -381,7 +387,9 @@ public class RecordingTests
         }
     }
 
-    /// <summary>A fixture with history.jsonl replaced by <paramref name="write"/>'s output, deflated as small as it goes.</summary>
+    /// <summary>
+    /// Returns a fixture whose history.jsonl is replaced by the output of <paramref name="write"/>, deflated as small as it goes.
+    /// </summary>
     private static byte[] WithHistory(Action<Stream> write) => Tamper(File.ReadAllBytes(Fixture("from-csharp.topwater")), z =>
     {
         z.GetEntry("history.jsonl")!.Delete();
@@ -412,25 +420,28 @@ public class RecordingTests
     public void A_history_that_inflates_far_is_refused_early()
     {
         var header = Encoding.UTF8.GetBytes(Entry(File.ReadAllBytes(Fixture("from-csharp.topwater")), "history.jsonl").Split('\n')[0] + "\n");
-        // 236 MB of newlines (a ~240 KB file), and 15.7 million tiny calls
+        // 236 MB of newlines (a file of about 240 KB), and 15.7 million tiny calls.
         var newlines = WithHistory(s => { s.Write(header); Repeat(s, "\n"u8.ToArray(), 236L << 20); });
         Assert.True(newlines.Length < 1 << 20);
         RefusedFast(newlines, "more than 100000 calls (MaxExtractEntries)");
         RefusedFast(WithHistory(s => { s.Write(header); Repeat(s, "{\"command\":\"\"}\n"u8.ToArray(), 15_728_625L); }), "more than 100000 calls");
-        // one huge line stops at the byte cap: 2 x MaxStringBytes
+        // One huge line stops at the byte cap, which is 2 x MaxStringBytes.
         var limits = new ShellOptions { MaxStringBytes = 1 << 20 };
         RefusedFast(WithHistory(s => { s.Write(header); Repeat(s, "x"u8.ToArray(), 8 << 20); }), "history.jsonl is larger than 2097152 bytes", limits);
-        // exactly the cap of calls still loads
+        // Exactly the cap of calls still loads.
         var few = new ShellOptions { MaxExtractEntries = 1000 };
         Assert.Equal(1000, LoadBytes(WithHistory(s => { s.Write(header); Repeat(s, "{\"command\":\"true\"}\n"u8.ToArray(), 1000); }), few).Calls.Count);
         RefusedFast(WithHistory(s => { s.Write(header); Repeat(s, "{\"command\":\"true\"}\n"u8.ToArray(), 1001); }), "more than 1000 calls", few);
-        // and in an old .jsonl, the same count
+        // The same holds for the same count in an old .jsonl.
         var old = File.ReadAllLines(Fixture("basics.jsonl"));
         var text = old[0] + "\n" + new string('\n', 2000);
         Assert.Contains("more than 1000 calls", Assert.Throws<InvalidDataException>(() => Recording.Load(new MemoryStream(Encoding.UTF8.GetBytes(text)), limits: few)).Message);
     }
 
-    /// <summary>A file of <paramref name="length"/> bytes, <paramref name="prefix"/> then 'x', made as it is read; counts what was read.</summary>
+    /// <summary>
+    /// A file of <paramref name="length"/> bytes, <paramref name="prefix"/> followed by 'x', made as it is read. It counts
+    /// what was read.
+    /// </summary>
     private sealed class GeneratedFile(byte[] prefix, long length, bool seekable) : Stream
     {
         public long BytesRead { get; private set; }
@@ -460,18 +471,19 @@ public class RecordingTests
     [Fact]
     public void An_oversized_json_lines_recording_is_refused_before_it_is_read()
     {
-        // the 300 MB file: one huge header line. Refused from its length, having read the two bytes that tell it from a zip
+        // The 300 MB file is one huge header line. It is refused from its length, after reading only the two bytes that tell it
+        // from a zip.
         var header = Encoding.UTF8.GetBytes(File.ReadAllLines(Fixture("basics.jsonl"))[0][..^1] + ",\"pad\":\"");
         var file = new GeneratedFile(header, 300L << 20, seekable: true);
         var e = Assert.Throws<InvalidDataException>(() => Recording.Load(file));
         Assert.Contains("larger than 134217728 bytes (MaxFileSystemBytes)", e.Message);
         Assert.True(file.BytesRead < 4096, $"read {file.BytesRead} bytes");
-        // a stream that can't seek is read only up to the cap
+        // A stream that can't seek is read only up to the cap.
         var limits = new ShellOptions { MaxFileSystemBytes = 1 << 20 };
         var pipe = new GeneratedFile(header, 300L << 20, seekable: false);
         Assert.Contains("larger than 1048576 bytes", Assert.Throws<InvalidDataException>(() => Recording.Load(pipe, limits: limits)).Message);
         Assert.InRange(pipe.BytesRead, 1 << 20, (1 << 20) + 100_000);
-        // under the cap still loads
+        // A file under the cap still loads.
         var ok = File.ReadAllBytes(Fixture("basics.jsonl"));
         Assert.NotEmpty(Recording.Load(new GeneratedFile(ok, ok.Length, seekable: false), limits: new ShellOptions { MaxFileSystemBytes = ok.Length }).Calls);
     }
@@ -479,7 +491,7 @@ public class RecordingTests
     [Fact]
     public async Task Checkpoints_share_a_budget_of_entriesAsync()
     {
-        // directories cost no bytes: the entries are budgeted too, 4 x MaxExtractEntries over all checkpoints
+        // Directories cost no bytes, so the entries are budgeted too: 4 x MaxExtractEntries over all checkpoints.
         var limits = new ShellOptions { MaxExtractEntries = 2000 };
         var sh = new Shell();
         Assert.Equal(0, (await sh.RunAsync("mkdir d && cd d && for i in $(seq 1500); do mkdir d$i; done")).ExitCode);
@@ -494,7 +506,7 @@ public class RecordingTests
         RefusedFast(file, "files and directories together (4 x MaxExtractEntries)", limits);
         Assert.Equal(4, LoadBytes(file, new ShellOptions { MaxExtractEntries = 3000 }).Calls.Count);
 
-        // one checkpoint's data under many names: refused at the budget, not after building them all
+        // One checkpoint's data under many names is refused at the budget, not after building them all.
         var start = Entry(file, "checkpoints/0.json");
         var calls = Enumerable.Range(0, 999).Select(i => rec.Recording.Calls[0] with { Index = i, SnapshotAfter = null }).ToList();
         var big = new Recording(rec.Recording.Start, new ShellOptions());
@@ -505,9 +517,9 @@ public class RecordingTests
     [Fact]
     public async Task Checkpoints_share_a_budget_of_manifest_bytesAsync()
     {
-        // 1,000 checkpoints that list no files but pad their manifests: each within its own cap, all of them inflated and
-        // read in turn took 196 s at the defaults. Together they may hold 4 x the cap of one manifest
-        var limits = new ShellOptions { MaxStringBytes = 1 << 20, MaxExtractEntries = 2000 }; // one manifest: 4 MB + 2 MB
+        // 1,000 checkpoints that list no files but pad their manifests: each is within its own cap, but inflating and reading
+        // all of them in turn took 196 s at the defaults. Together they may hold 4 x the cap of one manifest.
+        var limits = new ShellOptions { MaxStringBytes = 1 << 20, MaxExtractEntries = 2000 }; // One manifest: 4 MB + 2 MB.
         var sh = new Shell();
         var rec = sh.StartRecording();
         for (int i = 0; i < Recording.MaxSnapshots; i++)
@@ -525,7 +537,7 @@ public class RecordingTests
         var e = Assert.Throws<InvalidDataException>(() => LoadBytes(hostile, limits));
         Assert.Contains("the manifests of the checkpoints hold more than 24969216 bytes together (4 x the most one manifest may hold)", e.Message);
         Assert.True(clock.Elapsed < TimeSpan.FromSeconds(10), $"took {clock.Elapsed}");
-        // a few such checkpoints still load
+        // A few such checkpoints still load.
         var few = Tamper(file, z => { for (int i = 1; i < 50; i++) { Put(z, $"checkpoints/{i}.json", padded); } });
         Assert.Equal(Recording.MaxSnapshots, LoadBytes(few, limits).Calls.Count);
     }
@@ -533,7 +545,7 @@ public class RecordingTests
     [Fact]
     public async Task Checkpoints_are_built_only_when_a_replay_needs_oneAsync()
     {
-        // 60 checkpoints of 1,500 directories: each is checked against the limits on load, none is built
+        // 60 checkpoints of 1,500 directories: each is checked against the limits on load, and none is built.
         var sh = new Shell(Deterministic);
         Assert.Equal(0, (await sh.RunAsync("mkdir d && cd d && for i in $(seq 1500); do mkdir d$i; done")).ExitCode);
         var rec = sh.StartRecording(new RecordingOptions { SnapshotEvery = 1 });
@@ -549,7 +561,7 @@ public class RecordingTests
         Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5), $"took {clock.Elapsed}");
         Assert.All(loaded.Calls, c => Assert.NotNull(c.SnapshotAfter));
         Assert.Equal("59\n", (await (await loaded.ShellAtAsync(59)).RunAsync("cat /home/agent/f59")).Stdout);
-        // every checkpoint built in turn, a few kept: the same machines, and the file saves back the same
+        // Every checkpoint is built in turn and a few are kept: they are the same machines, and the file saves back the same.
         for (int i = 0; i < 60; i++)
         {
             Assert.Equal($"{i}\n", (await (await loaded.ShellAtAsync(i)).RunAsync($"cat /home/agent/f{i}")).Stdout);
@@ -557,7 +569,7 @@ public class RecordingTests
 
         Assert.Equal(Entry(file, "checkpoints/31.json"), Entry(Bytes(loaded), "checkpoints/31.json"));
 
-        // so a checkpoint that is wrong inside (a blob that doesn't match) fails when it is built, as InvalidDataException
+        // So a checkpoint that is wrong inside (a blob that doesn't match) fails when it is built, with InvalidDataException.
         var blob = "blobs/" + System.Text.RegularExpressions.Regex.Match(Entry(file, "checkpoints/30.json"), "\"path\":\"/home/agent/f29\"[^}]*\"blob\":\"([0-9a-f]+)\"").Groups[1].Value;
         var tampered = LoadBytes(Tamper(file, z => Put(z, blob, "XX\n")));
         Assert.Contains("doesn't match its hash", (await Assert.ThrowsAsync<InvalidDataException>(() => tampered.ShellAtAsync(40))).Message);
@@ -566,7 +578,7 @@ public class RecordingTests
     [Fact]
     public async Task A_recording_larger_than_a_snapshot_opens_as_oneAsync()
     {
-        // checkpoints make a file up to four times a snapshot: Shell.Load reads its machine (manifest.json) all the same
+        // Checkpoints make a file up to four times the size of a snapshot, and Shell.Load still reads its machine (manifest.json).
         var limits = new ShellOptions { MaxFileSystemBytes = 400_000, MaxStringBytes = 4_000, MaxExtractEntries = 500 };
         var sh = new Shell(new ShellOptions { StartTime = Deterministic.StartTime, RandomSeed = 1 });
         using var rec = sh.StartRecording(new RecordingOptions { SnapshotEvery = 1 });
@@ -592,12 +604,13 @@ public class RecordingTests
     public async Task Manifest_must_be_the_last_checkpointAsync()
     {
         var file = Bytes(await RecordAsync(snapshotEvery: 2));
-        // a reader taking the machine from manifest.json and one replaying to the last checkpoint must see the same
+        // A reader that takes the machine from manifest.json and one that replays to the last checkpoint must see the same
+        // machine.
         Assert.Contains("manifest.json is not the machine of checkpoints/4.json, the last checkpoint",
             Assert.Throws<InvalidDataException>(() => LoadBytes(Tamper(file, z => Put(z, "manifest.json", Entry(file, "checkpoints/2.json"))))).Message);
         Assert.Contains("manifest.json is missing", Assert.Throws<InvalidDataException>(() => LoadBytes(Tamper(file, z => z.GetEntry("manifest.json")!.Delete()))).Message);
         Assert.Contains("manifest.json is not a Topwater snapshot manifest", Assert.Throws<InvalidDataException>(() => LoadBytes(Tamper(file, z => Put(z, "manifest.json", "{}")))).Message);
-        // the same machine written another way (key order, spacing) is the same machine
+        // The same machine written another way (key order, spacing) is still the same machine.
         var reordered = JsonNode.Parse(Entry(file, "manifest.json"))!.AsObject();
         var flipped = new JsonObject(reordered.Reverse().Select(p => KeyValuePair.Create(p.Key, p.Value?.DeepClone())));
         Assert.Equal(4, LoadBytes(Tamper(file, z => Put(z, "manifest.json", flipped.ToJsonString(new() { WriteIndented = true })))).Calls.Count);
@@ -606,19 +619,19 @@ public class RecordingTests
     [Fact]
     public async Task Comparing_the_manifest_with_the_last_checkpoint_builds_no_tree_of_what_it_ignoresAsync()
     {
-        // a JSON node per value is ~50 bytes: a 432 KB file of padded manifests once ran the host out of memory
+        // A JSON node per value costs about 50 bytes: a 432 KB file of padded manifests once ran the host out of memory.
         var file = Bytes(await RecordAsync(snapshotEvery: 2));
         var padded = JsonNode.Parse(Entry(file, "manifest.json"))!.AsObject().ToJsonString()[..^1] + ",\"x\":[" + string.Join(',', Enumerable.Repeat("0", 4_000_000)) + "]}";
         var tampered = Tamper(file, z => Put(z, "manifest.json", padded));
         long before = GC.GetAllocatedBytesForCurrentThread();
-        Assert.Equal(4, LoadBytes(tampered).Calls.Count); // what no reader reads is no difference
+        Assert.Equal(4, LoadBytes(tampered).Calls.Count); // What no reader reads makes no difference.
         Assert.True(GC.GetAllocatedBytesForCurrentThread() - before < 150_000_000, $"{(GC.GetAllocatedBytesForCurrentThread() - before) >> 20} MB");
     }
 
     [Fact]
     public async Task Changed_files_come_from_the_filesystem_and_match_comparing_snapshotsAsync()
     {
-        // the recorder tracks changed nodes; a rerecord compares whole snapshots: the lists must be the same
+        // The recorder tracks changed nodes and a rerecord compares whole snapshots; the lists must be the same.
         var sh = new Shell(Deterministic);
         await sh.RunAsync("mkdir -p a/b c && echo 1 > a/b/x && echo 2 > a/y && ln a/y c/h && ln -s ../a c/s");
         var rec = sh.StartRecording();
@@ -642,7 +655,7 @@ public class RecordingTests
         }
 
         Assert.Contains("/home/agent/a/zz", rec.Recording.Calls[8].Files!);
-        Assert.Equal([], rec.Recording.Calls[2].Files!); // the same content again, on a clock that stands still
+        Assert.Equal([], rec.Recording.Calls[2].Files!); // The same content again, on a clock that stands still.
     }
 
     [Fact]
@@ -670,9 +683,9 @@ public class RecordingTests
         Assert.Contains("bad startTime", Refused(Line(0, h => h["options"]!["startTime"] = "3/4/2026")));
         Assert.Contains("bad header", Refused(Line(0, h => h["options"]!["maxFileSystemBytes"] = 1.5)));
         Assert.Contains("bad header", Refused(Line(0, h => h["options"]!["randomSeed"] = 1.5)));
-        // a byte order mark is not part of the format
+        // A byte order mark is not part of the format.
         Assert.Contains("the header is not JSON", Refused(Tamper(file, z => Put(z, "history.jsonl", "\uFEFF" + string.Join('\n', lines) + "\n"))));
-        // messages name the field, not .NET's types
+        // Messages name the field, not .NET's types.
         var wrongType = Refused(Line(1, c => c["command"] = 5));
         Assert.Contains("has the wrong type", wrongType);
         Assert.DoesNotContain("Topwater.", wrongType);
@@ -683,7 +696,7 @@ public class RecordingTests
     public async Task Refuses_duplicate_entries_bad_header_names_and_a_directory_that_holds_more_than_it_saysAsync()
     {
         var file = Bytes(await RecordAsync());
-        // two entries of one name: a reader taking the first and one taking the last would see different sessions
+        // Two entries with one name: a reader taking the first and one taking the last would see different sessions.
         var twice = Tamper(file, z => { using var w = new StreamWriter(z.CreateEntry("history.jsonl").Open()); w.Write("{}"); });
         Assert.Contains("entry \"history.jsonl\" appears twice", Assert.Throws<InvalidDataException>(() => LoadBytes(twice)).Message);
         Assert.Contains("appears twice", Assert.Throws<InvalidDataException>(() => ShellSnapshot.Load(new MemoryStream(twice))).Message);
@@ -693,7 +706,7 @@ public class RecordingTests
             Assert.Contains($"bad {field}", Assert.Throws<InvalidDataException>(() => LoadBytes(TamperHeader(file, h => h["options"]![field] = value))).Message);
         }
 
-        // the end record says 3 entries; the directory holds 1,100
+        // The end record says 3 entries; the directory holds 1,100.
         var ms = new MemoryStream();
         using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
         {
@@ -721,7 +734,7 @@ public class RecordingTests
             using var rec = sh.StartRecording();
             await sh.RunAsync("echo x > a; ln a b");
             rec.Stop();
-            Recording.Load(path).Save(path); // load then save onto itself
+            Recording.Load(path).Save(path); // Load, then save onto itself.
             rec.Recording.Save(path);
             var back = Recording.Load(path);
             back.Save(path);
@@ -737,7 +750,7 @@ public class RecordingTests
     public async Task Counts_zip_entries_before_listing_themAsync()
     {
         var file = Bytes(await RecordAsync());
-        // the end-of-central-directory record claims far more entries than the limits allow
+        // The end-of-central-directory record claims far more entries than the limits allow.
         int eocd = file.Length - 22;
         Assert.Equal(0x06054b50u, BitConverter.ToUInt32(file, eocd));
         BitConverter.GetBytes((ushort)60000).CopyTo(file, eocd + 8);
@@ -783,7 +796,7 @@ public class RecordingTests
     [Fact]
     public async Task Normalizes_volatile_outputAsync()
     {
-        var sh = new Shell(); // the host clock: times differ between runs
+        var sh = new Shell(); // The host clock, so times differ between runs.
         sh.Fs.WriteAllText("/home/agent/f", "x");
         var rec = sh.StartRecording();
         await sh.RunAsync("date; mktemp; ls -l f; date +%FT%TZ; date +%s; time true");
@@ -851,9 +864,9 @@ public class RecordingTests
     }
 
     /// <summary>
-    /// The scenario every port records into recordings/from-&lt;port&gt;.topwater (snapshot every 2 calls). Here on a deterministic
-    /// shell (2026-11-25 09:00 UTC, seed 3), as TypeScript does; Python has no virtual clock. Rewrite the C# one with
-    /// TOPWATER_WRITE_FIXTURES=1 dotnet test --filter Cross_port.
+    /// The scenario every port records into recordings/from-&lt;port&gt;.topwater, with a snapshot every 2 calls. Here it runs
+    /// on a deterministic shell (2026-11-25 09:00 UTC, seed 3), as TypeScript does; Python has no virtual clock. Rewrite the
+    /// C# fixture with <c>TOPWATER_WRITE_FIXTURES=1 dotnet test --filter Cross_port</c>.
     /// </summary>
     private static readonly string[] s_crossPortCalls =
     [
@@ -898,7 +911,9 @@ public class RecordingTests
         Assert.True(report.Matches, report.ToString());
     }
 
-    /// <summary>A branch the browser recording viewer saved (typescript/test/viewer-timeline.test.ts writes it).</summary>
+    /// <summary>
+    /// Tests a branch that the browser recording viewer saved (typescript/test/viewer-timeline.test.ts writes it).
+    /// </summary>
     [Fact]
     public async Task Loads_a_branch_saved_by_the_recording_viewerAsync()
     {
@@ -911,7 +926,7 @@ public class RecordingTests
         Assert.Equal("hi branch\n700\n", (await (await r.ShellAtAsync(3)).RunAsync(probe)).Stdout);
         using var stream = File.OpenRead(Fixture("branch-from-viewer.topwater"));
         Assert.Equal("hi branch\n700\n", (await Shell.Load(stream).RunAsync(probe)).Stdout);
-        Assert.Equal("hi branch\n", (await (await r.ShellAtAsync(2)).RunAsync("cat /home/agent/work/branch.txt")).Stdout); // re-run from the fork's checkpoint
+        Assert.Equal("hi branch\n", (await (await r.ShellAtAsync(2)).RunAsync("cat /home/agent/work/branch.txt")).Stdout); // Re-run from the fork's checkpoint.
     }
 
     [Fact]
@@ -925,7 +940,7 @@ public class RecordingTests
         var start = r.CreateShell();
         Assert.Equal("buy milk\nfix bug\n", (await start.RunAsync("cat todo.txt")).Stdout);
         Assert.Equal("00ff0a80\n", (await start.RunAsync("xxd -p raw.bin")).Stdout);
-        // the TypeScript snapshot's session: functions, exported variables, arrays, aliases and the virtual clock
+        // The TypeScript snapshot's session: functions, exported variables, arrays, aliases and the virtual clock.
         var at1 = await r.ShellAtAsync(1);
         Assert.Equal("/home/agent/work\nhello cs\ncore\n3 1 2 31\nll is aliased to `ls -l'\n09:00:00\n",
             (await at1.RunAsync("pwd; greet cs; bash -c 'echo $TEAM'; echo \"${nums[@]} ${ages[ann]}\"; type ll; date +%T")).Stdout);
@@ -938,7 +953,7 @@ public class RecordingTests
     {
         if (!await DockerTarget.IsAvailableAsync())
         {
-            return; // skipped without docker
+            return; // Skipped without docker.
         }
 
         var sh = new Shell(new ShellOptions { Hostname = "replaybox" });
@@ -963,10 +978,11 @@ public class RecordingTests
     [Fact]
     public async Task Docker_target_copies_links_as_links_and_runs_by_numberAsync()
     {
-        // links that loop, or fan out two per level, are never followed on the host; /etc/passwd saying uid 0 changes nothing
+        // Links that loop, or fan out two per level, are never followed on the host; an /etc/passwd that says uid 0 changes
+        // nothing.
         if (!await DockerTarget.IsAvailableAsync())
         {
-            return; // skipped without docker
+            return; // Skipped without docker.
         }
 
         var sh = new Shell();
@@ -988,10 +1004,10 @@ public class RecordingTests
     [Fact]
     public async Task Docker_target_setup_never_runs_names_as_codeAsync()
     {
-        // an owner or variable name the host put in by hand reaches the container's root setup script as data, or not at all
+        // An owner or variable name the host put in by hand reaches the container's root setup script as data, or not at all.
         if (!await DockerTarget.IsAvailableAsync())
         {
-            return; // skipped without docker
+            return; // Skipped without docker.
         }
 
         var sh = new Shell();
@@ -1006,7 +1022,7 @@ public class RecordingTests
     [Fact]
     public async Task Docker_target_stops_reading_output_at_the_capAsync()
     {
-        // a stand-in docker CLI: `exec ... yes` floods stdout forever, everything else succeeds
+        // A stand-in docker CLI: `exec ... yes` floods stdout forever, and everything else succeeds.
         if (OperatingSystem.IsWindows())
         {
             return;
@@ -1032,7 +1048,7 @@ public class RecordingTests
     {
         if (!await DockerTarget.IsAvailableAsync())
         {
-            return; // skipped without docker
+            return; // Skipped without docker.
         }
 
         var sh = new Shell();

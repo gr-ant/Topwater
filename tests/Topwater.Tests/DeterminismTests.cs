@@ -6,7 +6,9 @@ using System.Threading.Tasks;
 
 namespace Topwater.Tests;
 
-/// <summary>ShellOptions.StartTime and RandomSeed: a run repeats exactly, including across snapshots.</summary>
+/// <summary>
+/// Tests <c>ShellOptions.StartTime</c> and <c>RandomSeed</c>: a run repeats exactly, including across snapshots.
+/// </summary>
 public class DeterminismTests
 {
     private static readonly DateTimeOffset s_start = new(2026, 1, 2, 3, 4, 5, TimeSpan.Zero);
@@ -27,11 +29,11 @@ public class DeterminismTests
         Assert.Equal(a.Stdout, b.Stdout);
         Assert.Equal(a.Stderr, b.Stderr);
         Assert.StartsWith("Fri Jan  2 03:04:05 UTC 2026\n1767323045.", a.Stdout);
-        Assert.Contains("2026-01-02 03:05:35", a.Stdout); // printf %T after the 90 s sleep
+        Assert.Contains("2026-01-02 03:05:35", a.Stdout); // printf %T after the 90 s sleep.
         Assert.Contains("\n90\n", a.Stdout);
         Assert.Contains("real\t0m2.000s", a.Stderr);
         Assert.Contains("./f", a.Stdout);
-        Assert.Contains("Aug 13 09:13 /usr/bin/ls", a.Stdout); // program files were "installed" 142 days before the start
+        Assert.Contains("Aug 13 09:13 /usr/bin/ls", a.Stdout); // Program files were "installed" 142 days before the start.
     }
 
     [Fact]
@@ -41,7 +43,7 @@ public class DeterminismTests
         var r = await sh.RunAsync("echo x > f; tar czf a.tgz f; tar tzvf a.tgz; zip -q z.zip f; unzip -l z.zip | grep ' f$'; mkdir out; tar xzf a.tgz -C out; unzip -q z.zip -d out2; date -r out/f +%T; date -r out2/f +%T");
         Assert.Contains("2026-01-02 03:04 f", r.Stdout);
         Assert.Matches(@"2026-01-02 03:04 +f\n", r.Stdout);
-        Assert.EndsWith("03:04:05\n03:04:04\n", r.Stdout); // zip keeps 2-second precision
+        Assert.EndsWith("03:04:05\n03:04:04\n", r.Stdout); // zip keeps 2-second precision.
     }
 
     [Fact]
@@ -105,7 +107,7 @@ public class DeterminismTests
         var saved = new MemoryStream();
         snap.Save(saved);
         saved.Position = 0;
-        var loaded = Make(seed: 99); // the snapshot's state wins over the seed it was created with
+        var loaded = Make(seed: 99); // The snapshot's state wins over the seed it was created with.
         loaded.Restore(ShellSnapshot.Load(saved));
         Assert.Equal(first.Stdout, (await loaded.RunAsync(Next)).Stdout);
     }

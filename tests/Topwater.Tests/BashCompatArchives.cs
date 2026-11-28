@@ -11,13 +11,13 @@ using System.Threading.Tasks;
 namespace Topwater.Tests;
 
 /// <summary>
-/// tar, gzip/gunzip/zcat, zip/unzip: the checks that need the host side (real archive bytes). The recorded cases are in
+/// Checks of tar, gzip/gunzip/zcat and zip/unzip that need the host side (real archive bytes). The recorded cases are in
 /// tests/corpus/archives.jsonl.
 /// </summary>
 public class BashCompatArchives
 {
-    // made by the system tools: tar czf --owner=0 --group=0 --numeric-owner d; gzip -c d/bin.dat; zip -qrX d
-    // d/a.txt is "hello\n", d/sub/b.txt "x\ny\n", d/bin.dat the bytes 00 ff fe 80 61 62 63
+    // Made by the system tools: tar czf --owner=0 --group=0 --numeric-owner d; gzip -c d/bin.dat; zip -qrX d.
+    // d/a.txt is "hello\n", d/sub/b.txt is "x\ny\n", and d/bin.dat is the bytes 00 ff fe 80 61 62 63.
     private const string RealTgz = "H4sIAAAAAAAAA+3WSwrCMBAG4Kx7ipygSSSP8yRGUCgKtoW68+RqWsFFFj4Wk4j+3yZZFDLwM9OJgpGTiXNmOZP8XO5KG62dVsbO39mVkowb+tIYG/vBHzkv8dQ3iiLs9m30A+Ebc8DW6if5uyx/l+6MS8KaHv48f3a9nH1Y164CKonCt8NE2f3v9L/N+1+lA/1fwHbTdYemdhVQSxT9GIh3wM/3Pyelwv5Xwj3/QPoPeD3/dZ6/M5j/RUzNCdMfAAAAAAAAAAAAAADgh9wAKjqjJQAoAAA=";
     private const string RealGz = "H4sICHXDk2UAA2Jpbi5kYXQAY/j/ryExKRkAZbSQqQcAAAA=";
     private const string RealZip = "UEsDBAoAAAAAAIMYIlgAAAAAAAAAAAAAAAACAAAAZC9QSwMECgAAAAAAgxgiWGW0kKkHAAAABwAAAAkAAABkL2Jpbi5kYXQA//6AYWJjUEsDBAoAAAAAAIMYIlggMDo2BgAAAAYAAAAHAAAAZC9hLnR4dGhlbGxvClBLAwQKAAAAAACDGCJYAAAAAAAAAAAAAAAABgAAAGQvc3ViL1BLAwQKAAAAAACDGCJYGPlwnAQAAAAEAAAACwAAAGQvc3ViL2IudHh0eAp5ClBLAQIeAwoAAAAAAIMYIlgAAAAAAAAAAAAAAAACAAAAAAAAAAAAEAD9QQAAAABkL1BLAQIeAwoAAAAAAIMYIlhltJCpBwAAAAcAAAAJAAAAAAAAAAAAAAC0gSAAAABkL2Jpbi5kYXRQSwECHgMKAAAAAACDGCJYIDA6NgYAAAAGAAAABwAAAAAAAAABAAAAtIFOAAAAZC9hLnR4dFBLAQIeAwoAAAAAAIMYIlgAAAAAAAAAAAAAAAAGAAAAAAAAAAAAEAD9QXkAAABkL3N1Yi9QSwECHgMKAAAAAACDGCJYGPlwnAQAAAAEAAAACwAAAAAAAAABAAAAtIGdAAAAZC9zdWIvYi50eHRQSwUGAAAAAAUABQAJAQAAygAAAAAA";
@@ -67,8 +67,8 @@ public class BashCompatArchives
             Assert.Equal(s_bin, sh.Fs.ReadAllBytes("/tmp/w/" + f));
         }
 
-        Assert.Equal("-rw-r--r--", VirtualFileSystem.FormatMode(false, sh.Fs.Stat("/tmp/w/t/d/a.txt").Mode)); // 0664 in the archive, less the umask (022), as tar does for a non-root user
-        Assert.Equal(new DateTime(2024, 1, 2, 3, 4, 6), sh.Fs.Stat("/tmp/w/z/d/a.txt").Modified); // zip keeps 2-second local times (03:04:05 rounds up)
+        Assert.Equal("-rw-r--r--", VirtualFileSystem.FormatMode(false, sh.Fs.Stat("/tmp/w/t/d/a.txt").Mode)); // 0664 in the archive, less the umask (022), as tar does for a non-root user.
+        Assert.Equal(new DateTime(2024, 1, 2, 3, 4, 6), sh.Fs.Stat("/tmp/w/z/d/a.txt").Modified); // Zip keeps 2-second local times (03:04:05 rounds up).
     }
 
     [Fact]
@@ -81,7 +81,7 @@ public class BashCompatArchives
         var r = await sh.RunAsync("tar czf a.tgz d; gzip -k d/bin.dat; zip -qr a.zip d");
         Assert.Equal(0, r.ExitCode);
 
-        // read back with .NET's own readers, independent of the commands under test
+        // Read back with .NET's own readers, independent of the commands under test.
         using (var tar = new TarReader(new GZipStream(new MemoryStream(sh.Fs.ReadAllBytes("/tmp/w/a.tgz")), CompressionMode.Decompress)))
         {
             var names = new List<string>();
@@ -102,7 +102,7 @@ public class BashCompatArchives
 
         using var zip = new ZipArchive(new MemoryStream(sh.Fs.ReadAllBytes("/tmp/w/a.zip")));
         Assert.Equal(s_bin, new BinaryReader(zip.GetEntry("d/bin.dat")!.Open()).ReadBytes(100));
-        Assert.Equal(0x81A4u, (uint)zip.GetEntry("d/bin.dat")!.ExternalAttributes >> 16); // regular file, 0644, for unzip to restore
+        Assert.Equal(0x81A4u, (uint)zip.GetEntry("d/bin.dat")!.ExternalAttributes >> 16); // A regular file, mode 0644, for unzip to restore.
     }
 
     [Fact]
@@ -123,7 +123,7 @@ public class BashCompatArchives
         {
             Assert.Equal(i == 6 ? data[..10] : i == 7 ? [.. data, .. data] : data, sh.Fs.ReadAllBytes($"/tmp/w/o{i}"));
         }
-        // text is untouched, and binary written to the terminal shows as U+FFFD rather than as escape characters
+        // Text is untouched, and binary written to the terminal shows as U+FFFD rather than as escape characters.
         r = await sh.RunAsync("echo 'héllo wörld' | gzip | gunzip; printf 'a\\n' > t; cat t | gzip > t.gz; zcat t.gz; head -c 4 o1 | od -An -tx1 | wc -w; cat b.gz | head -c 3");
         Assert.Equal("héllo wörld\na\n4\n\u001f�\b", r.Stdout);
         Assert.Equal("a\n", sh.Fs.ReadAllText("/tmp/w/t"));
@@ -183,7 +183,7 @@ public class BashCompatArchives
         Assert.Contains("tar: ../up.txt: Member name contains '..'", r.Stderr);
         Assert.Contains("tar: ok/../../up2.txt: Member name contains '..'", r.Stderr);
         Assert.Contains("tar: Removing leading `/' from member names", r.Stderr);
-        // a link the archive made is kept, but nothing is written or hard-linked through it (as GNU tar does)
+        // A link the archive made is kept, but nothing is written or hard-linked through it (as GNU tar does).
         Assert.Contains("tar: lnk/passwd: Cannot open: Not a directory", r.Stderr);
         Assert.Contains("tar: up/escaped: Cannot open: Not a directory", r.Stderr);
         Assert.Contains("tar: hl4: Cannot hard link to ‘lnk/passwd’: No such file or directory", r.Stderr);
@@ -232,7 +232,7 @@ public class BashCompatArchives
         sh.Fs.WriteAllBytes("/tmp/w/bomb.gz", Gzip(zeros));
         sh.Fs.WriteAllBytes("/tmp/w/bomb.tgz", Tar(w => File(w, "z", zeros), gzip: true));
         sh.Fs.WriteAllBytes("/tmp/w/bomb.tar", Tar(w => File(w, "z", zeros)));
-        // many tiny entries
+        // Many tiny entries.
         sh.Fs.WriteAllBytes("/tmp/w/many.tar", Tar(w => { for (int i = 0; i < 60; i++) { File(w, $"f{i}"); } }));
         var zip = new MemoryStream();
         using (var z = new ZipArchive(zip, ZipArchiveMode.Create, leaveOpen: true))
@@ -268,7 +268,7 @@ public class BashCompatArchives
     [Fact]
     public async Task ZipEntryCountIsCheckedBeforeTheDirectoryIsReadAsync()
     {
-        // a zip of ~47-byte directory records fills the disk with millions of entries, each an object of the zip reader
+        // A zip of ~47-byte directory records fills the disk with millions of entries, each an object of the zip reader.
         var sh = await FreshAsync(new ShellOptions { MaxExtractEntries = 50 });
         var many = new MemoryStream();
         using (var z = new ZipArchive(many, ZipArchiveMode.Create, leaveOpen: true))
@@ -280,7 +280,7 @@ public class BashCompatArchives
         }
 
         sh.Fs.WriteAllBytes("/tmp/w/many.zip", many.ToArray());
-        // one stored entry, and a zip64 end record that states a billion
+        // One stored entry, and a zip64 end record that claims a billion.
         var w = new BinaryWriter(new MemoryStream());
         w.Write(0x04034b50); w.Write((short)20); w.Write(new byte[20]); w.Write((short)1); w.Write((short)0); w.Write((byte)'a');
         long cd = w.BaseStream.Position;
@@ -320,7 +320,7 @@ public class BashCompatArchives
         var data = Gzip(System.Text.Encoding.ASCII.GetBytes(string.Join('\n', Enumerable.Range(1, 1000))));
         sh.Fs.WriteAllBytes("/tmp/w/cut.gz", data[..(data.Length / 2)]);
         var flipped = (byte[])data.Clone();
-        flipped[^6] ^= 0xFF; // inside the CRC-32
+        flipped[^6] ^= 0xFF; // Inside the CRC-32.
         sh.Fs.WriteAllBytes("/tmp/w/bad.gz", flipped);
         var r = await sh.RunAsync("gunzip cut.gz; echo rc=$?; zcat bad.gz | wc -c; ls");
         Assert.Equal("rc=1\n0\nbad.gz\ncut.gz\n", r.Stdout);

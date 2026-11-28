@@ -8,12 +8,16 @@ using System.Threading.Tasks;
 
 namespace Topwater.Tests;
 
-/// <summary>Resource limits (decision 007): every exhaustion recipe ends in bounded time with its message, and the shell stays usable.</summary>
+/// <summary>
+/// Resource limits (decision 007): every exhaustion recipe ends in bounded time with its message, and the shell stays usable.
+/// </summary>
 public class LimitTests
 {
     private static Shell Quick(double seconds = 1) => new(new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(seconds) });
 
-    /// <summary>Runs a call that must hit the time limit; checks exit 124, the trailer, the bound, and that the next call works.</summary>
+    /// <summary>
+    /// Runs a call that must hit the time limit; checks exit 124, the trailer, the bound, and that the next call works.
+    /// </summary>
     private static async Task<ShellResult> HitsTimeLimitAsync(Shell sh, string cmd, double seconds = 1)
     {
         var (r, took) = await TestHost.Timed(() => sh.RunAsync(cmd));
@@ -46,7 +50,7 @@ public class LimitTests
 
     [Theory]
     [InlineData("awk 'BEGIN { while (1) x++ }'")]
-    [InlineData("sed ':a; s/^/x/; ba' <<< x")] // the pattern space grows, so each step is slower than the last
+    [InlineData("sed ':a; s/^/x/; ba' <<< x")] // The pattern space grows, so each step is slower than the last.
     [InlineData("jq -n 'last(range(1e12))'")]
     public async Task TimeoutInterruptsABuiltInLoopAsync(string loop)
     {
@@ -67,7 +71,7 @@ public class LimitTests
         Assert.Contains("loop aborted after 100 iterations in this call (the limit for all loops in one call)", all.Stderr);
     }
 
-    // ---------- filesystem ----------
+    // ---------- File system ----------
 
     private static Shell SmallDisk() => new(new ShellOptions { MaxFileSystemBytes = 1L << 20, MaxLoopIterations = 5_000 });
     private const string Kilobyte = "x=$(printf '%01023d' 0); ";
@@ -78,7 +82,7 @@ public class LimitTests
         var sh = SmallDisk();
         var r = await sh.RunAsync(Kilobyte + "for i in {1..2000}; do echo $x >> f.txt; done; echo done");
         Assert.Contains("bash: line 1: /home/agent/f.txt: No space left on device", r.Stderr);
-        Assert.EndsWith("done\n", r.Stdout); // the call goes on
+        Assert.EndsWith("done\n", r.Stdout); // The call goes on.
         Assert.True(sh.Fs.UsedBytes <= 1L << 20);
         Assert.Equal("1\n", (await sh.RunAsync(Kilobyte + "echo $x >> f.txt; echo $?")).Stdout);
         var df = (await sh.RunAsync("df -h .")).Stdout;
@@ -129,11 +133,13 @@ public class LimitTests
         Assert.Contains("No space left on device", r.Stderr);
     }
 
-    // ---------- strings ----------
+    // ---------- Strings ----------
 
     private static Shell SmallStrings() => new(new ShellOptions { MaxStringBytes = 1L << 20 });
 
-    /// <summary>Runs a call that must hit the string limit: exit 1, the message on stderr and in the trailer, then a working shell.</summary>
+    /// <summary>
+    /// Runs a call that must hit the string limit: exit 1, the message on stderr and in the trailer, then a working shell.
+    /// </summary>
     private static async Task<ShellResult> HitsStringLimitAsync(Shell sh, string cmd, string message)
     {
         var (r, took) = await TestHost.Timed(() => sh.RunAsync(cmd));
@@ -165,7 +171,7 @@ public class LimitTests
     [InlineData("awk 'BEGIN { for (i = 0; i < 2100; i++) printf \"%01000d\", 0 }' > f; cat f 2>/dev/null", "output too large (limit 1 MB)")]
     [InlineData("awk 'BEGIN { for (i = 0; i < 2100; i++) printf \"%01000d\", 0 }' > f; cat f | wc -c", "output too large (limit 1 MB)")]
     [InlineData("awk 'BEGIN { for (i = 0; i < 2100; i++) printf \"%01000d\", 0 }' > f; x=$(cat f)", "output too large (limit 1 MB)")]
-    // aliases and traps live as long as the session, as variables do, and were not counted at all
+    // Aliases and traps live as long as the session, as variables do, and used not to be counted at all.
     [InlineData("v=$(printf '%010000d' 0); v=$v$v$v$v$v$v$v$v$v$v; v=$v$v$v; for i in 1 2 3 4; do alias a$i=$v; done", "variables in total too large (limit 1 MB)")]
     [InlineData("v=$(printf '%010000d' 0); v=$v$v$v$v$v$v$v$v$v$v; v=$v$v$v; trap \"$v\" USR1 USR2 HUP INT", "variables in total too large (limit 1 MB)")]
     public async Task StringRecipesStopAtTheConfiguredLimitAsync(string cmd, string message) => await HitsStringLimitAsync(SmallStrings(), cmd, message);
@@ -173,7 +179,7 @@ public class LimitTests
     [Fact]
     public async Task HistoryKeepsTheNewestLinesWithinTheStringLimitAsync()
     {
-        // every call's line was kept for good: calls of 300 KB each grew it without bound
+        // Every call's line used to be kept for good, so calls of 300 KB each grew the history without bound.
         var sh = SmallStrings();
         var line = "#" + new string('x', 300_000);
         for (int i = 0; i < 10; i++)
@@ -202,7 +208,7 @@ public class LimitTests
     [Fact]
     public async Task VariablesCanBeRewrittenNearTheLimitAsync()
     {
-        // x is 600 KB: x=${x}y holds 1.2 MB for a moment but only 600 KB after, so it must not count both
+        // x is 600 KB: x=${x}y holds 1.2 MB for a moment but only 600 KB afterwards, so the limit must not count both.
         var sh = SmallStrings();
         await sh.RunAsync("kb() { awk -v n=$1 'BEGIN { for (i = 0; i < n; i++) printf \"%01000d\", 0 }'; }");
         var r = await sh.RunAsync("x=$(kb 600); for i in 1 2 3; do x=${x}y; done; echo ${#x}; unset x; y=$(kb 900); echo ${#y}");
@@ -221,7 +227,7 @@ public class LimitTests
     [Fact]
     public async Task JqDefRecursionIsBoundedAsync()
     {
-        // a def that never stops recursing ends in an error, not a hang or a crash; 100 levels deep still works
+        // A def that never stops recursing ends in an error, not a hang or a crash; 100 levels deep still works.
         var r = await new Shell().RunAsync("jq -n 'def f: f; f'; echo $?; jq -n 'def r: if . < 99 then .+1 | r else . end; 0 | r'");
         Assert.Equal("5\n99\n", r.Stdout);
         Assert.Contains("recursion too deep", r.Stderr);
@@ -245,7 +251,7 @@ public class LimitTests
         Assert.Contains("patch does not apply", r.Stderr);
     }
 
-    // name lengths picked so the unbounded match takes about 10 s in Python
+    // The name lengths are picked so that the unbounded match takes about 10 seconds in Python.
     [Theory]
     [InlineData("tar -cf t.tar --transform='s/\\(a*\\)*b/x/' $n", 26)]
     [InlineData("tar -cf t.tar --transform='s/(a|aa)+b/x/x' $n", 36)]
@@ -280,8 +286,8 @@ public class LimitTests
     [Fact]
     public async Task DirectoriesStopAtTheLongestPathLinuxAllowsAsync()
     {
-        // rm -r, cp -r, Clone and the change tracker walk a tree by recursion: a tree nested by mv beyond any path the agent
-        // could type crashed the host with a stack overflow
+        // rm -r, cp -r, Clone and the change tracker used to walk a tree by recursion, so a tree nested with mv beyond any path
+        // the agent could type crashed the host with a stack overflow.
         var sh = new Shell();
         var r = await sh.RunAsync("""
             n=$(printf 'x%.0s' {1..250}); d=a; for i in {1..16}; do d=$d/$n; done
@@ -298,7 +304,7 @@ public class LimitTests
     }
 
     [Theory]
-    // what the agent writes, nested deeply: each recursed once per level and crashed the host with a stack overflow
+    // What the agent writes, nested deeply: each of these used to recurse once per level and crash the host with a stack overflow.
     [InlineData("( ", 50_000, "", "eval \"[[ $(cat p) a ]]\"")]
     [InlineData("( ", 50_000, "", "test $(cat p) a")]
     [InlineData("\\( ", 50_000, "", "eval find /tmp $(cat p) -true")]
@@ -324,7 +330,7 @@ public class LimitTests
     }
 
     [Theory]
-    // a chain, or a run of !, is not nesting: it runs, and quickly
+    // A chain, or a run of !, is not nesting: it runs, and quickly.
     [InlineData("eval \"[[ $(printf '! %.0s' $(seq 50000)) a ]]\"; echo $?", "0\n")]
     [InlineData("find /tmp $(printf -- '-false -o %.0s' $(seq 50000)) -true -prune", "/tmp\n")]
     [InlineData("find /tmp -maxdepth 0 $(printf -- '! %.0s' $(seq 50001)) -false", "/tmp\n")]
@@ -336,7 +342,7 @@ public class LimitTests
     }
 
     [Theory]
-    // jq helpers on a deep value, run from a host thread with a small stack
+    // jq helpers on a deep value, run from a host thread with a small stack.
     [InlineData("[$v, $v] | unique | length")]
     [InlineData("[$v, $v] | sort | length")]
     [InlineData("[$v, $v] | group_by(.) | length")]
@@ -398,7 +404,7 @@ public class LimitTests
     }
 
     [Theory]
-    // each copied the rest of the path, or every path's prefix, per level: 26 GB for setpath with a 100,000-long path
+    // Each of these used to copy the rest of the path, or every path's prefix, per level: 26 GB for setpath with a path of 100,000 steps.
     [InlineData("jq -n 'null | setpath([range(30000) | 0]; 1) | length'")]
     [InlineData("jq -n 'reduce range(10000) as $i (null; [.]) | [paths] | length'")]
     [InlineData("jq -n 'reduce range(10000) as $i (null; [.]) | [..] | length'")]
@@ -413,11 +419,11 @@ public class LimitTests
     [Fact]
     public async Task EmptyFilesAndDirectoriesCountAgainstTheDiskAsync()
     {
-        // they hold no bytes, but each costs the host memory: 600,000 took 350 MB in one call, and calls add up
-        var sh = new Shell(new ShellOptions { MaxFileSystemBytes = 16L << 20 }); // 16,384 names
+        // Empty files hold no bytes, but each costs the host memory: 600,000 took 350 MB in one call, and calls add up.
+        var sh = new Shell(new ShellOptions { MaxFileSystemBytes = 16L << 20 }); // That allows 16,384 names.
         var r = await sh.RunAsync("mkdir d && cd d && seq 20000 | xargs touch; echo $?; ls | wc -l; df / | tail -1 | awk '{print $3}'");
         var lines = r.Stdout.Split('\n');
-        Assert.Equal("123", lines[0]); // xargs: a run of touch failed
+        Assert.Equal("123", lines[0]); // xargs reports that a run of touch failed.
         Assert.InRange(int.Parse(lines[1]), 15_000, 16_384);
         Assert.Contains("No space left on device", r.Stderr);
         r = await sh.RunAsync("mkdir x; ln -s a y; cp -r /home/agent/d /tmp/e; echo $?; cd; rm -rf d; mkdir z && echo made");
@@ -425,7 +431,9 @@ public class LimitTests
     }
 }
 
-/// <summary>Tests that sample the whole process's heap run with nothing beside them.</summary>
+/// <summary>
+/// Tests that sample the whole process's heap run with nothing beside them.
+/// </summary>
 [CollectionDefinition("Alone", DisableParallelization = true)]
 public class AloneCollection { }
 
@@ -438,22 +446,22 @@ public class HeapTests
         var sh = new Shell(new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(1) });
         sh.Fs.CreateDirectory("/tmp/w", true);
         sh.Fs.WriteAllBytes("/tmp/w/a", System.Text.Encoding.ASCII.GetBytes(string.Concat(Enumerable.Repeat("k v\n", 10000))));
-        // the managed heap is sampled while join runs (alone: the heap is the whole process's): holding
-        // the product grew it by gigabytes
+        // The managed heap is sampled while join runs (alone, because the heap is the whole process's). Holding the product
+        // used to grow it by gigabytes.
         long peak = 0;
         using var done = new CancellationTokenSource();
         var sampler = Task.Run(async () =>
         {
             while (!done.IsCancellationRequested)
             {
-                peak = Math.Max(peak, GC.GetTotalMemory(true)); // what is held, not garbage a server GC hasn't collected yet
+                peak = Math.Max(peak, GC.GetTotalMemory(true)); // Measure what is held, not garbage a server GC hasn't collected yet.
                 await Task.Delay(50);
             }
         });
         var r = await sh.RunAsync("cd /tmp/w && join a a > /dev/null");
         done.Cancel();
         await sampler;
-        Assert.NotEqual(0, r.ExitCode);  // the time limit ends 100 million rows
+        Assert.NotEqual(0, r.ExitCode);  // The time limit ends 100 million rows.
         Assert.True(peak < 1L << 30, $"peak heap {peak >> 20} MB");
     }
 
@@ -461,7 +469,7 @@ public class HeapTests
     public async Task LongRunsOfQuantifiersStayFastAsync()
     {
         var sh = new Shell();
-        // a 1 MB run of * on one atom (alone: it allocates a lot, and a busy heap made it 20 times slower): one quantifier, built in one pass
+        // A 1 MB run of * on one atom (run alone, because it allocates a lot and a busy heap made it 20 times slower) is one quantifier, built in one pass.
         var (r, took) = await TestHost.Timed(() => sh.RunAsync("p='*'; for i in {1..20}; do p=$p$p; done; echo aaa | grep -cE \"a$p\"; [[ aaa =~ a$p ]]; echo $?; echo aaa | sed -E \"s/a$p/X/\""));
         Assert.Equal("1\n0\nX\n", r.Stdout);
         Assert.True(took < TimeSpan.FromSeconds(10), $"took {took}");

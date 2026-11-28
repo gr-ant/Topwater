@@ -13,8 +13,11 @@ using Topwater.Connectors;
 
 namespace Topwater.Tests;
 
-/// <summary>The Microsoft Graph connector (docs/connectors/graph.md): tests/connectors/graph/cases.json against the fake Graph,
-/// then hostile answers and limits, then (opt-in, TOPWATER_LIVE_GRAPH=1) a real site: listed, and written in a scratch folder and scratch list items.</summary>
+/// <summary>
+/// The Microsoft Graph connector (docs/connectors/graph.md): tests/connectors/graph/cases.json against the fake Graph,
+/// then hostile answers and limits, then, opt-in with TOPWATER_LIVE_GRAPH=1, a real site that is listed and written to in a
+/// scratch folder and scratch list items.
+/// </summary>
 public class GraphTests
 {
     private static readonly string s_root = FindRoot();
@@ -43,7 +46,7 @@ public class GraphTests
     private static string ChangeLine(GraphSource src, MountChange c)
     {
         var line = $"{c.Kind.ToString().ToLowerInvariant()} {c.Path}" + (c.To != null ? $" -> {c.To}" : "");
-        Assert.Equal(src.Note(c), c.Note); // the source's note comes with PendingChanges (the agent's `mount -c` never shows it)
+        Assert.Equal(src.Note(c), c.Note); // The source's note comes with PendingChanges; the agent's `mount -c` never shows it.
         return c.Note is { } note ? $"{line} # {note}" : line;
     }
 
@@ -108,7 +111,7 @@ public class GraphTests
         }
     }
 
-    // ---------- what only this port checks ----------
+    // ---------- What only this port checks ----------
 
     private static GraphFake Tree(JsonObject? libraries = null) =>
         GraphFake.FromTree(new JsonObject { ["site"] = "S", ["libraries"] = libraries ?? new JsonObject { ["Documents"] = new JsonObject { ["a.txt"] = "a\n" } } });
@@ -178,7 +181,7 @@ public class GraphTests
         src.Api.Delay = (t, _) => { lock (slept) { slept.Add(t.TotalSeconds); } return Task.CompletedTask; };
         fake.AddFault("GET", "/drives$", 429, [KeyValuePair.Create("Retry-After", "3")], times: 3);
         Assert.Equal(["Documents"], (await src.ListAsync("/", 10, s_none)).Select(e => e.Name));
-        Assert.True(slept.Count(s => s > 2.9) >= 3 && slept.Max() <= 3.0, string.Join(",", slept)); // Retry-After holds every request, not only the refused one
+        Assert.True(slept.Count(s => s > 2.9) >= 3 && slept.Max() <= 3.0, string.Join(",", slept)); // Retry-After holds back every request, not only the refused one.
         fake.AddFault("GET", "/children$", 503, times: 50);
         var e = await Assert.ThrowsAsync<MountSourceException>(() => src.ListAsync("/Documents", 10, s_none));
         Assert.Contains("busy (HTTP 503); tried 5 times", e.Message);
@@ -278,7 +281,7 @@ public class GraphTests
         Assert.Equal(["/Documents/one.txt"], r.Applied.Select(c => c.Path));
         Assert.Equal("/Documents/three.txt", r.Failed?.Path);
         Assert.Equal(["/Documents/two.txt"], r.NotTried.Select(c => c.Path));
-        r = await sh.ApplyChangesAsync("/mnt/sp"); // the 500 was answered once: three.txt goes now, and two.txt is locked
+        r = await sh.ApplyChangesAsync("/mnt/sp"); // The 500 was answered only once: three.txt goes through now, and two.txt is locked.
         Assert.Equal(["/Documents/three.txt"], r.Applied.Select(c => c.Path));
         Assert.Equal("/Documents/two.txt", r.Failed?.Path);
         Assert.False(r.Conflict);
@@ -327,7 +330,7 @@ public class GraphTests
     {
         var fake = Tree();
         var src = Source(fake);
-        var big = Enumerable.Range(0, 256 * (5 * 4096 + 7)).Select(i => (byte)i).ToArray(); // a little over 5 MB, not a multiple of the chunk
+        var big = Enumerable.Range(0, 256 * (5 * 4096 + 7)).Select(i => (byte)i).ToArray(); // A little over 5 MB, and not a multiple of the chunk size.
         var v = await src.WriteAsync("/Documents/big.bin", big, null, s_none);
         var d = fake.DriveNamed("Documents");
         Assert.Equal(big, fake.Items[fake.Find(d, "big.bin")!].Content);
@@ -355,7 +358,7 @@ public class GraphTests
         await src.MkdirAsync("/Documents/r", s_none);
         await src.RenameAsync("/Documents/q/a.txt", "/Documents/r/A.txt", before, s_none);
         Assert.Equal(iid, fake.Find(d, "r/A.txt"));
-        Assert.Null(await src.StatAsync("/Documents/r/a.txt", s_none)); // another case is another name here
+        Assert.Null(await src.StatAsync("/Documents/r/a.txt", s_none)); // A different case is a different name here.
     }
 
     [Fact]
@@ -439,7 +442,7 @@ public class GraphTests
         Assert.Throws<ArgumentException>(() => new GraphSource(Token(), new GraphOptions()));
         Assert.Throws<ArgumentException>(() => new GraphSource(Token(), new GraphOptions { Site = "a", Drive = "me" }));
         Assert.Throws<ArgumentException>(() => new GraphSource(Token(), new GraphOptions { Drive = "me", ApiUrl = "http://graph.microsoft.com/v1.0" }));
-        Assert.Throws<ArgumentException>(() => new GraphSource(Token(), new GraphOptions { Drive = "me", Transport = new HttpClientHandler() })); // follows redirects
+        Assert.Throws<ArgumentException>(() => new GraphSource(Token(), new GraphOptions { Drive = "me", Transport = new HttpClientHandler() })); // This handler follows redirects.
         Assert.Equal("graph", new GraphSource(Token(), new GraphOptions { Drive = "me", Transport = fake }).Type);
     }
 
@@ -483,8 +486,8 @@ public class GraphTests
     [Fact]
     public async Task RefusalsReachAnyWriterThroughTheMountAsync()
     {
-        // the connector refuses in its own operations, so a refusal reaches whatever wrote the file: here a host command that
-        // writes through the file system, not through bash
+        // The connector refuses inside its own operations, so a refusal reaches whatever wrote the file. Here that is a host
+        // command that writes through the file system, not through bash.
         var fake = GraphFake.FromTree((JsonObject)s_cases["tree"]!.DeepClone());
         var (sh, _) = await MountedAsync(fake, MountMode.Live);
         sh.Register("writer", ctx =>
@@ -537,9 +540,9 @@ public class GraphTests
         Assert.True(Encoding.UTF8.GetByteCount(ConnectorCommon.SafeName(new string('é', 300), "x")) <= ConnectorCommon.NameBytes);
     }
 
-    // ----- the real service (opt-in: TOPWATER_LIVE_GRAPH=1, TOPWATER_GRAPH_TOKEN, TOPWATER_GRAPH_SITE) -----
-    // The writes stay in a scratch folder (Documents/zz-topwater-test-N) and scratch items in Project Tracker (titles starting
-    // "zz topwater"), deleted afterwards whatever happens.
+    // ----- The real service (opt-in: TOPWATER_LIVE_GRAPH=1, TOPWATER_GRAPH_TOKEN, TOPWATER_GRAPH_SITE) -----
+    // The writes stay in a scratch folder (Documents/zz-topwater-test-N) and in scratch items in Project Tracker (titles that
+    // start with "zz topwater"), and they are deleted afterwards whatever happens.
 
     private const string GraphApi = "https://graph.microsoft.com/v1.0";
 
@@ -560,7 +563,9 @@ public class GraphTests
 
     private static Task<JsonObject> Raw(GraphSource src, string method, string url, JsonObject? body = null) => src.Api.JsonAsync(method, GraphApi + url, body, null, s_none);
 
-    /// <summary>The site's id and its Documents library's drive id, asked directly (the same requests on the fake and the real service).</summary>
+    /// <summary>
+    /// The site's id and its Documents library's drive id, asked directly (the same requests on the fake and the real service).
+    /// </summary>
     private static async Task<(string Site, string Drive)> IdsAsync(GraphSource src, string site)
     {
         var id = (string)(await Raw(src, "GET", GraphSource.SiteUrl(site) + "?$select=id"))["id"]!;
@@ -579,7 +584,7 @@ public class GraphTests
             var (_, drive) = await IdsAsync(src, live.Site);
             var url = $"/drives/{drive}/root:/{Uri.EscapeDataString(name)}:";
             try { await Raw(src, "POST", url + "/permanentDelete"); }
-            catch (Exception) { await Raw(src, "DELETE", url); } // the recycle bin, if permanent deletion is not allowed
+            catch (Exception) { await Raw(src, "DELETE", url); } // Fall back to the recycle bin if permanent deletion is not allowed.
         }
     }
 
@@ -668,7 +673,7 @@ public class GraphTests
             var text = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(await src.ReadAsync($"/Project Tracker/{a}", 100_000, s_none)).Replace("\"In progress\"", "\"Blocked\""));
             var stale = st.Version[..st.Version.LastIndexOf(',')] + ",1\"";
             Assert.NotEqual(st.Version, stale);
-            await Assert.ThrowsAsync<MountConflictException>(() => src.WriteAsync($"/Project Tracker/{a}", text, stale, s_none)); // SharePoint checks If-Match on an item's fields
+            await Assert.ThrowsAsync<MountConflictException>(() => src.WriteAsync($"/Project Tracker/{a}", text, stale, s_none)); // SharePoint checks If-Match on an item's fields.
             await sh.RunAsync($"cd '/mnt/sp/Project Tracker' && sed -i 's/^ID: .*/ID: 999/' '{a}'");
             Assert.Contains("ID can't be changed (set by SharePoint)", (await sh.ApplyChangesAsync("/mnt/sp")).Error);
         }
@@ -685,7 +690,9 @@ public class GraphTests
         }
     }
 
-    /// <summary>The fields the connector reads from an item, a listing, a site and its drives are where the fake puts them.</summary>
+    /// <summary>
+    /// The fields the connector reads from an item, a listing, a site and its drives are where the fake puts them.
+    /// </summary>
     [Fact]
     public async Task LiveAnswersHaveTheShapeTheFakeGivesAsync()
     {

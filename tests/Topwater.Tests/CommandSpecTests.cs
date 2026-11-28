@@ -73,8 +73,8 @@ public class CommandSpecTests
     public void BuiltinsAreExactlyTheSpecCommands()
     {
         var registered = new Shell().Commands.Keys.ToHashSet();
-        Assert.Empty(s_spec.Keys.Where(n => !registered.Contains(n)));   // in the spec, not registered
-        Assert.Empty(registered.Where(n => !s_spec.ContainsKey(n)));     // registered, not in the spec (add it, or mark the port missing)
+        Assert.Empty(s_spec.Keys.Where(n => !registered.Contains(n)));   // In the spec, but not registered.
+        Assert.Empty(registered.Where(n => !s_spec.ContainsKey(n)));     // Registered, but not in the spec: add it, or mark the port missing.
     }
 
     [Theory]
@@ -133,7 +133,7 @@ public class CommandSpecTests
 
         var accepted = Options(c).Select(o => o.Arg).ToHashSet();
         var candidates = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ".Select(ch => "-" + ch).ToHashSet();
-        foreach (var o in c.GetProperty("options").EnumerateArray())   // also the ones listed for other ports only
+        foreach (var o in c.GetProperty("options").EnumerateArray())   // Includes the ones listed for other ports only.
         {
             if (Str(o, "short") is { } s)
             {
@@ -163,7 +163,9 @@ public class CommandSpecTests
                 .Select(s => new object[] { c.GetProperty("name").GetString()!, s.Name }))
             .OrderBy(x => (string)x[0], StringComparer.Ordinal).ThenBy(x => (string)x[1], StringComparer.Ordinal);
 
-    /// <summary>The generated table's entry for a subcommand (internal to the library, so read by reflection).</summary>
+    /// <summary>
+    /// The generated table's entry for a subcommand (internal to the library, so read by reflection).
+    /// </summary>
     private static (string Summary, string Help) Table(string name, string sub)
     {
         var spec = typeof(Shell).Assembly.GetType("Topwater.CommandSpec")!;
@@ -198,7 +200,7 @@ public class CommandSpecTests
         }
         if (sub is "help" or "version" or "rev-parse" or "stash")
         {
-            return;  // these read their own arguments
+            return;  // These read their own arguments.
         }
 
         var bad = await new Shell().RunAsync($"cd /tmp && {Q(name)} init -q r && cd r && {Q(name)} {sub} --no-such-option </dev/null");

@@ -15,7 +15,9 @@ using Topwater.AI;
 
 namespace Topwater.Tests;
 
-/// <summary>Answers like tests/web/server.py: the routes in tests/web/routes.json, and /echo with the request it got.</summary>
+/// <summary>
+/// Answers as tests/web/server.py does: the routes in tests/web/routes.json, and /echo with the request it received.
+/// </summary>
 internal sealed class FixtureHandler : HttpMessageHandler
 {
     private static readonly JsonElement s_routes = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "web", "routes.json"))).RootElement.GetProperty("routes");
@@ -74,8 +76,9 @@ internal sealed class FixtureHandler : HttpMessageHandler
 }
 
 /// <summary>
-/// curl and wget against tests/web/cases.jsonl, recorded from real curl 8.5.0 and wget 1.21.4 (tests/web/record.py); the
-/// Python and TypeScript ports run the same cases. Then what the policy guarantees: SSRF, caps, credentials, recordings.
+/// Runs curl and wget against tests/web/cases.jsonl, recorded from real curl 8.5.0 and wget 1.21.4 (tests/web/record.py);
+/// the Python and TypeScript ports run the same cases. Then checks what the policy guarantees: SSRF protection, caps,
+/// credentials and recordings.
 /// </summary>
 public class WebAccessTests
 {
@@ -88,7 +91,7 @@ public class WebAccessTests
     internal static WebPolicy FixturePolicy(HttpMessageHandler handler) => new()
     {
         Domains = ["api.test"], AllowHttp = true, Methods = ["GET", "POST", "PUT", "DELETE", "PATCH"], Handler = handler,
-        ExplainBlocked = false, // the shared cases match real curl and wget, which only know that a name does not resolve
+        ExplainBlocked = false, // The shared cases match real curl and wget, which only know that a name does not resolve.
     };
 
     private static async Task<(Shell Shell, FixtureHandler Handler)> MakeAsync(Func<FixtureHandler, WebPolicy>? policy = null)
@@ -101,7 +104,9 @@ public class WebAccessTests
 
     private static readonly JsonElement s_routes = JsonDocument.Parse(File.ReadAllText(Path.Combine(s_dir, "routes.json"))).RootElement.GetProperty("routes");
 
-    /// <summary>Serves the "raw" routes on a loopback port, byte for byte as tests/web/server.py does, then closes.</summary>
+    /// <summary>
+    /// Serves the "raw" routes on a loopback port, byte for byte as tests/web/server.py does, then closes.
+    /// </summary>
     private static (TcpListener Listener, int Port) RawServer()
     {
         var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -121,11 +126,11 @@ public class WebAccessTests
                     while (!string.IsNullOrEmpty(await reader.ReadLineAsync())) { }
                     var route = s_routes.GetProperty(target);
                     await stream.WriteAsync(Encoding.Latin1.GetBytes(route.GetProperty("raw").GetString()!));
-                    if (route.TryGetProperty("reset", out _)) // a reset (RST) instead of a close
+                    if (route.TryGetProperty("reset", out _)) // A reset (RST) instead of a close.
                     {
                         await Task.Delay(200);
                         client.Client.LingerState = new LingerOption(true, 0);
-                        client.Client.Close(0); // no FIN first, as disposing the client would send
+                        client.Client.Close(0); // No FIN first, which disposing the client would send.
                         return;
                     }
                     client.Client.Shutdown(SocketShutdown.Send);
@@ -135,7 +140,9 @@ public class WebAccessTests
         return (listener, ((IPEndPoint)listener.LocalEndpoint).Port);
     }
 
-    /// <summary>The real connection path to <see cref="RawServer"/>: the wire cases are malformed responses a fake handler cannot send.</summary>
+    /// <summary>
+    /// Tests the real connection path to <see cref="RawServer"/>: the wire cases are malformed responses a fake handler cannot send.
+    /// </summary>
     private static async Task<Shell> WireShellAsync(int port, Dictionary<string, Func<string>>? credentials = null)
     {
         var sh = new Shell().AllowWeb(new WebPolicy
@@ -187,7 +194,7 @@ public class WebAccessTests
     public async Task BlockedHostsExplainThemselvesWhenAPolicyIsSetAsync()
     {
         var (sh, handler) = await MakeAsync(h => FixturePolicy(h));
-        var explain = new Shell().AllowWeb(new WebPolicy { Domains = ["api.test"], Handler = new FixtureHandler() }); // explaining is the default
+        var explain = new Shell().AllowWeb(new WebPolicy { Domains = ["api.test"], Handler = new FixtureHandler() }); // Explaining is the default.
         var r = await explain.RunAsync("curl -sS https://evil.test/; curl -sS http://api.test/; curl -sS https://127.0.0.1/; curl -sS -X POST https://api.test/");
         Assert.Equal(
             "curl: (6) Blocked by the web policy: evil.test is not an allowed host (allowed: api.test)\n" +
@@ -271,7 +278,7 @@ public class WebAccessTests
         Assert.All(handler.Seen, h => Assert.Equal("Bearer " + Token, h["authorization"]));
         Assert.All(handler.Seen, h => Assert.Equal("api.test", h.GetValueOrDefault("host", "api.test")));
 
-        // a redirect to another allowed host gets neither the credential nor the agent's own Authorization
+        // A redirect to another allowed host gets neither the credential nor the agent's own Authorization header.
         handler.Seen.Clear();
         handler.Override = (req, _) => Task.FromResult(req.RequestUri!.Host == "api.test"
             ? new HttpResponseMessage(HttpStatusCode.Found) { Headers = { Location = new Uri("http://other.test/x") } }
@@ -290,7 +297,7 @@ public class WebAccessTests
         var r = await sh.RunAsync("curl -sS http://api.test/hello; echo \" $?\"; wget -q -O - http://api.test/hello; echo \" $?\"");
         Assert.Equal("hell 63\nhell 1\n", r.Stdout);
         Assert.Equal("curl: (63) Maximum file size exceeded\nwget: the response is larger than the web policy allows (4 bytes)\n", r.Stderr);
-        // a gzip bomb stops at the cap too
+        // A gzip bomb stops at the cap too.
         var handler = new FixtureHandler();
         var bomb = new MemoryStream();
         using (var z = new System.IO.Compression.GZipStream(bomb, System.IO.Compression.CompressionLevel.Optimal))
@@ -338,7 +345,7 @@ public class WebAccessTests
         var (r, took) = await TestHost.Timed(() => sh.RunAsync("curl -sS -m 0.2 http://api.test/hello; echo $?; wget -q -T 0.2 http://api.test/hello; echo $?"));
         Assert.Equal("28\n4\n", r.Stdout);
         Assert.StartsWith("curl: (28) Operation timed out after 200 milliseconds with 0 bytes received\n", r.Stderr);
-        Assert.True(took < TimeSpan.FromSeconds(8), took.ToString()); // two 0.2 s limits, not the handler's 10 s
+        Assert.True(took < TimeSpan.FromSeconds(8), took.ToString()); // Two 0.2 s limits, not the handler's 10 s.
     }
 
     [Fact]
@@ -374,7 +381,9 @@ public class WebAccessTests
 
     private const string CutSecret = "Bearer s3cr3t-T0KEN-value", CutToken = "s3cr3t-T0KEN-value";
 
-    /// <summary>Whether any 8 characters of the credential's token show.</summary>
+    /// <summary>
+    /// Returns whether any 8 consecutive characters of the credential's token show.
+    /// </summary>
     private static bool Leaks(string text) => Enumerable.Range(0, CutToken.Length - 7).Any(i => text.Contains(CutToken.Substring(i, 8), StringComparison.Ordinal));
 
     [Fact]
@@ -413,7 +422,10 @@ public class WebAccessTests
         }
     }
 
-    /// <summary>gzip of stored deflate blocks of <paramref name="size"/> bytes: a cut in it decodes to almost the same prefix.</summary>
+    /// <summary>
+    /// Builds a gzip stream of stored deflate blocks holding <paramref name="size"/> bytes: a cut anywhere in it decodes to
+    /// almost the same prefix.
+    /// </summary>
     private static byte[] StoredGzip(byte[] data, int size)
     {
         var o = new MemoryStream();
@@ -477,7 +489,7 @@ public class WebAccessTests
         file.Position = 0;
         var loaded = Recording.Load(file);
         Assert.Equal(["api.test"], loaded.Web!.Domains);
-        Assert.Equal(3, loaded.Calls[1].Web!.Count); // the redirect, the page, the gzip file; the refused host never reached the network
+        Assert.Equal(3, loaded.Calls[1].Web!.Count); // The redirect, the page and the gzip file; the refused host never reached the network.
         Assert.Equal("hello\n"u8.ToArray(), loaded.Calls[1].Web![1].Body);
 
         int before = handler.Requests.Count;
@@ -487,7 +499,7 @@ public class WebAccessTests
         var shell = await loaded.ShellAtAsync(1);
         Assert.Equal("hello\n", shell.Fs.ReadAllText("/tmp/w/page"));
 
-        // asking for something that was not recorded is reported, not fetched
+        // Asking for something that was not recorded is reported, not fetched.
         var other = loaded.CreateShell();
         var r = await other.RunAsync("curl -sS http://api.test/hello");
         Assert.Equal("curl: (7) Topwater replay: GET http://api.test/hello is not in the recording\n", r.Stderr);
@@ -496,7 +508,7 @@ public class WebAccessTests
     [Fact]
     public async Task RetriesOnAVirtualClockStopAtTheCallsTimeLimitAsync()
     {
-        // the waits move the virtual clock and take no real time, so only the call's limit ends the tries
+        // The waits move the virtual clock and take no real time, so only the call's limit ends the retries.
         var sh = new Shell(new ShellOptions { StartTime = new DateTimeOffset(2026, 11, 25, 9, 0, 0, TimeSpan.Zero), MaxCallDuration = TimeSpan.FromSeconds(0.5) });
         var clock = System.Diagnostics.Stopwatch.StartNew();
         await sh.RunAsync("curl -s --retry 2000000000 http://x.test/");
@@ -515,7 +527,9 @@ public class WebAccessTests
         Assert.True(report.Matches, report.ToString());
     }
 
-    /// <summary>The calls in recordings/web-from-csharp.topwater, which the Python and TypeScript ports load and replay too.</summary>
+    /// <summary>
+    /// Makes the calls in recordings/web-from-csharp.topwater, which the Python and TypeScript ports load and replay too.
+    /// </summary>
     internal static readonly string[] WebScenario =
     [
         "curl -s http://api.test/json",
@@ -565,11 +579,14 @@ public class WebAccessTests
         Assert.True(report.Matches, report.ToString());
     }
 
-    // ---------- board 030 ----------
+    // ---------- Board item 030 ----------
 
     private const string Secret = "SUPERSECRETTOKEN123";
 
-    /// <summary>A host with a credential whose /echo shows the Authorization header it got, gzipped when asked, and honours Range.</summary>
+    /// <summary>
+    /// A host with a credential whose /echo shows the Authorization header it received, gzipped when asked, and which
+    /// honours Range.
+    /// </summary>
     private static (Shell Shell, FixtureHandler Handler) CredentialHost(Func<FixtureHandler, WebPolicy>? policy = null)
     {
         var handler = new FixtureHandler();
@@ -602,7 +619,7 @@ public class WebAccessTests
         };
         var sh = new Shell().AllowWeb(policy?.Invoke(handler) ?? new WebPolicy
         {
-            Domains = ["cred.test"], Handler = handler, Credentials = { ["cred.test"] = () => "Bearer " + Secret }, // the docs' short form compiles
+            Domains = ["cred.test"], Handler = handler, Credentials = { ["cred.test"] = () => "Bearer " + Secret }, // The docs' short form compiles.
         });
         return (sh, handler);
     }
@@ -782,7 +799,7 @@ public class WebAccessTests
         Assert.Equal("Mine.", sh.AsAIFunction("Mine.").Description);
         var rec = sh.StartRecording();
         rec.Stop();
-        Assert.Equal(BashTool.Description, BashTool.DescriptionFor(rec.Recording.CreateShell())); // a replay reaches no site
+        Assert.Equal(BashTool.Description, BashTool.DescriptionFor(rec.Recording.CreateShell())); // A replay reaches no site.
         sh.AllowWeb(new WebPolicy { Domains = [.. Enumerable.Range(1, 23).Select(i => $"s{i}.test")] });
         Assert.EndsWith("s20.test, and 3 more. Read Word, Excel, PowerPoint and HTML files with `to-markdown FILE`. " +
             "Other programs on this machine are live interfaces to this application's systems, so their actions are real: run `help` to list them and `<program> --help` for usage.",
@@ -798,7 +815,9 @@ public class WebAccessTests
     }
 }
 
-/// <summary>The real connection path, against a loopback server a test-only handler lets through.</summary>
+/// <summary>
+/// Tests the real connection path, against a loopback server that a test-only handler lets through.
+/// </summary>
 public class WebPinningTests
 {
     [Fact]
@@ -826,8 +845,8 @@ public class WebPinningTests
         int lookups = 0;
         try
         {
-            Assert.False(WebSession.PinnedHandler().UseProxy); // the host's proxy settings are never used (the default handler
-            Assert.False(WebSession.PinnedHandler().UseCookies); // is built the same way; not set in the environment here: other tests run beside this one)
+            Assert.False(WebSession.PinnedHandler().UseProxy); // The host's proxy settings are never used (the default handler
+            Assert.False(WebSession.PinnedHandler().UseCookies); // is built the same way; it isn't set in the environment here because other tests run beside this one).
             IPAddress[] Resolve(string name) { lookups++; return name == "pinned.test" ? [IPAddress.Loopback] : [IPAddress.Parse("169.254.169.254")]; }
             var domains = new[] { $"pinned.test:{port}", $"pinned.test:{port + 1}", "meta.test" };
             var sh = new Shell().AllowWeb(new WebPolicy { Domains = domains, AllowHttp = true, ExplainBlocked = false, Handler = WebSession.PinnedHandler(Resolve, allowLoopback: true) });
@@ -840,7 +859,7 @@ public class WebPinningTests
             Assert.Equal("6\n4\n", r.Stdout);
             Assert.Equal("curl: (6) Could not resolve host: meta.test\n", r.Stderr);
 
-            // without allowLoopback, loopback is refused like any internal address
+            // Without allowLoopback, loopback is refused like any internal address.
             sh = new Shell().AllowWeb(new WebPolicy { Domains = domains, AllowHttp = true, ExplainBlocked = false, Handler = WebSession.PinnedHandler(Resolve) });
             r = await sh.RunAsync($"curl -sS http://pinned.test:{port + 1}/");
             Assert.Equal($"curl: (6) Could not resolve host: pinned.test\n", r.Stderr);

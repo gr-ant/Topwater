@@ -14,11 +14,13 @@ using Topwater.Agents;
 namespace Topwater.Tests;
 
 /// <summary>
-/// Topwater.Agents: Agent Framework's own shell tool and file store, running in a Topwater shell.
+/// Tests Topwater.Agents: Agent Framework's own shell tool and file store, running in a Topwater shell.
 /// </summary>
 public class AgentsTests
 {
-    /// <summary>A model that calls <paramref name="tool"/> once with each command in turn, then answers with the last result.</summary>
+    /// <summary>
+    /// A model that calls <paramref name="tool"/> once with each command in turn, then answers with the last result.
+    /// </summary>
     internal sealed class ScriptedModel(string tool, params string[] commands) : IChatClient
     {
         private int _next;
@@ -58,7 +60,7 @@ public class AgentsTests
         AIAgent agent = model.AsAIAgent(instructions: "You are a helpful assistant.", tools: [executor.AsAIFunction(requireApproval: false)]);
         AgentResponse response = await agent.RunAsync("How many lines are in notes.txt?");
 
-        // the framework's own result format, and the shell kept its state between the two calls
+        // The framework's own result format, and the shell kept its state between the two calls.
         Assert.Equal("The tool said: 2\n/tmp\n\nstderr: oops\n\nexit_code: 3", response.Text);
         Assert.Equal(["run_shell"], model.ToolsOffered.Distinct());
         Assert.Equal("2\n", shell.Fs.ReadAllText("/tmp/count"));
@@ -69,7 +71,7 @@ public class AgentsTests
     {
         IChatClient chatClient = new ScriptedModel("run_shell", "wc -l < notes.txt");
 
-        // the docs/integrations.md example, verbatim from here down
+        // The docs/integrations.md example, verbatim from here down.
         var shell = new Shell();
         shell.Fs.WriteAllText("/home/agent/notes.txt", "one\ntwo\n");
         await using var executor = new TopwaterShellExecutor(shell);
@@ -80,7 +82,7 @@ public class AgentsTests
         AgentSession session = await agent.CreateSessionAsync();
         AgentResponse response = await agent.RunAsync("How many lines are in notes.txt?", session);
         Console.WriteLine(response.Text);
-        // end of the example
+        // End of the example.
 
         Assert.Equal("The tool said: 2\n\nexit_code: 0", response.Text);
     }
@@ -120,9 +122,9 @@ public class AgentsTests
     [Fact]
     public async Task YesEndsWithinTheCallLimitAsAResultAsync()
     {
-        // Topwater has no `yes`; the agent's own, with no loop limit, so the time or the output limit has to stop it
+        // Topwater has no `yes`, so this is the agent's own, with no loop limit; the time or the output limit has to stop it.
         var shell = new Shell(new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(3), MaxLoopIterations = int.MaxValue });
-        await using var executor = new TopwaterShellExecutor(shell, maxOutputLength: 1_000); // reached even on a loaded machine
+        await using var executor = new TopwaterShellExecutor(shell, maxOutputLength: 1_000); // Reached even on a loaded machine.
 
         var (r, took) = await TestHost.Timed(() => executor.RunAsync("yes() { while :; do echo \"${1:-y}\"; done; }; yes"));
 
@@ -150,7 +152,7 @@ public class AgentsTests
         Assert.Contains("time limit", r.Stderr);
         Assert.Contains("[command timed out]", r.FormatForModel());
 
-        // exit 124 of the script's own is not a timeout
+        // An exit code of 124 from the script itself is not a timeout.
         Assert.False((await executor.RunAsync("exit 124")).TimedOut);
     }
 
@@ -254,7 +256,10 @@ public class AgentsTests
     }
 }
 
-/// <summary>Deep nesting ends the call; alone, since under a loaded machine it can reach the time limit before the depth limit.</summary>
+/// <summary>
+/// Deep nesting ends the call. These run alone, since on a loaded machine they can reach the time limit before the depth
+/// limit.
+/// </summary>
 [Collection("Alone")]
 public class AgentsDeepInputTests
 {
@@ -292,11 +297,15 @@ public class AgentsDeepInputTests
     }
 }
 
-/// <summary>The check that a command starts no process on the host; alone, since other tests start processes (docker, soffice).</summary>
+/// <summary>
+/// Checks that a command starts no process on the host. It runs alone, since other tests start processes (docker, soffice).
+/// </summary>
 [Collection("Alone")]
 public class AgentsNoHostProcessTests
 {
-    /// <summary>The direct children of this process, read from /proc, while <paramref name="run"/> goes on.</summary>
+    /// <summary>
+    /// Returns the direct children of this process, read from /proc while <paramref name="run"/> goes on.
+    /// </summary>
     private static async Task<(T Result, HashSet<string> Children)> WatchChildrenAsync<T>(Func<Task<T>> run)
     {
         var seen = new HashSet<string>();
@@ -313,7 +322,7 @@ public class AgentsNoHostProcessTests
                     }
                     catch (IOException)
                     {
-                        // the thread ended between the listing and the read
+                        // The thread ended between the listing and the read.
                     }
                 }
 
@@ -347,7 +356,7 @@ public class AgentsNoHostProcessTests
         Assert.False(File.Exists(hostMarker));
         Assert.True(shell.Fs.Exists(hostMarker));
 
-        // the watch does see a process: the framework's own LocalShellExecutor starts one for the same kind of command
+        // The watch does see a process: the framework's own LocalShellExecutor starts one for the same kind of command.
         await using var local = new LocalShellExecutor(new LocalShellExecutorOptions { Mode = ShellMode.Stateless });
         var (_, localChildren) = await WatchChildrenAsync(() => local.RunAsync("sleep 0.5"));
         Assert.NotEmpty(localChildren);

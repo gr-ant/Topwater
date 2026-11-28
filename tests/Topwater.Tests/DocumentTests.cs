@@ -12,8 +12,13 @@ using System.Threading.Tasks;
 
 namespace Topwater.Tests;
 
-/// <summary>Binary files in the virtual filesystem, document-to-Markdown conversion and binary inspection commands.
-/// Mirrors python/tests/test_documents.py. One class, so tests that swap MarkdownConverter's static hooks never run in parallel.</summary>
+/// <summary>
+/// Tests binary files in the virtual file system, document-to-Markdown conversion and the binary inspection commands.
+/// </summary>
+/// <remarks>
+/// Mirrors python/tests/test_documents.py. It is a single class so that the tests that swap <c>MarkdownConverter</c>'s
+/// static hooks never run in parallel.
+/// </remarks>
 public class DocumentTests
 {
     private const string W = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"";
@@ -158,7 +163,9 @@ public class DocumentTests
 
         """;
 
-    /// <summary>A minimal valid one-page PDF showing text (with a correct xref table).</summary>
+    /// <summary>
+    /// Builds a minimal, valid one-page PDF that shows some text, with a correct xref table.
+    /// </summary>
     private static byte[] TinyPdf(string text)
     {
         var stream = $"BT /F1 24 Tf 72 720 Td ({text}) Tj ET";
@@ -189,7 +196,7 @@ public class DocumentTests
     [Fact]
     public void DeeplyNestedXmlIsRefusedBeforeItIsLoaded()
     {
-        // loading XML into a tree is quadratic in its depth and can't be cancelled: a 2 KB .docx ran for minutes
+        // Loading XML into a tree is quadratic in its depth and can't be cancelled: a 2 KB .docx once ran for minutes.
         var deep = string.Concat(Enumerable.Repeat("<w:x>", 50_000)) + string.Concat(Enumerable.Repeat("</w:x>", 50_000));
         var docx = Zip(("[Content_Types].xml", "<Types/>"), ("word/document.xml", $"<w:document {W}><w:body>{deep}</w:body></w:document>"));
         var started = DateTime.UtcNow;
@@ -209,7 +216,7 @@ public class DocumentTests
         fs.WriteAllBytes("/home/agent/all.bin", all);
         Assert.Equal(all, fs.ReadAllBytes("/home/agent/all.bin"));
         Assert.Equal(256, fs.Stat("/home/agent/all.bin").Size);
-        Assert.Contains("\uFFFD", fs.ReadAllText("/home/agent/all.bin")); // lossy, no exception
+        Assert.Contains("\uFFFD", fs.ReadAllText("/home/agent/all.bin")); // Lossy, but no exception.
         fs.WriteAllText("/home/agent/t.txt", "héllo");
         Assert.Equal(Encoding.UTF8.GetBytes("héllo"), fs.ReadAllBytes("/home/agent/t.txt"));
         Assert.Equal("256 all.bin\n  6 t.txt\n262 total\n", await OutAsync(sh, "wc -c all.bin t.txt"));
@@ -378,7 +385,7 @@ public class DocumentTests
     public async Task ZipWithTooManyEntriesIsRefusedBeforeItIsReadAsync()
     {
         var many = Zip([("word/document.xml", $"<w:document {W}/>"), .. Enumerable.Range(0, 10_000).Select(i => ($"d{i}/", ""))]);
-        var lying = (byte[])many.Clone(); // the end record says 1 entry; the directory holds them all
+        var lying = (byte[])many.Clone(); // The end record claims 1 entry, while the directory holds all of them.
         lying[^14] = 1; lying[^13] = 0; lying[^12] = 1; lying[^11] = 0;
         foreach (var data in new[] { many, lying })
         {
@@ -389,7 +396,7 @@ public class DocumentTests
         }
     }
 
-    [Fact] // PDF needs a native parser, so it is never run on agent-supplied bytes; the host can attach pdftotext itself
+    [Fact] // PDF needs a native parser, so it never runs on bytes the agent supplies; the host can attach pdftotext itself.
     public void PdfIsNotConverted() =>
         Assert.Contains("pdftotext -layout", Assert.Throws<ShellException>(() => Md(TinyPdf("hi"), "x.pdf")).Message);
 
@@ -435,7 +442,7 @@ public class DocumentTests
         var sh = DocShell();
         var fs = sh.Fs;
         var dir = Directory.CreateTempSubdirectory();
-        var docx = MakeDocx();   // once: each build stamps the current time into the zip entries
+        var docx = MakeDocx();   // Built once, because each build stamps the current time into the zip entries.
         try
         {
             var src = Path.Combine(dir.FullName, "real.docx");
@@ -516,7 +523,9 @@ public class DocumentTests
         </office:presentation></office:body></office:document>
         """;
 
-    /// <summary>Documents written by LibreOffice rather than by hand (skipped when soffice isn't installed).</summary>
+    /// <summary>
+    /// Checks documents written by LibreOffice rather than by hand; skipped when soffice isn't installed.
+    /// </summary>
     [Fact]
     public void LibreOfficeDocuments()
     {

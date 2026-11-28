@@ -11,8 +11,10 @@ using Microsoft.Playwright;
 
 namespace Topwater.Browser.Tests;
 
-/// <summary>A test that needs Chromium. It installs it the first time (into the user's Playwright cache); where that fails it is
-/// skipped with the reason, except in CI, where it runs and fails.</summary>
+/// <summary>
+/// Marks a test that needs Chromium. It installs Chromium the first time, into the user's Playwright cache. Where that fails,
+/// the test is skipped with the reason, except in CI, where it runs and fails.
+/// </summary>
 public class ChromiumFactAttribute : FactAttribute
 {
     private static readonly Lazy<string?> s_missing = new(() =>
@@ -30,7 +32,9 @@ public class ChromiumFactAttribute : FactAttribute
     }
 }
 
-/// <summary>One Chromium for all the tests, launched with the source's flags; each test opens its own context.</summary>
+/// <summary>
+/// Shares one Chromium, launched with the source's flags, among all the tests. Each test opens its own context.
+/// </summary>
 public sealed class BrowserFixture : IAsyncLifetime
 {
     private IPlaywright? _playwright;
@@ -57,21 +61,27 @@ public sealed class BrowserFixture : IAsyncLifetime
 [CollectionDefinition("browser")]
 public sealed class BrowserCollection : ICollectionFixture<BrowserFixture>;
 
-/// <summary>Sites served from memory through the web policy's handler: nothing reaches the network. Seen lists every request.</summary>
+/// <summary>
+/// Serves sites from memory through the web policy's handler, so nothing reaches the network. <c>Seen</c> lists every request.
+/// </summary>
 public sealed class Site : HttpMessageHandler
 {
     private readonly Dictionary<string, Func<HttpRequestMessage, Task<HttpResponseMessage>>> _routes = new(StringComparer.Ordinal);
     private Func<HttpRequestMessage, Task<HttpResponseMessage>?>? _fallback;
     public List<string> Seen { get; } = [];
 
-    /// <summary>Answers what no route does, when it returns a task.</summary>
+    /// <summary>
+    /// Sets a handler that answers what no route does, whenever it returns a task.
+    /// </summary>
     public Site Fallback(Func<HttpRequestMessage, Task<HttpResponseMessage>?> answer)
     {
         this._fallback = answer;
         return this;
     }
 
-    /// <summary>Serves <paramref name="html"/> at a URL without its query.</summary>
+    /// <summary>
+    /// Serves <paramref name="html"/> at a URL, ignoring the query.
+    /// </summary>
     public Site Page(string url, string html) => this.On(url, _ => Task.FromResult(Html(html)));
 
     public Site On(string url, Func<HttpRequestMessage, Task<HttpResponseMessage>> answer)

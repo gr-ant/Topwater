@@ -13,7 +13,9 @@ using Xunit.Abstractions;
 
 namespace Topwater.Browser.Tests;
 
-/// <summary>A benchmark, run only when TOPWATER_BENCH is set: <c>TOPWATER_BENCH=1 dotnet test -c Release --filter BrowserBench</c>.</summary>
+/// <summary>
+/// A benchmark, run only when TOPWATER_BENCH is set: <c>TOPWATER_BENCH=1 dotnet test -c Release --filter BrowserBench</c>.
+/// </summary>
 public sealed class BenchFactAttribute : ChromiumFactAttribute
 {
     public BenchFactAttribute()
@@ -25,15 +27,19 @@ public sealed class BenchFactAttribute : ChromiumFactAttribute
     }
 }
 
-/// <summary>Four encyclopedia-like articles served from memory with a network's delay, opened through the mount as an agent
-/// would (examples/BrowserMount --bench does the same against the real Wikipedia).</summary>
+/// <summary>
+/// Four encyclopedia-like articles served from memory with a network's delay, opened through the mount as an agent would.
+/// examples/BrowserMount --bench does the same against the real Wikipedia.
+/// </summary>
 [Collection("browser")]
 public sealed class BrowserBench(BrowserFixture fixture, ITestOutputHelper output)
 {
     private static readonly TimeSpan s_latency = TimeSpan.FromMilliseconds(40);
 
-    /// <summary>A long article: an infobox, paragraphs full of links, a big inline script and style, images, shared scripts and
-    /// styles, and a script that fetches more after the page loaded.</summary>
+    /// <summary>
+    /// A long article: an infobox, paragraphs full of links, a big inline script and style, images, shared scripts and
+    /// styles, and a script that fetches more after the page has loaded.
+    /// </summary>
     private static string Article(string name)
     {
         var sb = new StringBuilder($"<!doctype html><html><head><meta charset=utf-8><title>{name}</title>");
@@ -103,7 +109,7 @@ public sealed class BrowserBench(BrowserFixture fixture, ITestOutputHelper outpu
             await sh.MountAsync("/web", source, MountMode.Live);
             await sh.RunAsync("true");
             var times = new List<double>();
-            for (int round = 0; round < 2; round++) // the first round warms up the JIT and the browser
+            for (int round = 0; round < 2; round++) // The first round warms up the JIT and the browser.
             {
                 times.Clear();
                 foreach (var name in new[] { "Donald_Trump", "Joe_Biden", "Barack_Obama", "George_W._Bush" })

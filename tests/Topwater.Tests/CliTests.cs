@@ -14,7 +14,9 @@ using Topwater.Cli;
 
 namespace Topwater.Tests;
 
-/// <summary>The topwater command and its MCP server.</summary>
+/// <summary>
+/// Tests the topwater command and its MCP server.
+/// </summary>
 public sealed class CliTests : IDisposable
 {
     private readonly string _dir = Directory.CreateTempSubdirectory("topwater-cli-").FullName;
@@ -30,7 +32,9 @@ public sealed class CliTests : IDisposable
 
     private static Task<(int Code, string Out, string Err)> Cli(params string[] args) => PipedAsync("", args);
 
-    /// <summary>The server as `topwater mcp` builds it, talking to a real MCP client over in-memory pipes.</summary>
+    /// <summary>
+    /// The server as <c>topwater mcp</c> builds it talks to a real MCP client over in-memory pipes.
+    /// </summary>
     private static async Task<(McpClient Client, Func<Task> Stop)> ConnectAsync(Machine machine)
     {
         Pipe toServer = new(), toClient = new();
@@ -65,13 +69,13 @@ public sealed class CliTests : IDisposable
             Assert.Equal("bash", tool.Name);
             Assert.Equal(McpServerCommand.Description, tool.Description);
             Assert.StartsWith("Run a command in a sandboxed Linux shell", tool.Description);
-            Assert.DoesNotContain("live interfaces", tool.Description); // no app programs behind the standalone server
+            Assert.DoesNotContain("live interfaces", tool.Description); // No app programs sit behind the standalone server.
             Assert.True(JsonElement.DeepEquals(JsonDocument.Parse(BashTool.InputSchemaJson).RootElement, tool.JsonSchema));
 
             Assert.Equal("(no output)", await BashAsync(client, "cd /tmp && x=5 && echo hi > a.txt"));
             Assert.Equal("/tmp\n5 hi\n", await BashAsync(client, "pwd; echo $x $(cat a.txt)"));
             Assert.Equal("cat: nope: No such file or directory\n[exit code 1]", await BashAsync(client, "cat nope"));
-            // no host access by default: the host's files are not there
+            // There is no host access by default, so the host's files are not there.
             Assert.Contains("No such file or directory", await BashAsync(client, $"ls {this._dir}"));
         }
         finally { await stop(); }
@@ -85,7 +89,7 @@ public sealed class CliTests : IDisposable
         try
         {
             await BashAsync(client, "echo kept > notes.txt; cd /tmp");
-            Assert.True(File.Exists(this.P("machine.zip")));   // saved before the server stopped
+            Assert.True(File.Exists(this.P("machine.zip")));   // It was saved before the server stopped.
         }
         finally { await stop(); }
 
@@ -97,7 +101,7 @@ public sealed class CliTests : IDisposable
     [Fact]
     public async Task McpServerAnswersEveryRequestReadBeforeEndOfInputAsync()
     {
-        // a script that pipes its requests in and closes the pipe, as `printf ... | topwater mcp` does
+        // A script pipes its requests in and closes the pipe, as `printf ... | topwater mcp` does.
         Pipe toServer = new(), toClient = new();
         var server = McpServerCommand.Create(Machine.Open(new MachineOptions(), TextWriter.Null), toServer.Reader.AsStream(), toClient.Writer.AsStream());
         var output = new StreamReader(toClient.Reader.AsStream()).ReadToEndAsync();
@@ -129,7 +133,7 @@ public sealed class CliTests : IDisposable
     public async Task StateThatCannotBeWrittenFailsAtStartAsync()
     {
         File.WriteAllText(this.P("file"), "");
-        var state = Path.Combine(this.P("file"), "machine.topwater");   // a folder that is a file: never writable
+        var state = Path.Combine(this.P("file"), "machine.topwater");   // A folder that is a file is never writable.
         foreach (var command in new[] { new[] { "run", "--state", state, "echo ran" }, ["mcp", "--state", state], ["shell", "--state", state] })
         {
             var (code, stdout, stderr) = await Cli(command);
@@ -137,7 +141,7 @@ public sealed class CliTests : IDisposable
             Assert.Equal("", stdout);
             Assert.Contains($"--state {state}: cannot be written", stderr);
         }
-        // the commands that only read --state still do
+        // The commands that only read --state still work.
         await Cli("run", "--state", this.P("m.topwater"), "echo kept > f");
         Assert.Equal(0, (await Cli("export", "--state", this.P("m.topwater"), this.P("copy.topwater"))).Code);
         Assert.False(File.Exists(this.P("m.topwater.tmp")));
@@ -149,8 +153,8 @@ public sealed class CliTests : IDisposable
         Directory.CreateDirectory(this.P("sub"));
         var log = new StringWriter();
         var machine = Machine.Open(new MachineOptions { State = Path.Combine(this.P("sub"), "m.topwater") }, log);
-        Directory.Delete(this.P("sub"));   // gone after the start check
-        Assert.False(machine.Close());   // run, shell and mcp then exit 1
+        Directory.Delete(this.P("sub"));   // It is gone after the start check.
+        Assert.False(machine.Close());   // run, shell and mcp then exit with 1.
         Assert.Contains("could not save", log.ToString());
     }
 
@@ -159,8 +163,8 @@ public sealed class CliTests : IDisposable
     {
         var (code, stdout, stderr) = await Cli("run", "echo out; echo err >&2; exit 3");
         Assert.Equal((3, "out\n", "err\n"), (code, stdout, stderr));
-        // words after the first belong to the command, options included
-        var echo = await Cli("run", "echo", "-n", "x", "|", "wc", "-c");   // joined with spaces and parsed by the shell, like ssh
+        // Words after the first belong to the command, options included.
+        var echo = await Cli("run", "echo", "-n", "x", "|", "wc", "-c");   // They are joined with spaces and parsed by the shell, as ssh does.
         Assert.Equal((0, "1\n"), (echo.Code, echo.Out));
         Assert.Equal(124, (await Cli("run", "--timeout", "0.5", "sleep 10")).Code);
     }
@@ -170,7 +174,7 @@ public sealed class CliTests : IDisposable
     {
         Assert.Equal(0, (await Cli("run", "--state", this.P("m.zip"), "cd /tmp && echo 1 > f && export V=2")).Code);
         Assert.Equal("/tmp 1 2\n", (await Cli("run", "--state", this.P("m.zip"), "echo $PWD $(cat f) $V")).Out);
-        // --from starts from a snapshot without changing it
+        // --from starts from a snapshot without changing it.
         Assert.Equal(0, (await Cli("run", "--from", this.P("m.zip"), "rm /tmp/f")).Code);
         Assert.Equal("1\n", (await Cli("run", "--from", this.P("m.zip"), "cat /tmp/f")).Out);
     }
@@ -190,11 +194,11 @@ public sealed class CliTests : IDisposable
         var (code, stdout, _) = await Cli("run", "--import", this.P("proj") + ":/home/agent/proj", "--export", "/home/agent/proj:" + this.P("out"),
             "cd proj && cat sub/a.txt && wc -c < blob.bin && ls && stat -c %U sub/a.txt && echo new > sub/b.txt && rm sub/a.txt");
         Assert.Equal(0, code);
-        Assert.Equal("code\n3\nblob.bin\nsub\nagent\n", stdout);   // the symlink is not followed or copied
+        Assert.Equal("code\n3\nblob.bin\nsub\nagent\n", stdout);   // The symlink is neither followed nor copied.
         Assert.Equal("new\n", File.ReadAllText(this.P("out/sub/b.txt")));
         Assert.Equal([0xff, 0x00, 0xfe], File.ReadAllBytes(this.P("out/blob.bin")));
         Assert.False(File.Exists(this.P("out/sub/a.txt")));
-        Assert.Equal("code\n", File.ReadAllText(this.P("proj/sub/a.txt")));   // a copy: the host's files are untouched
+        Assert.Equal("code\n", File.ReadAllText(this.P("proj/sub/a.txt")));   // It is a copy, so the host's files are untouched.
 
         Assert.Equal(2, (await Cli("run", "--import", this.P("missing") + ":/x", "true")).Code);
         Directory.CreateDirectory(this.P("big"));
@@ -221,8 +225,10 @@ public sealed class CliTests : IDisposable
         Assert.Equal("ok\n", File.ReadAllText(this.P("out/g")));
     }
 
-    /// <summary>The agent's links never lead the export anywhere: a loop, a link to / and a dangling one are skipped with a
-    /// note, a link to a file inside goes out as a copy, the rest of the tree still arrives, and nothing hangs.</summary>
+    /// <summary>
+    /// The agent's links never lead the export anywhere. A loop, a link to / and a dangling link are skipped with a note, a
+    /// link to a file inside goes out as a copy, the rest of the tree still arrives, and nothing hangs.
+    /// </summary>
     [Fact]
     public async Task ExportNeverFollowsTheMachinesLinksAsync()
     {
@@ -253,10 +259,10 @@ public sealed class CliTests : IDisposable
         File.WriteAllText(this.P("data/x.csv"), "a,b\n1,2\n");
         Assert.Equal(0, (await Cli("snapshot", "save", this.P("base.zip"), "--import", this.P("data") + ":data")).Code);
         var info = (await Cli("snapshot", "info", this.P("base.zip"))).Out;
-        Assert.Contains("topwater-snapshot version 2", info); // the machine has symbolic links (/etc/os-release, /proc/self)
+        Assert.Contains("topwater-snapshot version 2", info); // The machine has symbolic links (/etc/os-release, /proc/self).
         Assert.Contains("agent@topwater, cwd /home/agent", info);
 
-        // piped stdin is one script, so multi-line constructs work; the exit code comes back
+        // Piped stdin is one script, so multi-line constructs work, and the exit code comes back.
         var (code, stdout, _) = await PipedAsync("for f in data/*.csv; do\n  wc -l < \"$f\"\ndone\nexit 5\n", "--from", this.P("base.zip"));
         Assert.Equal((5, "2\n"), (code, stdout));
         var load = await PipedAsync("wc -l < data/x.csv", "snapshot", "load", this.P("base.zip"));
@@ -267,7 +273,7 @@ public sealed class CliTests : IDisposable
         Assert.Equal(2, bad.Code);
         Assert.Contains("not a valid Topwater snapshot", bad.Err);
 
-        // a manifest Load accepts but the summary reads more of: an error, not a crash with a stack trace
+        // Load accepts this manifest but the summary reads more of it; the result is an error, not a crash with a stack trace.
         File.Copy(this.P("base.zip"), this.P("nofiles.zip"), overwrite: true);
         using (var zip = new System.IO.Compression.ZipArchive(File.Open(this.P("nofiles.zip"), FileMode.Open), System.IO.Compression.ZipArchiveMode.Update))
         {
@@ -309,14 +315,14 @@ public sealed class CliTests : IDisposable
     [Fact]
     public async Task ExportImportAndReplayTopwaterFilesAsync()
     {
-        // export: the machine from the options; import: a file's machine into the state file
+        // Export writes the machine from the options; import puts a file's machine into the state file.
         Assert.Equal(0, (await Cli("run", "--state", this.P("m.topwater"), "echo hi > f.txt; x=1")).Code);
         var exported = await Cli("export", "--state", this.P("m.topwater"), this.P("copy.topwater"));
         Assert.Equal((0, $"exported {this.P("copy.topwater")}\n"), (exported.Code, exported.Out));
         Assert.Equal(0, (await Cli("import", this.P("copy.topwater"), "--state", this.P("other.topwater"))).Code);
         Assert.Equal("hi\n", (await Cli("run", "--state", this.P("other.topwater"), "cat f.txt")).Out);
 
-        // an older JSON Lines recording: export converts it, history and all; import takes the machine after its last call
+        // For an older JSON Lines recording, export converts it with its history, and import takes the machine after its last call.
         var converted = await Cli("export", "--from", Recordings("basics.jsonl"), this.P("basics.topwater"));
         Assert.Equal($"exported {this.P("basics.topwater")} (6 calls)\n", converted.Out);
         Assert.Equal(6, Recording.Load(this.P("basics.topwater")).Calls.Count);
@@ -325,7 +331,7 @@ public sealed class CliTests : IDisposable
         Assert.Equal("north 220.00\n", (await Cli("run", "--state", this.P("b.topwater"), "head -1 ~/report.txt")).Out);
         Assert.Contains("has history, which is written as it is", (await Cli("export", "--from", this.P("basics.topwater"), "--import", $"{this._dir}:/x", this.P("y.topwater"))).Err);
 
-        // replay: exit 0 when every call matches, 1 with the report when one doesn't
+        // Replay exits with 0 when every call matches, and with 1 and the report when one doesn't.
         var replay = await Cli("replay", this.P("basics.topwater"));
         Assert.Equal(0, replay.Code);
         Assert.StartsWith("replay on topwater", replay.Out);
@@ -337,7 +343,7 @@ public sealed class CliTests : IDisposable
         Assert.Equal(1, bad.Code);
         Assert.Contains("5/6 calls match", bad.Out);
         Assert.Contains("stdout line 1: expected \"changed\"", bad.Out);
-        // a recording as --state would be rewritten as the machine alone: refused, the file untouched
+        // A recording given as --state would be rewritten as the machine alone, so it is refused and the file is left untouched.
         var before = File.ReadAllBytes(this.P("basics.topwater"));
         var run = await Cli("run", "--state", this.P("basics.topwater"), "echo hi");
         Assert.Equal(2, run.Code);
@@ -345,7 +351,7 @@ public sealed class CliTests : IDisposable
         Assert.Equal(2, (await Cli("import", this.P("basics.topwater"), "--state", this.P("basics.topwater"))).Code);
         Assert.Equal(before, File.ReadAllBytes(this.P("basics.topwater")));
         Assert.Equal("hi\n", (await Cli("run", "--from", this.P("basics.topwater"), "echo hi")).Out);
-        // a snapshot has nothing to replay; a header with a bad user is a bad file, exit 2
+        // A snapshot has nothing to replay, and a header with a bad user is a bad file; both exit with 2.
         Assert.Contains("no recorded calls", (await Cli("replay", this.P("m.topwater"))).Err);
         Assert.Equal(2, (await Cli("replay", this.P("m.topwater"))).Code);
         File.WriteAllText(this.P("junk.topwater"), "PK junk");

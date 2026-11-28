@@ -7,12 +7,14 @@ using System.Threading.Tasks;
 
 namespace Topwater.Tests;
 
-/// <summary>Things that used to hang or could crash the host process must now stop with an error.</summary>
+/// <summary>
+/// Checks that input which used to hang or could crash the host process now stops with an error.
+/// </summary>
 public class RunawayTests
 {
     [Theory]
-    [InlineData("while :; do while :; do :; done; done; echo survived")]   // inner cap used to be swallowed by the outer loop
-    [InlineData("f(){ f; f; }; f; echo survived")]                          // exponential once the depth error was swallowed
+    [InlineData("while :; do while :; do :; done; done; echo survived")]   // The inner cap used to be swallowed by the outer loop.
+    [InlineData("f(){ f; f; }; f; echo survived")]                          // Exponential once the depth error was swallowed.
     [InlineData("x='eval \"$x\"'; eval \"$x\"; echo survived")]
     [InlineData("printf './a.sh\\n' > a.sh; chmod +x a.sh; ./a.sh; echo survived")]
     [InlineData("echo a | sed ':a;s/x*/x/;ta'")]
@@ -39,7 +41,9 @@ public class RunawayTests
     }
 }
 
-/// <summary>Schema shapes that Pydantic/FastMCP servers produce, and option edge cases.</summary>
+/// <summary>
+/// Tests the schema shapes that Pydantic/FastMCP servers produce, and option edge cases.
+/// </summary>
 public class SchemaMapperReviewTests
 {
     private const string Schema = """
@@ -63,13 +67,13 @@ public class SchemaMapperReviewTests
     }
 
     [Theory]
-    [InlineData("t run --tags 123", """{"tags":["123"]}""")]                          // Optional[list[str]] keeps its item type
-    [InlineData("t run --id abc", """{"id":"abc"}""")]                                 // Union[int, str] accepts text
+    [InlineData("t run --tags 123", """{"tags":["123"]}""")]                          // Optional[list[str]] keeps its item type.
+    [InlineData("t run --id abc", """{"id":"abc"}""")]                                 // Union[int, str] accepts text.
     [InlineData("t run --id 7", """{"id":7}""")]
-    [InlineData("t run --level 1", """{"level":"1"}""")]                               // $ref to a string enum stays a string
+    [InlineData("t run --level 1", """{"level":"1"}""")]                               // A $ref to a string enum stays a string.
     [InlineData("t run --no-cache=true", """{"cache":false}""")]
-    [InlineData("t run --title -h", """{"title":"-h"}""")]                             // -h as a value is not a help request
-    [InlineData("t run --limit 9 --json '{\"limit\":2,\"title\":\"x\"}'", """{"limit":9,"title":"x"}""")]   // options win whatever the order
+    [InlineData("t run --title -h", """{"title":"-h"}""")]                             // -h as a value is not a help request.
+    [InlineData("t run --limit 9 --json '{\"limit\":2,\"title\":\"x\"}'", """{"limit":9,"title":"x"}""")]   // Options win, whatever the order.
     [InlineData("t run --json '{\"tags\":[\"a\"]}' --tags b", """{"tags":["b"]}""")]
     public async Task SendsWhatWasMeantAsync(string command, string expected)
     {
@@ -90,11 +94,13 @@ public class SchemaMapperReviewTests
         Assert.Contains("--tags TEXT", help.Stdout);
         Assert.Contains("Tags (repeatable)", help.Stdout);
         Assert.Contains("(one of: 1, 2)", help.Stdout);
-        Assert.Contains("--odd", help.Stdout);   // a boolean schema used to crash help
+        Assert.Contains("--odd", help.Stdout);   // A boolean schema used to crash help.
     }
 }
 
-/// <summary>Host bridge findings, exercised with the real /bin/sh (skipped where there isn't one).</summary>
+/// <summary>
+/// Tests the host bridge findings, exercised with the real /bin/sh (skipped where there isn't one).
+/// </summary>
 public class HostBridgeReviewTests
 {
     private static bool Unix => File.Exists("/bin/sh") && File.Exists("/bin/ln");
@@ -117,7 +123,7 @@ public class HostBridgeReviewTests
         var sh = new Shell();
         using var ln = sh.RegisterHostCommand("realln", "/bin/ln");
         await OutAsync(sh, "echo original > target.txt && realln -s target.txt link.txt");
-        await OutAsync(sh, "echo replaced > link.txt && realln --version");   // any call exports the workspace again
+        await OutAsync(sh, "echo replaced > link.txt && realln --version");   // Any call exports the workspace again.
         var mirror = Path.Combine(ln.Root, "home", "agent");
         Assert.Null(new FileInfo(Path.Combine(mirror, "link.txt")).LinkTarget);
         Assert.Equal("replaced\n", File.ReadAllText(Path.Combine(mirror, "link.txt")));
@@ -151,7 +157,7 @@ public class HostBridgeReviewTests
         using var real = sh.RegisterHostCommand("realsh", "/bin/sh");
         Assert.Equal("ran\n", await OutAsync(sh, "printf '#!/bin/sh\\necho ran\\n' > run.sh && chmod +x run.sh && realsh -c ./run.sh"));
         Assert.Equal("bar\n", await OutAsync(sh, "export FOO=bar; realsh -c 'echo $FOO'"));
-        Assert.Equal("home\ntmp\n", await OutAsync(sh, "realsh -c 'ls \"$1\"' x /"));          // "/" is the mirror, not the host's root
+        Assert.Equal("home\ntmp\n", await OutAsync(sh, "realsh -c 'ls \"$1\"' x /"));          // "/" is the mirror, not the host's root.
         Assert.Equal("made\n", await OutAsync(sh, "realsh -c 'echo made > new.sh; chmod +x new.sh' && test -x new.sh && cat new.sh"));
 
         var r = await sh.RunAsync("realsh /etc/hostname");
@@ -160,16 +166,18 @@ public class HostBridgeReviewTests
     }
 }
 
-/// <summary>Input that used to overflow the stack, which .NET cannot catch: it killed the host process.</summary>
+/// <summary>
+/// Tests input that used to overflow the stack, which .NET cannot catch: it killed the host process.
+/// </summary>
 public class DeepNestingTests
 {
     [Theory]
-    [InlineData("((", "))", 200_000)]          // arithmetic
-    [InlineData("( ", " )", 50_000)]           // subshells
-    [InlineData("{ ", "; }", 50_000)]          // groups
+    [InlineData("((", "))", 200_000)]          // Arithmetic.
+    [InlineData("( ", " )", 50_000)]           // Subshells.
+    [InlineData("{ ", "; }", 50_000)]          // Groups.
     [InlineData("if ", "; then :; fi", 20_000)]
     [InlineData("echo $((", "))", 100_000)]
-    [InlineData("echo $((-", "))", 1)]         // control: shallow input still parses
+    [InlineData("echo $((-", "))", 1)]         // Control: shallow input still parses.
     public async Task DeepNestingIsAnErrorNotACrashAsync(string open, string close, int depth)
     {
         var body = depth == 1 ? "1" : "true";

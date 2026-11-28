@@ -14,7 +14,9 @@ using Topwater.Mcp;
 
 namespace Topwater.Tests;
 
-/// <summary>Schema-described tools (and MCP servers) exposed as a program with subcommands.</summary>
+/// <summary>
+/// Tests schema-described tools (and MCP servers) exposed as a program with subcommands.
+/// </summary>
 public class ToolCommandTests
 {
     private const string Schema = """
@@ -114,7 +116,7 @@ public class ToolCommandTests
         Assert.Equal("handled\n", r.Stdout);
     }
 
-    // ---------- a real MCP server, connected in process ----------
+    // ---------- A real MCP server, connected in process ----------
 
     [Fact]
     public async Task MountsARealMcpServerAsync()

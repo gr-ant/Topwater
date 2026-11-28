@@ -4,7 +4,9 @@ using System.Threading.Tasks;
 
 namespace Topwater.Tests;
 
-/// <summary>Shell-language behaviour that the differential BashCompat* runs can't express: host state, limits, persistence.</summary>
+/// <summary>
+/// Shell-language behaviour that the differential BashCompat* runs can't express: host state, limits, persistence.
+/// </summary>
 public class ShellLanguageTests
 {
     [Fact]
@@ -19,9 +21,9 @@ public class ShellLanguageTests
     }
 
     [Theory]
-    [InlineData("trap 'false' ERR; false; echo survived")]                       // the ERR trap's own failure doesn't re-trigger it
-    [InlineData("trap 'echo d >/dev/null' DEBUG; f() { :; }; f; f; echo survived")] // nor does the DEBUG trap run for its own commands
-    [InlineData("declare -n a=b; declare -n b=a; echo \"[$a]\"; echo survived")]    // a nameref cycle stops
+    [InlineData("trap 'false' ERR; false; echo survived")]                       // The ERR trap's own failure doesn't trigger it again.
+    [InlineData("trap 'echo d >/dev/null' DEBUG; f() { :; }; f; f; echo survived")] // Nor does the DEBUG trap run for its own commands.
+    [InlineData("declare -n a=b; declare -n b=a; echo \"[$a]\"; echo survived")]    // A nameref cycle stops.
     [InlineData("echo {1..10000}{1..10000} >/dev/null; echo survived")]
     [InlineData("while :; do wait; done; echo survived")]
     [InlineData("f() { f; }; trap 'echo r >/dev/null' RETURN; f; echo survived")]
@@ -38,7 +40,7 @@ public class ShellLanguageTests
         var r = await sh.RunAsync("exec 2>&1; ls /nope; printf 'exec >inner.log\\necho hidden\\n' > s.sh; bash s.sh; echo shown; cat inner.log");
         Assert.Equal("ls: cannot access '/nope': No such file or directory\nshown\nhidden\n", r.Stdout);
         Assert.Equal("", r.Stderr);
-        r = await sh.RunAsync("echo err >&2");   // the next tool call starts with its own stdout and stderr
+        r = await sh.RunAsync("echo err >&2");   // The next tool call starts with its own stdout and stderr.
         Assert.Equal("err\n", r.Stderr);
     }
 

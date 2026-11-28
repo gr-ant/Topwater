@@ -12,14 +12,19 @@ using System.Threading.Tasks;
 
 namespace Topwater.Tests;
 
-/// <summary>The `api` command: authenticated HTTP calls the agent can make but not redirect or read the credential of.</summary>
+/// <summary>
+/// Tests the <c>api</c> command: authenticated HTTP calls that the agent can make but can neither redirect nor read the
+/// credential of.
+/// </summary>
 public class ApiCommandTests
 {
     private const string Token = "s3cr3t-T0KEN-value";
 
     private sealed record Seen(string Method, Uri Uri, Dictionary<string, string> Headers, string Body);
 
-    /// <summary>Records every request and answers with <see cref="Respond"/>.</summary>
+    /// <summary>
+    /// Records every request and answers with <see cref="Respond"/>.
+    /// </summary>
     private sealed class Stub : HttpMessageHandler
     {
         public List<Seen> Requests { get; } = [];
@@ -231,7 +236,7 @@ public class ApiCommandTests
         var r = await sh.RunAsync("api get big /x");
         Assert.Equal(1, r.ExitCode);
         Assert.DoesNotContain(Token[..5], r.Stdout);
-        Assert.Equal(101, r.Stdout.Length);   // the cap plus a newline
+        Assert.Equal(101, r.Stdout.Length);   // The cap plus a newline.
         Assert.Contains("truncated at 100 bytes", r.Stderr);
     }
 

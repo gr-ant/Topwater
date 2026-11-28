@@ -10,7 +10,9 @@ using Topwater.AI;
 
 namespace Topwater.Tests;
 
-/// <summary>Microsoft.Extensions.AI functions registered as shell commands.</summary>
+/// <summary>
+/// Tests Microsoft.Extensions.AI functions registered as shell commands.
+/// </summary>
 public class AIToolCommandTests
 {
     private static readonly AIFunction s_add = AIFunctionFactory.Create(
@@ -56,7 +58,7 @@ public class AIToolCommandTests
         var e = Assert.Throws<ArgumentException>(() => shell.RegisterTools("fs", [s_echo, s_delete]));
         Assert.Contains("delete_file", e.Message);
         Assert.False(shell.Commands.ContainsKey("fs"));
-        // wrapped in another function, approval is still seen
+        // Wrapped in another function, the need for approval is still seen.
         Assert.Throws<ArgumentException>(() => shell.RegisterTools("fs", [new PassThrough(s_delete)]));
         Assert.Throws<ArgumentException>(() => shell.RegisterTools("fs", [s_echo, s_echo]));
     }
@@ -73,7 +75,7 @@ public class AIToolCommandTests
         var r = await shell.RunAsync("fs delete-file --path /tmp/a");
         Assert.Equal(("deleted /tmp/a\n", 0), (r.Stdout, r.ExitCode));
         await shell.RunAsync("fs echo-text --text x");
-        var call = Assert.IsType<FunctionCallContent>(Assert.Single(seen).ToolCall);   // only the function that needs approval asks
+        var call = Assert.IsType<FunctionCallContent>(Assert.Single(seen).ToolCall);   // Only the function that needs approval asks.
         Assert.Equal("delete_file", call.Name);
         Assert.Equal("/tmp/a", call.Arguments!["path"]!.ToString());
     }
@@ -93,7 +95,7 @@ public class AIToolCommandTests
         Assert.DoesNotContain("Try", r.Stderr);
         Assert.Equal(0, calls);
 
-        // an approver that fails refuses too
+        // An approver that fails refuses too.
         shell = new Shell().RegisterTools("fs", [new ApprovalRequiredAIFunction(inner)], (_, _) => throw new ArgumentException("secret"));
         r = await shell.RunAsync("fs delete-file --path /tmp/a");
         Assert.Equal(1, r.ExitCode);
@@ -113,7 +115,7 @@ public class AIToolCommandTests
         Assert.Contains("t boom: the function failed", r.Stderr);
         Assert.DoesNotContain("hunter2", r.Stderr);
         Assert.Contains("s must be short", (await shell.RunAsync("t bad --s x")).Stderr);
-        Assert.Equal(2, (await shell.RunAsync("t add --a 1")).ExitCode);   // missing required option
+        Assert.Equal(2, (await shell.RunAsync("t add --a 1")).ExitCode);   // A required option is missing.
     }
 
     [Fact]
@@ -123,10 +125,10 @@ public class AIToolCommandTests
         Assert.Equal(2, (await shell.RunAsync("t add --a 1e999 --b 1")).ExitCode);
         Assert.Equal(2, (await shell.RunAsync("t add --a 1 --b 2 --c 3")).ExitCode);
         Assert.Equal(2, (await shell.RunAsync("t add --json '[1]'")).ExitCode);
-        Assert.Equal(2, (await shell.RunAsync("t add --json \"$(printf '[%.0s' {1..5000})\"")).ExitCode);   // too deep to parse
-        Assert.Equal(1, (await shell.RunAsync("""t add --json '{"a":"x","b":1}'""")).ExitCode);         // wrong type in JSON
+        Assert.Equal(2, (await shell.RunAsync("t add --json \"$(printf '[%.0s' {1..5000})\"")).ExitCode);   // Too deep to parse.
+        Assert.Equal(1, (await shell.RunAsync("""t add --json '{"a":"x","b":1}'""")).ExitCode);         // The wrong type in JSON.
         Assert.Equal(2, (await shell.RunAsync("t no-such-tool")).ExitCode);
-        // an argument past the shell's string limit stops the call before the function sees it
+        // An argument past the shell's string limit stops the call before the function sees it.
         var big = await shell.RunAsync("x=a; for i in {1..19}; do x=$x$x; done; t echo-text --text \"$x$x$x\"");
         Assert.Equal(1, big.ExitCode);
         Assert.Contains("too large", big.Stderr);

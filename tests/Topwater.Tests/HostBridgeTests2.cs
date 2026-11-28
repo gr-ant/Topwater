@@ -8,20 +8,25 @@ using System.Threading.Tasks;
 
 namespace Topwater.Tests;
 
-/// <summary>Incremental mirror sync and the bubblewrap launcher (each skipped where its programs are missing).</summary>
+/// <summary>
+/// Tests incremental mirror sync and the bubblewrap launcher, each skipped where its programs are missing.
+/// </summary>
 public class HostBridgeTests2
 {
     private static bool Unix => File.Exists("/bin/sh");
     private static bool HasBwrap => (System.Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator).Any(d => File.Exists(Path.Combine(d, "bwrap")));
 
-    /// <summary>The bubblewrap launcher, or null (the test is skipped) where bwrap is missing or can't make a sandbox here.</summary>
+    /// <summary>
+    /// Returns the bubblewrap launcher, or null (and the test is skipped) where bwrap is missing or can't make a sandbox here.
+    /// </summary>
     private static Func<IReadOnlyList<string>, string, IReadOnlyList<string>>? Bwrap(bool network = false)
     {
         if (!HasBwrap)
         {
             return null;
         }
-        // a runner may refuse the namespaces or mounts bwrap needs (seen on GitHub: "Can't remount /newroot/tmp"); only that probe failure skips
+        // A runner may refuse the namespaces or mounts bwrap needs (seen on GitHub: "Can't remount /newroot/tmp"). Only that
+        // probe failure skips the test.
         try { return HostSandbox.Bubblewrap(network); }
         catch (InvalidOperationException e) when (e.Message.StartsWith("bwrap cannot create a sandbox", StringComparison.Ordinal)) { return null; }
     }
@@ -48,17 +53,17 @@ public class HostBridgeTests2
         var keep = Path.Combine(mirror, "keep.txt");
         var stamp = File.GetLastWriteTimeUtc(keep);
 
-        // the agent changes one file to the same size and the program another, right after the export
+        // Right after the export, the agent changes one file and the program another, each keeping the same size.
         Assert.Equal("two\n", await OutAsync(sh, "echo two > edit.txt && realsh -c 'cat edit.txt; echo b > prog.txt'"));
         Assert.Equal("b\n", await OutAsync(sh, "cat prog.txt"));
         Assert.Equal(stamp, File.GetLastWriteTimeUtc(keep));
 
-        // deletions in both directions still travel
+        // Deletions in both directions still travel.
         await OutAsync(sh, "rm keep.txt && realsh -c 'test ! -e keep.txt && rm prog.txt'");
         Assert.False(sh.Fs.Exists("/home/agent/prog.txt"));
         Assert.False(File.Exists(keep));
 
-        // a binary file the program rewrites with the same size comes back
+        // A binary file the program rewrites with the same size comes back.
         sh.Fs.WriteAllBytes("/home/agent/bin.dat", [0, 1, 2, 3]);
         await OutAsync(sh, "realsh -c 'printf \"\\000\\011\\012\\013\" > bin.dat'");
         Assert.Equal(new byte[] { 0, 9, 10, 11 }, sh.Fs.ReadAllBytes("/home/agent/bin.dat"));
@@ -76,18 +81,18 @@ public class HostBridgeTests2
         using var real = sh.RegisterHostCommand("realsh", "/bin/sh");
         for (int i = 0; i < 10; i++)
         {
-            // the program rewrites the file it was just given, in the same clock tick if the machine is fast
+            // The program rewrites the file it was just given, in the same clock tick if the machine is fast.
             Assert.Equal($"{i}\n", await OutAsync(sh, $"echo {i} > n.txt && realsh -c 'cat n.txt; echo {(i + 1) % 10} > n.txt'"));
             Assert.Equal($"{(i + 1) % 10}\n", await OutAsync(sh, "cat n.txt"));
         }
     }
 
-    // ---------- bubblewrap ----------
+    // ---------- Bubblewrap ----------
 
     private static (Shell, HostCommand) Sandboxed(Func<IReadOnlyList<string>, string, IReadOnlyList<string>> bwrap)
     {
         var sh = new Shell();
-        // RewritePaths off, so these tests hit the sandbox and not the argument redirection
+        // RewritePaths is off, so these tests hit the sandbox and not the argument redirection.
         return (sh, sh.RegisterHostCommand("realsh", "/bin/sh", new HostCommandOptions { Launcher = bwrap, RewritePaths = false }));
     }
 
@@ -104,7 +109,7 @@ public class HostBridgeTests2
         Assert.Equal("hello\n", await OutAsync(sh, "mkdir -p proj && cd proj && echo hello > in.txt && realsh -c 'cat in.txt; cp in.txt out.txt; echo t > /tmp/scratch; awk \"BEGIN{exit 0}\"'"));
         Assert.Equal("hello\n", await OutAsync(sh, "cat ~/proj/out.txt"));
         Assert.Equal("/home/agent/proj\n", await OutAsync(sh, "cd ~ && realsh -c 'cd \"$HOME\"/proj && pwd'"));
-        Assert.False(sh.Fs.Exists("/tmp/scratch"));   // the program's /tmp is its own
+        Assert.False(sh.Fs.Exists("/tmp/scratch"));   // The program's /tmp is its own.
     }
 
     [Fact]
@@ -126,7 +131,7 @@ public class HostBridgeTests2
             var r = await sh.RunAsync($"realsh -c 'cat \"$1\" || cat \"$2\" || ls -A \"$3\"' x {secret} {homeFile} {home}");
             Assert.DoesNotContain("secret", r.Stdout);
             Assert.NotEqual(0, r.ExitCode);
-            // the same command without the sandbox can read it, so the test means something
+            // The same command without the sandbox can read it, so the test means something.
             using var plain = sh.RegisterHostCommand("plainsh", "/bin/sh", new HostCommandOptions { RewritePaths = false });
             Assert.Equal("secret", await OutAsync(sh, $"plainsh -c 'cat \"$1\"' x {secret}"));
         }
@@ -169,7 +174,7 @@ public class HostBridgeTests2
 
         var (sh, cmd) = Sandboxed(bwrap);
         using var _ = cmd;
-        // a fresh network namespace has only the loopback interface
+        // A fresh network namespace has only the loopback interface.
         var ifaces = (await OutAsync(sh, "realsh -c 'cat /proc/net/dev'")).Split('\n').Skip(2).Where(l => l.Contains(':')).Select(l => l.Split(':')[0].Trim());
         Assert.Equal(["lo"], ifaces);
     }

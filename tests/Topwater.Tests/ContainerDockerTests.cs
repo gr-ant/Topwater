@@ -10,7 +10,10 @@ using Xunit.Abstractions;
 
 namespace Topwater.Tests;
 
-/// <summary>A test that needs a working docker; skipped (not failed) where there is none, so CI without docker stays green.</summary>
+/// <summary>
+/// Marks a test that needs a working docker. Where there is none, the test is skipped rather than failed, so CI without docker
+/// stays green.
+/// </summary>
 public sealed class DockerFactAttribute : FactAttribute
 {
     private static readonly Lazy<bool> s_available = new(() => Docker.IsAvailableAsync().GetAwaiter().GetResult());
@@ -23,7 +26,9 @@ public sealed class DockerFactAttribute : FactAttribute
     }
 }
 
-/// <summary>Topwater to a real container and back, with real docker. Every image and container made here is removed.</summary>
+/// <summary>
+/// Tests moving Topwater to a real container and back with real docker. Every image and container made here is removed.
+/// </summary>
 public class ContainerDockerTests(ITestOutputHelper output)
 {
     private static readonly byte[] s_binaryBytes = [0, 1, 2, 0x7f, 0x80, 0xfe, 0xff, (byte)'\n', 0xc3];
@@ -118,7 +123,7 @@ public class ContainerDockerTests(ITestOutputHelper output)
 
                 """, files);
 
-            // the session comes back in an interactive bash (commands typed on stdin, as at a terminal): functions, aliases, variables, options, history
+            // The session comes back in an interactive bash, with commands typed on stdin as at a terminal: functions, aliases, variables, options and history.
             var session = await DockerWithInputAsync("""
                 greet you; alias ll; declare -p plain n arr map; shopt nullglob; bash -c 'greet child'
                 history | grep -c 'ali[a]s ll='
@@ -148,7 +153,7 @@ public class ContainerDockerTests(ITestOutputHelper output)
         try
         {
             await (await MachineAsync()).Snapshot().BuildImageAsync(tag);
-            // real programs in the real container: python3 if the image has it, else perl (always in ubuntu)
+            // Real programs run in the real container: python3 if the image has it, otherwise perl, which ubuntu always has.
             await Docker("run", "--name", name, tag, "bash", "-c", """
                 echo changed >> a.txt; echo new > new.txt
                 if command -v python3 >/dev/null; then python3 -c 'open("calc.txt","w").write(str(6*7)+"\n")'; else perl -e 'open F, ">calc.txt"; print F 6*7, "\n"'; fi
@@ -156,7 +161,7 @@ public class ContainerDockerTests(ITestOutputHelper output)
                 mkdir -p /tmp/work && seq 1 5 > /tmp/work/nums
                 """);
             var result = await ContainerImport.FromContainerAsync(name, new ContainerImportOptions { Paths = ["/var/log"] });
-            Assert.DoesNotContain(result.Report.NotCarried, i => i.What == "/home/agent/proj/secret"); // links come back as links
+            Assert.DoesNotContain(result.Report.NotCarried, i => i.What == "/home/agent/proj/secret"); // Links come back as links.
 
             var sh = new Shell(new ShellOptions { User = result.Snapshot.User });
             sh.Restore(result.Snapshot);
@@ -209,7 +214,7 @@ public class ContainerDockerTests(ITestOutputHelper output)
             var built = time.Elapsed;
             var result = await ContainerImport.FromImageAsync(tag);
             var size = long.Parse((await Docker("image", "inspect", "-f", "{{.Size}}", tag)).Trim());
-            // diagnostics only: a BuildKit build pulls the base image without keeping a local copy, so it may not be there
+            // This is for diagnostics only: a BuildKit build pulls the base image without keeping a local copy, so it may not be there.
             long? baseSize = null;
             try { baseSize = long.Parse((await Docker("image", "inspect", "-f", "{{.Size}}", ContainerExport.DefaultBaseImage)).Trim()); }
             catch (Exception) { }
@@ -220,7 +225,7 @@ public class ContainerDockerTests(ITestOutputHelper output)
             back.Restore(result.Snapshot);
             original.Restore(snapshot);
 
-            // every file the export carried, byte for byte, with mode, owner and mtime (images keep whole seconds)
+            // Every file the export carried comes back byte for byte, with its mode, owner and mtime (images keep whole seconds).
             Assert.Equal(Files(original, context.Report.Carried), Files(back, context.Report.Carried));
             Assert.False(back.Fs.Exists("/home/agent/.profile"));
             Assert.False(back.Fs.Exists("/etc/topwater"));

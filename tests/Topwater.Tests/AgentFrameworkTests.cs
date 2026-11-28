@@ -18,12 +18,14 @@ using Topwater.AI;
 namespace Topwater.Tests;
 
 /// <summary>
-/// The shell's AIFunction in other .NET agent stacks, with no glue code: Microsoft Agent Framework, and the OpenAI and
+/// Tests the shell's AIFunction in other .NET agent stacks with no glue code: Microsoft Agent Framework, and the OpenAI and
 /// Anthropic SDKs' own IChatClient adapters (driven through a fake HTTP server, so their tool-schema translation is real).
 /// </summary>
 public class AgentFrameworkTests
 {
-    /// <summary>A model that asks for one bash call, then answers with what the tool returned.</summary>
+    /// <summary>
+    /// A model that asks for one bash call, then answers with what the tool returned.
+    /// </summary>
     private sealed class FakeModel : IChatClient
     {
         public List<string> ToolsOffered { get; } = [];
@@ -48,7 +50,7 @@ public class AgentFrameworkTests
         var model = new FakeModel();
         IChatClient chatClient = model;
 
-        // the route docs/integrations.md gives as the alternative to Topwater.Agents
+        // The route docs/integrations.md gives as the alternative to Topwater.Agents.
         var shell = new Shell();
         shell.Fs.WriteAllText("/home/agent/notes.txt", "one\ntwo\n");
 
@@ -56,13 +58,15 @@ public class AgentFrameworkTests
         AgentSession session = await agent.CreateSessionAsync();
         AgentResponse response = await agent.RunAsync("How many lines are in notes.txt?", session);
         Console.WriteLine(response.Text);
-        // end of the route
+        // End of the route.
 
         Assert.Equal("The tool said: 2\n", response.Text);
         Assert.Contains("bash", model.ToolsOffered);
     }
 
-    /// <summary>Answers each request with the next canned JSON body and keeps the request bodies.</summary>
+    /// <summary>
+    /// Answers each request with the next canned JSON body and keeps the request bodies.
+    /// </summary>
     private sealed class FakeServer(params string[] responses) : HttpMessageHandler
     {
         private readonly Queue<string> _queue = new(responses);

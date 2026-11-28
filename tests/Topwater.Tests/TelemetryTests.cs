@@ -12,13 +12,17 @@ using System.Threading.Tasks;
 
 namespace Topwater.Tests;
 
-/// <summary>The "Topwater" ActivitySource and Meter. Listeners are process-wide, so these run with nothing beside them.</summary>
+/// <summary>
+/// Tests the "Topwater" ActivitySource and Meter. Listeners are process-wide, so these tests run with nothing beside them.
+/// </summary>
 [Collection("Alone")]
 public sealed class TelemetryTests
 {
     private const string Token = "s3cr3t-T0KEN-value";
 
-    /// <summary>Collects Topwater's spans and measurements while it is alive.</summary>
+    /// <summary>
+    /// Collects Topwater's spans and measurements while it is alive.
+    /// </summary>
     private sealed class Capture : IDisposable
     {
         private readonly ActivityListener _spans;
@@ -48,7 +52,9 @@ public sealed class TelemetryTests
         public List<Activity> Spans { get; } = [];
         public List<(string Name, double Value, Dictionary<string, object?> Tags)> Measurements { get; } = [];
 
-        /// <summary>Every string any span or measurement carries: names, tag values, event names and event tags.</summary>
+        /// <summary>
+        /// Returns every string any span or measurement carries: names, tag values, event names and event tags.
+        /// </summary>
         public IEnumerable<string> AllText() =>
             this.Spans.SelectMany(a => new[] { a.DisplayName, a.OperationName, a.StatusDescription ?? "" }
                 .Concat(a.TagObjects.Select(t => $"{t.Key}={t.Value}"))
@@ -92,7 +98,7 @@ public sealed class TelemetryTests
         Assert.Equal(33, span.GetTagItem("topwater.shell.command.size"));
         Assert.Equal(6, span.GetTagItem("topwater.shell.stdout.size"));
         Assert.Equal(5, span.GetTagItem("topwater.shell.stderr.size"));
-        Assert.Null(span.GetTagItem("error.type")); // a failing command is the agent's business, not a failed tool
+        Assert.Null(span.GetTagItem("error.type")); // A failing command is the agent's business, not a failed tool.
         Assert.Null(span.GetTagItem("gen_ai.tool.call.arguments"));
         Assert.Null(span.GetTagItem("gen_ai.tool.call.result"));
         Assert.DoesNotContain(capture.AllText(), t => t.Contains("hello") || t.Contains("oops"));
@@ -165,7 +171,9 @@ public sealed class TelemetryTests
         }
     }
 
-    /// <summary>Answers with the request's own Authorization header, as a hostile or careless API might.</summary>
+    /// <summary>
+    /// Answers with the request's own Authorization header, as a hostile or careless API might.
+    /// </summary>
     private sealed class Echo : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
@@ -193,10 +201,10 @@ public sealed class TelemetryTests
         Assert.Contains("the credentials for broken are not available", r.Stderr);
 
         Assert.Single(capture.Spans);
-        Assert.Contains(capture.AllText(), t => t.Contains("[REDACTED]")); // the output did reach the span
+        Assert.Contains(capture.AllText(), t => t.Contains("[REDACTED]")); // The output did reach the span.
         Assert.DoesNotContain(capture.AllText(), t => t.Contains(Token, StringComparison.Ordinal));
 
-        // the host still learns why the credential failed
+        // The host still learns why the credential failed.
         Assert.Contains(Token, Assert.Single(hostErrors).Message);
     }
 
@@ -210,7 +218,7 @@ public sealed class TelemetryTests
         Assert.Equal(1, r.ExitCode);
         Assert.IsType<KeyNotFoundException>(Assert.Single(hostErrors));
 
-        // a handler that throws itself changes nothing for the agent
+        // A handler that throws changes nothing for the agent.
         var quiet = new Shell(new ShellOptions { OnHostError = _ => throw new InvalidOperationException() });
         quiet.Register("lookup", new Func<CommandContext, int>(_ => throw new KeyNotFoundException("x")));
         Assert.Equal((1, "lookup: x\n"), ((await quiet.RunAsync("lookup")).ExitCode, (await quiet.RunAsync("lookup")).Stderr));
@@ -230,7 +238,7 @@ public sealed class TelemetryTests
         Assert.False(any);
         Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
 
-        // and a call allocates less than with a listener, so the span work is all behind that check
+        // A call also allocates less than with a listener, so the span work is all behind that check.
         var sh = new Shell();
         static async Task<long> AllocatedAsync(Shell sh)
         {

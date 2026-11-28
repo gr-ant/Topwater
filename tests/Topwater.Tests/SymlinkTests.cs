@@ -7,14 +7,16 @@ using System.Threading.Tasks;
 
 namespace Topwater.Tests;
 
-/// <summary>Symbolic and hard links where they could hurt: loops never hang or overflow anything, a link grants no
-/// access its target doesn't, and moving or copying through links can't cut a directory off the tree.</summary>
+/// <summary>
+/// Tests symbolic and hard links where they could hurt: loops never hang or overflow anything, a link grants no access its
+/// target doesn't, and moving or copying through links can't cut a directory off the tree.
+/// </summary>
 public class SymlinkTests
 {
     private static async Task<Shell> LoopedAsync()
     {
         var sh = new Shell(new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(20) });
-        // a link back to its own directory, one to the root, one to itself and a two-link cycle
+        // A link back to its own directory, one to the root, one to itself, and a two-link cycle.
         await sh.RunAsync("mkdir -p /tmp/w/d/s && cd /tmp/w && echo hi > d/f && ln -s .. d/s/up && ln -s / d/root && ln -s self d/self && ln -s b d/a && ln -s a d/b");
         return sh;
     }
@@ -41,15 +43,17 @@ public class SymlinkTests
         var (r, took) = await TestHost.Timed(() => sh.RunAsync("cd /tmp/w; " + cmd));
         Assert.True(took < TimeSpan.FromSeconds(10), $"{cmd} took {took}");
         Assert.DoesNotContain("timed out", r.Stderr);
-        var snap = sh.Snapshot(); // and the machine still saves and loads
+        var snap = sh.Snapshot(); // The machine still saves and loads.
         var ms = new MemoryStream();
         snap.Save(ms);
         ms.Position = 0;
         Shell.Load(ms);
     }
 
-    /// <summary>Two links per level to the level below: no loop, but 2^30 paths. Commands that follow links stop at the
-    /// call's time limit (or a size limit) instead of running on; a regression fails at the test's own deadline.</summary>
+    /// <summary>
+    /// Two links per level to the level below: no loop, but 2^30 paths. Commands that follow links stop at the call's time
+    /// limit (or a size limit) instead of running on; a regression fails at the test's own deadline.
+    /// </summary>
     [Theory]
     [InlineData("find -L out | wc -l")]
     [InlineData("cp -rL out o2")]
@@ -62,11 +66,13 @@ public class SymlinkTests
         var sh = new Shell(new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(2) });
         await sh.RunAsync("mkdir -p /tmp/w/out/d0 && cd /tmp/w && echo x > out/d0/f && for i in $(seq 1 30); do mkdir out/d$i; ln -s ../d$((i-1)) out/d$i/a; ln -s ../d$((i-1)) out/d$i/b; done");
         var (_, took) = await TestHost.Timed(() => sh.RunAsync("cd /tmp/w; " + cmd)).WaitAsync(TimeSpan.FromSeconds(60));
-        Assert.True(took < TimeSpan.FromSeconds(20), $"{cmd} took {took}"); // generous: the limit is 2 s, but a loaded machine runs slow
+        Assert.True(took < TimeSpan.FromSeconds(20), $"{cmd} took {took}"); // Generous: the limit is 2 s, but a loaded machine runs slow.
     }
 
-    /// <summary>cp -rL meets a directory it is already copying (through a link higher up, then down a plain child): it
-    /// reports a cyclic link there, in either creation order, instead of copying without end.</summary>
+    /// <summary>
+    /// When cp -rL meets a directory it is already copying (through a link higher up, then down a plain child), it reports
+    /// a cyclic link there, in either creation order, instead of copying without end.
+    /// </summary>
     [Theory]
     [InlineData("mkdir -p w/a; cd w; ln -s /tmp/w/w a/abs; mkdir a/b")]
     [InlineData("mkdir -p w/a/b; cd w; ln -s /tmp/w/w a/abs")]
@@ -75,7 +81,7 @@ public class SymlinkTests
         var sh = new Shell(new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(5) });
         var r = await Task.Run(() => sh.RunAsync($"mkdir -p /tmp/w && cd /tmp/w && {setup}; echo x > a/b/f; ln -s .. a/b/up; ln -s . a/self; ln -s a l; ln -s l l2; cp -rL a zz; echo rc=$?; find zz | wc -l"))
             .WaitAsync(TimeSpan.FromSeconds(30));
-        Assert.Equal("rc=1\n4\n", r.Stdout); // zz, zz/abs, zz/b, zz/b/f
+        Assert.Equal("rc=1\n4\n", r.Stdout); // Counts zz, zz/abs, zz/b and zz/b/f.
         Assert.Equal(5, r.Stderr.Split('\n').Count(l => l.Contains("cannot copy cyclic symbolic link")));
     }
 

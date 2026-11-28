@@ -6,7 +6,9 @@ using Topwater.AI;
 
 namespace Topwater.Tests;
 
-/// <summary>Semantic Kernel takes the shell's AIFunction as-is: no Topwater.SemanticKernel package needed.</summary>
+/// <summary>
+/// Checks that Semantic Kernel takes the shell's AIFunction as it is, so no Topwater.SemanticKernel package is needed.
+/// </summary>
 public class SemanticKernelTests
 {
     [Fact]

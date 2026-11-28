@@ -5,8 +5,8 @@ using System.Threading.Tasks;
 namespace Topwater.Tests;
 
 /// <summary>
-/// The check behind the BashCompat* theories: a script run in a fresh shell (in an empty directory, like the
-/// differential runs against real bash) gives bash's stdout and exit status, and writes to stderr only when bash did.
+/// The check behind the BashCompat* theories: a script run in a fresh shell (in an empty directory, like the differential
+/// runs against real bash) gives bash's stdout and exit status, and writes to stderr only when bash did.
 /// </summary>
 public static class BashCompat
 {
