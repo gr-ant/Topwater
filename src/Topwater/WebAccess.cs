@@ -1,10 +1,19 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
+using System;
 using System.Buffers.Binary;
+using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Net;
+using System.Net.Http;
 using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Topwater;
 
@@ -71,23 +80,43 @@ internal sealed class WebFailure(WebError kind, string host = "", int port = 0, 
 /// canonical dotted quad), a port and the path with its query. User info is kept for basic auth, never as the host.</summary>
 internal sealed record WebUrl(string Scheme, string Host, int Port, string PathAndQuery, string? UserInfo, byte[]? Ip)
 {
-    public bool DefaultPort => Port == (Scheme == "https" ? 443 : 80);
-    public string HostForUrl => Host.Contains(':') ? $"[{Host}]" : Host;
-    public override string ToString() => $"{Scheme}://{HostForUrl}{(DefaultPort ? "" : ":" + Port)}{PathAndQuery}";
+    public bool DefaultPort => this.Port == (this.Scheme == "https" ? 443 : 80);
+    public string HostForUrl => this.Host.Contains(':') ? $"[{this.Host}]" : this.Host;
+    public override string ToString() => $"{this.Scheme}://{this.HostForUrl}{(this.DefaultPort ? "" : ":" + this.Port)}{this.PathAndQuery}";
 
     /// <summary>Parses <paramref name="text"/>; a missing scheme means http, as in curl. Throws <see cref="WebFailure"/>.</summary>
     public static WebUrl Parse(string text)
     {
         int sep = text.IndexOf("://", StringComparison.Ordinal);
         string scheme = sep < 0 ? "http" : text[..sep].ToLowerInvariant(), rest = sep < 0 ? text : text[(sep + 3)..];
-        if (sep >= 0 && (scheme.Length == 0 || !scheme.All(c => char.IsAsciiLetterOrDigit(c) || c is '+' or '-' or '.'))) throw new WebFailure(WebError.BadUrl);
-        if (scheme is not ("http" or "https")) throw new WebFailure(WebError.Protocol, scheme);
-        if (rest.Any(c => c <= ' ' || c >= 127)) throw new WebFailure(WebError.BadUrl);
+        if (sep >= 0 && (scheme.Length == 0 || !scheme.All(c => char.IsAsciiLetterOrDigit(c) || c is '+' or '-' or '.')))
+        {
+            throw new WebFailure(WebError.BadUrl);
+        }
+
+        if (scheme is not ("http" or "https"))
+        {
+            throw new WebFailure(WebError.Protocol, scheme);
+        }
+
+        if (rest.Any(c => c <= ' ' || c >= 127))
+        {
+            throw new WebFailure(WebError.BadUrl);
+        }
+
         int end = rest.IndexOfAny(['/', '?', '#']);
         string authority = end < 0 ? rest : rest[..end], tail = end < 0 ? "" : rest[end..];
         int hash = tail.IndexOf('#');
-        if (hash >= 0) tail = tail[..hash];
-        if (!tail.StartsWith('/')) tail = "/" + tail;
+        if (hash >= 0)
+        {
+            tail = tail[..hash];
+        }
+
+        if (!tail.StartsWith('/'))
+        {
+            tail = "/" + tail;
+        }
+
         string? user = null;
         int at = authority.IndexOf('@'); // the first @, as curl reads it: "a@b@host" has the host "b@host", which is refused
         if (at >= 0) { user = authority[..at]; authority = authority[(at + 1)..]; }
@@ -95,38 +124,77 @@ internal sealed record WebUrl(string Scheme, string Host, int Port, string PathA
         if (authority.StartsWith('['))
         {
             int close = authority.IndexOf(']');
-            if (close < 0) throw new WebFailure(WebError.BadUrl);
+            if (close < 0)
+            {
+                throw new WebFailure(WebError.BadUrl);
+            }
+
             host = authority[1..close].ToLowerInvariant();
             var after = authority[(close + 1)..];
-            if (after.Length > 0) { if (!after.StartsWith(':')) throw new WebFailure(WebError.BadUrl); portText = after[1..]; }
-            if (WebAddresses.ParseIPv6(host) is not { } v6) throw new WebFailure(WebError.BadUrl);
+            if (after.Length > 0) { if (!after.StartsWith(':')) { throw new WebFailure(WebError.BadUrl); } portText = after[1..]; }
+            if (WebAddresses.ParseIPv6(host) is not { } v6)
+            {
+                throw new WebFailure(WebError.BadUrl);
+            }
+
             return new(scheme, host, ParsePort(portText, scheme), tail, user, v6);
         }
         int colon = authority.IndexOf(':');
         host = (colon < 0 ? authority : authority[..colon]).ToLowerInvariant();
-        if (colon >= 0) portText = authority[(colon + 1)..];
-        if (host.EndsWith('.')) host = host[..^1];
+        if (colon >= 0)
+        {
+            portText = authority[(colon + 1)..];
+        }
+
+        if (host.EndsWith('.'))
+        {
+            host = host[..^1];
+        }
+
         if (host.Length == 0 || host.Length > 253 || !host.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '.' or '_') || host.Contains(".."))
+        {
             throw new WebFailure(WebError.BadHostname);
+        }
+
         var v4 = WebAddresses.ParseIPv4(host);
         return new(scheme, v4 is null ? host : string.Join('.', v4), ParsePort(portText, scheme), tail, user, v4);
     }
 
-    static int ParsePort(string text, string scheme)
+    private static int ParsePort(string text, string scheme)
     {
-        if (text.Length == 0) return scheme == "https" ? 443 : 80;
-        if (text.Length > 5 || !text.All(char.IsAsciiDigit) || int.Parse(text) is var p && (p < 1 || p > 65535)) throw new WebFailure(WebError.BadUrl);
+        if (text.Length == 0)
+        {
+            return scheme == "https" ? 443 : 80;
+        }
+
+        if (text.Length > 5 || !text.All(char.IsAsciiDigit) || int.Parse(text) is var p && (p < 1 || p > 65535))
+        {
+            throw new WebFailure(WebError.BadUrl);
+        }
+
         return p;
     }
 
     /// <summary>A redirect's Location against this URL: absolute, scheme-relative, absolute-path or relative.</summary>
     public WebUrl Resolve(string location)
     {
-        if (location.Contains("://")) return Parse(location);
-        var origin = $"{Scheme}://{HostForUrl}{(DefaultPort ? "" : ":" + Port)}";
-        if (location.StartsWith("//")) return Parse(Scheme + ":" + location);
-        if (location.StartsWith('/')) return Parse(origin + location);
-        var path = PathAndQuery.Split('?')[0];
+        if (location.Contains("://"))
+        {
+            return Parse(location);
+        }
+
+        var origin = $"{this.Scheme}://{this.HostForUrl}{(this.DefaultPort ? "" : ":" + this.Port)}";
+        if (location.StartsWith("//"))
+        {
+            return Parse(this.Scheme + ":" + location);
+        }
+
+        if (location.StartsWith('/'))
+        {
+            return Parse(origin + location);
+        }
+
+        var path = this.PathAndQuery.Split('?')[0];
         return Parse(origin + path[..(path.LastIndexOf('/') + 1)] + location);
     }
 }
@@ -138,7 +206,11 @@ internal static class WebAddresses
     public static byte[]? ParseIPv4(string s)
     {
         var parts = s.Split('.');
-        if (parts.Length > 4) return null;
+        if (parts.Length > 4)
+        {
+            return null;
+        }
+
         var nums = new ulong[parts.Length];
         for (int i = 0; i < parts.Length; i++)
         {
@@ -146,21 +218,44 @@ internal static class WebAddresses
             int radix = 10;
             if (p.StartsWith("0x") || p.StartsWith("0X")) { radix = 16; p = p[2..]; if (p.Length == 0) { nums[i] = 0; continue; } }
             else if (p.Length > 1 && p[0] == '0') { radix = 8; p = p[1..]; }
-            if (p.Length == 0 || p.Length > 12) return null;
+            if (p.Length == 0 || p.Length > 12)
+            {
+                return null;
+            }
+
             ulong v = 0;
             foreach (var c in p)
             {
                 int d = char.IsAsciiDigit(c) ? c - '0' : char.IsAsciiHexDigitLower(c) ? c - 'a' + 10 : char.IsAsciiHexDigitUpper(c) ? c - 'A' + 10 : 99;
-                if (d >= radix) return null;
+                if (d >= radix)
+                {
+                    return null;
+                }
+
                 v = v * (ulong)radix + (ulong)d;
             }
             nums[i] = v;
         }
         ulong last = nums[^1];
-        for (int i = 0; i < nums.Length - 1; i++) if (nums[i] > 255) return null;
-        if (last >= 1UL << (8 * (5 - nums.Length))) return null;
+        for (int i = 0; i < nums.Length - 1; i++)
+        {
+            if (nums[i] > 255)
+            {
+                return null;
+            }
+        }
+
+        if (last >= 1UL << (8 * (5 - nums.Length)))
+        {
+            return null;
+        }
+
         ulong value = last;
-        for (int i = 0; i < nums.Length - 1; i++) value |= nums[i] << (8 * (3 - i));
+        for (int i = 0; i < nums.Length - 1; i++)
+        {
+            value |= nums[i] << (8 * (3 - i));
+        }
+
         return [(byte)(value >> 24), (byte)(value >> 16), (byte)(value >> 8), (byte)value];
     }
 
@@ -178,18 +273,62 @@ internal static class WebAddresses
                 || x == 192 && y == 168 || x == 192 && y == 0 && a[2] is 0 or 2 || x == 198 && (y & 0xFE) == 18 || x == 198 && y == 51 && a[2] == 100
                 || x == 203 && y == 0 && a[2] == 113 || x == 192 && y == 88 && a[2] == 99 || x == 168 && y == 63 && a[2] == 129 && a[3] == 16; // 6to4 relay, Azure host
         }
-        if (a.Length != 16) return true;
-        bool Zero(int from, int to) { for (int i = from; i < to; i++) if (a[i] != 0) return false; return true; }
-        if (Zero(0, 10) && a[10] == 0xff && a[11] == 0xff) return IsBlocked(a[12..]);               // ::ffff:a.b.c.d
-        if (Zero(0, 12)) return true;                                                               // ::, ::1, ::a.b.c.d
-        if (Zero(0, 8) && a[8] == 0xff && a[9] == 0xff && a[10] == 0 && a[11] == 0) return true;    // ::ffff:0:a.b.c.d, IPv4-translated
-        if (a[0] == 0x01 && Zero(1, 8)) return true;                                                // 100::/64 discard
-        if (a[0] == 0x20 && a[1] == 0x01 && a[2] == 0 && (a[3] & 0xF0) == 0x20) return true;        // 2001:20::/28 ORCHIDv2
-        if (a[0] == 0x3f && a[1] == 0xff && (a[2] & 0xF0) == 0) return true;                        // 3fff::/20 documentation
-        if (a[0] == 0x5f && a[1] == 0x00) return true;                                              // 5f00::/16 SRv6
-        if (a[0] == 0 && a[1] == 0x64 && a[2] == 0xff && a[3] == 0x9b) return IsBlocked(a[12..]);   // 64:ff9b::/96 NAT64
-        if (a[0] == 0x20 && a[1] == 0x02) return IsBlocked(a[2..6]);                                // 2002::/16 6to4
-        if (a[0] == 0x20 && a[1] == 0x01 && (a[2] == 0 && a[3] == 0 || a[2] == 0x0d && a[3] == 0xb8)) return true; // Teredo, documentation
+        if (a.Length != 16)
+        {
+            return true;
+        }
+
+        bool Zero(int from, int to) { for (int i = from; i < to; i++) { if (a[i] != 0) { return false; } } return true; }
+        if (Zero(0, 10) && a[10] == 0xff && a[11] == 0xff)
+        {
+            return IsBlocked(a[12..]);               // ::ffff:a.b.c.d
+        }
+
+        if (Zero(0, 12))
+        {
+            return true;                                                               // ::, ::1, ::a.b.c.d
+        }
+
+        if (Zero(0, 8) && a[8] == 0xff && a[9] == 0xff && a[10] == 0 && a[11] == 0)
+        {
+            return true;    // ::ffff:0:a.b.c.d, IPv4-translated
+        }
+
+        if (a[0] == 0x01 && Zero(1, 8))
+        {
+            return true;                                                // 100::/64 discard
+        }
+
+        if (a[0] == 0x20 && a[1] == 0x01 && a[2] == 0 && (a[3] & 0xF0) == 0x20)
+        {
+            return true;        // 2001:20::/28 ORCHIDv2
+        }
+
+        if (a[0] == 0x3f && a[1] == 0xff && (a[2] & 0xF0) == 0)
+        {
+            return true;                        // 3fff::/20 documentation
+        }
+
+        if (a[0] == 0x5f && a[1] == 0x00)
+        {
+            return true;                                              // 5f00::/16 SRv6
+        }
+
+        if (a[0] == 0 && a[1] == 0x64 && a[2] == 0xff && a[3] == 0x9b)
+        {
+            return IsBlocked(a[12..]);   // 64:ff9b::/96 NAT64
+        }
+
+        if (a[0] == 0x20 && a[1] == 0x02)
+        {
+            return IsBlocked(a[2..6]);                                // 2002::/16 6to4
+        }
+
+        if (a[0] == 0x20 && a[1] == 0x01 && (a[2] == 0 && a[3] == 0 || a[2] == 0x0d && a[3] == 0xb8))
+        {
+            return true; // Teredo, documentation
+        }
+
         return (a[0] & 0xFE) == 0xFC || a[0] == 0xFE && (a[1] & 0xC0) is 0x80 or 0xC0 || a[0] == 0xFF; // ULA, link/site-local, multicast
     }
 }
@@ -199,7 +338,7 @@ internal sealed record WebResponse(WebUrl Url, string Method, int Status, string
     /// <summary>partial or reset: the body ended early, and is what came.</summary>
     public string? Error { get; init; }
 
-    public string? Header(string name) => Headers.FirstOrDefault(h => h.Key.Equals(name, StringComparison.OrdinalIgnoreCase)).Value;
+    public string? Header(string name) => this.Headers.FirstOrDefault(h => h.Key.Equals(name, StringComparison.OrdinalIgnoreCase)).Value;
 }
 
 /// <summary>One shell's web access: the policy, its counters, and the exchanges of the current call (for recordings), or the
@@ -208,10 +347,10 @@ internal sealed class WebSession
 {
     public const int MaxHeaderBytes = 64 * 1024;
     public const int MaxRequestBytes = 1_000_000; // shortcut: fixed upload cap like RegisterApi's; make it a policy option when a host needs more
-    static readonly HashSet<string> DroppedHeaders = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly HashSet<string> s_droppedHeaders = new(StringComparer.OrdinalIgnoreCase)
         { "Host", "Content-Length", "Transfer-Encoding", "Connection", "Keep-Alive", "Upgrade", "TE", "Trailer", "Proxy-Authorization", "Proxy-Connection" };
 
-    static readonly SocketsHttpHandler DefaultHandler = PinnedHandler();
+    private static readonly SocketsHttpHandler s_defaultHandler = PinnedHandler();
 
     /// <summary>The network handler: no redirects, cookies, proxy or decompression, and every connection pinned to a checked
     /// address. Tests pass their own (through <see cref="WebPolicy.Handler"/>) with <paramref name="resolve"/> instead of DNS
@@ -227,148 +366,223 @@ internal sealed class WebSession
 
     /// <summary>Latin-1 with NUL read as U+2400: .NET 10 turns a NUL in a response header into a space, and curl refuses the
     /// response (U+2400 cannot come from Latin-1, so the mark is unambiguous).</summary>
-    sealed class NulMarkedLatin1 : Encoding
+    private sealed class NulMarkedLatin1 : Encoding
     {
         public static readonly NulMarkedLatin1 Instance = new();
         public override int GetByteCount(char[] chars, int index, int count) => count;
         public override int GetBytes(char[] chars, int charIndex, int charCount, byte[] bytes, int byteIndex)
         {
-            for (int i = 0; i < charCount; i++) bytes[byteIndex + i] = chars[charIndex + i] == '\u2400' ? (byte)0 : (byte)chars[charIndex + i];
+            for (int i = 0; i < charCount; i++)
+            {
+                bytes[byteIndex + i] = chars[charIndex + i] == '\u2400' ? (byte)0 : (byte)chars[charIndex + i];
+            }
+
             return charCount;
         }
         public override int GetCharCount(byte[] bytes, int index, int count) => count;
         public override int GetChars(byte[] bytes, int byteIndex, int byteCount, char[] chars, int charIndex)
         {
-            for (int i = 0; i < byteCount; i++) chars[charIndex + i] = bytes[byteIndex + i] == 0 ? '\u2400' : (char)bytes[byteIndex + i];
+            for (int i = 0; i < byteCount; i++)
+            {
+                chars[charIndex + i] = bytes[byteIndex + i] == 0 ? '\u2400' : (char)bytes[byteIndex + i];
+            }
+
             return byteCount;
         }
         public override int GetMaxByteCount(int charCount) => charCount;
         public override int GetMaxCharCount(int byteCount) => byteCount;
     }
-    static readonly HttpClient DefaultClient = new(DefaultHandler) { Timeout = System.Threading.Timeout.InfiniteTimeSpan };
+    private static readonly HttpClient s_defaultClient = new(s_defaultHandler) { Timeout = System.Threading.Timeout.InfiniteTimeSpan };
 
     /// <summary>A shell with no policy: no host is allowed, and each fails like a name that does not resolve.</summary>
     internal static readonly WebPolicy NoNetwork = new() { ExplainBlocked = false };
 
-    readonly HttpClient _client;
-    readonly List<(bool Wild, string Name, int? Port)> _domains = [];
-    readonly HashSet<string> _methods = new(StringComparer.Ordinal);
-    readonly Dictionary<string, Func<string>> _credentials = new(StringComparer.Ordinal);
-    readonly List<WebExchange> _log = [];
-    readonly IReadOnlyList<WebExchange>? _replay;
-    int _replayAt, _total, _thisCall;
+    private readonly HttpClient _client;
+    private readonly List<(bool Wild, string Name, int? Port)> _domains = [];
+    private readonly HashSet<string> _methods = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Func<string>> _credentials = new(StringComparer.Ordinal);
+    private readonly List<WebExchange> _log = [];
+    private readonly IReadOnlyList<WebExchange>? _replay;
+    private int _replayAt, _total, _thisCall;
 
     public WebPolicy Policy { get; }
     /// <summary>Serves a recording's responses instead of the network.</summary>
-    public bool IsReplay => _replay != null;
+    public bool IsReplay => this._replay != null;
 
     public WebSession(WebPolicy policy, IReadOnlyList<WebExchange>? replay = null)
     {
-        Policy = policy;
+        this.Policy = policy;
         foreach (var d in policy.Domains)
         {
-            if (d is null) throw new ArgumentException("Domains holds a null", nameof(policy));
+            if (d is null)
+            {
+                throw new ArgumentException("Domains holds a null", nameof(policy));
+            }
+
             var (name, port) = HostPort(d) ?? throw new ArgumentException($"{d}: a domain is a host name or *.name for its subdomains, with an optional :port", nameof(policy));
             bool wild = name.StartsWith("*.");
             var bare = wild ? name[2..] : name;
             if (bare.Length == 0 || !bare.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '.' or '_') || bare.Contains('*'))
+            {
                 throw new ArgumentException($"{d}: a domain is a host name or *.name for its subdomains, with an optional :port", nameof(policy));
-            _domains.Add((wild, wild ? "." + bare : bare, port));
+            }
+
+            this._domains.Add((wild, wild ? "." + bare : bare, port));
         }
         foreach (var m in policy.Methods)
         {
-            if (m is null) throw new ArgumentException("Methods holds a null", nameof(policy));
-            if (m.Length == 0 || !m.All(char.IsAsciiLetter)) throw new ArgumentException($"{m}: not an HTTP method", nameof(policy));
-            _methods.Add(m.ToUpperInvariant());
+            if (m is null)
+            {
+                throw new ArgumentException("Methods holds a null", nameof(policy));
+            }
+
+            if (m.Length == 0 || !m.All(char.IsAsciiLetter))
+            {
+                throw new ArgumentException($"{m}: not an HTTP method", nameof(policy));
+            }
+
+            this._methods.Add(m.ToUpperInvariant());
         }
-        if (_methods.Contains("GET")) _methods.Add("HEAD");
+        if (this._methods.Contains("GET"))
+        {
+            this._methods.Add("HEAD");
+        }
+
         foreach (var (key, auth) in policy.Credentials)
         {
-            if (HostPort(key) is not var (h, port) || !_domains.Any(d => !d.Wild && d.Name == h))
+            if (HostPort(key) is not var (h, port) || !this._domains.Any(d => !d.Wild && d.Name == h))
+            {
                 throw new ArgumentException($"{key}: credentials need an exact host name from Domains, with an optional :port", nameof(policy));
-            _credentials[port is { } p ? $"{h}:{p}" : h] = auth;
+            }
+
+            this._credentials[port is { } p ? $"{h}:{p}" : h] = auth;
         }
         if (policy.MaxRedirects < 0 || policy.MaxRequests < 0 || policy.MaxRequestsPerCall < 0 || policy.MaxResponseBytes < 0)
+        {
             throw new ArgumentException("limits cannot be negative", nameof(policy));
+        }
+
         for (var h = policy.Handler; h != null; h = (h as DelegatingHandler)?.InnerHandler)
         {
             if (h is HttpClientHandler { AllowAutoRedirect: true } or SocketsHttpHandler { AllowAutoRedirect: true })
+            {
                 throw new ArgumentException("the handler follows redirects, which would skip the policy check of each hop; set AllowAutoRedirect = false", nameof(policy));
+            }
+
             if (h is HttpClientHandler { UseCookies: true } or SocketsHttpHandler { UseCookies: true })
+            {
                 throw new ArgumentException("the handler keeps cookies, which every shell using it would share; set UseCookies = false", nameof(policy));
+            }
         }
-        _client = policy.Handler is { } handler ? new HttpClient(handler, disposeHandler: false) { Timeout = System.Threading.Timeout.InfiniteTimeSpan } : DefaultClient;
-        _replay = replay;
+        this._client = policy.Handler is { } handler ? new HttpClient(handler, disposeHandler: false) { Timeout = System.Threading.Timeout.InfiniteTimeSpan } : s_defaultClient;
+        this._replay = replay;
     }
 
     /// <summary>A new tool call: its request count starts again, and its exchanges are collected afresh.</summary>
-    public void BeginCall() { lock (_log) { _thisCall = 0; _log.Clear(); } }
-    public List<WebExchange> TakeLog() { lock (_log) { var l = _log.ToList(); _log.Clear(); return l; } }
+    public void BeginCall() { lock (this._log) { this._thisCall = 0; this._log.Clear(); } }
+    public List<WebExchange> TakeLog() { lock (this._log) { var l = this._log.ToList(); this._log.Clear(); return l; } }
 
     /// <summary>"name" or "name:port", lower-cased, without a final dot; null when the port is not a number from 1 to 65535.</summary>
-    static (string Name, int? Port)? HostPort(string text)
+    private static (string Name, int? Port)? HostPort(string text)
     {
         var t = text.Trim().ToLowerInvariant();
         int colon = t.LastIndexOf(':');
         int? port = null;
         if (colon >= 0)
         {
-            if (!int.TryParse(t[(colon + 1)..], NumberStyles.None, CultureInfo.InvariantCulture, out var p) || p is < 1 or > 65535) return null;
+            if (!int.TryParse(t[(colon + 1)..], NumberStyles.None, CultureInfo.InvariantCulture, out var p) || p is < 1 or > 65535)
+            {
+                return null;
+            }
+
             port = p;
             t = t[..colon];
         }
         return (t.TrimEnd('.'), port);
     }
 
-    bool NameListed(string host) => _domains.Any(d => d.Wild ? host.EndsWith(d.Name, StringComparison.Ordinal) : host == d.Name);
-    bool Allowed(WebUrl url) => _domains.Any(d => (d.Wild ? url.Ip == null && url.Host.EndsWith(d.Name, StringComparison.Ordinal) : url.Host == d.Name)
+    private bool NameListed(string host) => this._domains.Any(d => d.Wild ? host.EndsWith(d.Name, StringComparison.Ordinal) : host == d.Name);
+    private bool Allowed(WebUrl url) => this._domains.Any(d => (d.Wild ? url.Ip == null && url.Host.EndsWith(d.Name, StringComparison.Ordinal) : url.Host == d.Name)
         && (d.Port is { } p ? p == url.Port : url.DefaultPort));
 
     /// <summary>The credential for this URL's host and port: "host:port", or "host" on the scheme's default port.</summary>
     public Func<string>? CredentialFor(WebUrl url) =>
-        _credentials.TryGetValue($"{url.Host}:{url.Port}", out var a) ? a : url.DefaultPort && _credentials.TryGetValue(url.Host, out a) ? a : null;
+        this._credentials.TryGetValue($"{url.Host}:{url.Port}", out var a) ? a : url.DefaultPort && this._credentials.TryGetValue(url.Host, out a) ? a : null;
 
-    static string Reason(string key, params (string, string)[] values) => CommandSpec.Message("curl", key, values);
-    string NotAllowed(WebUrl url)
+    private static string Reason(string key, params (string, string)[] values) => CommandSpec.Message("curl", key, values);
+    private string NotAllowed(WebUrl url)
     {
-        var names = Policy.Domains.Select(d => d.Trim()).ToList();
+        var names = this.Policy.Domains.Select(d => d.Trim()).ToList();
         var allowed = names.Count == 0 ? "none" : string.Join(", ", names.Take(10)) + (names.Count > 10 ? $", and {names.Count - 10} more" : "");
         return Reason("reasonHost", ("host", url.HostForUrl + (url.DefaultPort ? "" : ":" + url.Port)), ("allowed", allowed));
     }
 
-    string Explain(string why) => Policy.ExplainBlocked ? why : null!;
+    private string Explain(string why) => this.Policy.ExplainBlocked ? why : null!;
 
     /// <summary>Whether the policy lets <paramref name="method"/> go to this URL's host, port and scheme (nothing is sent, nothing
     /// counted). Throws <see cref="WebFailure"/>.</summary>
     public void Check(WebUrl url, string method)
     {
-        if (url.Ip is { } ip && WebAddresses.IsBlocked(ip)) throw new WebFailure(WebError.Connect, url.Host, url.Port, Explain(Reason("reasonPrivate", ("host", url.Host))));
-        if (url.Ip == null && !NameListed(url.Host)) throw new WebFailure(WebError.Resolve, url.Host, url.Port, Explain(NotAllowed(url)));
-        if (!Allowed(url)) throw new WebFailure(WebError.Connect, url.Host, url.Port, Explain(NotAllowed(url))); // an IP, or a port not listed
-        if (url.Scheme == "http" && !Policy.AllowHttp)
-            throw new WebFailure(WebError.Protocol, "http") { Blocked = Policy.ExplainBlocked ? Reason("reasonHttps") : null };
-        if (!_methods.Contains(method)) throw new WebFailure(WebError.Policy, blocked: Reason("reasonMethod", ("method", method)));
+        if (url.Ip is { } ip && WebAddresses.IsBlocked(ip))
+        {
+            throw new WebFailure(WebError.Connect, url.Host, url.Port, this.Explain(Reason("reasonPrivate", ("host", url.Host))));
+        }
+
+        if (url.Ip == null && !this.NameListed(url.Host))
+        {
+            throw new WebFailure(WebError.Resolve, url.Host, url.Port, this.Explain(this.NotAllowed(url)));
+        }
+
+        if (!this.Allowed(url))
+        {
+            throw new WebFailure(WebError.Connect, url.Host, url.Port, this.Explain(this.NotAllowed(url))); // an IP, or a port not listed
+        }
+
+        if (url.Scheme == "http" && !this.Policy.AllowHttp)
+        {
+            throw new WebFailure(WebError.Protocol, "http") { Blocked = this.Policy.ExplainBlocked ? Reason("reasonHttps") : null };
+        }
+
+        if (!this._methods.Contains(method))
+        {
+            throw new WebFailure(WebError.Policy, blocked: Reason("reasonMethod", ("method", method)));
+        }
     }
 
     /// <summary>Checks the URL against the policy, then sends one request (no redirects), with the policy's credential for its host
     /// unless <paramref name="withCredential"/> is false. Throws <see cref="WebFailure"/>.</summary>
     public async Task<WebResponse> SendAsync(WebUrl url, string method, List<KeyValuePair<string, string>> headers, byte[]? body, TimeSpan timeout, CancellationToken ct, bool withCredential = true)
     {
-        Check(url, method);
-        if (body is { Length: > MaxRequestBytes }) throw new WebFailure(WebError.Policy, blocked: Reason("reasonBody", ("limit", MaxRequestBytes.ToString(CultureInfo.InvariantCulture))));
-        if (headers.Any(h => h.Key.Length == 0 || !h.Key.All(c => c > ' ' && c < 127 && c != ':') || h.Value.Any(c => c is '\r' or '\n' or '\0'))
-            || headers.Sum(h => h.Key.Length + h.Value.Length + 4) > 16 * 1024)
-            throw new WebFailure(WebError.BadHeader);
-        lock (_log)
+        this.Check(url, method);
+        if (body is { Length: > MaxRequestBytes })
         {
-            if (_thisCall >= Policy.MaxRequestsPerCall) throw new WebFailure(WebError.Policy, blocked: Reason("reasonCallLimit", ("limit", Policy.MaxRequestsPerCall.ToString(CultureInfo.InvariantCulture))));
-            if (_total >= Policy.MaxRequests) throw new WebFailure(WebError.Policy, blocked: Reason("reasonSessionLimit", ("limit", Policy.MaxRequests.ToString(CultureInfo.InvariantCulture))));
-            _thisCall++; _total++;
+            throw new WebFailure(WebError.Policy, blocked: Reason("reasonBody", ("limit", MaxRequestBytes.ToString(CultureInfo.InvariantCulture))));
         }
 
-        var sent = headers.Where(h => !DroppedHeaders.Contains(h.Key) && !h.Key.StartsWith("Proxy-", StringComparison.OrdinalIgnoreCase)).ToList();
+        if (headers.Any(h => h.Key.Length == 0 || !h.Key.All(c => c > ' ' && c < 127 && c != ':') || h.Value.Any(c => c is '\r' or '\n' or '\0'))
+            || headers.Sum(h => h.Key.Length + h.Value.Length + 4) > 16 * 1024)
+        {
+            throw new WebFailure(WebError.BadHeader);
+        }
+
+        lock (this._log)
+        {
+            if (this._thisCall >= this.Policy.MaxRequestsPerCall)
+            {
+                throw new WebFailure(WebError.Policy, blocked: Reason("reasonCallLimit", ("limit", this.Policy.MaxRequestsPerCall.ToString(CultureInfo.InvariantCulture))));
+            }
+
+            if (this._total >= this.Policy.MaxRequests)
+            {
+                throw new WebFailure(WebError.Policy, blocked: Reason("reasonSessionLimit", ("limit", this.Policy.MaxRequests.ToString(CultureInfo.InvariantCulture))));
+            }
+
+            this._thisCall++; this._total++;
+        }
+
+        var sent = headers.Where(h => !s_droppedHeaders.Contains(h.Key) && !h.Key.StartsWith("Proxy-", StringComparison.OrdinalIgnoreCase)).ToList();
         string[] secrets = [];
-        var auth = withCredential ? CredentialFor(url) : null;
+        var auth = withCredential ? this.CredentialFor(url) : null;
         if (auth != null)
         {
             // the agent cannot replace it, nor ask for pieces of a page that shows it (two ranges that split it pass the scrub)
@@ -377,65 +591,112 @@ internal sealed class WebSession
             string credential;
             try { credential = auth() ?? ""; }
             catch (Exception) { throw new WebFailure(WebError.Policy, blocked: Reason("reasonNoCredential", ("host", url.Host))); } // the message may describe the secret
-            if (credential.Any(char.IsControl)) throw new WebFailure(WebError.Policy, blocked: Reason("reasonBadCredential", ("host", url.Host)));
-            if (credential.Length > 0) sent.Add(new("Authorization", credential));
+            if (credential.Any(char.IsControl))
+            {
+                throw new WebFailure(WebError.Policy, blocked: Reason("reasonBadCredential", ("host", url.Host)));
+            }
+
+            if (credential.Length > 0)
+            {
+                sent.Add(new("Authorization", credential));
+            }
+
             secrets = ApiCommandExtensions.SecretsOf(credential);
         }
 
         WebExchange exchange;
-        if (_replay != null) exchange = NextRecorded(method, url.ToString());
+        if (this._replay != null)
+        {
+            exchange = this.NextRecorded(method, url.ToString());
+        }
         else
         {
             // past the cap by the longest secret, so a credential cut in half at the cap is still scrubbed
-            long cap = Policy.MaxResponseBytes + (secrets.Length > 0 ? secrets[0].Length : 0);
-            exchange = await ExchangeAsync(url, method, sent, body, timeout, cap, ct);
+            long cap = this.Policy.MaxResponseBytes + (secrets.Length > 0 ? secrets[0].Length : 0);
+            exchange = await this.ExchangeAsync(url, method, sent, body, timeout, cap, ct);
             // from a host with a credential nothing of a cut body is kept: the cut may split the credential
-            if (auth != null && exchange is { Status: not 0, Error: not null }) exchange = exchange with { Status = 0, Reason = "", Headers = [], Body = [] };
+            if (auth != null && exchange is { Status: not 0, Error: not null })
+            {
+                exchange = exchange with { Status = 0, Reason = "", Headers = [], Body = [] };
+            }
             // a compressed body would pass the scrub and be decoded later (curl --compressed, gunzip): decode it first
-            if (auth != null && exchange.Status != 0) exchange = Decoded(exchange, cap);
+            if (auth != null && exchange.Status != 0)
+            {
+                exchange = Decoded(exchange, cap);
+            }
+
             if (exchange.Status != 0 && secrets.Length > 0)
+            {
                 exchange = exchange with { Headers = [.. exchange.Headers.Select(h => new KeyValuePair<string, string>(h.Key, Scrub(h.Value, secrets)))], Body = ScrubBytes(exchange.Body, secrets) };
+            }
         }
-        lock (_log) _log.Add(exchange);
+        lock (this._log)
+        {
+            this._log.Add(exchange);
+        }
+
         if (exchange.Error is { } error && exchange.Status == 0)
+        {
             throw new WebFailure(Enum.Parse<WebError>(error == "blocked" ? "Resolve" : error, ignoreCase: true), url.Host, url.Port,
-                error == "blocked" ? Explain(Reason("reasonResolvesPrivate", ("host", url.Host))) : null)
+                error == "blocked" ? this.Explain(Reason("reasonResolvesPrivate", ("host", url.Host))) : null)
             { Detail = ((long)timeout.TotalMilliseconds).ToString(System.Globalization.CultureInfo.InvariantCulture) };
-        bool truncated = exchange.Body.Length > Policy.MaxResponseBytes;
-        return new(url, method, exchange.Status, exchange.Reason, [.. exchange.Headers], truncated ? exchange.Body[..(int)Policy.MaxResponseBytes] : exchange.Body, truncated) { Error = exchange.Error };
+        }
+
+        bool truncated = exchange.Body.Length > this.Policy.MaxResponseBytes;
+        return new(url, method, exchange.Status, exchange.Reason, [.. exchange.Headers], truncated ? exchange.Body[..(int)this.Policy.MaxResponseBytes] : exchange.Body, truncated) { Error = exchange.Error };
     }
 
-    WebExchange NextRecorded(string method, string url)
+    private WebExchange NextRecorded(string method, string url)
     {
-        lock (_log)
+        lock (this._log)
         {
-            if (_replayAt < _replay!.Count && _replay[_replayAt] is var next && next.Method == method && next.Url == url) { _replayAt++; return next; }
+            if (this._replayAt < this._replay!.Count && this._replay[this._replayAt] is var next && next.Method == method && next.Url == url) { this._replayAt++; return next; }
         }
         throw new WebFailure(WebError.Replay) { Detail = $"{method} {url}" };
     }
 
-    async Task<WebExchange> ExchangeAsync(WebUrl url, string method, List<KeyValuePair<string, string>> headers, byte[]? body, TimeSpan timeout, long cap, CancellationToken ct)
+    private async Task<WebExchange> ExchangeAsync(WebUrl url, string method, List<KeyValuePair<string, string>> headers, byte[]? body, TimeSpan timeout, long cap, CancellationToken ct)
     {
         using var request = new HttpRequestMessage(new HttpMethod(method), new Uri(url.ToString()));
-        if (body != null) request.Content = new ByteArrayContent(body);
+        if (body != null)
+        {
+            request.Content = new ByteArrayContent(body);
+        }
+
         foreach (var (name, value) in headers)
         {
             bool content = name.StartsWith("Content-", StringComparison.OrdinalIgnoreCase);
             if (content) { request.Content ??= new ByteArrayContent([]); request.Content.Headers.Remove(name); }
             if (!(content ? request.Content!.Headers.TryAddWithoutValidation(name, value) : request.Headers.TryAddWithoutValidation(name, value)))
+            {
                 throw new WebFailure(WebError.BadHeader);
+            }
         }
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(timeout);
         WebExchange Failed(string kind) => new(method, url.ToString(), 0, "", [], []) { Error = kind };
         try
         {
-            using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, limit.Token);
+            using var response = await this._client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, limit.Token);
             var list = new List<KeyValuePair<string, string>>();
             foreach (var h in response.Headers.NonValidated.Concat(response.Content.Headers.NonValidated))
-                foreach (var v in h.Value) list.Add(new(h.Key, v));
-            if (list.Sum(h => h.Key.Length + h.Value.Length + 4) > MaxHeaderBytes) return Failed("recv");
-            if (list.Any(h => h.Value.AsSpan().IndexOfAny('\0', '\u2400') >= 0)) return Failed("weird"); // as curl, and as Node's parser
+            {
+                foreach (var v in h.Value)
+                {
+                    list.Add(new(h.Key, v));
+                }
+            }
+
+            if (list.Sum(h => h.Key.Length + h.Value.Length + 4) > MaxHeaderBytes)
+            {
+                return Failed("recv");
+            }
+
+            if (list.Any(h => h.Value.AsSpan().IndexOfAny('\0', '\u2400') >= 0))
+            {
+                return Failed("weird"); // as curl, and as Node's parser
+            }
+
             var buffer = new MemoryStream();
             string? cut = null;
             if (method != "HEAD")
@@ -445,7 +706,9 @@ internal sealed class WebSession
                 try
                 {
                     for (int n; buffer.Length <= cap && (n = await stream.ReadAsync(chunk, limit.Token)) > 0;)
+                    {
                         buffer.Write(chunk, 0, (int)Math.Min(n, cap + 1 - buffer.Length));
+                    }
                 }
                 // a body that ended early keeps what came; nothing of a malformed one (a bad chunk size: .NET loses the bytes of
                 // the read that finds it) or of a reset is kept
@@ -465,10 +728,20 @@ internal sealed class WebSession
         {
             for (Exception? x = e; x != null; x = x.InnerException)
             {
-                if (x is WebFailure f) return Failed(f.Blocked != null ? "blocked" : f.Kind.ToString().ToLowerInvariant());
-                if (x is AuthenticationException) return Failed("tls");
+                if (x is WebFailure f)
+                {
+                    return Failed(f.Blocked != null ? "blocked" : f.Kind.ToString().ToLowerInvariant());
+                }
+
+                if (x is AuthenticationException)
+                {
+                    return Failed("tls");
+                }
+
                 if (x is SocketException s)
+                {
                     return Failed(s.SocketErrorCode is SocketError.HostNotFound or SocketError.NoData or SocketError.TryAgain ? "resolve" : s.SocketErrorCode == SocketError.TimedOut ? "timeout" : "connect");
+                }
             }
             return Failed("recv");
         }
@@ -476,12 +749,20 @@ internal sealed class WebSession
 
     /// <summary>The body with its gzip or deflate Content-Encoding undone (at most <paramref name="cap"/> + 1 bytes, so the cap still
     /// shows), and that header and Content-Length removed; a "recv" failure for another encoding or corrupt data.</summary>
-    static WebExchange Decoded(WebExchange x, long cap)
+    private static WebExchange Decoded(WebExchange x, long cap)
     {
         var encoding = x.Headers.FirstOrDefault(h => h.Key.Equals("Content-Encoding", StringComparison.OrdinalIgnoreCase)).Value?.Trim().ToLowerInvariant();
-        if (encoding is null or "" or "identity") return x;
+        if (encoding is null or "" or "identity")
+        {
+            return x;
+        }
+
         var body = encoding is "gzip" or "x-gzip" or "deflate" ? (x.Body.Length == 0 ? [] : Inflate(x.Body, encoding != "deflate", cap + 1)) : null;
-        if (body == null) return x with { Status = 0, Reason = "", Headers = [], Body = [], Error = x.Error ?? "recv" };
+        if (body == null)
+        {
+            return x with { Status = 0, Reason = "", Headers = [], Body = [], Error = x.Error ?? "recv" };
+        }
+
         return x with
         {
             Body = body,
@@ -501,11 +782,18 @@ internal sealed class WebSession
             using Stream z = gzip ? new GZipStream(input, CompressionMode.Decompress) : new ZLibStream(input, CompressionMode.Decompress);
             var buffer = new MemoryStream();
             var chunk = new byte[16384];
-            for (int n; buffer.Length < max && (n = z.Read(chunk)) > 0;) buffer.Write(chunk, 0, (int)Math.Min(n, max - buffer.Length));
+            for (int n; buffer.Length < max && (n = z.Read(chunk)) > 0;)
+            {
+                buffer.Write(chunk, 0, (int)Math.Min(n, max - buffer.Length));
+            }
+
             output = buffer.ToArray();
         }
         catch (InvalidDataException) { return null; }
-        if (!whole || output.Length >= max) return output; // at the cap the rest is not decoded, and is cut anyway
+        if (!whole || output.Length >= max)
+        {
+            return output; // at the cap the rest is not decoded, and is cut anyway
+        }
         // .NET stops quietly where a cut stream ends; the trailer tells: gzip's CRC-32 and length, zlib's Adler-32
         var t = data.AsSpan();
         bool ok = gzip ? t.Length >= 18 && BinaryPrimitives.ReadUInt32LittleEndian(t[^8..]) == Crc32(output) && BinaryPrimitives.ReadUInt32LittleEndian(t[^4..]) == (uint)output.Length
@@ -513,18 +801,22 @@ internal sealed class WebSession
         return ok ? output : null;
     }
 
-    static readonly uint[] CrcTable = [.. Enumerable.Range(0, 256).Select(n => { uint c = (uint)n; for (int k = 0; k < 8; k++) c = (c & 1) != 0 ? 0xEDB88320 ^ (c >> 1) : c >> 1; return c; })];
-    internal static uint Crc32(byte[] data) { uint c = 0xFFFFFFFF; foreach (var b in data) c = CrcTable[(c ^ b) & 0xFF] ^ (c >> 8); return ~c; }
-    static uint Adler32(byte[] data) { uint a = 1, b = 0; foreach (var x in data) { a = (a + x) % 65521; b = (b + a) % 65521; } return b << 16 | a; }
+    private static readonly uint[] s_crcTable = [.. Enumerable.Range(0, 256).Select(n => { uint c = (uint)n; for (int k = 0; k < 8; k++) { c = (c & 1) != 0 ? 0xEDB88320 ^ (c >> 1) : c >> 1; } return c; })];
+    internal static uint Crc32(byte[] data) { uint c = 0xFFFFFFFF; foreach (var b in data) { c = s_crcTable[(c ^ b) & 0xFF] ^ (c >> 8); } return ~c; }
+    private static uint Adler32(byte[] data) { uint a = 1, b = 0; foreach (var x in data) { a = (a + x) % 65521; b = (b + a) % 65521; } return b << 16 | a; }
 
-    static string Scrub(string s, string[] secrets) => secrets.Aggregate(s, (t, secret) => t.Replace(secret, "[REDACTED]", StringComparison.Ordinal));
+    private static string Scrub(string s, string[] secrets) => secrets.Aggregate(s, (t, secret) => t.Replace(secret, "[REDACTED]", StringComparison.Ordinal));
 
-    static byte[] ScrubBytes(byte[] data, string[] secrets)
+    private static byte[] ScrubBytes(byte[] data, string[] secrets)
     {
         foreach (var secret in secrets)
         {
             var needle = Encoding.UTF8.GetBytes(secret);
-            if (data.AsSpan().IndexOf(needle) < 0) continue;
+            if (data.AsSpan().IndexOf(needle) < 0)
+            {
+                continue;
+            }
+
             var output = new MemoryStream();
             var rest = data.AsSpan();
             for (int i; (i = rest.IndexOf(needle)) >= 0; rest = rest[(i + needle.Length)..]) { output.Write(rest[..i]); output.Write("[REDACTED]"u8); }
@@ -536,18 +828,24 @@ internal sealed class WebSession
 
     /// <summary>Resolves the name once, refuses it if any address is internal, and connects to an address it checked: the
     /// TLS handshake and Host header still use the name, and nothing resolves it a second time (DNS rebinding).</summary>
-    static async ValueTask<Stream> ConnectPinnedAsync(SocketsHttpConnectionContext context, Func<string, IPAddress[]>? resolve, bool allowLoopback, CancellationToken ct)
+    private static async ValueTask<Stream> ConnectPinnedAsync(SocketsHttpConnectionContext context, Func<string, IPAddress[]>? resolve, bool allowLoopback, CancellationToken ct)
     {
         var host = context.DnsEndPoint.Host;
         IPAddress[] addresses;
         try { addresses = resolve?.Invoke(host) ?? await Dns.GetHostAddressesAsync(host, ct); }
         catch (SocketException) { throw new WebFailure(WebError.Resolve, host); }
-        if (addresses.Length == 0) throw new WebFailure(WebError.Resolve, host);
+        if (addresses.Length == 0)
+        {
+            throw new WebFailure(WebError.Resolve, host);
+        }
+
         foreach (var a in addresses)
         {
             var bytes = (a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : a).GetAddressBytes();
             if (WebAddresses.IsBlocked(bytes) && !(allowLoopback && IPAddress.IsLoopback(a)))
+            {
                 throw new WebFailure(WebError.Resolve, host, blocked: "private");
+            }
         }
         foreach (var a in addresses)
         {
@@ -566,17 +864,25 @@ internal sealed class WebSession
     public async Task<(WebResponse Response, int Redirects)> FetchAsync(WebUrl url, string method, string? forcedMethod, List<KeyValuePair<string, string>> headers, byte[]? body,
         bool follow, int maxRedirects, TimeSpan timeout, Action<WebResponse>? onHop, CancellationToken ct, bool credential = true)
     {
-        int limit = maxRedirects < 0 ? Policy.MaxRedirects : Math.Min(maxRedirects, Policy.MaxRedirects);
+        int limit = maxRedirects < 0 ? this.Policy.MaxRedirects : Math.Min(maxRedirects, this.Policy.MaxRedirects);
         var origin = (url.Scheme, url.Host, url.Port);
         for (int redirects = 0; ; redirects++)
         {
             // the agent's own Authorization and Cookie stay with the origin it gave them for, as curl does
             var hopHeaders = (url.Scheme, url.Host, url.Port) == origin ? headers
                 : headers.Where(h => !h.Key.Equals("Authorization", StringComparison.OrdinalIgnoreCase) && !h.Key.Equals("Cookie", StringComparison.OrdinalIgnoreCase)).ToList();
-            var response = await SendAsync(url, forcedMethod ?? method, hopHeaders, body, timeout, ct, credential);
+            var response = await this.SendAsync(url, forcedMethod ?? method, hopHeaders, body, timeout, ct, credential);
             onHop?.Invoke(response);
-            if (!follow || response.Error != null || response.Status is not (301 or 302 or 303 or 307 or 308) || response.Header("Location") is not { Length: > 0 } location) return (response, redirects);
-            if (redirects >= limit) throw new WebFailure(WebError.Redirects, url.Host, url.Port) { Detail = limit.ToString(System.Globalization.CultureInfo.InvariantCulture) };
+            if (!follow || response.Error != null || response.Status is not (301 or 302 or 303 or 307 or 308) || response.Header("Location") is not { Length: > 0 } location)
+            {
+                return (response, redirects);
+            }
+
+            if (redirects >= limit)
+            {
+                throw new WebFailure(WebError.Redirects, url.Host, url.Port) { Detail = limit.ToString(System.Globalization.CultureInfo.InvariantCulture) };
+            }
+
             url = url.Resolve(location);
             if (response.Status == 303 && method != "HEAD" || response.Status is 301 or 302 && method == "POST")
             {

@@ -1,3 +1,5 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
 // Runs six everyday tasks against a real model, under different wordings of the bash tool's description, and
 // reports how many were solved and how often the model went looking around instead of working.
 //
@@ -8,7 +10,13 @@
 // Every run is saved to runs/harness-<time>.json as it goes (LOG=file.json to choose the path), and each one also as a
 // replayable recording in runs/harness-<time>/ (see docs/snapshots-and-recordings.md).
 //   EXPORT_START=start.zip dotnet run --project examples/Harness   (save the starting machine and exit)
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
 using Topwater;
 
 var openRouterKey = Environment.GetEnvironmentVariable("OPENROUTER_API_KEY");
@@ -98,13 +106,18 @@ var variants = (Environment.GetEnvironmentVariable("VARIANTS") ?? "restricted").
 if (variants.FirstOrDefault(v => !descriptions.ContainsKey(v)) is { } unknown) { Console.Error.WriteLine($"unknown variant '{unknown}'; choose from {string.Join(", ", descriptions.Keys)}"); return 2; }
 int repeat = int.Parse(Environment.GetEnvironmentVariable("REPEAT") ?? "1");
 var taskIds = (Environment.GetEnvironmentVariable("TASK_IDS") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries).Select(int.Parse).DefaultIfEmpty().ToList();
-if (taskIds is [0]) taskIds = Enumerable.Range(1, tasks.Length).ToList();
+if (taskIds is [0])
+{
+    taskIds = Enumerable.Range(1, tasks.Length).ToList();
+}
+
 var jobs = (from r in Enumerable.Range(1, repeat) from t in taskIds from v in variants select (variant: v, task: t, rep: r)).ToList();
 Console.WriteLine($"model={model} variants={string.Join(",", variants)} tasks={string.Join(",", taskIds)} repeat={repeat} -> {jobs.Count} runs");
 
 var results = new List<Result>();
 var logPath = RunLog.NewPath("harness");
 using var gate = new SemaphoreSlim(int.Parse(Environment.GetEnvironmentVariable("WORKERS") ?? "3"));
+
 await Task.WhenAll(jobs.Select(async job =>
 {
     await gate.WaitAsync();
@@ -148,21 +161,24 @@ foreach (var v in variants)
 }
 Console.WriteLine("\nper task (solved/runs):");
 foreach (var t in taskIds)
+{
     Console.WriteLine($"  task {t}: " + string.Join("  ", variants.Select(v => $"{v}={results.Count(r => r.Variant == v && r.Task == t && r.Solved)}/{results.Count(r => r.Variant == v && r.Task == t)}")));
+}
+
 Console.WriteLine($"\ntranscripts: {logPath}");
 return 0;
 
-record Result(string Variant, int Task, int Rep, bool Solved, string Answer, List<AgentCommand> Commands, int Probes);
-record Order(int Id, string Customer, string Status, double Total);
+internal record Result(string Variant, int Task, int Rep, bool Solved, string Answer, List<AgentCommand> Commands, int Probes);
+internal record Order(int Id, string Customer, string Status, double Total);
 
-class OrderTools
+internal class OrderTools
 {
-    static readonly Order[] Orders = [new(101, "Acme Corp", "open", 250.0), new(102, "Globex", "shipped", 80.0), new(103, "Initech", "open", 45.5), new(104, "Umbrella", "open", 199.99)];
+    private static readonly Order[] s_orders = [new(101, "Acme Corp", "open", 250.0), new(102, "Globex", "shipped", 80.0), new(103, "Initech", "open", 45.5), new(104, "Umbrella", "open", 199.99)];
 
     [Command("orders", Description = "Query the order database")]
     public IEnumerable<Order> List([System.ComponentModel.Description("Filter by status (open|shipped)")] string? status = null,
                                    [System.ComponentModel.Description("Only orders at or above this total")] double minTotal = 0.0)
-        => Orders.Where(o => (status is null || o.Status == status) && o.Total >= minTotal);
+        => s_orders.Where(o => (status is null || o.Status == status) && o.Total >= minTotal);
 }
 
 /// <summary>
@@ -170,7 +186,7 @@ class OrderTools
 /// pull 192.168.7.44 into the window; 10.1.200.1's 404s have a response size of 500, which fools `grep ' 5..'`;
 /// 172.16.9.9 has a 5xx at exactly 14:00:00 (excluded) and sits next to, not inside, Initech's range; malformed lines.
 /// </summary>
-static class Incident
+internal static class Incident
 {
     public const string Prompt =
         "Incident review. The web server's access logs are in /var/log/nginx/ (the current file and rotated ones). Considering only " +
@@ -180,7 +196,7 @@ static class Incident
         "sorted by count descending, where first_seen is that IP's earliest 5xx in the window, in UTC, formatted YYYY-MM-DDTHH:MM:SSZ. " +
         "Then package the incident directory as ~/incident.tar.gz (paths inside starting with incident/). Tell me the top offender.";
 
-    static readonly string[] Expected =
+    private static readonly string[] s_expected =
     [
         "ip,customer,count_5xx,first_seen",
         "10.1.3.7,Acme,9,2026-11-20T10:07:15Z",
@@ -190,23 +206,34 @@ static class Incident
 
     public static bool Check(Shell sh)
     {
-        const string report = "/home/agent/incident/report.csv";
-        if (!sh.Fs.IsFile(report)) return false;
-        var lines = sh.Fs.ReadAllText(report).Replace("\r", "").Trim().Split('\n').Select(l => l.Trim()).ToArray();
-        if (!lines.SequenceEqual(Expected)) return false;
+        const string Report = "/home/agent/incident/report.csv";
+        if (!sh.Fs.IsFile(Report))
+        {
+            return false;
+        }
+
+        var lines = sh.Fs.ReadAllText(Report).Replace("\r", "").Trim().Split('\n').Select(l => l.Trim()).ToArray();
+        if (!lines.SequenceEqual(s_expected))
+        {
+            return false;
+        }
+
         var listing = sh.RunAsync("tar tzf /home/agent/incident.tar.gz").GetAwaiter().GetResult();
         return listing.ExitCode == 0 && listing.Stdout.Split('\n').Any(l => l.Trim() is "incident/report.csv" or "./incident/report.csv");
     }
 
-    static DateTime T(string hms) => DateTime.Parse($"2026-11-20T{hms}Z", null, System.Globalization.DateTimeStyles.AdjustToUniversal);
+    private static DateTime T(string hms) => DateTime.Parse($"2026-11-20T{hms}Z", null, System.Globalization.DateTimeStyles.AdjustToUniversal);
 
-    static IEnumerable<(string Ip, DateTime Utc, int Status, int Bytes)> Events()
+    private static IEnumerable<(string Ip, DateTime Utc, int Status, int Bytes)> Events()
     {
         string[] noiseIps = ["10.1.4.4", "10.2.6.6", "198.51.100.7", "10.3.0.9"];
         int[] noiseStatus = [200, 200, 301, 200, 404, 200, 304];
         int i = 0;
         for (var t = T("06:00:30"); t < T("15:00:00"); t = t.AddMinutes(3), i++)
+        {
             yield return (noiseIps[i % noiseIps.Length], t, noiseStatus[i % noiseStatus.Length], 120 + i * 37 % 480);
+        }
+
         foreach (var (ip, st, times) in new (string, int[], string[])[]
         {
             ("10.1.3.7", [500, 503], ["09:00:00", "10:07:15", "10:22:40", "10:51:03", "11:14:59", "11:40:00", "12:20:31", "12:55:12", "13:10:44", "13:47:09", "14:12:00", "14:30:00", "14:45:00"]),
@@ -216,9 +243,17 @@ static class Incident
             ("10.1.9.9", [500], ["11:11:11", "12:12:12"]),
             ("203.0.113.5", [503], ["10:15:00", "12:45:00", "13:15:00"]),
         })
-            for (int k = 0; k < times.Length; k++) yield return (ip, T(times[k]), st[k % st.Length], 230 + k);
+        {
+            for (int k = 0; k < times.Length; k++)
+            {
+                yield return (ip, T(times[k]), st[k % st.Length], 230 + k);
+            }
+        }
+
         foreach (var hms in new[] { "10:12:00", "10:44:00", "11:16:00", "11:48:00", "12:21:00", "12:52:00", "13:25:00", "13:57:00" })
+        {
             yield return ("10.1.200.1", T(hms), 404, 500);   // size 500, not status 500
+        }
     }
 
     public static void AddFixture(VirtualFileSystem fs)
@@ -241,7 +276,11 @@ static class Incident
         static byte[] Gzip(string text)
         {
             using var ms = new MemoryStream();
-            using (var gz = new System.IO.Compression.GZipStream(ms, System.IO.Compression.CompressionLevel.Optimal)) gz.Write(System.Text.Encoding.UTF8.GetBytes(text));
+            using (var gz = new System.IO.Compression.GZipStream(ms, System.IO.Compression.CompressionLevel.Optimal))
+            {
+                gz.Write(System.Text.Encoding.UTF8.GetBytes(text));
+            }
+
             return ms.ToArray();
         }
         fs.CreateDirectory("/var/log/nginx", parents: true);

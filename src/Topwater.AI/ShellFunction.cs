@@ -1,12 +1,16 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Extensions.AI;
 
 namespace Topwater.AI;
 
 public static class AIExtensions
 {
-    static readonly ConditionalWeakTable<Shell, SemaphoreSlim> Gates = new();
+    private static readonly ConditionalWeakTable<Shell, SemaphoreSlim> s_gates = new();
 
     /// <summary>
     /// The shell as the model's one tool: an <see cref="AIFunction"/> named <c>bash</c> with <see cref="BashTool.DescriptionFor"/>
@@ -16,21 +20,21 @@ public static class AIExtensions
     /// made from the same shell run one at a time, in the order they arrive. Calls you make on the shell directly are not serialised.
     /// </summary>
     public static AIFunction AsAIFunction(this Shell shell, string? description = null) =>
-        new ShellFunction(shell, Gates.GetValue(shell, _ => new SemaphoreSlim(1, 1)), description ?? BashTool.DescriptionFor(shell));
+        new ShellFunction(shell, s_gates.GetValue(shell, _ => new SemaphoreSlim(1, 1)), description ?? BashTool.DescriptionFor(shell));
 }
 
-sealed class ShellFunction(Shell shell, SemaphoreSlim gate, string description) : AIFunction
+internal sealed class ShellFunction(Shell shell, SemaphoreSlim gate, string description) : AIFunction
 {
-    static readonly JsonElement Schema = JsonDocument.Parse(BashTool.InputSchemaJson).RootElement.Clone();
+    private static readonly JsonElement s_schema = JsonDocument.Parse(BashTool.InputSchemaJson).RootElement.Clone();
 
     public override string Name => BashTool.Name;
     public override string Description => description;
-    public override JsonElement JsonSchema => Schema;
+    public override JsonElement JsonSchema => s_schema;
 
     protected override ValueTask<object?> InvokeCoreAsync(AIFunctionArguments arguments, CancellationToken cancellationToken) =>
-        new(OffContext.Run(() => InvokeOffContextAsync(arguments, cancellationToken)));
+        new(OffContext.Run(() => this.InvokeOffContextAsync(arguments, cancellationToken)));
 
-    async Task<object?> InvokeOffContextAsync(AIFunctionArguments arguments, CancellationToken cancellationToken)
+    private async Task<object?> InvokeOffContextAsync(AIFunctionArguments arguments, CancellationToken cancellationToken)
     {
         var command = arguments.TryGetValue("command", out var value) ? value switch
         {
@@ -39,7 +43,11 @@ sealed class ShellFunction(Shell shell, SemaphoreSlim gate, string description) 
             _ => null,
         } : null;
         // a model that gets the call wrong should read why, not a generic "function failed"
-        if (command is null) return "bash: the \"command\" argument (a string) is required\n[exit code 2]";
+        if (command is null)
+        {
+            return "bash: the \"command\" argument (a string) is required\n[exit code 2]";
+        }
+
         await gate.WaitAsync(cancellationToken);
         try { return await BashTool.ExecuteAsync(shell, command, cancellationToken); }
         finally { gate.Release(); }

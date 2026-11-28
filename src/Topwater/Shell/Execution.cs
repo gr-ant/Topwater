@@ -1,6 +1,13 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
 // Shell: scripts, lists, jobs, pipelines, compound commands and [[ ]]. See docs/architecture.md.
+using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
 using Topwater.Parsing;
 
 namespace Topwater;
@@ -15,96 +22,157 @@ public sealed partial class Shell
         NewProcess? process = null, string? sourced = null, bool eval = false, bool substitution = false)
     {
         Script script;
-        try { script = Parser.Parse(text, eval || substitution ? Math.Max(_lineno, 1) : 1); }
+        try { script = Parser.Parse(text, eval || substitution ? Math.Max(this._lineno, 1) : 1); }
         catch (ParseException e) when (eval)
         {
-            var at = $"{(_errWhere.Count > 0 ? _errWhere[^1].Name : "bash")}: eval: line {e.Line}: ";
+            var at = $"{(this._errWhere.Count > 0 ? this._errWhere[^1].Name : "bash")}: eval: line {e.Line}: ";
             io.Err.WriteLine(at + (e.AtEof ? CommandSpec.Diagnostics.UnexpectedEof : e.Message));
-            if (e.SourceLine != null) io.Err.WriteLine(at + CommandSpec.Format(CommandSpec.Diagnostics.SourceLine, ("line", e.SourceLine)));
+            if (e.SourceLine != null)
+            {
+                io.Err.WriteLine(at + CommandSpec.Format(CommandSpec.Diagnostics.SourceLine, ("line", e.SourceLine)));
+            }
+
             return 2;
         }
         catch (ParseException e) { io.Err.WriteLine($"bash: {e.Message}"); return 2; }
-        if (++_scriptDepth > 100) throw new LimitExceeded("maximum script nesting level exceeded (100)");
-        var savedArg0 = _arg0;
-        int sources = _sources.Count, where = _errWhere.Count, line = _lineno;
-        if ((process?.File ?? sourced) is { } file) _sources.Add(file);
-        if (process != null) _errWhere.Add((process.File ?? process.Arg0, process.File != null));
-        else if (sourced != null) _errWhere.Add((sourced, true));
+        if (++this._scriptDepth > 100)
+        {
+            throw new LimitExceeded("maximum script nesting level exceeded (100)");
+        }
+
+        var savedArg0 = this._arg0;
+        int sources = this._sources.Count, where = this._errWhere.Count, line = this._lineno;
+        if ((process?.File ?? sourced) is { } file)
+        {
+            this._sources.Add(file);
+        }
+
+        if (process != null)
+        {
+            this._errWhere.Add((process.File ?? process.Arg0, process.File != null));
+        }
+        else if (sourced != null)
+        {
+            this._errWhere.Add((sourced, true));
+        }
+
         try
         {
             if (!subshell)
             {
-                var savedPos = Positional;
-                if (positional != null) Positional = positional;
-                try { return await ExecScriptAsync(script, io, ct); }
-                finally { if (positional != null) Positional = savedPos; }
+                var savedPos = this.Positional;
+                if (positional != null)
+                {
+                    this.Positional = positional;
+                }
+
+                try { return await this.ExecScriptAsync(script, io, ct); }
+                finally
+                {
+                    if (positional != null)
+                    {
+                        this.Positional = savedPos;
+                    }
+                }
             }
-            var saved = SaveState();
-            Traps = [];
+            var saved = this.SaveState();
+            this.Traps = [];
             io = io with { Out = new SwitchWriter(io.Out), Err = new SwitchWriter(io.Err) }; // `exec >file` in a script ends with it
-            if (process != null) BecomeNewProcess(process);
-            if (positional != null) Positional = positional;
-            int outerSubshell = _subshell;
-            if (process != null) _subshell = 0; // a new bash ends with its own status (127 for set -u), not a subshell's 1
+            if (process != null)
+            {
+                this.BecomeNewProcess(process);
+            }
+
+            if (positional != null)
+            {
+                this.Positional = positional;
+            }
+
+            int outerSubshell = this._subshell;
+            if (process != null)
+            {
+                this._subshell = 0; // a new bash ends with its own status (127 for set -u), not a subshell's 1
+            }
+
             try
             {
-                if (process?.Login == true) await SourceLoginFilesAsync(io, ct);
-                try { return process != null ? await ExecTopLevelAsync(script, io, ct) : await ExecScriptAsync(script, io, ct); }
-                finally { await RunExitTrapAsync(io, ct); }
+                if (process?.Login == true)
+                {
+                    await this.SourceLoginFilesAsync(io, ct);
+                }
+
+                try { return process != null ? await this.ExecTopLevelAsync(script, io, ct) : await this.ExecScriptAsync(script, io, ct); }
+                finally { await this.RunExitTrapAsync(io, ct); }
             }
             catch (ExitSignal e) { return e.Code; }
             catch (LineAbort) { return 1; } // $(...) ends with the bad substitution
-            finally { _subshell = outerSubshell; RestoreState(saved); }
+            finally { this._subshell = outerSubshell; this.RestoreState(saved); }
         }
         finally
         {
-            _scriptDepth--;
-            _arg0 = savedArg0;
-            _sources.RemoveRange(sources, _sources.Count - sources);
-            _errWhere.RemoveRange(where, _errWhere.Count - where);
-            _lineno = line;
+            this._scriptDepth--;
+            this._arg0 = savedArg0;
+            this._sources.RemoveRange(sources, this._sources.Count - sources);
+            this._errWhere.RemoveRange(where, this._errWhere.Count - where);
+            this._lineno = line;
         }
     }
 
     /// <summary>What a child bash inherits: exported variables (not their other attributes) and exported functions, no arrays, aliases or options.</summary>
-    async Task SourceLoginFilesAsync(Io io, CancellationToken ct)
+    private async Task SourceLoginFilesAsync(Io io, CancellationToken ct)
     {
-        var home = Environment.GetValueOrDefault("HOME", "");
-        var personal = new[] { "/.bash_profile", "/.bash_login", "/.profile" }.Select(f => home + f).FirstOrDefault(f => Fs.IsFile(f) && Fs.CanRead(f));
+        var home = this.Environment.GetValueOrDefault("HOME", "");
+        var personal = new[] { "/.bash_profile", "/.bash_login", "/.profile" }.Select(f => home + f).FirstOrDefault(f => this.Fs.IsFile(f) && this.Fs.CanRead(f));
         foreach (var file in new[] { "/etc/profile", personal })
         {
-            if (file == null || !Fs.IsFile(file) || !Fs.CanRead(file)) continue;
-            SourceDepth++;
-            try { await RunScriptTextAsync(Fs.ReadAllText(file), io, subshell: false, ct, sourced: file); }
+            if (file == null || !this.Fs.IsFile(file) || !this.Fs.CanRead(file))
+            {
+                continue;
+            }
+
+            this.SourceDepth++;
+            try { await this.RunScriptTextAsync(this.Fs.ReadAllText(file), io, subshell: false, ct, sourced: file); }
             catch (ReturnSignal) { }
-            finally { SourceDepth--; }
+            finally { this.SourceDepth--; }
         }
     }
 
-    void BecomeNewProcess(NewProcess process)
+    private void BecomeNewProcess(NewProcess process)
     {
-        Environment = Environment.Where(e => IsExported(e.Key)).ToDictionary(StringComparer.Ordinal);
-        VarAttrs = Environment.Keys.ToDictionary(k => k, _ => "x", StringComparer.Ordinal);
-        Arrays = new(StringComparer.Ordinal);
-        Aliases = new(StringComparer.Ordinal);
-        Functions = Functions.Where(f => ExportedFunctions.Contains(f.Key)).ToDictionary(StringComparer.Ordinal);
-        Errexit = Pipefail = Nounset = Xtrace = Noglob = Noclobber = false;
-        Hashed = new(StringComparer.Ordinal);
-        _arg0 = process.Arg0;
-        if (process.Login) Shopts.Add("login_shell"); else Shopts.Remove("login_shell");
+        this.Environment = this.Environment.Where(e => this.IsExported(e.Key)).ToDictionary(StringComparer.Ordinal);
+        this.VarAttrs = this.Environment.Keys.ToDictionary(k => k, _ => "x", StringComparer.Ordinal);
+        this.Arrays = new(StringComparer.Ordinal);
+        this.Aliases = new(StringComparer.Ordinal);
+        this.Functions = this.Functions.Where(f => this.ExportedFunctions.Contains(f.Key)).ToDictionary(StringComparer.Ordinal);
+        this.Errexit = this.Pipefail = this.Nounset = this.Xtrace = this.Noglob = this.Noclobber = false;
+        this.Hashed = new(StringComparer.Ordinal);
+        this._arg0 = process.Arg0;
+        if (process.Login)
+        {
+            this.Shopts.Add("login_shell");
+        }
+        else
+        {
+            this.Shopts.Remove("login_shell");
+        }
+
         process.Setup?.Invoke();
     }
 
-    async Task RunExitTrapAsync(Io io, CancellationToken ct)
+    private async Task RunExitTrapAsync(Io io, CancellationToken ct)
     {
-        if (!Traps.Remove("EXIT", out var action) || action.Length == 0) return;
-        var savedCode = LastExitCode;
-        try { await RunScriptTextAsync(action, io, subshell: false, ct); }
+        if (!this.Traps.Remove("EXIT", out var action) || action.Length == 0)
+        {
+            return;
+        }
+
+        var savedCode = this.LastExitCode;
+        try { await this.RunScriptTextAsync(action, io, subshell: false, ct); }
         catch (ControlFlow) { }
-        LastExitCode = savedCode;
+        this.LastExitCode = savedCode;
     }
 
-    sealed record State(string Cwd, Dictionary<string, string> Env, Dictionary<string, string> Aliases,
+    private sealed record State(string Cwd, Dictionary<string, string> Env, Dictionary<string, string> Aliases,
         Dictionary<string, FunctionDef> Functions, List<string> Positional, bool Errexit, bool Pipefail, bool Nounset,
         HashSet<string> Shopts, Dictionary<string, string> Traps, Dictionary<string, ShellArray> Arrays)
     {
@@ -117,91 +185,106 @@ public sealed partial class Shell
 
     // arrays are shared with the saved state and copied on first write (see Writable), so a subshell or
     // pipeline stage doesn't copy every element just to start
-    State SaveState()
+    private State SaveState()
     {
-        _epoch = NextEpoch();
-        _subshell++;
-        return new(_cwd, new(Environment), new(Aliases), new(Functions), Positional, Errexit, Pipefail, Nounset, [.. Shopts], new(Traps), new(Arrays))
-            { Flags = (Noglob, Xtrace, Noclobber, _ifsUnset), Attrs = new(VarAttrs), VariableChars = _variableChars, Hashed = new(Hashed), Umask = Fs.Umask };
+        this._epoch = NextEpoch();
+        this._subshell++;
+        return new(this._cwd, new(this.Environment), new(this.Aliases), new(this.Functions), this.Positional, this.Errexit, this.Pipefail, this.Nounset, [.. this.Shopts], new(this.Traps), new(this.Arrays))
+        { Flags = (this.Noglob, this.Xtrace, this.Noclobber, this._ifsUnset), Attrs = new(this.VarAttrs), VariableChars = this._variableChars, Hashed = new(this.Hashed), Umask = this.Fs.Umask };
     }
 
-    void RestoreState(State s)
+    private void RestoreState(State s)
     {
-        _epoch = NextEpoch();
-        _subshell--;
-        Fs.Umask = s.Umask;
-        (Noglob, Xtrace, Noclobber, _ifsUnset) = s.Flags;
-        _variableChars = s.VariableChars; // was a bound for the state coming back
-        VarAttrs = s.Attrs;
-        Arrays = s.Arrays;
-        Environment = s.Env;
-        Aliases = s.Aliases;
-        Functions = s.Functions;
-        Positional = s.Positional;
-        Errexit = s.Errexit;
-        Pipefail = s.Pipefail;
-        Nounset = s.Nounset;
-        Shopts = s.Shopts;
-        Traps = s.Traps;
-        Hashed = s.Hashed;
-        _cwd = Fs.IsDirectory(s.Cwd) ? s.Cwd : "/";
+        this._epoch = NextEpoch();
+        this._subshell--;
+        this.Fs.Umask = s.Umask;
+        (this.Noglob, this.Xtrace, this.Noclobber, this._ifsUnset) = s.Flags;
+        this._variableChars = s.VariableChars; // was a bound for the state coming back
+        this.VarAttrs = s.Attrs;
+        this.Arrays = s.Arrays;
+        this.Environment = s.Env;
+        this.Aliases = s.Aliases;
+        this.Functions = s.Functions;
+        this.Positional = s.Positional;
+        this.Errexit = s.Errexit;
+        this.Pipefail = s.Pipefail;
+        this.Nounset = s.Nounset;
+        this.Shopts = s.Shopts;
+        this.Traps = s.Traps;
+        this.Hashed = s.Hashed;
+        this._cwd = this.Fs.IsDirectory(s.Cwd) ? s.Cwd : "/";
     }
 
     // ---------- lists ----------
 
     /// <summary>A script's top level (a call, bash -c, a script file): a bad substitution drops the rest of its line only.</summary>
-    async Task<int> ExecTopLevelAsync(Script script, Io io, CancellationToken ct)
+    private async Task<int> ExecTopLevelAsync(Script script, Io io, CancellationToken ct)
     {
         int code = 0, skip = 0;
         static int LineOf(AndOr item) => item.First.Commands.FirstOrDefault()?.Line ?? 0;
         foreach (var item in script.Items)
         {
-            if (skip > 0 && LineOf(item) == skip) continue;
+            if (skip > 0 && LineOf(item) == skip)
+            {
+                continue;
+            }
+
             skip = 0;
-            try { code = await ExecScriptAsync(new Script([item]), io, ct); }
-            catch (LineAbort) { code = LastExitCode = 1; skip = LineOf(item); }
+            try { code = await this.ExecScriptAsync(new Script([item]), io, ct); }
+            catch (LineAbort) { code = this.LastExitCode = 1; skip = LineOf(item); }
         }
         return code;
     }
 
-    async Task<int> ExecScriptAsync(Script script, Io io, CancellationToken ct)
+    private async Task<int> ExecScriptAsync(Script script, Io io, CancellationToken ct)
     {
         int code = 0;
         foreach (var item in script.Items)
         {
-            if (item.Background) { code = await ExecBackgroundAsync(item with { Background = false }, io, ct); continue; }
+            if (item.Background) { code = await this.ExecBackgroundAsync(item with { Background = false }, io, ct); continue; }
             // every command but the last of an && / || list is a condition: set -e and the ERR trap ignore it
-            code = await ExecListPipelineAsync(item.First, item.Rest.Count > 0, io, ct);
+            code = await this.ExecListPipelineAsync(item.First, item.Rest.Count > 0, io, ct);
             int lastRun = 0;
             bool negated = item.First.Negate;
             for (int k = 0; k < item.Rest.Count; k++)
             {
                 var (op, next) = item.Rest[k];
-                if ((op == "&&") != (code == 0)) continue;
-                code = await ExecListPipelineAsync(next, k < item.Rest.Count - 1, io, ct);
+                if ((op == "&&") != (code == 0))
+                {
+                    continue;
+                }
+
+                code = await this.ExecListPipelineAsync(next, k < item.Rest.Count - 1, io, ct);
                 lastRun = k + 1;
                 negated = next.Negate;
             }
-            if (code != 0 && _condDepth == 0 && lastRun == item.Rest.Count && !negated)
+            if (code != 0 && this._condDepth == 0 && lastRun == item.Rest.Count && !negated)
             {
-                if (Traps.TryGetValue("ERR", out var onError) && onError.Length > 0 && !_inErrTrap)
+                if (this.Traps.TryGetValue("ERR", out var onError) && onError.Length > 0 && !this._inErrTrap)
                 {
-                    _inErrTrap = true;
-                    try { await RunScriptTextAsync(onError, io, subshell: false, ct); }
-                    finally { _inErrTrap = false; LastExitCode = code; }
+                    this._inErrTrap = true;
+                    try { await this.RunScriptTextAsync(onError, io, subshell: false, ct); }
+                    finally { this._inErrTrap = false; this.LastExitCode = code; }
                 }
-                if (Errexit) throw new ExitSignal(code); // set -e: never inside if/while conditions
+                if (this.Errexit)
+                {
+                    throw new ExitSignal(code); // set -e: never inside if/while conditions
+                }
             }
         }
         return code;
     }
 
-    async Task<int> ExecListPipelineAsync(Pipeline p, bool condition, Io io, CancellationToken ct)
+    private async Task<int> ExecListPipelineAsync(Pipeline p, bool condition, Io io, CancellationToken ct)
     {
-        if (!condition) return await ExecPipelineAsync(p, io, ct);
-        _condDepth++;
-        try { return await ExecPipelineAsync(p, io, ct); }
-        finally { _condDepth--; }
+        if (!condition)
+        {
+            return await this.ExecPipelineAsync(p, io, ct);
+        }
+
+        this._condDepth++;
+        try { return await this.ExecPipelineAsync(p, io, ct); }
+        finally { this._condDepth--; }
     }
 
     // ---------- jobs ----------
@@ -210,52 +293,56 @@ public sealed partial class Shell
     /// cmd &amp;: runs now, to completion, in a subshell; $! gets a job id that `wait` reports its status for.
     /// shortcut: jobs run in order, not concurrently; run them truly in parallel if agents start relying on overlap.
     /// </summary>
-    async Task<int> ExecBackgroundAsync(AndOr item, Io io, CancellationToken ct)
+    private async Task<int> ExecBackgroundAsync(AndOr item, Io io, CancellationToken ct)
     {
-        var saved = SaveState();
+        var saved = this.SaveState();
         int code;
-        try { code = await ExecScriptAsync(new Script([item]), io with { Stdin = new StdinBuffer("") }, ct); }
+        try { code = await this.ExecScriptAsync(new Script([item]), io with { Stdin = new StdinBuffer("") }, ct); }
         catch (ExitSignal e) { code = e.Code; }
         catch (LineAbort) { code = 1; }
-        finally { RestoreState(saved); }
-        _lastBg = ++_nextPid;
-        _jobs[_lastBg] = code;
-        LastExitCode = 0;
+        finally { this.RestoreState(saved); }
+        this._lastBg = ++this._nextPid;
+        this._jobs[this._lastBg] = code;
+        this.LastExitCode = 0;
         return 0;
     }
 
     /// <summary>`wait [id]`: the job's exit status (it has already finished), 127 for an unknown id.</summary>
-    internal int WaitFor(int pid) => _jobs.Remove(pid, out var code) ? code : 127;
+    internal int WaitFor(int pid) => this._jobs.Remove(pid, out var code) ? code : 127;
 
     /// <summary>`wait -n`: the status of the next finished job (the oldest), or 127 when there are none.</summary>
-    internal int WaitNext() => _jobs.Count == 0 ? 127 : WaitFor(_jobs.Keys.Min());
-    internal bool IsJob(int pid) => _jobs.ContainsKey(pid);
+    internal int WaitNext() => this._jobs.Count == 0 ? 127 : this.WaitFor(this._jobs.Keys.Min());
+    internal bool IsJob(int pid) => this._jobs.ContainsKey(pid);
 
     /// <summary>`wait` with no arguments: every job has finished; forget them.</summary>
-    internal void ForgetJobs() => _jobs.Clear();
+    internal void ForgetJobs() => this._jobs.Clear();
 
     // ---------- pipelines ----------
 
-    async Task<int> ExecPipelineAsync(Pipeline p, Io io, CancellationToken ct)
+    private async Task<int> ExecPipelineAsync(Pipeline p, Io io, CancellationToken ct)
     {
         if (p.Timed)
         {
-            var elapsed = StartTimer();
-            int status = p.Commands.Count == 0 ? 0 : await ExecPipelineAsync(p with { Timed = false }, io, ct);
+            var elapsed = this.StartTimer();
+            int status = p.Commands.Count == 0 ? 0 : await this.ExecPipelineAsync(p with { Timed = false }, io, ct);
             var t = elapsed();
             io.Err.Write(p.PosixTime ? FormattableString.Invariant($"real {t.TotalSeconds:0.00}\nuser 0.00\nsys 0.00\n")
                 : FormattableString.Invariant($"\nreal\t{(int)t.TotalMinutes}m{t.TotalSeconds % 60:0.000}s\nuser\t0m0.000s\nsys\t0m0.000s\n"));
-            return LastExitCode = status;
+            return this.LastExitCode = status;
         }
-        if (!p.Negate) return await RunPipelineAsync(p, io, ct);
-        _condDepth++; // like a condition, a negated pipeline is exempt from set -e
+        if (!p.Negate)
+        {
+            return await this.RunPipelineAsync(p, io, ct);
+        }
+
+        this._condDepth++; // like a condition, a negated pipeline is exempt from set -e
         int code;
-        try { code = await RunPipelineAsync(p, io, ct); }
-        finally { _condDepth--; }
-        return LastExitCode = code == 0 ? 1 : 0;
+        try { code = await this.RunPipelineAsync(p, io, ct); }
+        finally { this._condDepth--; }
+        return this.LastExitCode = code == 0 ? 1 : 0;
     }
 
-    async Task<int> RunPipelineAsync(Pipeline p, Io io, CancellationToken ct)
+    private async Task<int> RunPipelineAsync(Pipeline p, Io io, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var input = io.Stdin;
@@ -267,71 +354,99 @@ public sealed partial class Shell
             // shortcut: pipeline stages run one after another with buffered text; stream if huge outputs or infinite producers matter.
             var output = last ? io.Out : new CappedWriter(this);
             var stage = io with { Stdin = input, Out = output };
-            if (p.Commands.Count == 1) code = await ExecCommandAsync(p.Commands[k], stage, ct);
+            if (p.Commands.Count == 1)
+            {
+                code = await this.ExecCommandAsync(p.Commands[k], stage, ct);
+            }
             else if (last)
             {
                 // shortcut: the last stage keeps its variables (bash's lastpipe), so `cmd | while read` loops can count; only `exit` is contained
-                try { code = await ExecCommandAsync(p.Commands[k], stage, ct); }
+                try { code = await this.ExecCommandAsync(p.Commands[k], stage, ct); }
                 catch (ExitSignal e) { code = e.Code; }
                 catch (LineAbort) { code = 1; }
             }
             else
             {
                 // every stage but the last is a subshell: `exit`, `cd` and assignments stay inside it
-                var saved = SaveState();
-                try { code = await ExecCommandAsync(p.Commands[k], stage, ct); }
+                var saved = this.SaveState();
+                try { code = await this.ExecCommandAsync(p.Commands[k], stage, ct); }
                 catch (ExitSignal e) { code = e.Code; }
                 catch (LineAbort) { code = 1; }
-                finally { RestoreState(saved); }
+                finally { this.RestoreState(saved); }
             }
-            if (code != 0) failed = code;
+            if (code != 0)
+            {
+                failed = code;
+            }
+
             statuses[k] = code;
-            if (!last) input = new StdinBuffer(output.ToString()!);
+            if (!last)
+            {
+                input = new StdinBuffer(output.ToString()!);
+            }
         }
-        _pipeStatus = statuses;
-        if (Pipefail) code = failed;
-        LastExitCode = code;
+        this._pipeStatus = statuses;
+        if (this.Pipefail)
+        {
+            code = failed;
+        }
+
+        this.LastExitCode = code;
         return code;
     }
 
     // ---------- compound commands ----------
 
-    async Task<int> ExecCommandAsync(Command cmd, Io io, CancellationToken ct)
+    private async Task<int> ExecCommandAsync(Command cmd, Io io, CancellationToken ct)
     {
         // a stack overflow can't be caught in .NET and would take the host process down
         if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        {
             throw new LimitExceeded("maximum nesting level exceeded");
-        if (cmd is SimpleCommand { Assignments.Count: 0, Words: [var only] } && only.Is("exec")) return await ExecRedirectsAsync(cmd.Redirects, io, ct);
-        if (cmd.Line > 0) _lineno = cmd.Line; // a failed redirection reports this line too
+        }
+
+        if (cmd is SimpleCommand { Assignments.Count: 0, Words: [var only] } && only.Is("exec"))
+        {
+            return await this.ExecRedirectsAsync(cmd.Redirects, io, ct);
+        }
+
+        if (cmd.Line > 0)
+        {
+            this._lineno = cmd.Line; // a failed redirection reports this line too
+        }
+
         var sinks = new List<FileSink>();
-        var redirected = await ApplyRedirectsAsync(cmd.Redirects, io, sinks, ct);
-        if (redirected is not { } rio) return 1;
+        var redirected = await this.ApplyRedirectsAsync(cmd.Redirects, io, sinks, ct);
+        if (redirected is not { } rio)
+        {
+            return 1;
+        }
 
         int code;
         try
         {
             code = cmd switch
             {
-                SimpleCommand s => await ExecSimpleAsync(s, rio, ct),
-                GroupCommand { Subshell: false } g => await ExecScriptAsync(g.Body, rio, ct),
-                GroupCommand g => await ExecSubshellAsync(g.Body, rio, ct),
-                IfCommand i => await ExecIfAsync(i, rio, ct),
-                LoopCommand l => await ExecLoopAsync(l, rio, ct),
-                ForCommand { Select: true } f => await ExecSelectAsync(f, rio, ct),
-                ForCommand f => await ExecForAsync(f, rio, ct),
-                ArithForCommand f => await ExecArithForAsync(f, rio, ct),
-                CaseCommand c => await ExecCaseAsync(c, rio, ct),
-                FunctionDef d => DefineFunction(d),
-                ArithCommand a => await EvalArithAsync(a.Expr, rio, ct) != 0 ? 0 : 1,
+                SimpleCommand s => await this.ExecSimpleAsync(s, rio, ct),
+                GroupCommand { Subshell: false } g => await this.ExecScriptAsync(g.Body, rio, ct),
+                GroupCommand g => await this.ExecSubshellAsync(g.Body, rio, ct),
+                IfCommand i => await this.ExecIfAsync(i, rio, ct),
+                LoopCommand l => await this.ExecLoopAsync(l, rio, ct),
+                ForCommand { Select: true } f => await this.ExecSelectAsync(f, rio, ct),
+                ForCommand f => await this.ExecForAsync(f, rio, ct),
+                ArithForCommand f => await this.ExecArithForAsync(f, rio, ct),
+                CaseCommand c => await this.ExecCaseAsync(c, rio, ct),
+                FunctionDef d => this.DefineFunction(d),
+                ArithCommand a => await this.EvalArithAsync(a.Expr, rio, ct) != 0 ? 0 : 1,
                 CondCommand c => await new CondEvaluator(this, c.Items, rio, ct).EvaluateAsync() ? 0 : 1,
                 _ => throw new InvalidOperationException(cmd.GetType().Name),
             };
         }
-        catch (BadSubstitution e) { throw BadSubstitutionStop(rio, e.Message, e.Ends); }
-        catch (FatalError e) { throw Fatal(rio, e.Message, e.ExitCode); }
+        catch (BadSubstitution e) { throw this.BadSubstitutionStop(rio, e.Message, e.Ends); }
+        catch (FatalError e) { throw this.Fatal(rio, e.Message, e.ExitCode); }
         catch (ShellException e)
         {
-            rio.Err.WriteLine($"{ErrPrefix}{e.Message}");
+            rio.Err.WriteLine($"{this.ErrPrefix}{e.Message}");
             code = cmd is CondCommand ? 2 : e.ExitCode;
         }
         catch (RegexMatchTimeoutException) { throw new LimitExceeded("pattern matching took too long"); }
@@ -339,137 +454,190 @@ public sealed partial class Shell
         {
             foreach (var sink in sinks)
             {
-                try { Fs.AppendAllText(sink.Path, sink.ToString()); }
-                catch (ShellException e) { io.Err.WriteLine($"{ErrPrefix}{e.Message}"); code = 1; }
+                try { this.Fs.AppendAllText(sink.Path, sink.ToString()); }
+                catch (ShellException e) { io.Err.WriteLine($"{this.ErrPrefix}{e.Message}"); code = 1; }
             }
-            if (_mounts.Items.Count > 0 && DateTime.UtcNow < _callDeadline) await _mounts.SettleAsync(io.Err); // live mode: what the command and its redirections wrote
+            if (this._mounts.Items.Count > 0 && DateTime.UtcNow < this._callDeadline)
+            {
+                await this._mounts.SettleAsync(io.Err); // live mode: what the command and its redirections wrote
+            }
         }
         return code;
     }
 
-    int DefineFunction(FunctionDef d)
+    private int DefineFunction(FunctionDef d)
     {
-        Functions[d.Name] = d;
-        _funcWhere[d.Name] = _errWhere.Count > 0 && _errWhere[^1].File ? _errWhere[^1].Name : "environment";
+        this.Functions[d.Name] = d;
+        this._funcWhere[d.Name] = this._errWhere.Count > 0 && this._errWhere[^1].File ? this._errWhere[^1].Name : "environment";
         return 0;
     }
 
-    async Task<int> ExecSubshellAsync(Script body, Io io, CancellationToken ct)
+    private async Task<int> ExecSubshellAsync(Script body, Io io, CancellationToken ct)
     {
-        var saved = SaveState();
-        try { return await ExecScriptAsync(body, io with { Out = new SwitchWriter(io.Out), Err = new SwitchWriter(io.Err) }, ct); }
+        var saved = this.SaveState();
+        try { return await this.ExecScriptAsync(body, io with { Out = new SwitchWriter(io.Out), Err = new SwitchWriter(io.Err) }, ct); }
         catch (ExitSignal e) { return e.Code; }
         catch (LineAbort) { return 1; }
-        finally { RestoreState(saved); }
+        finally { this.RestoreState(saved); }
     }
 
-    async Task<int> ConditionAsync(Script cond, Io io, CancellationToken ct)
+    private async Task<int> ConditionAsync(Script cond, Io io, CancellationToken ct)
     {
-        _condDepth++;
-        try { return await ExecScriptAsync(cond, io, ct); }
-        finally { _condDepth--; }
+        this._condDepth++;
+        try { return await this.ExecScriptAsync(cond, io, ct); }
+        finally { this._condDepth--; }
     }
 
-    async Task<int> ExecIfAsync(IfCommand c, Io io, CancellationToken ct)
+    private async Task<int> ExecIfAsync(IfCommand c, Io io, CancellationToken ct)
     {
         foreach (var (cond, body) in c.Branches)
-            if (await ConditionAsync(cond, io, ct) == 0) return await ExecScriptAsync(body, io, ct);
-        return c.Else != null ? await ExecScriptAsync(c.Else, io, ct) : 0;
+        {
+            if (await this.ConditionAsync(cond, io, ct) == 0)
+            {
+                return await this.ExecScriptAsync(body, io, ct);
+            }
+        }
+
+        return c.Else != null ? await this.ExecScriptAsync(c.Else, io, ct) : 0;
     }
 
     /// <summary>Runs a loop body; returns (exit code, true if `break`).</summary>
-    async Task<(int Code, bool Break)> LoopBodyAsync(Script body, Io io, CancellationToken ct)
+    private async Task<(int Code, bool Break)> LoopBodyAsync(Script body, Io io, CancellationToken ct)
     {
-        LoopDepth++;
-        try { return (await ExecScriptAsync(body, io, ct), false); }
+        this.LoopDepth++;
+        try { return (await this.ExecScriptAsync(body, io, ct), false); }
         catch (LoopControl lc)
         {
-            if (lc.Levels > 1 && LoopDepth > 1) throw new LoopControl(lc.IsBreak, lc.Levels - 1);
+            if (lc.Levels > 1 && this.LoopDepth > 1)
+            {
+                throw new LoopControl(lc.IsBreak, lc.Levels - 1);
+            }
+
             return (0, lc.IsBreak);
         }
-        finally { LoopDepth--; }
+        finally { this.LoopDepth--; }
     }
 
-    void CheckIterations(ref int n, CancellationToken ct)
+    private void CheckIterations(ref int n, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         // nested loops multiply, so one tool call also has a total budget (10x the single-loop cap)
-        const string instead = "process the whole input with one command (awk, sed, xargs) instead of a shell loop";
-        if (++n > Options.MaxLoopIterations)
-            throw new LimitExceeded($"loop aborted after {Options.MaxLoopIterations} iterations (the limit for one loop); {instead}");
-        if (++_totalIterations > Options.MaxLoopIterations * 10L)
-            throw new LimitExceeded($"loop aborted after {Options.MaxLoopIterations * 10L} iterations in this call (the limit for all loops in one call); {instead}");
+        const string Instead = "process the whole input with one command (awk, sed, xargs) instead of a shell loop";
+        if (++n > this.Options.MaxLoopIterations)
+        {
+            throw new LimitExceeded($"loop aborted after {this.Options.MaxLoopIterations} iterations (the limit for one loop); {Instead}");
+        }
+
+        if (++this._totalIterations > this.Options.MaxLoopIterations * 10L)
+        {
+            throw new LimitExceeded($"loop aborted after {this.Options.MaxLoopIterations * 10L} iterations in this call (the limit for all loops in one call); {Instead}");
+        }
     }
 
-    async Task<int> ExecLoopAsync(LoopCommand l, Io io, CancellationToken ct)
+    private async Task<int> ExecLoopAsync(LoopCommand l, Io io, CancellationToken ct)
     {
         int code = 0, n = 0;
         while (true)
         {
-            if ((await ConditionAsync(l.Cond, io, ct) == 0) == l.Until) break;
-            CheckIterations(ref n, ct); // counts body runs, so a loop of exactly the limit still finishes
-            var (c, brk) = await LoopBodyAsync(l.Body, io, ct);
+            if ((await this.ConditionAsync(l.Cond, io, ct) == 0) == l.Until)
+            {
+                break;
+            }
+
+            this.CheckIterations(ref n, ct); // counts body runs, so a loop of exactly the limit still finishes
+            var (c, brk) = await this.LoopBodyAsync(l.Body, io, ct);
             code = c;
-            if (brk) break;
+            if (brk)
+            {
+                break;
+            }
         }
         return code;
     }
 
-    async Task<int> ExecForAsync(ForCommand f, Io io, CancellationToken ct)
+    private async Task<int> ExecForAsync(ForCommand f, Io io, CancellationToken ct)
     {
-        var items = f.Items == null ? Positional.ToList() : await ExpandWordsAsync(f.Items, io, ct);
+        var items = f.Items == null ? this.Positional.ToList() : await this.ExpandWordsAsync(f.Items, io, ct);
         int code = 0, n = 0;
         foreach (var item in items)
         {
-            CheckIterations(ref n, ct);
-            SetVar(f.Var, item);
-            var (c, brk) = await LoopBodyAsync(f.Body, io, ct);
+            this.CheckIterations(ref n, ct);
+            this.SetVar(f.Var, item);
+            var (c, brk) = await this.LoopBodyAsync(f.Body, io, ct);
             code = c;
-            if (brk) break;
+            if (brk)
+            {
+                break;
+            }
         }
         return code;
     }
 
     /// <summary>select: the menu and the PS3 prompt go to stderr, choices come from stdin, until `break` or end of input.</summary>
-    async Task<int> ExecSelectAsync(ForCommand f, Io io, CancellationToken ct)
+    private async Task<int> ExecSelectAsync(ForCommand f, Io io, CancellationToken ct)
     {
-        var items = f.Items == null ? Positional.ToList() : await ExpandWordsAsync(f.Items, io, ct);
+        var items = f.Items == null ? this.Positional.ToList() : await this.ExpandWordsAsync(f.Items, io, ct);
         int code = 0, n = 0;
         bool menu = true;
         while (true)
         {
-            if (menu) for (int k = 0; k < items.Count; k++) io.Err.WriteLine($"{k + 1}) {items[k]}");
-            io.Err.Write(GetVariable("PS3") is { Length: > 0 } ps3 ? ps3 : "#? ");
+            if (menu)
+            {
+                for (int k = 0; k < items.Count; k++)
+                {
+                    io.Err.WriteLine($"{k + 1}) {items[k]}");
+                }
+            }
+
+            io.Err.Write(this.GetVariable("PS3") is { Length: > 0 } ps3 ? ps3 : "#? ");
             if (io.Stdin.ReadLine() is not { } line) { io.Err.WriteLine(); break; }
-            CheckIterations(ref n, ct);
-            if (menu = line.Trim().Length == 0) continue; // an empty answer shows the menu again
-            SetVar("REPLY", line);
-            SetVar(f.Var, int.TryParse(line.Trim(), out var choice) && choice >= 1 && choice <= items.Count ? items[choice - 1] : "");
-            var (c, brk) = await LoopBodyAsync(f.Body, io, ct);
+            this.CheckIterations(ref n, ct);
+            if (menu = line.Trim().Length == 0)
+            {
+                continue; // an empty answer shows the menu again
+            }
+
+            this.SetVar("REPLY", line);
+            this.SetVar(f.Var, int.TryParse(line.Trim(), out var choice) && choice >= 1 && choice <= items.Count ? items[choice - 1] : "");
+            var (c, brk) = await this.LoopBodyAsync(f.Body, io, ct);
             code = c;
-            if (brk) break;
+            if (brk)
+            {
+                break;
+            }
         }
         return code;
     }
 
-    async Task<int> ExecArithForAsync(ArithForCommand f, Io io, CancellationToken ct)
+    private async Task<int> ExecArithForAsync(ArithForCommand f, Io io, CancellationToken ct)
     {
         int code = 0, n = 0;
-        if (f.Init.Length > 0) await EvalArithAsync(f.Init, io, ct);
-        while (f.Cond.Length == 0 || await EvalArithAsync(f.Cond, io, ct) != 0)
+        if (f.Init.Length > 0)
         {
-            CheckIterations(ref n, ct);
-            var (c, brk) = await LoopBodyAsync(f.Body, io, ct);
+            await this.EvalArithAsync(f.Init, io, ct);
+        }
+
+        while (f.Cond.Length == 0 || await this.EvalArithAsync(f.Cond, io, ct) != 0)
+        {
+            this.CheckIterations(ref n, ct);
+            var (c, brk) = await this.LoopBodyAsync(f.Body, io, ct);
             code = c;
-            if (brk) break;
-            if (f.Step.Length > 0) await EvalArithAsync(f.Step, io, ct);
+            if (brk)
+            {
+                break;
+            }
+
+            if (f.Step.Length > 0)
+            {
+                await this.EvalArithAsync(f.Step, io, ct);
+            }
         }
         return code;
     }
 
-    async Task<int> ExecCaseAsync(CaseCommand c, Io io, CancellationToken ct)
+    private async Task<int> ExecCaseAsync(CaseCommand c, Io io, CancellationToken ct)
     {
-        var subject = await ExpandSingleAsync(c.Subject, io, ct);
+        var subject = await this.ExpandSingleAsync(c.Subject, io, ct);
         int code = 0;
         bool fallThrough = false;
         foreach (var (patterns, body, terminator) in c.Clauses)
@@ -478,11 +646,24 @@ public sealed partial class Shell
             {
                 bool matched = false;
                 foreach (var pattern in patterns)
-                    if (matched = Glob.ToRegex(await PatternAsync(pattern, io, ct), Shopts.Contains("nocasematch"), slashes: true).IsMatch(subject)) break;
-                if (!matched) continue;
+                {
+                    if (matched = Glob.ToRegex(await this.PatternAsync(pattern, io, ct), this.Shopts.Contains("nocasematch"), slashes: true).IsMatch(subject))
+                    {
+                        break;
+                    }
+                }
+
+                if (!matched)
+                {
+                    continue;
+                }
             }
-            code = await ExecScriptAsync(body, io, ct);
-            if (terminator == ";;") return code;
+            code = await this.ExecScriptAsync(body, io, ct);
+            if (terminator == ";;")
+            {
+                return code;
+            }
+
             fallThrough = terminator == ";&"; // ;;& goes on testing the next patterns
         }
         return code;
@@ -494,67 +675,91 @@ public sealed partial class Shell
 /// <summary>Evaluates [[ ... ]].</summary>
 internal sealed class CondEvaluator(Shell shell, List<Word> items, Shell.Io io, CancellationToken ct)
 {
-    static readonly HashSet<string> Unary = ["-z", "-n", "-e", "-f", "-d", "-s", "-r", "-w", "-x", "-L", "-h", "-a", "-v", "-o", "-t", "-b", "-c", "-p", "-S", "-g", "-u", "-k", "-O", "-G", "-N"];
-    int _p, _depth;
-    const int MaxDepth = 1000;
+    private static readonly HashSet<string> s_unary = ["-z", "-n", "-e", "-f", "-d", "-s", "-r", "-w", "-x", "-L", "-h", "-a", "-v", "-o", "-t", "-b", "-c", "-p", "-S", "-g", "-u", "-k", "-O", "-G", "-N"];
+    private int _p, _depth;
+    private const int MaxDepth = 1000;
 
-    bool IsOp(string s) => _p < items.Count && items[_p].Is(s);
+    private bool IsOp(string s) => this._p < items.Count && items[this._p].Is(s);
 
     public async Task<bool> EvaluateAsync()
     {
-        if (items.Count == 0) throw new ShellException(CommandSpec.Diagnostics.ConditionalSyntax, 2);
-        var v = await Or();
-        if (_p < items.Count) throw new ShellException(CommandSpec.Format(CommandSpec.Diagnostics.ConditionalSyntaxNear, ("token", items[_p].ToString())), 2);
+        if (items.Count == 0)
+        {
+            throw new ShellException(CommandSpec.Diagnostics.ConditionalSyntax, 2);
+        }
+
+        var v = await this.OrAsync();
+        if (this._p < items.Count)
+        {
+            throw new ShellException(CommandSpec.Format(CommandSpec.Diagnostics.ConditionalSyntaxNear, ("token", items[this._p].ToString())), 2);
+        }
+
         return v;
     }
 
-    async Task<bool> Or()
+    private async Task<bool> OrAsync()
     {
-        var l = await And();
-        while (IsOp("||")) { _p++; var r = await And(); l = l || r; }
+        var l = await this.AndAsync();
+        while (this.IsOp("||")) { this._p++; var r = await this.AndAsync(); l = l || r; }
         return l;
     }
 
-    async Task<bool> And()
+    private async Task<bool> AndAsync()
     {
-        var l = await Not();
-        while (IsOp("&&")) { _p++; var r = await Not(); l = l && r; }
+        var l = await this.NotAsync();
+        while (this.IsOp("&&")) { this._p++; var r = await this.NotAsync(); l = l && r; }
         return l;
     }
 
-    async Task<bool> Not()
+    private async Task<bool> NotAsync()
     {
         bool negate = false;
-        while (IsOp("!")) { _p++; negate = !negate; } // a loop: a limit thrown through 100,000 awaits takes minutes to unwind
-        return negate != await Primary();
+        while (this.IsOp("!")) { this._p++; negate = !negate; } // a loop: a limit thrown through 100,000 awaits takes minutes to unwind
+        return negate != await this.PrimaryAsync();
     }
 
-    async Task<bool> Primary()
+    private async Task<bool> PrimaryAsync()
     {
-        if (IsOp("("))
+        if (this.IsOp("("))
         {
             // a stack overflow can't be caught; a fixed depth stops long before it, and unwinds quickly
-            if (++_depth > MaxDepth) throw new LimitExceeded("maximum nesting level exceeded");
-            _p++;
-            var v = await Or();
-            _depth--;
-            if (!IsOp(")")) throw new ShellException(CommandSpec.Diagnostics.ConditionalParen, 2);
-            _p++;
+            if (++this._depth > MaxDepth)
+            {
+                throw new LimitExceeded("maximum nesting level exceeded");
+            }
+
+            this._p++;
+            var v = await this.OrAsync();
+            this._depth--;
+            if (!this.IsOp(")"))
+            {
+                throw new ShellException(CommandSpec.Diagnostics.ConditionalParen, 2);
+            }
+
+            this._p++;
             return v;
         }
-        if (_p >= items.Count) throw new ShellException(CommandSpec.Diagnostics.ConditionalEnd, 2);
-        if (items[_p].UnquotedLiteral is { } u && Unary.Contains(u) && _p + 1 < items.Count && !(_p + 2 < items.Count && Parser.IsCondBinary(items[_p + 1])))
+        if (this._p >= items.Count)
         {
-            var arg = await shell.ExpandSingleAsync(items[_p + 1], io, ct);
-            _p += 2;
+            throw new ShellException(CommandSpec.Diagnostics.ConditionalEnd, 2);
+        }
+
+        if (items[this._p].UnquotedLiteral is { } u && s_unary.Contains(u) && this._p + 1 < items.Count && !(this._p + 2 < items.Count && Parser.IsCondBinary(items[this._p + 1])))
+        {
+            var arg = await shell.ExpandSingleAsync(items[this._p + 1], io, ct);
+            this._p += 2;
             return Test.Unary(shell, u == "-a" ? "-e" : u == "-h" ? "-L" : u, arg);
         }
-        var left = items[_p++];
-        if (_p < items.Count && Parser.IsCondBinary(items[_p]))
+        var left = items[this._p++];
+        if (this._p < items.Count && Parser.IsCondBinary(items[this._p]))
         {
-            var op = items[_p++].UnquotedLiteral!;
-            if (_p >= items.Count) throw new ShellException(CommandSpec.Format(CommandSpec.Diagnostics.ConditionalBinaryArgument, ("op", op)), 2);
-            var right = items[_p++];
+            var op = items[this._p++].UnquotedLiteral!;
+            if (this._p >= items.Count)
+            {
+                throw new ShellException(CommandSpec.Format(CommandSpec.Diagnostics.ConditionalBinaryArgument, ("op", op)), 2);
+            }
+
+            var right = items[this._p++];
             var l = await shell.ExpandSingleAsync(left, io, ct);
             switch (op)
             {
@@ -575,7 +780,14 @@ internal sealed class CondEvaluator(Shell shell, List<Word> items, Shell.Io io, 
                         var m = Glob.Cached(Builtins.PosixToNet(re, extended: true), shell.Shopts.Contains("nocasematch") ? RegexOptions.IgnoreCase : RegexOptions.None, Shell.RegexTimeout).Match(l);
                         // BASH_REMATCH: the whole match, then each group; emptied when nothing matches
                         var groups = new ShellArray(false);
-                        if (m.Success) for (int g = 0; g < m.Groups.Count; g++) groups.Set(g.ToString(System.Globalization.CultureInfo.InvariantCulture), m.Groups[g].Value);
+                        if (m.Success)
+                        {
+                            for (int g = 0; g < m.Groups.Count; g++)
+                            {
+                                groups.Set(g.ToString(System.Globalization.CultureInfo.InvariantCulture), m.Groups[g].Value);
+                            }
+                        }
+
                         shell.Environment.Remove("BASH_REMATCH");
                         shell.Arrays["BASH_REMATCH"] = groups;
                         return m.Success;

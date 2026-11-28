@@ -1,4 +1,12 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
 // The types the shell and its commands share. See docs/architecture.md.
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Topwater;
 
@@ -40,9 +48,17 @@ public sealed record ShellResult(string Stdout, string Stderr, int ExitCode)
     {
         // each stream is cut on its own, so a long stdout can't push the error message and exit code out of view
         static string Clip(string s, int max) => s.Length <= max ? s : s[..max] + $"\n... [output truncated, {s.Length - max} more characters]\n";
-        var text = Clip(Stdout, maxChars) + Clip(Stderr, Math.Max(1, maxChars / 6));
-        if (ExitCode != 0) text += (text.Length == 0 || text.EndsWith('\n') ? "" : "\n") + $"[exit code {ExitCode}]";
-        if (Trailer != null) text += (text.Length == 0 || text.EndsWith('\n') ? "" : "\n") + Trailer;
+        var text = Clip(this.Stdout, maxChars) + Clip(this.Stderr, Math.Max(1, maxChars / 6));
+        if (this.ExitCode != 0)
+        {
+            text += (text.Length == 0 || text.EndsWith('\n') ? "" : "\n") + $"[exit code {this.ExitCode}]";
+        }
+
+        if (this.Trailer != null)
+        {
+            text += (text.Length == 0 || text.EndsWith('\n') ? "" : "\n") + this.Trailer;
+        }
+
         return text.Length == 0 ? "(no output)" : text;
     }
 }
@@ -54,32 +70,40 @@ public sealed record RegisteredCommand(string Name, string Description, string? 
 /// <summary>A command's stdin. Shared by every command in a loop body so `while read` consumes it line by line.</summary>
 internal sealed class StdinBuffer(string text)
 {
-    int _pos;
+    private int _pos;
     /// <summary>`exec &lt;file`: the shell's stdin becomes the file's contents.</summary>
-    public void Reset(string newText) { text = newText; _pos = 0; }
+    public void Reset(string newText) { text = newText; this._pos = 0; }
     /// <summary>False when the last ReadLine hit end of input before the delimiter.</summary>
     public bool LastTerminated { get; private set; } = true;
-    public string ReadAll() { var r = text[_pos..]; _pos = text.Length; return r; }
+    public string ReadAll() { var r = text[this._pos..]; this._pos = text.Length; return r; }
 
     public string? ReadLine(char delimiter = '\n')
     {
-        if (_pos >= text.Length) return null;
-        int nl = text.IndexOf(delimiter, _pos);
-        var line = nl < 0 ? text[_pos..] : text[_pos..nl];
-        _pos = nl < 0 ? text.Length : nl + 1;
-        LastTerminated = nl >= 0;
+        if (this._pos >= text.Length)
+        {
+            return null;
+        }
+
+        int nl = text.IndexOf(delimiter, this._pos);
+        var line = nl < 0 ? text[this._pos..] : text[this._pos..nl];
+        this._pos = nl < 0 ? text.Length : nl + 1;
+        this.LastTerminated = nl >= 0;
         return line;
     }
 
     /// <summary>read -n / -N: up to count characters, stopping after the delimiter unless <paramref name="delimiter"/> is null.</summary>
     public string? ReadChars(int count, char? delimiter)
     {
-        if (_pos >= text.Length) return null;
-        int end = Math.Min(text.Length, _pos + count);
-        int stop = delimiter is { } d ? text.IndexOf(d, _pos, end - _pos) : -1;
-        var chunk = text[_pos..(stop >= 0 ? stop : end)];
-        _pos = stop >= 0 ? stop + 1 : end;
-        LastTerminated = stop >= 0 || chunk.Length == count;
+        if (this._pos >= text.Length)
+        {
+            return null;
+        }
+
+        int end = Math.Min(text.Length, this._pos + count);
+        int stop = delimiter is { } d ? text.IndexOf(d, this._pos, end - this._pos) : -1;
+        var chunk = text[this._pos..(stop >= 0 ? stop : end)];
+        this._pos = stop >= 0 ? stop + 1 : end;
+        this.LastTerminated = stop >= 0 || chunk.Length == count;
         return chunk;
     }
 }
@@ -87,44 +111,44 @@ internal sealed class StdinBuffer(string text)
 /// <summary>Everything a command needs: its arguments, stdio, and the shell it runs in.</summary>
 public sealed class CommandContext
 {
-    readonly StdinBuffer _stdin;
-    string? _stdinText;
+    private readonly StdinBuffer _stdin;
+    private string? _stdinText;
 
     internal CommandContext(Shell shell, string name, IReadOnlyList<string> args, StdinBuffer stdin, TextWriter stdout, TextWriter stderr, CancellationToken ct)
     {
-        Shell = shell; Name = name; Args = args; _stdin = stdin; Stdout = stdout; Stderr = stderr; CancellationToken = ct;
+        this.Shell = shell; this.Name = name; this.Args = args; this._stdin = stdin; this.Stdout = stdout; this.Stderr = stderr; this.CancellationToken = ct;
     }
 
     public Shell Shell { get; }
     public string Name { get; }
     public IReadOnlyList<string> Args { get; }
     /// <summary>Everything piped or redirected into the command ("" when nothing was). Reading it consumes stdin.</summary>
-    public string StdinText => _stdinText ??= _stdin.ReadAll();
-    public TextReader Stdin => new StringReader(StdinText);
+    public string StdinText => this._stdinText ??= this._stdin.ReadAll();
+    public TextReader Stdin => new StringReader(this.StdinText);
     public TextWriter Stdout { get; }
     public TextWriter Stderr { get; }
     public CancellationToken CancellationToken { get; }
-    public VirtualFileSystem Fs => Shell.Fs;
-    public string ResolvePath(string path) => Shell.ResolvePath(path);
+    public VirtualFileSystem Fs => this.Shell.Fs;
+    public string ResolvePath(string path) => this.Shell.ResolvePath(path);
 
     /// <summary>Reads one line of stdin (without the newline), or null at end of input.</summary>
-    public string? ReadLine(char delimiter = '\n') => _stdin.ReadLine(delimiter);
+    public string? ReadLine(char delimiter = '\n') => this._stdin.ReadLine(delimiter);
 
-    internal Shell.Io Io => new(_stdin, Stdout, Stderr, Fds);
+    internal Shell.Io Io => new(this._stdin, this.Stdout, this.Stderr, this.Fds);
     /// <summary>fds 3 and up this command was given (`read -u 3 x 3&lt;file`).</summary>
     internal Dictionary<int, object>? Fds { get; init; }
-    internal bool LastLineTerminated => _stdin.LastTerminated;
-    internal StdinBuffer StdinBuffer => _stdin;
+    internal bool LastLineTerminated => this._stdin.LastTerminated;
+    internal StdinBuffer StdinBuffer => this._stdin;
 
     /// <summary>Runs another command with this command's stdout/stderr (used by xargs).</summary>
     public Task<int> InvokeAsync(IReadOnlyList<string> argv, string stdin = "") =>
-        Shell.InvokeAsync(argv, new Shell.Io(new StdinBuffer(stdin), Stdout, Stderr), CancellationToken);
+        this.Shell.InvokeAsync(argv, new Shell.Io(new StdinBuffer(stdin), this.Stdout, this.Stderr), this.CancellationToken);
 }
 
 /// <summary>A bash array. Indexed arrays keep their elements in index order; associative ones in insertion order.</summary>
 internal sealed class ShellArray(bool assoc)
 {
-    sealed class ByIndex : IComparer<string> { public int Compare(string? a, string? b) => long.Parse(a!).CompareTo(long.Parse(b!)); }
+    private sealed class ByIndex : IComparer<string> { public int Compare(string? a, string? b) => long.Parse(a!).CompareTo(long.Parse(b!)); }
 
     public bool Assoc { get; } = assoc;
     public IDictionary<string, string> Items { get; private init; } = assoc ? new Dictionary<string, string>(StringComparer.Ordinal) : new SortedDictionary<string, string>(new ByIndex());
@@ -133,18 +157,21 @@ internal sealed class ShellArray(bool assoc)
     /// <summary>Which shell state owns this object; a (sub)shell copies an array before changing one it doesn't own.</summary>
     public int Epoch;
 
-    public string? Get(string key) => Items.TryGetValue(key, out var v) ? v : null;
+    public string? Get(string key) => this.Items.TryGetValue(key, out var v) ? v : null;
 
     public void Set(string key, string value)
     {
-        Items[key] = value;
-        if (!Assoc) Next = Math.Max(Next, long.Parse(key) + 1);
+        this.Items[key] = value;
+        if (!this.Assoc)
+        {
+            this.Next = Math.Max(this.Next, long.Parse(key) + 1);
+        }
     }
 
-    public ShellArray Clone(int epoch) => new(Assoc)
+    public ShellArray Clone(int epoch) => new(this.Assoc)
     {
-        Items = Assoc ? new Dictionary<string, string>(Items, StringComparer.Ordinal) : new SortedDictionary<string, string>(Items, new ByIndex()),
-        Next = Next, Epoch = epoch,
+        Items = this.Assoc ? new Dictionary<string, string>(this.Items, StringComparer.Ordinal) : new SortedDictionary<string, string>(this.Items, new ByIndex()),
+        Next = this.Next, Epoch = epoch,
     };
 }
 

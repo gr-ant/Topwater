@@ -1,7 +1,14 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
+using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading.Tasks;
 
 namespace Topwater.Tests;
 
@@ -9,34 +16,37 @@ namespace Topwater.Tests;
 /// Mirrors python/tests/test_documents.py. One class, so tests that swap MarkdownConverter's static hooks never run in parallel.</summary>
 public class DocumentTests
 {
-    const string W = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"";
-    const string S = "xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"";
-    const string P = "xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"";
+    private const string W = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"";
+    private const string S = "xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"";
+    private const string P = "xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"";
 
-    static readonly byte[] Png = [.. Convert.FromHexString("89504e470d0a1a0a0000000d4948445200000002000000030806000000"), 0, 1, 2, 0xff];
+    private static readonly byte[] s_png = [.. Convert.FromHexString("89504e470d0a1a0a0000000d4948445200000002000000030806000000"), 0, 1, 2, 0xff];
 
-    static async Task<ShellResult> Run(Shell shell, string cmd) => await shell.RunAsync(cmd);
+    private static async Task<ShellResult> RunAsync(Shell shell, string cmd) => await shell.RunAsync(cmd);
 
-    static async Task<string> Out(Shell shell, string cmd)
+    private static async Task<string> OutAsync(Shell shell, string cmd)
     {
         var r = await shell.RunAsync(cmd);
         Assert.True(r.ExitCode == 0, $"`{cmd}` exited {r.ExitCode}: {r.Stderr}");
         return r.Stdout;
     }
 
-    static byte[] Zip(params (string Name, string Text)[] parts)
+    private static byte[] Zip(params (string Name, string Text)[] parts)
     {
         var ms = new MemoryStream();
         using (var z = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+        {
             foreach (var (name, text) in parts)
             {
                 using var w = new StreamWriter(z.CreateEntry(name).Open());
                 w.Write(text);
             }
+        }
+
         return ms.ToArray();
     }
 
-    static string Rels(params (string Id, string Target)[] items) =>
+    private static string Rels(params (string Id, string Target)[] items) =>
         "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">" +
         string.Concat(items.Select(i => $"<Relationship Id=\"{i.Id}\" Type=\"t\" Target=\"{i.Target}\"{(i.Target.StartsWith("http") ? " TargetMode=\"External\"" : "")}/>")) +
         "</Relationships>";
@@ -64,7 +74,7 @@ public class DocumentTests
             ("word/numbering.xml", numbering), ("word/_rels/document.xml.rels", Rels(("rId9", "https://example.com/"))));
     }
 
-    const string DocxMd = """
+    private const string DocxMd = """
         # Annual Report
 
         # Overview
@@ -86,7 +96,7 @@ public class DocumentTests
 
         """;
 
-    static byte[] MakeXlsx()
+    private static byte[] MakeXlsx()
     {
         var sheet1 = $"<worksheet {S}><sheetData>" +
             "<row r=\"1\"><c r=\"A1\" t=\"s\"><v>0</v></c><c r=\"B1\" t=\"s\"><v>1</v></c><c r=\"C1\" t=\"inlineStr\"><is><t>Ok</t></is></c></row>" +
@@ -101,7 +111,7 @@ public class DocumentTests
             ("xl/worksheets/sheet1.xml", sheet1), ("xl/worksheets/sheet2.xml", sheet2));
     }
 
-    const string XlsxMd = """
+    private const string XlsxMd = """
         ## Sales
 
         | Item | Price | Ok |
@@ -116,7 +126,7 @@ public class DocumentTests
 
         """;
 
-    static byte[] MakePptx()
+    private static byte[] MakePptx()
     {
         static string Sp(string? ph, params (string Text, int Level)[] paras) =>
             "<p:sp><p:nvSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvSpPr/>" + (ph != null ? $"<p:nvPr><p:ph type=\"{ph}\"/></p:nvPr>" : "<p:nvPr/>") +
@@ -132,7 +142,7 @@ public class DocumentTests
             ("ppt/slides/slide2.xml", Slide(Sp(null, ("Just a text box", 0)))));
     }
 
-    const string PptxMd = """
+    private const string PptxMd = """
         ## Q3 Results
 
         - Revenue up
@@ -149,7 +159,7 @@ public class DocumentTests
         """;
 
     /// <summary>A minimal valid one-page PDF showing text (with a correct xref table).</summary>
-    static byte[] TinyPdf(string text)
+    private static byte[] TinyPdf(string text)
     {
         var stream = $"BT /F1 24 Tf 72 720 Td ({text}) Tj ET";
         string[] objs =
@@ -165,12 +175,16 @@ public class DocumentTests
         for (int i = 0; i < objs.Length; i++) { offsets.Add(sb.Length); sb.Append($"{i + 1} 0 obj\n{objs[i]}\nendobj\n"); }
         int xref = sb.Length;
         sb.Append($"xref\n0 {objs.Length + 1}\n0000000000 65535 f \n");
-        foreach (var o in offsets) sb.Append($"{o:D10} 00000 n \n");
+        foreach (var o in offsets)
+        {
+            sb.Append($"{o:D10} 00000 n \n");
+        }
+
         sb.Append($"trailer\n<< /Size {objs.Length + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n");
         return Encoding.ASCII.GetBytes(sb.ToString());
     }
 
-    static string Md(byte[] data, string name) => MarkdownConverter.ToMarkdown(data, name);
+    private static string Md(byte[] data, string name) => MarkdownConverter.ToMarkdown(data, name);
 
     [Fact]
     public void DeeplyNestedXmlIsRefusedBeforeItIsLoaded()
@@ -187,7 +201,7 @@ public class DocumentTests
     // ---------- binary files ----------
 
     [Fact]
-    public async Task RoundTripAndSizes()
+    public async Task RoundTripAndSizesAsync()
     {
         var sh = new Shell();
         var fs = sh.Fs;
@@ -198,44 +212,44 @@ public class DocumentTests
         Assert.Contains("\uFFFD", fs.ReadAllText("/home/agent/all.bin")); // lossy, no exception
         fs.WriteAllText("/home/agent/t.txt", "héllo");
         Assert.Equal(Encoding.UTF8.GetBytes("héllo"), fs.ReadAllBytes("/home/agent/t.txt"));
-        Assert.Equal("256 all.bin\n  6 t.txt\n262 total\n", await Out(sh, "wc -c all.bin t.txt"));
-        Assert.Equal("256\n", await Out(sh, "stat -c %s all.bin"));
-        Assert.Contains(" 256 ", await Out(sh, "ls -l all.bin"));
-        await Out(sh, "cp all.bin copy.bin && mv copy.bin moved.bin");
+        Assert.Equal("256 all.bin\n  6 t.txt\n262 total\n", await OutAsync(sh, "wc -c all.bin t.txt"));
+        Assert.Equal("256\n", await OutAsync(sh, "stat -c %s all.bin"));
+        Assert.Contains(" 256 ", await OutAsync(sh, "ls -l all.bin"));
+        await OutAsync(sh, "cp all.bin copy.bin && mv copy.bin moved.bin");
         Assert.Equal(all, fs.ReadAllBytes("/home/agent/moved.bin"));
-        Assert.Equal("hé", await Out(sh, "head -c 3 t.txt"));
-        Assert.Equal("261 all.bin\n", await Out(sh, "echo more >> all.bin; wc -c all.bin"));
+        Assert.Equal("hé", await OutAsync(sh, "head -c 3 t.txt"));
+        Assert.Equal("261 all.bin\n", await OutAsync(sh, "echo more >> all.bin; wc -c all.bin"));
         Assert.Equal(all, fs.ReadAllBytes("/home/agent/all.bin")[..256]);
     }
 
     [Fact]
-    public async Task HashesAndBase64UseRealBytes()
+    public async Task HashesAndBase64UseRealBytesAsync()
     {
         var sh = new Shell();
-        sh.Fs.WriteAllBytes("/home/agent/img.png", Png);
-        Assert.Equal($"{Convert.ToHexString(SHA256.HashData(Png)).ToLowerInvariant()}  img.png\n", await Out(sh, "sha256sum img.png"));
-        Assert.Equal($"{Convert.ToHexString(MD5.HashData(Png)).ToLowerInvariant()}  img.png\n", await Out(sh, "md5sum img.png"));
-        Assert.Equal(Convert.ToBase64String(Png) + "\n", await Out(sh, "base64 -w0 img.png"));
+        sh.Fs.WriteAllBytes("/home/agent/img.png", s_png);
+        Assert.Equal($"{Convert.ToHexString(SHA256.HashData(s_png)).ToLowerInvariant()}  img.png\n", await OutAsync(sh, "sha256sum img.png"));
+        Assert.Equal($"{Convert.ToHexString(MD5.HashData(s_png)).ToLowerInvariant()}  img.png\n", await OutAsync(sh, "md5sum img.png"));
+        Assert.Equal(Convert.ToBase64String(s_png) + "\n", await OutAsync(sh, "base64 -w0 img.png"));
     }
 
     [Fact]
-    public async Task CatAndGrepOnBinary()
+    public async Task CatAndGrepOnBinaryAsync()
     {
         var sh = new Shell();
-        sh.Fs.WriteAllBytes("/home/agent/img.png", Png);
-        Assert.Equal(0, (await Run(sh, "cat img.png")).ExitCode);
-        Assert.Equal("grep: img.png: binary file matches\n", await Out(sh, "grep IHDR img.png"));
-        Assert.Equal("1\n", await Out(sh, "grep -c IHDR img.png"));
-        Assert.Equal(1, (await Run(sh, "grep -I IHDR img.png")).ExitCode);
-        Assert.Equal(1, (await Run(sh, "grep nothing img.png")).ExitCode);
+        sh.Fs.WriteAllBytes("/home/agent/img.png", s_png);
+        Assert.Equal(0, (await RunAsync(sh, "cat img.png")).ExitCode);
+        Assert.Equal("grep: img.png: binary file matches\n", await OutAsync(sh, "grep IHDR img.png"));
+        Assert.Equal("1\n", await OutAsync(sh, "grep -c IHDR img.png"));
+        Assert.Equal(1, (await RunAsync(sh, "grep -I IHDR img.png")).ExitCode);
+        Assert.Equal(1, (await RunAsync(sh, "grep nothing img.png")).ExitCode);
     }
 
     [Fact]
-    public async Task FileIdentifiesTypes()
+    public async Task FileIdentifiesTypesAsync()
     {
         var sh = new Shell();
         var fs = sh.Fs;
-        fs.WriteAllBytes("/home/agent/img.png", Png);
+        fs.WriteAllBytes("/home/agent/img.png", s_png);
         fs.WriteAllBytes("/home/agent/r.docx", MakeDocx());
         fs.WriteAllBytes("/home/agent/r.xlsx", MakeXlsx());
         fs.WriteAllBytes("/home/agent/r.pptx", MakePptx());
@@ -250,11 +264,11 @@ public class DocumentTests
             "r.docx: Microsoft Word 2007+\nr.xlsx: Microsoft Excel 2007+\nr.pptx: Microsoft PowerPoint 2007+\n" +
             "a.zip: Zip archive data\nd.pdf: PDF document, version 1.4\np.jpg: JPEG image data\n" +
             "z.gz: gzip compressed data\ndb.sqlite: SQLite 3.x database\nx.bin: data\n",
-            await Out(sh, "file img.png r.docx r.xlsx r.pptx a.zip d.pdf p.jpg z.gz db.sqlite x.bin"));
+            await OutAsync(sh, "file img.png r.docx r.xlsx r.pptx a.zip d.pdf p.jpg z.gz db.sqlite x.bin"));
     }
 
     [Fact]
-    public async Task PermissionDenied()
+    public async Task PermissionDeniedAsync()
     {
         var sh = new Shell();
         sh.Fs.WriteAllBytes("/home/agent/secret.docx", MakeDocx());
@@ -262,7 +276,7 @@ public class DocumentTests
         sh.Fs.SetOwner("/home/agent/secret.docx", "root");
         foreach (var cmd in new[] { "to-markdown secret.docx", "xxd secret.docx", "sha256sum secret.docx" })
         {
-            var r = await Run(sh, cmd);
+            var r = await RunAsync(sh, cmd);
             Assert.Equal(1, r.ExitCode);
             Assert.Contains("secret.docx: Permission denied", r.Stderr);
         }
@@ -336,11 +350,15 @@ public class DocumentTests
             (Zip(("other.xml", "<a/>")), "x.xlsx"),
             (Zip(("ppt/presentation.xml", "<!DOCTYPE x [<!ENTITY e SYSTEM 'file:///etc/passwd'>]><x>&e;</x>")), "x.pptx"),
             ("{not json"u8.ToArray(), "x.json"),
-            (Png, "img.png"),
+            (s_png, "img.png"),
             ([0, 1], "noext"),
         };
-        foreach (var (data, name) in cases) Assert.Throws<ShellException>(() => Md(data, name));
-        Assert.Contains("supported: .docx", Assert.Throws<ShellException>(() => Md(Png, "img.png")).Message);
+        foreach (var (data, name) in cases)
+        {
+            Assert.Throws<ShellException>(() => Md(data, name));
+        }
+
+        Assert.Contains("supported: .docx", Assert.Throws<ShellException>(() => Md(s_png, "img.png")).Message);
     }
 
     [Fact]
@@ -357,7 +375,7 @@ public class DocumentTests
     }
 
     [Fact]
-    public async Task ZipWithTooManyEntriesIsRefusedBeforeItIsRead()
+    public async Task ZipWithTooManyEntriesIsRefusedBeforeItIsReadAsync()
     {
         var many = Zip([("word/document.xml", $"<w:document {W}/>"), .. Enumerable.Range(0, 10_000).Select(i => ($"d{i}/", ""))]);
         var lying = (byte[])many.Clone(); // the end record says 1 entry; the directory holds them all
@@ -367,7 +385,7 @@ public class DocumentTests
             Assert.Equal("not a valid docx file (more than 10000 entries in the archive)", Assert.Throws<ShellException>(() => Md(data, "x.docx")).Message);
             var sh = new Shell();
             sh.Fs.WriteAllBytes("/home/agent/x.docx", data);
-            Assert.Equal("x.docx: Zip archive data\n", await Out(sh, "file x.docx"));
+            Assert.Equal("x.docx: Zip archive data\n", await OutAsync(sh, "file x.docx"));
         }
     }
 
@@ -377,7 +395,7 @@ public class DocumentTests
 
     // ---------- to-markdown ----------
 
-    static Shell DocShell()
+    private static Shell DocShell()
     {
         var sh = new Shell();
         sh.Fs.WriteAllBytes("/home/agent/report.docx", MakeDocx());
@@ -386,33 +404,33 @@ public class DocumentTests
     }
 
     [Fact]
-    public async Task ToMarkdownPipesAndOutputFile()
+    public async Task ToMarkdownPipesAndOutputFileAsync()
     {
         var sh = DocShell();
-        Assert.Equal("5:Revenue was **record** and *growing*. See [the site](https://example.com/)\n", await Out(sh, "to-markdown report.docx | grep -n Revenue"));
-        await Out(sh, "to-markdown -o out.md report.docx");
+        Assert.Equal("5:Revenue was **record** and *growing*. See [the site](https://example.com/)\n", await OutAsync(sh, "to-markdown report.docx | grep -n Revenue"));
+        await OutAsync(sh, "to-markdown -o out.md report.docx");
         Assert.Equal(DocxMd, sh.Fs.ReadAllText("/home/agent/out.md"));
-        Assert.Equal("# report.docx\n# Annual Report\n# Overview\n# data.xlsx\n", await Out(sh, "to-markdown report.docx data.xlsx | grep '^# '"));
-        Assert.Contains("to-markdown", await Out(sh, "help"));
+        Assert.Equal("# report.docx\n# Annual Report\n# Overview\n# data.xlsx\n", await OutAsync(sh, "to-markdown report.docx data.xlsx | grep '^# '"));
+        Assert.Contains("to-markdown", await OutAsync(sh, "help"));
     }
 
     [Fact]
-    public async Task ToMarkdownErrors()
+    public async Task ToMarkdownErrorsAsync()
     {
         var sh = DocShell();
-        var r = await Run(sh, "to-markdown missing.docx report.docx");
+        var r = await RunAsync(sh, "to-markdown missing.docx report.docx");
         Assert.Equal(1, r.ExitCode);
         Assert.Equal("to-markdown: missing.docx: No such file or directory\n", r.Stderr);
         Assert.Contains("# Annual Report", r.Stdout);
-        Assert.Equal(1, (await Run(sh, "to-markdown")).ExitCode);
+        Assert.Equal(1, (await RunAsync(sh, "to-markdown")).ExitCode);
         sh.Fs.WriteAllText("/home/agent/bad.docx", "not a zip");
-        r = await Run(sh, "to-markdown bad.docx");
+        r = await RunAsync(sh, "to-markdown bad.docx");
         Assert.Equal(1, r.ExitCode);
         Assert.StartsWith("to-markdown: bad.docx: not a valid docx file", r.Stderr);
     }
 
     [Fact]
-    public async Task AddDocument()
+    public async Task AddDocumentAsync()
     {
         var sh = DocShell();
         var fs = sh.Fs;
@@ -429,12 +447,12 @@ public class DocumentTests
         Assert.Equal(DocxMd, fs.ReadAllText("/data/docs/real.docx.md"));
         fs.AddDocument("/data/raw.xlsx", MakeXlsx());
         Assert.False(fs.Exists("/data/raw.xlsx.md"));
-        Assert.Equal("## Sales\n", await Out(sh, "to-markdown /data/raw.xlsx | head -1"));
+        Assert.Equal("## Sales\n", await OutAsync(sh, "to-markdown /data/raw.xlsx | head -1"));
     }
 
     // ---------- binary inspection (expected output captured from xxd, util-linux hexdump, GNU od and GNU strings) ----------
 
-    static readonly byte[] Sample = "Hello, World!\n\0\x01\x02"u8.ToArray().Append((byte)0xff).Concat(" binary\tstuff here\n"u8.ToArray()).ToArray();
+    private static readonly byte[] s_sample = "Hello, World!\n\0\x01\x02"u8.ToArray().Append((byte)0xff).Concat(" binary\tstuff here\n"u8.ToArray()).ToArray();
 
     [Theory]
     [InlineData("xxd s.bin", "00000000: 4865 6c6c 6f2c 2057 6f72 6c64 210a 0001  Hello, World!...\n" +
@@ -461,27 +479,30 @@ public class DocumentTests
     [InlineData("strings s.bin", "Hello, World!\n binary\tstuff here\n")]
     [InlineData("strings -n 2 z.bin", "abcdefghijklmnopqrstuvwxyz\n")]
     [InlineData("echo hi there | strings", "hi there\n")]
-    public async Task InspectionMatchesRealTools(string cmd, string expected)
+    public async Task InspectionMatchesRealToolsAsync(string cmd, string expected)
     {
         var sh = new Shell();
-        sh.Fs.WriteAllBytes("/home/agent/s.bin", Sample);
+        sh.Fs.WriteAllBytes("/home/agent/s.bin", s_sample);
         sh.Fs.WriteAllBytes("/home/agent/z.bin", [.. new byte[100], .. "abcdefghijklmnopqrstuvwxyz"u8.ToArray(), 0x80, 0x81]);
-        Assert.Equal(expected, await Out(sh, cmd));
+        Assert.Equal(expected, await OutAsync(sh, cmd));
     }
 
     [Fact]
-    public async Task InspectionErrorsAndHelp()
+    public async Task InspectionErrorsAndHelpAsync()
     {
         var sh = new Shell();
-        var r = await Run(sh, "xxd nope.bin");
+        var r = await RunAsync(sh, "xxd nope.bin");
         Assert.Equal((1, "xxd: nope.bin: No such file or directory\n"), (r.ExitCode, r.Stderr));
-        var help = await Out(sh, "help");
-        foreach (var name in new[] { "xxd", "hexdump", "od", "strings" }) Assert.Contains(name, help);
+        var help = await OutAsync(sh, "help");
+        foreach (var name in new[] { "xxd", "hexdump", "od", "strings" })
+        {
+            Assert.Contains(name, help);
+        }
     }
 
     // ---------- real-world documents ----------
 
-    const string Fodp = """
+    private const string Fodp = """
         <?xml version="1.0" encoding="UTF-8"?>
         <office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" office:version="1.2" office:mimetype="application/vnd.oasis.opendocument.presentation"><office:body><office:presentation>
         <draw:page draw:name="p1">
@@ -500,7 +521,11 @@ public class DocumentTests
     public void LibreOfficeDocuments()
     {
         var soffice = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator).Select(d => Path.Combine(d, "soffice")).FirstOrDefault(File.Exists);
-        if (soffice == null) return;
+        if (soffice == null)
+        {
+            return;
+        }
+
         var dir = Directory.CreateTempSubdirectory();
         try
         {
@@ -513,14 +538,21 @@ public class DocumentTests
             foreach (var (src, target) in new[] { ("doc.html", "docx:MS Word 2007 XML"), ("sheet.csv", "xlsx"), ("deck.fodp", "pptx") })
             {
                 var psi = new ProcessStartInfo(soffice) { RedirectStandardOutput = true, RedirectStandardError = true };
-                foreach (var arg in new[] { "--headless", "--convert-to", target, "--outdir", dir.FullName, Path.Combine(dir.FullName, src) }) psi.ArgumentList.Add(arg);
+                foreach (var arg in new[] { "--headless", "--convert-to", target, "--outdir", dir.FullName, Path.Combine(dir.FullName, src) })
+                {
+                    psi.ArgumentList.Add(arg);
+                }
+
                 using var p = Process.Start(psi)!;
                 p.WaitForExit(180_000);
             }
             var md = Md(File.ReadAllBytes(Path.Combine(dir.FullName, "doc.docx")), "doc.docx");
             foreach (var part in new[] { "# Quarterly Report", "Revenue grew **12%**", "[details](https://example.com/q3)",
                          "- First point\n- Second point", "| Region | Sales |\n| --- | --- |\n| North | 100 |" })
+            {
                 Assert.Contains(part, md);
+            }
+
             Assert.Equal("## sheet\n\n| Name | Qty |\n| --- | --- |\n| Apple | 3 |\n| Pear | 10 |\n", Md(File.ReadAllBytes(Path.Combine(dir.FullName, "sheet.xlsx")), "sheet.xlsx"));
             // LibreOffice exports these frames as text boxes, not placeholders, so there is no title to promote.
             Assert.Equal("## Slide 1\n\nLaunch Plan\n\n- Ship beta in May\n- Hire two engineers\n\n### Notes\n\nRemember the budget\n\n## Slide 2\n\nRisks\n",

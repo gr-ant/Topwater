@@ -1,29 +1,45 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
 // Processes and time: ps, wait, jobs, disown, kill, ulimit, times, umask, sleep, timeout, time. See docs/architecture.md.
+using System;
+using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
+using System.Threading;
 
 namespace Topwater;
 
 internal static partial class Builtins
 {
-    static TimeSpan ParseDuration(string s)
+    private static TimeSpan ParseDuration(string s)
     {
         var m = System.Text.RegularExpressions.Regex.Match(s, @"^(\d+(?:\.\d+)?)([smhd]?)$");
-        if (!m.Success) throw new ShellException(CommandSpec.Message("sleep", "invalidTimeInterval", ("value", s)));
+        if (!m.Success)
+        {
+            throw new ShellException(CommandSpec.Message("sleep", "invalidTimeInterval", ("value", s)));
+        }
+
         var n = double.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
         return m.Groups[2].Value switch { "m" => TimeSpan.FromMinutes(n), "h" => TimeSpan.FromHours(n), "d" => TimeSpan.FromDays(n), _ => TimeSpan.FromSeconds(n) };
     }
 
     /// <summary>`umask 027`: octal digits up to 07777, of which the permission bits count; null when out of range.</summary>
-    static int? OctalMask(string mode)
+    private static int? OctalMask(string mode)
     {
         int v = 0;
         foreach (var c in mode)
-            if (c is < '0' or > '7' || (v = v * 8 + (c - '0')) > 0xFFF) return null;
+        {
+            if (c is < '0' or > '7' || (v = v * 8 + (c - '0')) > 0xFFF)
+            {
+                return null;
+            }
+        }
+
         return v & 0x1FF;
     }
 
     /// <summary>`umask u=rwx,g+w,o-r`: clauses change the permissions the mask leaves; null (and the offending character) when malformed.</summary>
-    static int? SymbolicMask(string mode, int mask, out char bad, out bool badOperator)
+    private static int? SymbolicMask(string mode, int mask, out char bad, out bool badOperator)
     {
         int allowed = ~mask & 0x1FF, i = 0;
         bad = ' ';
@@ -31,24 +47,40 @@ internal static partial class Builtins
         while (true)
         {
             int who = 0;
-            for (; i < mode.Length && "ugoa".Contains(mode[i]); i++) who |= mode[i] switch { 'u' => 0x1C0, 'g' => 0x38, 'o' => 7, _ => 0x1FF };
-            if (who == 0) who = 0x1FF;
+            for (; i < mode.Length && "ugoa".Contains(mode[i]); i++)
+            {
+                who |= mode[i] switch { 'u' => 0x1C0, 'g' => 0x38, 'o' => 7, _ => 0x1FF };
+            }
+
+            if (who == 0)
+            {
+                who = 0x1FF;
+            }
+
             if (i >= mode.Length || !"+-=".Contains(mode[i])) { bad = i < mode.Length ? mode[i] : ' '; badOperator = true; return null; }
             while (i < mode.Length && "+-=".Contains(mode[i]))
             {
                 char op = mode[i++];
                 int bits = 0;
-                for (; i < mode.Length && "rwx".Contains(mode[i]); i++) bits |= (mode[i] switch { 'r' => 4, 'w' => 2, _ => 1 }) * 0x49;
+                for (; i < mode.Length && "rwx".Contains(mode[i]); i++)
+                {
+                    bits |= (mode[i] switch { 'r' => 4, 'w' => 2, _ => 1 }) * 0x49;
+                }
+
                 bits &= who;
                 allowed = op == '+' ? allowed | bits : op == '-' ? allowed & ~bits : allowed & ~who | bits;
             }
-            if (i >= mode.Length) return ~allowed & 0x1FF;
+            if (i >= mode.Length)
+            {
+                return ~allowed & 0x1FF;
+            }
+
             if (mode[i] != ',') { bad = mode[i]; return null; }
             i++;
         }
     }
 
-    static void RegisterProcessCommands(Shell shell)
+    private static void RegisterProcessCommands(Shell shell)
     {
         shell.Register("ps", ctx =>
         {
@@ -60,14 +92,25 @@ internal static partial class Builtins
             // background jobs ran to completion when they were started: wait just reports their status
             int code = 0;
             var ids = ctx.Args.Where(a => !a.StartsWith('-')).ToList();
-            if (ctx.Args.Contains("-n") && ids.Count == 0) return ctx.Shell.WaitNext();
-            if (ids.Count == 0) ctx.Shell.ForgetJobs();
+            if (ctx.Args.Contains("-n") && ids.Count == 0)
+            {
+                return ctx.Shell.WaitNext();
+            }
+
+            if (ids.Count == 0)
+            {
+                ctx.Shell.ForgetJobs();
+            }
+
             foreach (var id in ids)
             {
                 if (id.StartsWith('%')) { code = 0; continue; }
                 if (!int.TryParse(id, out var pid)) { ctx.Stderr.WriteLine($"{ctx.Shell.ErrPrefix}wait: " + CommandSpec.Message("wait", "notPid", ("id", id))); code = 2; continue; }
                 code = ctx.Shell.WaitFor(pid);
-                if (code == 127) ctx.Stderr.WriteLine($"{ctx.Shell.ErrPrefix}wait: " + CommandSpec.Message("wait", "notChild", ("pid", pid.ToString())));
+                if (code == 127)
+                {
+                    ctx.Stderr.WriteLine($"{ctx.Shell.ErrPrefix}wait: " + CommandSpec.Message("wait", "notChild", ("pid", pid.ToString())));
+                }
             }
             return code;
         });
@@ -91,10 +134,14 @@ internal static partial class Builtins
                 }
                 targets.Add(a);
             }
-            if (targets.Count == 0) throw new ShellException(CommandSpec.Message("kill", "usage"), 2);
+            if (targets.Count == 0)
+            {
+                throw new ShellException(CommandSpec.Message("kill", "usage"), 2);
+            }
+
             foreach (var t in targets)
             {
-                if (t == "4242") { if (signal != 0) throw new ExitSignal(128 + signal); continue; } // the shell itself
+                if (t == "4242") { if (signal != 0) { throw new ExitSignal(128 + signal); } continue; } // the shell itself
                 ctx.Stderr.WriteLine($"{ctx.Shell.ErrPrefix}kill: " + (t.StartsWith('%') ? CommandSpec.Message("kill", "noSuchJob", ("job", t)) : CommandSpec.Message("kill", "noSuchProcess", ("pid", t))));
                 code = 1;
             }
@@ -103,7 +150,11 @@ internal static partial class Builtins
 
         shell.Register("ulimit", ctx =>
         {
-            if (ctx.Args.Any(a => !a.StartsWith('-'))) return 0; // setting a limit: accepted
+            if (ctx.Args.Any(a => !a.StartsWith('-')))
+            {
+                return 0; // setting a limit: accepted
+            }
+
             ctx.Stdout.WriteLine(ctx.Args.Contains("-n") ? "1024" : ctx.Args.Contains("-s") ? "8192" : ctx.Args.Contains("-c") ? "0" : "unlimited");
             return 0;
         });
@@ -116,14 +167,22 @@ internal static partial class Builtins
             {
                 if (ctx.Args[i] == "--") { i++; break; }
                 foreach (var c in ctx.Args[i][1..])
-                    if (c == 'S') symbolic = true;
-                    else if (c == 'p') reusable = true;
+                {
+                    if (c == 'S')
+                    {
+                        symbolic = true;
+                    }
+                    else if (c == 'p')
+                    {
+                        reusable = true;
+                    }
                     else
                     {
                         ctx.Stderr.WriteLine($"{ctx.Shell.ErrPrefix}umask: " + CommandSpec.Message("umask", "builtinInvalidOption", ("option", "-" + c)));
                         ctx.Stderr.WriteLine("umask: " + CommandSpec.Message("umask", "usage"));
                         return 2;
                     }
+                }
             }
             if (i < ctx.Args.Count)
             {
@@ -139,7 +198,10 @@ internal static partial class Builtins
                     return 1;
                 }
                 ctx.Fs.Umask = mask.Value;
-                if (!symbolic) return 0;
+                if (!symbolic)
+                {
+                    return 0;
+                }
             }
             int allowed = ~ctx.Fs.Umask & 0x1FF;
             string Perms(int shift) => string.Concat("rwx".Where((_, k) => (allowed >> (shift + 2 - k) & 1) != 0));
@@ -150,7 +212,11 @@ internal static partial class Builtins
 
         shell.Register("sleep", async ctx =>
         {
-            if (ctx.Args.Count == 0) throw new UsageException(CommandSpec.Message("sleep", "missingOperand"));
+            if (ctx.Args.Count == 0)
+            {
+                throw new UsageException(CommandSpec.Message("sleep", "missingOperand"));
+            }
+
             var total = ctx.Args.Aggregate(TimeSpan.Zero, (t, a) => t + ParseDuration(a));
             await ctx.Shell.SleepAsync(total, ctx.CancellationToken);
             return 0;
@@ -159,7 +225,11 @@ internal static partial class Builtins
         shell.Register("timeout", async ctx =>
         {
             var args = ctx.Args.SkipWhile(a => a.StartsWith('-')).ToList();
-            if (args.Count < 2) throw new ShellException(CommandSpec.Message("timeout", "missingOperand"), 125);
+            if (args.Count < 2)
+            {
+                throw new ShellException(CommandSpec.Message("timeout", "missingOperand"), 125);
+            }
+
             if (ExecFailure(ctx, args[1], out _) is { } error)
             {
                 ctx.Stderr.WriteLine("timeout: " + CommandSpec.Message("timeout", "failedToRun", ("command", args[1]), ("errno", error)));

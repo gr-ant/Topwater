@@ -1,14 +1,22 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
 // A live web page as a mount source (docs/browser.md). Microsoft Playwright drives a browser the host owns; every request the
 // page makes is fetched by Topwater under the host's web policy (the browser itself reaches nothing), and the page shows as a
 // sysfs-like tree: files to read (url, title, text.md, tree.txt, an element's value) and files whose write is an action (click,
 // value, submit). The tree changes after every action, so the source is volatile: the mount lists it again after each write.
+using System;
+using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using System.IO;
+using System.Linq;
 using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Playwright;
 using Topwater.Connectors;
 
@@ -68,18 +76,18 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
         "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--no-pings",
     ];
 
-    const int ReadMs = 2000; // a read waits this long for its element
-    const int MaxHtmlChars = 5_000_000; // of the page's HTML turned into text.md
-    const int MaxFieldsJson = 1_000_000;
-    const int MaxKept = 20; // refused requests and notes kept for status
-    const int MaxInputs = 50; // file and password fields looked at
-    static readonly TimeSpan Quiet = TimeSpan.FromMilliseconds(300);
+    private const int ReadMs = 2000; // a read waits this long for its element
+    private const int MaxHtmlChars = 5_000_000; // of the page's HTML turned into text.md
+    private const int MaxFieldsJson = 1_000_000;
+    private const int MaxKept = 20; // refused requests and notes kept for status
+    private const int MaxInputs = 50; // file and password fields looked at
+    private static readonly TimeSpan s_quiet = TimeSpan.FromMilliseconds(300);
 
-    static readonly string[] RootFiles = ["url", "title", "status", "text.md", "tree.txt", "screenshot.png", "dialog", "back", "forward", "reload"];
-    static readonly string[] RootWritable = ["url", "back", "forward", "reload", "dialog"];
-    static readonly HashSet<string> DroppedRequestHeaders = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly string[] s_rootFiles = ["url", "title", "status", "text.md", "tree.txt", "screenshot.png", "dialog", "back", "forward", "reload"];
+    private static readonly string[] s_rootWritable = ["url", "back", "forward", "reload", "dialog"];
+    private static readonly HashSet<string> s_droppedRequestHeaders = new(StringComparer.OrdinalIgnoreCase)
         { "accept-encoding", "if-none-match", "if-modified-since", "if-range", "if-match", "if-unmodified-since" };
-    static readonly HashSet<string> DroppedResponseHeaders = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly HashSet<string> s_droppedResponseHeaders = new(StringComparer.OrdinalIgnoreCase)
         { "content-length", "transfer-encoding", "connection", "keep-alive", "content-encoding" };
 
     // What the agent sees (the mount puts "mount: <machine path>: " before a write's error).
@@ -126,33 +134,33 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
         ["busy"] = "the page is not responding",
     };
 
-    static string Msg(string key, params (string, object)[] values) => ConnectorCommon.Fill(Messages[key], values);
+    private static string Msg(string key, params (string, object)[] values) => ConnectorCommon.Fill(Messages[key], values);
 
-    readonly IPage _page;
-    readonly IBrowserContext _context;
-    readonly BrowserSourceOptions _options;
-    readonly WebSession _web;
-    readonly ResponseCache _cache;
-    readonly Func<IRoute, Task> _route;
-    readonly Task _ready;
-    readonly SemaphoreSlim _gate = new(1, 1); // one action or snapshot at a time, until its browser call really ends
-    readonly CancellationTokenSource _life = new();
-    readonly object _lock = new();
-    PageTree _tree = PageTree.Empty;
-    string? _treeVersion; // the page's version when _tree was read; null after an action
-    IPlaywright? _playwright;
-    IBrowser? _browser;
+    private readonly IPage _page;
+    private readonly IBrowserContext _context;
+    private readonly BrowserSourceOptions _options;
+    private readonly WebSession _web;
+    private readonly ResponseCache _cache;
+    private readonly Func<IRoute, Task> _route;
+    private readonly Task _ready;
+    private readonly SemaphoreSlim _gate = new(1, 1); // one action or snapshot at a time, until its browser call really ends
+    private readonly CancellationTokenSource _life = new();
+    private readonly object _lock = new();
+    private PageTree _tree = PageTree.Empty;
+    private string? _treeVersion; // the page's version when _tree was read; null after an action
+    private IPlaywright? _playwright;
+    private IBrowser? _browser;
     // what happened since the last action, for status and dialog (under _lock)
-    readonly List<(string Url, string Why)> _refused = [];
-    readonly List<string> _notes = [];
-    string? _lastError, _navRefused, _dialog, _answer;
-    int? _status;
-    IPage? _popup;
-    int _agentNav; // 1 while the agent's own navigation (url, back, forward, reload) has not been asked for yet
-    int _inflight, _epoch; // requests in flight that the current action started (or the page fetched since)
-    long _activity = DateTime.UtcNow.Ticks;
-    long _heldUntil; // when the operation holding the gate is past its limit
-    bool _navPending;
+    private readonly List<(string Url, string Why)> _refused = [];
+    private readonly List<string> _notes = [];
+    private string? _lastError, _navRefused, _dialog, _answer;
+    private int? _status;
+    private IPage? _popup;
+    private int _agentNav; // 1 while the agent's own navigation (url, back, forward, reload) has not been asked for yet
+    private int _inflight, _epoch; // requests in flight that the current action started (or the page fetched since)
+    private long _activity = DateTime.UtcNow.Ticks;
+    private long _heldUntil; // when the operation holding the gate is past its limit
+    private bool _navPending;
 
     /// <summary>Shows <paramref name="page"/>, a page of a browser you launched (pass <see cref="LaunchArgs"/>, and create its
     /// context with downloads off and service workers blocked). Every request of the page's browser context goes through
@@ -161,40 +169,43 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(page);
         ArgumentNullException.ThrowIfNull(options);
-        _page = page;
-        _context = page.Context;
-        _options = options;
-        _web = new WebSession(options.Policy); // checks the policy
-        _cache = new ResponseCache(options.CacheBytes);
-        _route = RouteAsync;
-        _page.Dialog += (_, d) => _ = AnswerAsync(d);
-        _page.Download += (_, d) =>
+        this._page = page;
+        this._context = page.Context;
+        this._options = options;
+        this._web = new WebSession(options.Policy); // checks the policy
+        this._cache = new ResponseCache(options.CacheBytes);
+        this._route = this.RouteAsync;
+        this._page.Dialog += (_, d) => _ = this.AnswerAsync(d);
+        this._page.Download += (_, d) =>
         {
-            Note(Msg("download", ("name", Cut(d.SuggestedFilename, 200))));
+            this.Note(Msg("download", ("name", Cut(d.SuggestedFilename, 200))));
             _ = d.CancelAsync().ContinueWith(t => _ = t.Exception, TaskScheduler.Default);
         };
-        _page.Popup += (_, p) => OnPopup(p);
-        _page.Load += (_, _) => _navPending = false;
-        _ready = InstallAsync();
+        this._page.Popup += (_, p) => this.OnPopup(p);
+        this._page.Load += (_, _) => this._navPending = false;
+        this._ready = this.InstallAsync();
     }
 
     /// <summary>Keeps only the newest window the page (or a window it opened) opened: a page that opens windows in a loop
     /// would otherwise fill the host's memory with them.</summary>
-    void OnPopup(IPage p)
+    private void OnPopup(IPage p)
     {
-        p.Popup += (_, q) => OnPopup(q);
+        p.Popup += (_, q) => this.OnPopup(q);
         IPage? old;
-        lock (_lock) { old = _popup; _popup = p; }
-        if (old != null) _ = old.CloseAsync().ContinueWith(t => _ = t.Exception, TaskScheduler.Default);
+        lock (this._lock) { old = this._popup; this._popup = p; }
+        if (old != null)
+        {
+            _ = old.CloseAsync().ContinueWith(t => _ = t.Exception, TaskScheduler.Default);
+        }
     }
 
-    async Task InstallAsync()
+    private async Task InstallAsync()
     {
-        await _context.AddInitScriptAsync(VersionJs);
-        await _context.RouteAsync("**/*", _route);
-        await _context.RouteWebSocketAsync("**", ws =>
+        await this._context.AddInitScriptAsync(VersionJs);
+        await this._context.RouteAsync("**/*", this._route);
+        await this._context.RouteWebSocketAsync("**", ws =>
         {
-            Refused(ws.Url, Msg("websocket"));
+            this.Refused(ws.Url, Msg("websocket"));
             _ = ws.CloseAsync(new() { Code = 1008, Reason = "blocked" }).ContinueWith(t => _ = t.Exception, TaskScheduler.Default);
         });
     }
@@ -213,7 +224,11 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
             });
             var source = new BrowserSource(await context.NewPageAsync(), options) { _playwright = playwright, _browser = browser };
             await source._ready.WaitAsync(cancellationToken);
-            if (url != null) await source.OpenAsync(url, cancellationToken);
+            if (url != null)
+            {
+                await source.OpenAsync(url, cancellationToken);
+            }
+
             return source;
         }
         catch
@@ -226,92 +241,148 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
     /// <summary>Loads <paramref name="url"/> (under the policy), as writing it to url does. For the host: a start page.</summary>
     public Task OpenAsync(string url, CancellationToken cancellationToken = default) => OffContext.Run(async () =>
     {
-        await _ready.WaitAsync(cancellationToken);
-        await ActAsync(() => GoAsync(url), cancellationToken);
+        await this._ready.WaitAsync(cancellationToken);
+        await this.ActAsync(() => this.GoAsync(url), cancellationToken);
     });
 
     /// <summary>The page, for the host (never shown to the agent).</summary>
-    public IPage Page => _page;
+    public IPage Page => this._page;
 
     public string Type => "browser";
-    public string Id => _options.Id;
+    public string Id => this._options.Id;
     public MountCapabilities Capabilities => MountCapabilities.Write;
     public bool Volatile => true;
 
     public async ValueTask DisposeAsync()
     {
-        _life.Cancel();
-        _cache.Clear();
+        this._life.Cancel();
+        this._cache.Clear();
         try
         {
-            if (_browser != null) await _browser.CloseAsync();
-            else await _context.UnrouteAsync("**/*", _route);
+            if (this._browser != null)
+            {
+                await this._browser.CloseAsync();
+            }
+            else
+            {
+                await this._context.UnrouteAsync("**/*", this._route);
+            }
         }
         catch (PlaywrightException) { }
-        _playwright?.Dispose();
+        this._playwright?.Dispose();
     }
 
     // ---------- the tree ----------
 
     /// <summary>The entries of a directory of the tree (name, is a directory), or null when there is no such directory.</summary>
-    static List<(string Name, bool Dir)>? Children(string path, PageTree t)
+    private static List<(string Name, bool Dir)>? Children(string path, PageTree t)
     {
-        if (path == "/") return [.. RootFiles.Select(n => (n, false)), ("elements", true), ("forms", true)];
-        if (path == "/elements") return [.. t.Elements.Select(e => (e.Dir, true))];
-        if (path == "/forms") return [.. t.Forms.Select(f => (f, true))];
+        if (path == "/")
+        {
+            return [.. s_rootFiles.Select(n => (n, false)), ("elements", true), ("forms", true)];
+        }
+
+        if (path == "/elements")
+        {
+            return [.. t.Elements.Select(e => (e.Dir, true))];
+        }
+
+        if (path == "/forms")
+        {
+            return [.. t.Forms.Select(f => (f, true))];
+        }
+
         var parts = path.Split('/');
         if (parts.Length >= 3 && parts[1] == "elements" && t.ByDir.TryGetValue(parts[2], out var e))
+        {
             return parts.Length == 3 ? [.. ElementFiles(e).Select(f => (f, f == "upload"))] : parts.Length == 4 && parts[3] == "upload" && e.File ? [] : null;
-        if (parts.Length == 3 && parts[1] == "forms" && t.Forms.Contains(parts[2])) return [("fields.json", false), ("submit", false)];
+        }
+
+        if (parts.Length == 3 && parts[1] == "forms" && t.Forms.Contains(parts[2]))
+        {
+            return [("fields.json", false), ("submit", false)];
+        }
+
         return null;
     }
 
-    static IEnumerable<string> ElementFiles(PageElement e)
+    private static IEnumerable<string> ElementFiles(PageElement e)
     {
         if (e.FileIndex != null) { yield return "role"; yield return "name"; yield return "upload"; yield break; }
-        foreach (var f in new[] { "role", "name", "description", "disabled", "focused", "click", "press" }) yield return f;
-        if (PageTree.HasValue.Contains(e.Role)) yield return "value";
-        if (PageTree.HasOptions.Contains(e.Role)) yield return "options";
-        if (PageTree.HasChecked.Contains(e.Role)) yield return "checked";
-        if (e.Role == "link") yield return "href";
+        foreach (var f in new[] { "role", "name", "description", "disabled", "focused", "click", "press" })
+        {
+            yield return f;
+        }
+
+        if (PageTree.HasValue.Contains(e.Role))
+        {
+            yield return "value";
+        }
+
+        if (PageTree.HasOptions.Contains(e.Role))
+        {
+            yield return "options";
+        }
+
+        if (PageTree.HasChecked.Contains(e.Role))
+        {
+            yield return "checked";
+        }
+
+        if (e.Role == "link")
+        {
+            yield return "href";
+        }
     }
 
-    static readonly HashSet<string> ElementWritable = ["click", "press", "value", "checked"];
+    private static readonly HashSet<string> s_elementWritable = ["click", "press", "value", "checked"];
 
     public async Task<IReadOnlyList<MountEntry>> ListAsync(string path, int maxEntries, CancellationToken cancellationToken)
     {
-        await _ready.WaitAsync(cancellationToken);
-        if (path == "/") _tree = await GatedAsync(LookAsync, 2 * _options.ActionTimeout, cancellationToken); // a listing from the top is a new look at the page
-        var kids = Children(path, _tree) ?? throw new MountSourceException(Msg("noFile"));
+        await this._ready.WaitAsync(cancellationToken);
+        if (path == "/")
+        {
+            this._tree = await this.GatedAsync(this.LookAsync, 2 * this._options.ActionTimeout, cancellationToken); // a listing from the top is a new look at the page
+        }
+
+        var kids = Children(path, this._tree) ?? throw new MountSourceException(Msg("noFile"));
         return [.. kids.Take(maxEntries).Select(k => new MountEntry(k.Name, k.Dir, k.Dir ? 0 : null))];
     }
 
     public Task<MountEntry?> StatAsync(string path, CancellationToken cancellationToken)
     {
-        if (path == "/") return Task.FromResult<MountEntry?>(new MountEntry("", true));
+        if (path == "/")
+        {
+            return Task.FromResult<MountEntry?>(new MountEntry("", true));
+        }
+
         int slash = path.LastIndexOf('/');
         var name = path[(slash + 1)..];
-        var hit = Children(slash == 0 ? "/" : path[..slash], _tree)?.FirstOrDefault(k => k.Name == name);
+        var hit = Children(slash == 0 ? "/" : path[..slash], this._tree)?.FirstOrDefault(k => k.Name == name);
         return Task.FromResult(hit is { Name: not null } k ? new MountEntry(name, k.Dir, k.Dir ? 0 : null) : null);
     }
 
     /// <summary>The tree as it is now: the last one when the page hasn't changed since it was read (no action, the same
     /// document, no change to its elements or its fields' values), else a new snapshot.</summary>
-    async Task<PageTree> LookAsync()
+    private async Task<PageTree> LookAsync()
     {
         string? version;
-        try { version = await _page.EvaluateAsync<string?>("() => typeof __topwaterVersion === 'function' ? String(__topwaterVersion()).slice(0, 100) : null").WaitAsync(TimeSpan.FromMilliseconds(ReadMs)); }
+        try { version = await this._page.EvaluateAsync<string?>("() => typeof __topwaterVersion === 'function' ? String(__topwaterVersion()).slice(0, 100) : null").WaitAsync(TimeSpan.FromMilliseconds(ReadMs)); }
         catch (Exception e) when (e is PlaywrightException or System.TimeoutException) { version = null; }
-        if (version != null && version == _treeVersion) return _tree;
-        var tree = await SnapshotAsync();
-        _treeVersion = version; // read before the snapshot, so a change made meanwhile is seen next time
+        if (version != null && version == this._treeVersion)
+        {
+            return this._tree;
+        }
+
+        var tree = await this.SnapshotAsync();
+        this._treeVersion = version; // read before the snapshot, so a change made meanwhile is seen next time
         return tree;
     }
 
     // Counts the changes to the document (elements, attributes, text) and the events that change a field's value, and adds a
     // digest of the fields' values for those a script sets without an event. Each document gets its own random id. The page
     // can see it but not replace it; were it to fool it, the tree would only be as old as the last action.
-    const string VersionJs = """
+    private const string VersionJs = """
         (() => {
           const id = Math.random().toString(36).slice(2);
           let n = 0;
@@ -332,153 +403,186 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
         """;
 
     /// <summary>Reads the page as it is now: the accessibility snapshot, its elements, the file fields and the forms.</summary>
-    async Task<PageTree> SnapshotAsync()
+    private async Task<PageTree> SnapshotAsync()
     {
         string yaml = "";
         for (int tries = 0; tries < 3; tries++)
         {
             try
             {
-                var body = _page.Locator("body");
-                if (await body.CountAsync() > 0) yaml = await body.AriaSnapshotAsync(new() { Timeout = Ms(_options.ActionTimeout) });
+                var body = this._page.Locator("body");
+                if (await body.CountAsync() > 0)
+                {
+                    yaml = await body.AriaSnapshotAsync(new() { Timeout = Ms(this._options.ActionTimeout) });
+                }
+
                 break;
             }
             catch (Exception e) when (e is PlaywrightException or TimeoutException && tries < 2) { await Task.Delay(200); } // between two documents
-            catch (Exception e) when (e is PlaywrightException or TimeoutException) { Note(Msg("loading")); }
+            catch (Exception e) when (e is PlaywrightException or TimeoutException) { this.Note(Msg("loading")); }
         }
         List<string> forms = [], files = [];
         try
         {
-            forms = [.. (await _page.Locator("form").EvaluateAllAsync<string[]>(FormNamesJs, MaxInputs)).Take(MaxInputs).Select(n => PageTree.Slug(n) is { Length: > 0 } s ? s : "form")];
-            files = [.. (await _page.Locator("input[type=file]").EvaluateAllAsync<string[]>(FileNamesJs, MaxInputs)).Take(MaxInputs).Select(l => Cut(l, 200))];
+            forms = [.. (await this._page.Locator("form").EvaluateAllAsync<string[]>(FormNamesJs, MaxInputs)).Take(MaxInputs).Select(n => PageTree.Slug(n) is { Length: > 0 } s ? s : "form")];
+            files = [.. (await this._page.Locator("input[type=file]").EvaluateAllAsync<string[]>(FileNamesJs, MaxInputs)).Take(MaxInputs).Select(l => Cut(l, 200))];
         }
         catch (PlaywrightException) { }
-        var tree = new PageTree(PageTree.Parse(yaml), _options.MaxElements) { Forms = ConnectorCommon.Unique(forms) };
+        var tree = new PageTree(PageTree.Parse(yaml), this._options.MaxElements) { Forms = ConnectorCommon.Unique(forms) };
         tree.AddFiles(files);
-        await MarkPasswordsAsync(tree);
+        await this.MarkPasswordsAsync(tree);
         return tree;
     }
 
-    const string FormNamesJs = """
+    private const string FormNamesJs = """
         (fs, max) => fs.slice(0, max).map(f => (f.getAttribute('aria-label')
           || (f.getAttribute('aria-labelledby') || '').split(/\s+/).map(i => (document.getElementById(i) || {}).innerText || '').join(' ').trim()
           || f.getAttribute('name') || f.id || '').slice(0, 200))
         """;
 
     // the text of a field's label without the text of controls inside it (a select's options)
-    const string LabelOf = """
+    private const string LabelOf = """
         const labelOf = e => { const l = e.labels && e.labels[0]; if (!l) return ''; const c = l.cloneNode(true);
           c.querySelectorAll('input,select,textarea,button').forEach(x => x.remove()); return c.textContent.trim().replace(/\s+/g, ' '); };
         """;
 
-    const string FileNamesJs = "(els, max) => { " + LabelOf + """
+    private const string FileNamesJs = "(els, max) => { " + LabelOf + """
         return els.slice(0, max).map(e => (labelOf(e) || e.getAttribute('aria-label') || e.name || e.id || '').trim().slice(0, 200)); }
         """;
 
     /// <summary>Marks the elements that are password fields, whose values are never shown.</summary>
-    async Task MarkPasswordsAsync(PageTree tree)
+    private async Task MarkPasswordsAsync(PageTree tree)
     {
         try
         {
-            var fields = _page.Locator("input[type=password]");
+            var fields = this._page.Locator("input[type=password]");
             int n = Math.Min(await fields.CountAsync(), MaxInputs);
             for (int i = 0; i < n; i++)
             {
                 var node = PageTree.Parse(await fields.Nth(i).AriaSnapshotAsync(new() { Timeout = ReadMs })).FirstOrDefault();
-                if (node == null) continue; // hidden
+                if (node == null)
+                {
+                    continue; // hidden
+                }
+
                 var same = tree.Elements.Where(e => e.Role == node.Role && e.Name == (node.Name ?? "")).ToList();
                 if (same.Count == 1) { same[0].Password = true; continue; }
-                var types = await ByRole(node.Role, node.Name ?? "").EvaluateAllAsync<string[]>("els => els.map(e => (e.type || '').toLowerCase())");
-                foreach (var e in same) if (e.Nth < types.Length && types[e.Nth] == "password") e.Password = true;
+                var types = await this.ByRole(node.Role, node.Name ?? "").EvaluateAllAsync<string[]>("els => els.map(e => (e.type || '').toLowerCase())");
+                foreach (var e in same)
+                {
+                    if (e.Nth < types.Length && types[e.Nth] == "password")
+                    {
+                        e.Password = true;
+                    }
+                }
             }
         }
         catch (Exception e) when (e is PlaywrightException or TimeoutException) { }
     }
 
-    ILocator ByRole(string role, string name) =>
-        _page.GetByRole(Enum.Parse<AriaRole>(role, ignoreCase: true), new() { Name = name, Exact = true });
+    private ILocator ByRole(string role, string name) =>
+        this._page.GetByRole(Enum.Parse<AriaRole>(role, ignoreCase: true), new() { Name = name, Exact = true });
 
-    ILocator Locate(PageElement e) => e.FileIndex is int i ? _page.Locator("input[type=file]").Nth(i) : ByRole(e.Role, e.Name).Nth(e.Nth);
+    private ILocator Locate(PageElement e) => e.FileIndex is int i ? this._page.Locator("input[type=file]").Nth(i) : this.ByRole(e.Role, e.Name).Nth(e.Nth);
 
-    async Task<ILocator> PresentAsync(PageElement e)
+    private async Task<ILocator> PresentAsync(PageElement e)
     {
-        var loc = Locate(e);
-        if (await loc.CountAsync() == 0) throw new MountSourceException(Msg("gone"));
+        var loc = this.Locate(e);
+        if (await loc.CountAsync() == 0)
+        {
+            throw new MountSourceException(Msg("gone"));
+        }
+
         return loc;
     }
 
-    ILocator Form(int index) => _page.Locator("form").Nth(index);
+    private ILocator Form(int index) => this._page.Locator("form").Nth(index);
 
     // ---------- reading ----------
 
     public async Task<byte[]> ReadAsync(string path, long maxBytes, CancellationToken cancellationToken)
     {
-        await _ready.WaitAsync(cancellationToken);
+        await this._ready.WaitAsync(cancellationToken);
         byte[] data;
-        try { data = await ReadFileAsync(path, _tree).WaitAsync(cancellationToken); }
+        try { data = await this.ReadFileAsync(path, this._tree).WaitAsync(cancellationToken); }
         catch (Exception e) when (e is PlaywrightException or System.TimeoutException) { throw new MountSourceException(Safe(e)); }
         return data.Length > maxBytes ? throw new MountSourceException(Msg("tooLarge")) : data;
     }
 
-    static byte[] Text(string s) => Encoding.UTF8.GetBytes(s.Length == 0 || s.EndsWith('\n') ? s : s + "\n");
+    private static byte[] Text(string s) => Encoding.UTF8.GetBytes(s.Length == 0 || s.EndsWith('\n') ? s : s + "\n");
 
-    async Task<byte[]> ReadFileAsync(string path, PageTree t)
+    private async Task<byte[]> ReadFileAsync(string path, PageTree t)
     {
         switch (path)
         {
-            case "/url": return Text(_page.Url);
-            case "/title": return Text(Cut(await _page.TitleAsync().WaitAsync(TimeSpan.FromMilliseconds(ReadMs)), PageTree.MaxName));
-            case "/status": return Text(await StatusAsync());
-            case "/text.md": return Text(await MarkdownAsync());
-            case "/tree.txt": return Text(t.Render(_options.MaxTextBytes));
+            case "/url": return Text(this._page.Url);
+            case "/title": return Text(Cut(await this._page.TitleAsync().WaitAsync(TimeSpan.FromMilliseconds(ReadMs)), PageTree.MaxName));
+            case "/status": return Text(await this.StatusAsync());
+            case "/text.md": return Text(await this.MarkdownAsync());
+            case "/tree.txt": return Text(t.Render(this._options.MaxTextBytes));
             case "/screenshot.png":
-                var png = await _page.ScreenshotAsync(new() { Type = ScreenshotType.Png, Timeout = Ms(_options.ActionTimeout), Animations = ScreenshotAnimations.Disabled });
-                return png.Length > _options.MaxScreenshotBytes ? throw new MountSourceException(Msg("tooLarge")) : png;
+                var png = await this._page.ScreenshotAsync(new() { Type = ScreenshotType.Png, Timeout = Ms(this._options.ActionTimeout), Animations = ScreenshotAnimations.Disabled });
+                return png.Length > this._options.MaxScreenshotBytes ? throw new MountSourceException(Msg("tooLarge")) : png;
             case "/dialog":
-                lock (_lock) return Text((_dialog ?? "") + (_answer != null ? $"next: {_answer}\n" : ""));
+                lock (this._lock)
+                {
+                    return Text((this._dialog ?? "") + (this._answer != null ? $"next: {this._answer}\n" : ""));
+                }
+
             case "/back" or "/forward" or "/reload": return [];
         }
         var parts = path.Split('/');
         if (parts.Length == 4 && parts[1] == "elements" && t.ByDir.TryGetValue(parts[2], out var e) && ElementFiles(e).Contains(parts[3]))
-            return Text(await ElementFileAsync(e, parts[3]));
+        {
+            return Text(await this.ElementFileAsync(e, parts[3]));
+        }
+
         if (parts.Length == 4 && parts[1] == "forms" && t.Forms.IndexOf(parts[2]) is >= 0 and var form)
         {
-            if (parts[3] == "submit") return [];
+            if (parts[3] == "submit")
+            {
+                return [];
+            }
+
             if (parts[3] == "fields.json")
             {
                 var o = new JsonObject();
-                foreach (var f in await FieldsAsync(form)) o[f.Key] = f.Value.ValueKind == JsonValueKind.True ? true : f.Value.ValueKind == JsonValueKind.False ? false : Cut(f.Value.ToString(), _options.MaxValueLength);
+                foreach (var f in await this.FieldsAsync(form))
+                {
+                    o[f.Key] = f.Value.ValueKind == JsonValueKind.True ? true : f.Value.ValueKind == JsonValueKind.False ? false : Cut(f.Value.ToString(), this._options.MaxValueLength);
+                }
+
                 return Text(o.ToJsonString(new JsonSerializerOptions(PageTree.Json.Options) { WriteIndented = true }));
             }
         }
         throw new MountSourceException(Msg("noFile"));
     }
 
-    async Task<string> ElementFileAsync(PageElement e, string file)
+    private async Task<string> ElementFileAsync(PageElement e, string file)
     {
         switch (file)
         {
             case "role": return e.Role;
             case "name": return e.Name;
             case "click" or "press" or "upload": return "";
-            case "disabled": return await Locate(e).IsDisabledAsync(new() { Timeout = ReadMs }) ? "1" : "0";
+            case "disabled": return await this.Locate(e).IsDisabledAsync(new() { Timeout = ReadMs }) ? "1" : "0";
         }
-        var info = await Locate(e).EvaluateAsync<JsonElement>(InfoJs, _options.MaxValueLength, new() { Timeout = ReadMs });
+        var info = await this.Locate(e).EvaluateAsync<JsonElement>(InfoJs, this._options.MaxValueLength, new() { Timeout = ReadMs });
         // the limits are applied here again: the script runs beside the page's, which can replace what it calls (String.prototype.slice)
         return Cut(file switch
         {
             "options" => string.Join("\n", info.GetProperty("options") is { ValueKind: JsonValueKind.Array } a
-                ? a.EnumerateArray().Select(x => x.GetString() ?? "") : _tree.OptionsOf(e.Node)),
+                ? a.EnumerateArray().Select(x => x.GetString() ?? "") : this._tree.OptionsOf(e.Node)),
             "checked" => info.GetProperty("checked").GetBoolean() ? "1" : "0",
             "focused" => info.GetProperty("focused").GetBoolean() ? "1" : "0",
             "value" => (e.Password && info.GetProperty("value").GetString() is { Length: > 0 }) ? "********" : info.GetProperty("value").GetString() ?? "",
             "href" => info.GetProperty("href").GetString() ?? "",
             _ => info.GetProperty("description").GetString() ?? "",
-        }, _options.MaxValueLength);
+        }, this._options.MaxValueLength);
     }
 
     // what an element says about itself, in one call
-    const string InfoJs = """
+    private const string InfoJs = """
         (e, max) => {
           const t = (e.type || '').toLowerCase(), role = e.getAttribute('role');
           let value;
@@ -500,41 +604,56 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
         }
         """;
 
-    async Task<string> StatusAsync()
+    private async Task<string> StatusAsync()
     {
         string state;
-        try { state = await _page.EvaluateAsync<string>("() => document.readyState").WaitAsync(TimeSpan.FromMilliseconds(ReadMs)); }
+        try { state = await this._page.EvaluateAsync<string>("() => document.readyState").WaitAsync(TimeSpan.FromMilliseconds(ReadMs)); }
         catch (Exception e) when (e is PlaywrightException or System.TimeoutException) { state = "busy"; }
         var sb = new StringBuilder();
-        lock (_lock)
+        lock (this._lock)
         {
-            sb.Append("http: ").Append(_status?.ToString(CultureInfo.InvariantCulture) ?? "-").Append('\n');
+            sb.Append("http: ").Append(this._status?.ToString(CultureInfo.InvariantCulture) ?? "-").Append('\n');
             sb.Append("state: ").Append(state).Append('\n');
-            sb.Append("last: ").Append(_lastError ?? "ok").Append('\n');
-            foreach (var n in _notes) sb.Append("note: ").Append(n).Append('\n');
-            foreach (var (url, why) in _refused) sb.Append("refused: ").Append(url).Append(": ").Append(why).Append('\n');
+            sb.Append("last: ").Append(this._lastError ?? "ok").Append('\n');
+            foreach (var n in this._notes)
+            {
+                sb.Append("note: ").Append(n).Append('\n');
+            }
+
+            foreach (var (url, why) in this._refused)
+            {
+                sb.Append("refused: ").Append(url).Append(": ").Append(why).Append('\n');
+            }
         }
         return sb.ToString();
     }
 
-    async Task<string> MarkdownAsync()
+    private async Task<string> MarkdownAsync()
     {
-        var html = await _page.EvaluateAsync<string>(PageHtmlJs, MaxHtmlChars).WaitAsync(_options.ActionTimeout);
+        var html = await this._page.EvaluateAsync<string>(PageHtmlJs, MaxHtmlChars).WaitAsync(this._options.ActionTimeout);
         html = Cut(html, MaxHtmlChars);
         string md;
         try { md = MarkdownConverter.ToMarkdown(Encoding.UTF8.GetBytes(html), "page.html"); }
         catch (ShellException) { md = ""; }
         var bytes = Encoding.UTF8.GetBytes(md);
-        if (bytes.Length <= _options.MaxTextBytes) return md;
-        int n = _options.MaxTextBytes;
-        while (n > 0 && (bytes[n] & 0xC0) == 0x80) n--;
+        if (bytes.Length <= this._options.MaxTextBytes)
+        {
+            return md;
+        }
+
+        int n = this._options.MaxTextBytes;
+        while (n > 0 && (bytes[n] & 0xC0) == 0x80)
+        {
+            n--;
+        }
+
         return Encoding.UTF8.GetString(bytes, 0, n) + "\n[the rest of the page is left out]\n";
     }
 
     // the page as HTML for text.md with only what the converter reads: no script, style, svg, head or nav (it skips those), and
     // of the attributes only href, src, alt and start, minus inline data (base64 images) and script links. A big page's HTML
     // is mostly what this leaves out.
-    const string PageHtmlJs = """
+    private const string PageHtmlJs = """
         max => {
           const skip = new Set(['script', 'style', 'noscript', 'template', 'head', 'nav', 'svg', 'iframe']), keep = ['href', 'src', 'alt', 'start'];
           const empty = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);
@@ -559,15 +678,15 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
 
     /// <summary>A form's fields as the page shows them: the label (made unique), the index among the form's inputs, the type, the
     /// value (a password's hidden).</summary>
-    async Task<List<(string Key, int Index, string Type, JsonElement Value)>> FieldsAsync(int form)
+    private async Task<List<(string Key, int Index, string Type, JsonElement Value)>> FieldsAsync(int form)
     {
-        var raw = await Form(form).EvaluateAsync<JsonElement>(FieldsJs, _options.MaxValueLength, new() { Timeout = ReadMs });
+        var raw = await this.Form(form).EvaluateAsync<JsonElement>(FieldsJs, this._options.MaxValueLength, new() { Timeout = ReadMs });
         var items = raw.EnumerateArray().Take(500).ToList();
         var keys = ConnectorCommon.Unique(items.Select(i => i.GetProperty("label").GetString() is { Length: > 0 } l ? Cut(l, 200) : "field"));
         return [.. items.Select((i, k) => (keys[k], i.GetProperty("k").GetInt32(), i.GetProperty("type").GetString() ?? "", i.GetProperty("v")))];
     }
 
-    const string FieldsJs = "(f, max) => { " + LabelOf + """
+    private const string FieldsJs = "(f, max) => { " + LabelOf + """
           const out = [];
           Array.from(f.querySelectorAll('input,select,textarea')).forEach((e, k) => {
             const t = e.tagName === 'SELECT' ? 'select' : e.tagName === 'TEXTAREA' ? 'textarea' : (e.type || 'text').toLowerCase();
@@ -589,8 +708,8 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
 
     public async Task<string> WriteAsync(string path, byte[] data, string? expectedVersion, CancellationToken cancellationToken)
     {
-        await _ready.WaitAsync(cancellationToken);
-        var t = _tree;
+        await this._ready.WaitAsync(cancellationToken);
+        var t = this._tree;
         var parts = path.Split('/');
         var text = Encoding.UTF8.GetString(data);
         var line = text.TrimEnd('\n', '\r');
@@ -599,39 +718,56 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
         string[] writable = [];
         if (parts.Length == 2)
         {
-            (dir, writable) = ("/", RootWritable);
+            (dir, writable) = ("/", s_rootWritable);
             action = parts[1] switch
             {
-                "url" => () => GoAsync(line),
-                "back" => async () => { _agentNav = 1; if (await _page.GoBackAsync(new() { WaitUntil = WaitUntilState.Commit, Timeout = Ms(_options.ActionTimeout) }) == null) Note(Msg("noBack")); },
-                "forward" => async () => { _agentNav = 1; if (await _page.GoForwardAsync(new() { WaitUntil = WaitUntilState.Commit, Timeout = Ms(_options.ActionTimeout) }) == null) Note(Msg("noForward")); },
-                "reload" => () => { _agentNav = 1; return _page.ReloadAsync(new() { WaitUntil = WaitUntilState.Commit, Timeout = Ms(_options.ActionTimeout) }); },
+                "url" => () => this.GoAsync(line),
+                "back" => async () => { this._agentNav = 1; if (await this._page.GoBackAsync(new() { WaitUntil = WaitUntilState.Commit, Timeout = Ms(this._options.ActionTimeout) }) == null) { this.Note(Msg("noBack")); } }
+                ,
+                "forward" => async () => { this._agentNav = 1; if (await this._page.GoForwardAsync(new() { WaitUntil = WaitUntilState.Commit, Timeout = Ms(this._options.ActionTimeout) }) == null) { this.Note(Msg("noForward")); } }
+                ,
+                "reload" => () => { this._agentNav = 1; return this._page.ReloadAsync(new() { WaitUntil = WaitUntilState.Commit, Timeout = Ms(this._options.ActionTimeout) }); }
+                ,
                 _ => null,
             };
             if (parts[1] == "dialog")
             {
-                if (line is not ("accept" or "dismiss") && !line.StartsWith("accept ", StringComparison.Ordinal)) throw new MountSourceException(Msg("dialogWord"));
-                lock (_lock) _answer = Cut(line, _options.MaxValueLength);
+                if (line is not ("accept" or "dismiss") && !line.StartsWith("accept ", StringComparison.Ordinal))
+                {
+                    throw new MountSourceException(Msg("dialogWord"));
+                }
+
+                lock (this._lock)
+                {
+                    this._answer = Cut(line, this._options.MaxValueLength);
+                }
+
                 return "";
             }
         }
         else if (parts.Length >= 4 && parts[1] == "elements" && t.ByDir.TryGetValue(parts[2], out var e))
         {
-            (dir, writable) = ($"elements/{e.Dir}", [.. ElementFiles(e).Where(ElementWritable.Contains), .. e.File ? ["upload/"] : Array.Empty<string>()]);
-            if (parts.Length == 5 && parts[3] == "upload" && e.File) action = () => UploadAsync(e, parts[4], data);
-            else if (parts.Length == 4 && ElementFiles(e).Contains(parts[3])) action = parts[3] switch
+            (dir, writable) = ($"elements/{e.Dir}", [.. ElementFiles(e).Where(s_elementWritable.Contains), .. e.File ? ["upload/"] : Array.Empty<string>()]);
+            if (parts.Length == 5 && parts[3] == "upload" && e.File)
             {
-                "click" => async () => await (await PresentAsync(e)).ClickAsync(new() { Timeout = Ms(_options.ActionTimeout) }),
-                "value" => () => SetValueAsync(e, text.EndsWith('\n') ? text[..^1] : text),
-                "checked" => async () => await (await PresentAsync(e)).SetCheckedAsync(Bool(line) ?? throw new MountSourceException(Msg("checkedWord")), new() { Timeout = Ms(_options.ActionTimeout) }),
-                "press" => () => PressAsync(e, line),
-                _ => null,
-            };
+                action = () => this.UploadAsync(e, parts[4], data);
+            }
+            else if (parts.Length == 4 && ElementFiles(e).Contains(parts[3]))
+            {
+                action = parts[3] switch
+                {
+                    "click" => async () => await (await this.PresentAsync(e)).ClickAsync(new() { Timeout = Ms(this._options.ActionTimeout) }),
+                    "value" => () => this.SetValueAsync(e, text.EndsWith('\n') ? text[..^1] : text),
+                    "checked" => async () => await (await this.PresentAsync(e)).SetCheckedAsync(Bool(line) ?? throw new MountSourceException(Msg("checkedWord")), new() { Timeout = Ms(this._options.ActionTimeout) }),
+                    "press" => () => this.PressAsync(e, line),
+                    _ => null,
+                };
+            }
         }
         else if (parts.Length == 4 && parts[1] == "forms" && t.Forms.IndexOf(parts[2]) is >= 0 and var form)
         {
             (dir, writable) = ($"forms/{parts[2]}", ["fields.json", "submit"]);
-            action = parts[3] switch { "fields.json" => () => FillAsync(form, data), "submit" => () => SubmitAsync(form), _ => null };
+            action = parts[3] switch { "fields.json" => () => this.FillAsync(form, data), "submit" => () => this.SubmitAsync(form), _ => null };
         }
         if (action == null)
         {
@@ -639,93 +775,131 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
             bool exists = dir != null && Children(slash == 0 ? "/" : path[..slash], t)?.Any(k => k.Name == parts[^1]) == true;
             throw new MountSourceException(exists ? Msg("readOnly", ("file", parts[^1]), ("writable", string.Join(", ", writable))) : Msg("noFile"));
         }
-        await ActAsync(action, cancellationToken);
+        await this.ActAsync(action, cancellationToken);
         return "";
     }
 
     /// <summary>Does one action, then waits for the page to settle: its requests stop (a navigation it started loads) within
     /// the time limits, and a window it opened is shown here instead. Errors become text the agent may see.</summary>
-    async Task ActAsync(Func<Task> action, CancellationToken cancellationToken) => await GatedAsync(async () =>
+    private async Task ActAsync(Func<Task> action, CancellationToken cancellationToken) => await this.GatedAsync(async () =>
     {
-        lock (_lock) { _refused.Clear(); _notes.Clear(); _lastError = _navRefused = null; _epoch++; _inflight = 0; _navPending = false; _agentNav = 0; }
-        _treeVersion = null; // the next look reads the page again, whatever its version says
-        _web.BeginCall(); // the policy's per-call request limit counts one action
+        lock (this._lock) { this._refused.Clear(); this._notes.Clear(); this._lastError = this._navRefused = null; this._epoch++; this._inflight = 0; this._navPending = false; this._agentNav = 0; }
+        this._treeVersion = null; // the next look reads the page again, whatever its version says
+        this._web.BeginCall(); // the policy's per-call request limit counts one action
         try
         {
             await action();
-            _agentNav = 0;
-            await SettleAsync();
-            await PopupAsync();
+            this._agentNav = 0;
+            await this.SettleAsync();
+            await this.PopupAsync();
         }
         catch (Exception e) when (e is PlaywrightException or System.TimeoutException or MountSourceException)
         {
             var why = e is MountSourceException m ? m.Message : Safe(e);
-            lock (_lock) { why = _navRefused ?? why; _lastError = why; }
+            lock (this._lock) { why = this._navRefused ?? why; this._lastError = why; }
             throw new MountSourceException(why);
         }
         return true;
-    }, 3 * _options.ActionTimeout + 2 * _options.SettleTimeout, cancellationToken); // the action, its settling and a window's page
+    }, 3 * this._options.ActionTimeout + 2 * this._options.SettleTimeout, cancellationToken); // the action, its settling and a window's page
 
-    async Task SettleAsync()
+    private async Task SettleAsync()
     {
         var start = DateTime.UtcNow;
         await Task.Delay(100); // a submit or a script schedules its request a moment later
         while (true)
         {
             var now = DateTime.UtcNow;
-            bool quiet = Interlocked.CompareExchange(ref _inflight, 0, 0) == 0 && now - new DateTime(Interlocked.Read(ref _activity), DateTimeKind.Utc) >= Quiet && !_navPending;
-            if (quiet) return;
-            if (now - start >= (_navPending ? _options.ActionTimeout : _options.SettleTimeout)) { if (_navPending) Note(Msg("loading")); return; }
+            bool quiet = Interlocked.CompareExchange(ref this._inflight, 0, 0) == 0 && now - new DateTime(Interlocked.Read(ref this._activity), DateTimeKind.Utc) >= s_quiet && !this._navPending;
+            if (quiet)
+            {
+                return;
+            }
+
+            if (now - start >= (this._navPending ? this._options.ActionTimeout : this._options.SettleTimeout)) { if (this._navPending) { this.Note(Msg("loading")); } return; }
             await Task.Delay(50);
         }
     }
 
-    async Task PopupAsync()
+    private async Task PopupAsync()
     {
         IPage? popup;
-        lock (_lock) { popup = _popup; _popup = null; }
-        if (popup == null) return;
-        try { await popup.WaitForLoadStateAsync(LoadState.DOMContentLoaded, new() { Timeout = Ms(_options.SettleTimeout) }); }
+        lock (this._lock) { popup = this._popup; this._popup = null; }
+        if (popup == null)
+        {
+            return;
+        }
+
+        try { await popup.WaitForLoadStateAsync(LoadState.DOMContentLoaded, new() { Timeout = Ms(this._options.SettleTimeout) }); }
         catch (Exception e) when (e is PlaywrightException or TimeoutException) { }
         var url = popup.Url;
         try { await popup.CloseAsync(); } catch (PlaywrightException) { }
-        if (!url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) return;
-        Note(Msg("popup", ("url", Cut(url, 300))));
-        await GoAsync(url, agent: false);
-        await SettleAsync();
+        if (!url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        this.Note(Msg("popup", ("url", Cut(url, 300))));
+        await this.GoAsync(url, agent: false);
+        await this.SettleAsync();
     }
 
-    async Task GoAsync(string url, bool agent = true)
+    private async Task GoAsync(string url, bool agent = true)
     {
-        if (!url.Contains("://", StringComparison.Ordinal)) throw new MountSourceException(Msg("fullUrl"));
+        if (!url.Contains("://", StringComparison.Ordinal))
+        {
+            throw new MountSourceException(Msg("fullUrl"));
+        }
+
         try { WebUrl.Parse(url); }
         catch (WebFailure f) { throw new MountSourceException(Why(f)); }
-        _agentNav = agent ? 1 : 0;
-        await _page.GotoAsync(url, new() { WaitUntil = WaitUntilState.Commit, Timeout = Ms(_options.ActionTimeout) });
+        this._agentNav = agent ? 1 : 0;
+        await this._page.GotoAsync(url, new() { WaitUntil = WaitUntilState.Commit, Timeout = Ms(this._options.ActionTimeout) });
     }
 
-    async Task SetValueAsync(PageElement e, string value)
+    private async Task SetValueAsync(PageElement e, string value)
     {
-        if (value.Length > _options.MaxValueLength) throw new MountSourceException(Msg("tooLong", ("limit", _options.MaxValueLength)));
-        var loc = await PresentAsync(e);
+        if (value.Length > this._options.MaxValueLength)
+        {
+            throw new MountSourceException(Msg("tooLong", ("limit", this._options.MaxValueLength)));
+        }
+
+        var loc = await this.PresentAsync(e);
         var kind = await loc.EvaluateAsync<string>("e => [e.tagName, (e.type || '').toLowerCase(), e.isContentEditable ? 'editable' : ''].join(' ')", null, new() { Timeout = ReadMs });
         var k = kind.Split(' ');
-        if (k[0] == "SELECT") await SelectAsync(loc, value);
-        else if (k[1] == "file") throw new MountSourceException(Msg("useUpload", ("dir", e.Dir)));
+        if (k[0] == "SELECT")
+        {
+            await this.SelectAsync(loc, value);
+        }
+        else if (k[1] == "file")
+        {
+            throw new MountSourceException(Msg("useUpload", ("dir", e.Dir)));
+        }
         else if (k[1] == "range")
+        {
             await loc.EvaluateAsync("(e, v) => { e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); }", value);
-        else if (k[0] is "INPUT" or "TEXTAREA" || k[2] == "editable") await loc.FillAsync(value, new() { Timeout = Ms(_options.ActionTimeout) });
+        }
+        else if (k[0] is "INPUT" or "TEXTAREA" || k[2] == "editable")
+        {
+            await loc.FillAsync(value, new() { Timeout = Ms(this._options.ActionTimeout) });
+        }
         else if (e.Role == "listbox")
         {
             var option = loc.GetByRole(AriaRole.Option, new() { Name = value, Exact = true });
-            if (await option.CountAsync() == 0) throw new MountSourceException(Msg("noOption", ("value", Cut(value, 100)), ("options", Cut(string.Join(", ", _tree.OptionsOf(e.Node)), 300))));
-            await option.First.ClickAsync(new() { Timeout = Ms(_options.ActionTimeout) });
+            if (await option.CountAsync() == 0)
+            {
+                throw new MountSourceException(Msg("noOption", ("value", Cut(value, 100)), ("options", Cut(string.Join(", ", this._tree.OptionsOf(e.Node)), 300))));
+            }
+
+            await option.First.ClickAsync(new() { Timeout = Ms(this._options.ActionTimeout) });
         }
-        else throw new MountSourceException(Msg("noText"));
+        else
+        {
+            throw new MountSourceException(Msg("noText"));
+        }
     }
 
     /// <summary>Chooses options of a select by label (or value), one a line; an unknown one is refused before anything changes.</summary>
-    async Task SelectAsync(ILocator select, string value)
+    private async Task SelectAsync(ILocator select, string value)
     {
         var options = await select.EvaluateAsync<string[][]>("e => Array.from(e.options).map(o => [o.label, o.value])", null, new() { Timeout = ReadMs });
         var chosen = new List<SelectOptionValue>();
@@ -735,85 +909,145 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
                 ?? throw new MountSourceException(Msg("noOption", ("value", Cut(want, 100)), ("options", Cut(string.Join(", ", options.Select(o => o[0])), 300))));
             chosen.Add(new SelectOptionValue { Value = hit[1] });
         }
-        await select.SelectOptionAsync(chosen, new() { Timeout = Ms(_options.ActionTimeout) });
+        await select.SelectOptionAsync(chosen, new() { Timeout = Ms(this._options.ActionTimeout) });
     }
 
-    async Task PressAsync(PageElement e, string keys)
+    private async Task PressAsync(PageElement e, string keys)
     {
         var list = keys.Split('\n', StringSplitOptions.RemoveEmptyEntries);
         foreach (var key in list)
+        {
             if (key.Length is 0 or > 40 || list.Length > 20 || key.Any(c => char.IsControl(c)) || (key.Length > 1 && key.Contains(' ')))
+            {
                 throw new MountSourceException(Msg("key", ("key", Cut(key, 40))));
-        var loc = await PresentAsync(e);
-        foreach (var key in list) await loc.PressAsync(key, new() { Timeout = Ms(_options.ActionTimeout) });
+            }
+        }
+
+        var loc = await this.PresentAsync(e);
+        foreach (var key in list)
+        {
+            await loc.PressAsync(key, new() { Timeout = Ms(this._options.ActionTimeout) });
+        }
     }
 
-    async Task UploadAsync(PageElement e, string name, byte[] data)
+    private async Task UploadAsync(PageElement e, string name, byte[] data)
     {
-        if (data.Length > _options.MaxUploadBytes) throw new MountSourceException(Msg("uploadTooLarge", ("limit", _options.MaxUploadBytes)));
-        var loc = await PresentAsync(e);
+        if (data.Length > this._options.MaxUploadBytes)
+        {
+            throw new MountSourceException(Msg("uploadTooLarge", ("limit", this._options.MaxUploadBytes)));
+        }
+
+        var loc = await this.PresentAsync(e);
         // shortcut: each file written replaces the one before, so a multiple-file field gets the last; collect them when asked for
-        await loc.SetInputFilesAsync(new FilePayload { Name = name, MimeType = Mime(name), Buffer = data }, new() { Timeout = Ms(_options.ActionTimeout) });
+        await loc.SetInputFilesAsync(new FilePayload { Name = name, MimeType = Mime(name), Buffer = data }, new() { Timeout = Ms(this._options.ActionTimeout) });
     }
 
-    static string Mime(string name) => Path.GetExtension(name).ToLowerInvariant() switch
+    private static string Mime(string name) => Path.GetExtension(name).ToLowerInvariant() switch
     {
-        ".txt" or ".md" => "text/plain", ".csv" => "text/csv", ".json" => "application/json", ".html" or ".htm" => "text/html",
-        ".pdf" => "application/pdf", ".png" => "image/png", ".jpg" or ".jpeg" => "image/jpeg", ".gif" => "image/gif", ".zip" => "application/zip",
+        ".txt" or ".md" => "text/plain",
+        ".csv" => "text/csv",
+        ".json" => "application/json",
+        ".html" or ".htm" => "text/html",
+        ".pdf" => "application/pdf",
+        ".png" => "image/png",
+        ".jpg" or ".jpeg" => "image/jpeg",
+        ".gif" => "image/gif",
+        ".zip" => "application/zip",
         _ => "application/octet-stream",
     };
 
     /// <summary>Fills a form from a JSON object of field labels and values; every name is checked before anything is filled.</summary>
-    async Task FillAsync(int form, byte[] data)
+    private async Task FillAsync(int form, byte[] data)
     {
-        if (data.Length > MaxFieldsJson) throw new MountSourceException(Msg("fieldsJson"));
+        if (data.Length > MaxFieldsJson)
+        {
+            throw new MountSourceException(Msg("fieldsJson"));
+        }
+
         JsonObject values;
         try { values = JsonNode.Parse(data, documentOptions: new() { MaxDepth = 8 }) as JsonObject ?? throw new MountSourceException(Msg("fieldsJson")); }
         catch (JsonException) { throw new MountSourceException(Msg("fieldsJson")); }
-        var fields = await FieldsAsync(form);
+        var fields = await this.FieldsAsync(form);
         var todo = new List<((string Key, int Index, string Type, JsonElement Value) Field, JsonNode? Value)>();
         foreach (var (key, value) in values)
         {
             var f = fields.FirstOrDefault(x => x.Key == key);
-            if (f.Key == null) f = fields.FirstOrDefault(x => x.Key.Equals(key, StringComparison.OrdinalIgnoreCase)); // "Password" for a field labelled "password"
-            if (f.Key == null) throw new MountSourceException(Msg("noField", ("field", Cut(key, 100)), ("fields", Cut(string.Join(", ", fields.Select(x => x.Key)), 300))));
-            if (f.Type == "file") throw new MountSourceException(Msg("useUpload", ("dir", "file-...")));
+            if (f.Key == null)
+            {
+                f = fields.FirstOrDefault(x => x.Key.Equals(key, StringComparison.OrdinalIgnoreCase)); // "Password" for a field labelled "password"
+            }
+
+            if (f.Key == null)
+            {
+                throw new MountSourceException(Msg("noField", ("field", Cut(key, 100)), ("fields", Cut(string.Join(", ", fields.Select(x => x.Key)), 300))));
+            }
+
+            if (f.Type == "file")
+            {
+                throw new MountSourceException(Msg("useUpload", ("dir", "file-...")));
+            }
+
             todo.Add((f, value));
         }
         foreach (var (f, value) in todo)
         {
-            var loc = Form(form).Locator("input,select,textarea").Nth(f.Index);
+            var loc = this.Form(form).Locator("input,select,textarea").Nth(f.Index);
             var s = value is JsonValue v && v.GetValueKind() == JsonValueKind.String ? v.GetValue<string>() : value?.ToJsonString() ?? "";
             if (f.Type is "checkbox" or "radio")
-                await loc.SetCheckedAsync(Bool(s) ?? throw new MountSourceException(Msg("fieldBool", ("field", Cut(f.Key, 100)))), new() { Timeout = Ms(_options.ActionTimeout) });
-            else if (f.Type == "select") await SelectAsync(loc, s);
-            else if (s.Length > _options.MaxValueLength) throw new MountSourceException(Msg("tooLong", ("limit", _options.MaxValueLength)));
-            else await loc.FillAsync(s, new() { Timeout = Ms(_options.ActionTimeout) });
+            {
+                await loc.SetCheckedAsync(Bool(s) ?? throw new MountSourceException(Msg("fieldBool", ("field", Cut(f.Key, 100)))), new() { Timeout = Ms(this._options.ActionTimeout) });
+            }
+            else if (f.Type == "select")
+            {
+                await this.SelectAsync(loc, s);
+            }
+            else if (s.Length > this._options.MaxValueLength)
+            {
+                throw new MountSourceException(Msg("tooLong", ("limit", this._options.MaxValueLength)));
+            }
+            else
+            {
+                await loc.FillAsync(s, new() { Timeout = Ms(this._options.ActionTimeout) });
+            }
         }
     }
 
-    async Task SubmitAsync(int form)
+    private async Task SubmitAsync(int form)
     {
-        var problems = await Form(form).EvaluateAsync<string[]>("f => { " + LabelOf + """
+        var problems = await this.Form(form).EvaluateAsync<string[]>("f => { " + LabelOf + """
             return Array.from(f.elements).filter(e => e.willValidate && !e.checkValidity()).slice(0, 10)
               .map(e => (labelOf(e) || e.getAttribute('aria-label') || e.name || e.type).trim() + ': ' + e.validationMessage); }
             """, null, new() { Timeout = ReadMs });
-        if (problems.Length > 0) throw new MountSourceException(Msg("incomplete", ("problems", Cut(string.Join("; ", problems), 500))));
-        await Form(form).EvaluateAsync("f => f.requestSubmit ? f.requestSubmit() : f.submit()", null, new() { Timeout = Ms(_options.ActionTimeout) });
+        if (problems.Length > 0)
+        {
+            throw new MountSourceException(Msg("incomplete", ("problems", Cut(string.Join("; ", problems), 500))));
+        }
+
+        await this.Form(form).EvaluateAsync("f => f.requestSubmit ? f.requestSubmit() : f.submit()", null, new() { Timeout = Ms(this._options.ActionTimeout) });
     }
 
-    static bool? Bool(string s) => s.Trim().ToLowerInvariant() switch { "1" or "true" or "on" or "yes" => true, "0" or "false" or "off" or "no" or "" => false, _ => null };
+    private static bool? Bool(string s) => s.Trim().ToLowerInvariant() switch { "1" or "true" or "on" or "yes" => true, "0" or "false" or "off" or "no" or "" => false, _ => null };
 
-    async Task AnswerAsync(IDialog d)
+    private async Task AnswerAsync(IDialog d)
     {
         string? answer;
-        lock (_lock) { answer = _answer; _answer = null; }
+        lock (this._lock) { answer = this._answer; this._answer = null; }
         bool accept = d.Type == "beforeunload" || answer?.StartsWith("accept", StringComparison.Ordinal) == true; // leaving a page is never held up
-        lock (_lock) _dialog = $"{d.Type}: {Cut(d.Message, 1000)}\n{(accept ? "accepted" : "dismissed")}\n";
+        lock (this._lock)
+        {
+            this._dialog = $"{d.Type}: {Cut(d.Message, 1000)}\n{(accept ? "accepted" : "dismissed")}\n";
+        }
+
         try
         {
-            if (accept) await d.AcceptAsync(answer is { Length: > 7 } ? answer[7..] : null);
-            else await d.DismissAsync();
+            if (accept)
+            {
+                await d.AcceptAsync(answer is { Length: > 7 } ? answer[7..] : null);
+            }
+            else
+            {
+                await d.DismissAsync();
+            }
         }
         catch (PlaywrightException) { }
     }
@@ -823,84 +1057,114 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
     /// <summary>Every request of the browser context: checked and sent by Topwater's web session (the policy, its limits, the
     /// connection pinned to an address it checked), and the answer handed to the browser. A refused request is aborted and
     /// shown in status.</summary>
-    async Task RouteAsync(IRoute route)
+    private async Task RouteAsync(IRoute route)
     {
         var req = route.Request;
-        if (!req.IsNavigationRequest && _options.SkippedResourceTypes.Contains(req.ResourceType))
+        if (!req.IsNavigationRequest && this._options.SkippedResourceTypes.Contains(req.ResourceType))
         {
             // answered here, not refused: nothing is sent or counted, and status doesn't list it
             try
             {
-                if (req.ResourceType == "image") await route.FulfillAsync(new() { Status = 200, ContentType = "image/gif", BodyBytes = BlankGif });
-                else await route.AbortAsync("blockedbyclient");
+                if (req.ResourceType == "image")
+                {
+                    await route.FulfillAsync(new() { Status = 200, ContentType = "image/gif", BodyBytes = s_blankGif });
+                }
+                else
+                {
+                    await route.AbortAsync("blockedbyclient");
+                }
             }
             catch (PlaywrightException) { }
             return;
         }
         bool nav = req.IsNavigationRequest, main = false;
-        try { main = nav && req.Frame == _page.MainFrame; } catch (PlaywrightException) { }
-        int epoch = _epoch;
-        Interlocked.Increment(ref _inflight);
-        Interlocked.Exchange(ref _activity, DateTime.UtcNow.Ticks);
-        if (main) _navPending = true;
+        try { main = nav && req.Frame == this._page.MainFrame; } catch (PlaywrightException) { }
+        int epoch = this._epoch;
+        Interlocked.Increment(ref this._inflight);
+        Interlocked.Exchange(ref this._activity, DateTime.UtcNow.Ticks);
+        if (main)
+        {
+            this._navPending = true;
+        }
+
         try
         {
             WebUrl url;
             try { url = WebUrl.Parse(req.Url); }
-            catch (WebFailure f) { await RefuseAsync(route, req.Url, Why(f), main, "blockedbyclient"); return; }
+            catch (WebFailure f) { await this.RefuseAsync(route, req.Url, Why(f), main, "blockedbyclient"); return; }
             var headers = new List<KeyValuePair<string, string>>();
             foreach (var (k, v) in await req.AllHeadersAsync())
-                if (!k.StartsWith(':') && !DroppedRequestHeaders.Contains(k)) headers.Add(new(k, v));
+            {
+                if (!k.StartsWith(':') && !s_droppedRequestHeaders.Contains(k))
+                {
+                    headers.Add(new(k, v));
+                }
+            }
+
             headers.Add(new("accept-encoding", "gzip, deflate")); // the encodings decoded below, within the policy's size limit
             // a script, style or image anyone may keep is served from the cache, after the policy's check, without a request;
             // nothing that a cookie or the policy's credential could have made personal is kept
-            string? cacheKey = !nav && req.Method == "GET" && ResponseCache.Types.Contains(req.ResourceType) && _web.CredentialFor(url) == null
+            string? cacheKey = !nav && req.Method == "GET" && ResponseCache.Types.Contains(req.ResourceType) && this._web.CredentialFor(url) == null
                 && !headers.Any(h => h.Key.Equals("cookie", StringComparison.OrdinalIgnoreCase) || h.Key.Equals("authorization", StringComparison.OrdinalIgnoreCase))
                 ? url.ToString() : null;
             if (cacheKey != null)
             {
-                try { _web.Check(url, req.Method); }
-                catch (WebFailure f) { await RefuseAsync(route, req.Url, Why(f), main, Code(f)); return; }
-                if (_cache.Get(cacheKey) is { } hit) { await route.FulfillAsync(new() { Status = hit.Status, Headers = hit.Headers, BodyBytes = hit.Body }); return; }
+                try { this._web.Check(url, req.Method); }
+                catch (WebFailure f) { await this.RefuseAsync(route, req.Url, Why(f), main, Code(f)); return; }
+                if (this._cache.Get(cacheKey) is { } hit) { await route.FulfillAsync(new() { Status = hit.Status, Headers = hit.Headers, BodyBytes = hit.Body }); return; }
             }
             // the policy's credential goes only with a page the agent opened and with what a page of that same site asks for: a
             // script of another allowed site can't read the API it signs in to.
             // shortcut: a frame's first page is asked for from about:blank and goes without; look at the parent frame if a host needs it
-            bool credential = main && Interlocked.Exchange(ref _agentNav, 0) == 1 || SameOrigin(url, FrameUrl(req));
+            bool credential = main && Interlocked.Exchange(ref this._agentNav, 0) == 1 || SameOrigin(url, FrameUrl(req));
             WebResponse r;
             // while the page's own document is loading, Playwright can't look into the page at all: a navigation gets the
             // action's time and is then aborted, whoever started it
-            using var stop = CancellationTokenSource.CreateLinkedTokenSource(_life.Token);
-            if (main) stop.CancelAfter(_options.ActionTimeout);
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(this._life.Token);
+            if (main)
+            {
+                stop.CancelAfter(this._options.ActionTimeout);
+            }
+
             using var abort = main ? stop.Token.Register(() =>
             {
-                Refused(req.Url, Msg("timedOut"));
+                this.Refused(req.Url, Msg("timedOut"));
                 _ = route.AbortAsync("timedout").ContinueWith(t => _ = t.Exception, TaskScheduler.Default);
             }) : default;
             try
             {
                 // a navigation's redirect goes back to the page (below); a subresource's is followed here, each hop checked
-                r = nav ? await _web.SendAsync(url, req.Method, headers, req.PostDataBuffer, _options.Policy.Timeout, stop.Token, credential).WaitAsync(stop.Token)
-                    : (await _web.FetchAsync(url, req.Method, null, headers, req.PostDataBuffer, true, -1, _options.Policy.Timeout, null, stop.Token, credential)).Response;
+                r = nav ? await this._web.SendAsync(url, req.Method, headers, req.PostDataBuffer, this._options.Policy.Timeout, stop.Token, credential).WaitAsync(stop.Token)
+                    : (await this._web.FetchAsync(url, req.Method, null, headers, req.PostDataBuffer, true, -1, this._options.Policy.Timeout, null, stop.Token, credential)).Response;
             }
-            catch (WebFailure f) { await RefuseAsync(route, req.Url, Why(f), main, Code(f)); return; }
-            if (r.Truncated || r.Error != null) { await RefuseAsync(route, req.Url, Msg(r.Truncated ? "responseTooLarge" : "responseCut"), main, "failed"); return; }
+            catch (WebFailure f) { await this.RefuseAsync(route, req.Url, Why(f), main, Code(f)); return; }
+            if (r.Truncated || r.Error != null) { await this.RefuseAsync(route, req.Url, Msg(r.Truncated ? "responseTooLarge" : "responseCut"), main, "failed"); return; }
             var body = r.Body;
             var encoding = r.Header("Content-Encoding")?.Trim().ToLowerInvariant();
             if (encoding is { Length: > 0 } and not "identity")
             {
-                body = (encoding is "gzip" or "x-gzip" or "deflate" ? WebSession.Inflate(body, encoding != "deflate", _options.Policy.MaxResponseBytes + 1) : null)!;
-                if (body == null || body.Length > _options.Policy.MaxResponseBytes) { await RefuseAsync(route, req.Url, Msg("encoding", ("encoding", Cut(encoding, 40))), main, "failed"); return; }
+                body = (encoding is "gzip" or "x-gzip" or "deflate" ? WebSession.Inflate(body, encoding != "deflate", this._options.Policy.MaxResponseBytes + 1) : null)!;
+                if (body == null || body.Length > this._options.Policy.MaxResponseBytes) { await this.RefuseAsync(route, req.Url, Msg("encoding", ("encoding", Cut(encoding, 40))), main, "failed"); return; }
             }
-            if (main) lock (_lock) _status = r.Status;
+            if (main)
+            {
+                lock (this._lock)
+                {
+                    this._status = r.Status;
+                }
+            }
+
             var fulfil = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var g in r.Headers.Where(h => !DroppedResponseHeaders.Contains(h.Key)).GroupBy(h => h.Key, StringComparer.OrdinalIgnoreCase))
+            foreach (var g in r.Headers.Where(h => !s_droppedResponseHeaders.Contains(h.Key)).GroupBy(h => h.Key, StringComparer.OrdinalIgnoreCase))
+            {
                 fulfil[g.Key] = string.Join(g.Key.Equals("set-cookie", StringComparison.OrdinalIgnoreCase) ? "\n" : ", ", g.Select(h => h.Value));
+            }
+
             if (nav && r.Status is 301 or 302 or 303 or 307 or 308 && r.Header("Location") is { Length: > 0 } location)
             {
                 WebUrl next;
                 try { next = url.Resolve(location); }
-                catch (WebFailure f) { await RefuseAsync(route, location, Why(f), main, "blockedbyclient"); return; }
+                catch (WebFailure f) { await this.RefuseAsync(route, location, Why(f), main, "blockedbyclient"); return; }
                 // the browser follows a fulfilled redirect without routing it again, so the page is sent on to it instead; the
                 // new request is routed (and checked) like any other, and cookies the redirect set are kept.
                 // shortcut: a 307/308 POST arrives as a GET
@@ -909,64 +1173,91 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
                 await route.FulfillAsync(new() { Status = 200, Headers = fulfil, Body = $"<!doctype html><meta http-equiv=\"refresh\" content=\"0; url={WebUtility.HtmlEncode(next.ToString())}\">" });
                 return;
             }
-            if (cacheKey != null && r.Url.ToString() == cacheKey) _cache.Put(cacheKey, r, fulfil, body);
+            if (cacheKey != null && r.Url.ToString() == cacheKey)
+            {
+                this._cache.Put(cacheKey, r, fulfil, body);
+            }
+
             await route.FulfillAsync(new() { Status = r.Status, Headers = fulfil, BodyBytes = body });
         }
         catch (PlaywrightException) { } // the page or the request went away meanwhile
         catch (OperationCanceledException) { try { await route.AbortAsync("aborted"); } catch (PlaywrightException) { } }
         finally
         {
-            _web.TakeLog(); // the session keeps every exchange for a shell's recording, bodies and all; the source records none
-            if (epoch == _epoch) Interlocked.Decrement(ref _inflight); // one an earlier action left behind no longer counts
-            Interlocked.Exchange(ref _activity, DateTime.UtcNow.Ticks);
+            this._web.TakeLog(); // the session keeps every exchange for a shell's recording, bodies and all; the source records none
+            if (epoch == this._epoch)
+            {
+                Interlocked.Decrement(ref this._inflight); // one an earlier action left behind no longer counts
+            }
+
+            Interlocked.Exchange(ref this._activity, DateTime.UtcNow.Ticks);
         }
     }
 
-    static readonly byte[] BlankGif = Convert.FromBase64String("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7");
+    private static readonly byte[] s_blankGif = Convert.FromBase64String("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7");
 
-    static string Code(WebFailure f) => f.Kind switch
+    private static string Code(WebFailure f) => f.Kind switch
     {
-        WebError.Resolve => "namenotresolved", WebError.Timeout => "timedout", WebError.Connect => "connectionrefused", WebError.Policy => "blockedbyclient", _ => "failed",
+        WebError.Resolve => "namenotresolved",
+        WebError.Timeout => "timedout",
+        WebError.Connect => "connectionrefused",
+        WebError.Policy => "blockedbyclient",
+        _ => "failed",
     };
 
-    static string? FrameUrl(IRequest req)
+    private static string? FrameUrl(IRequest req)
     {
         try { return req.Frame.Url; }
         catch (PlaywrightException) { return null; } // a worker's request
     }
 
-    static bool SameOrigin(WebUrl url, string? other)
+    private static bool SameOrigin(WebUrl url, string? other)
     {
         try { return other != null && WebUrl.Parse(other) is var o && (o.Scheme, o.Host, o.Port) == (url.Scheme, url.Host, url.Port); }
         catch (WebFailure) { return false; }
     }
 
-    async Task RefuseAsync(IRoute route, string url, string why, bool main, string code)
+    private async Task RefuseAsync(IRoute route, string url, string why, bool main, string code)
     {
-        Refused(url, why);
-        if (main) lock (_lock) { _navRefused ??= why; _navPending = false; }
+        this.Refused(url, why);
+        if (main)
+        {
+            lock (this._lock) { this._navRefused ??= why; this._navPending = false; }
+        }
+
         await route.AbortAsync(code);
     }
 
-    void Refused(string url, string why)
+    private void Refused(string url, string why)
     {
-        lock (_lock)
+        lock (this._lock)
         {
-            if (_refused.Count >= MaxKept) _refused.RemoveAt(0);
-            _refused.Add((Cut(url, 300), why));
+            if (this._refused.Count >= MaxKept)
+            {
+                this._refused.RemoveAt(0);
+            }
+
+            this._refused.Add((Cut(url, 300), why));
         }
     }
 
-    void Note(string note)
+    private void Note(string note)
     {
-        lock (_lock)
+        lock (this._lock)
         {
-            if (_notes.Count >= MaxKept) _notes.RemoveAt(0);
-            if (!_notes.Contains(note)) _notes.Add(note);
+            if (this._notes.Count >= MaxKept)
+            {
+                this._notes.RemoveAt(0);
+            }
+
+            if (!this._notes.Contains(note))
+            {
+                this._notes.Add(note);
+            }
         }
     }
 
-    static string Why(WebFailure f) => f.Blocked is { } why ? CommandSpec.Message("curl", "blocked", ("reason", why)) : f.Kind switch
+    private static string Why(WebFailure f) => f.Blocked is { } why ? CommandSpec.Message("curl", "blocked", ("reason", why)) : f.Kind switch
     {
         WebError.Protocol => Msg("scheme", ("scheme", f.Host)),
         WebError.BadUrl or WebError.BadHostname => Msg("badUrl"),
@@ -984,29 +1275,41 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
     /// gate stays closed until the operation really ends (each has its own timeout), so the next one never overlaps it. Some
     /// Playwright calls have no timeout and never end while the page's script never yields: past its limit an operation still
     /// holds the gate, and the next fails at once instead of waiting out every call.</summary>
-    async Task<T> GatedAsync<T>(Func<Task<T>> run, TimeSpan limit, CancellationToken cancellationToken)
+    private async Task<T> GatedAsync<T>(Func<Task<T>> run, TimeSpan limit, CancellationToken cancellationToken)
     {
-        var left = new DateTime(Interlocked.Read(ref _heldUntil), DateTimeKind.Utc) - DateTime.UtcNow;
-        if (!await _gate.WaitAsync(left > TimeSpan.Zero ? left : TimeSpan.Zero, cancellationToken)) throw new MountSourceException(Msg("busy"));
-        Interlocked.Exchange(ref _heldUntil, (DateTime.UtcNow + limit).Ticks);
+        var left = new DateTime(Interlocked.Read(ref this._heldUntil), DateTimeKind.Utc) - DateTime.UtcNow;
+        if (!await this._gate.WaitAsync(left > TimeSpan.Zero ? left : TimeSpan.Zero, cancellationToken))
+        {
+            throw new MountSourceException(Msg("busy"));
+        }
+
+        Interlocked.Exchange(ref this._heldUntil, (DateTime.UtcNow + limit).Ticks);
         Task<T> task;
         try { task = run(); }
-        catch { _gate.Release(); throw; }
-        _ = task.ContinueWith(t => { _ = t.Exception; _gate.Release(); }, TaskScheduler.Default);
+        catch { this._gate.Release(); throw; }
+        _ = task.ContinueWith(t => { _ = t.Exception; this._gate.Release(); }, TaskScheduler.Default);
         try { return await task.WaitAsync(limit, cancellationToken); }
         catch (System.TimeoutException) { throw new MountSourceException(Msg("timedOut")); }
     }
 
-    static float Ms(TimeSpan t) => (float)Math.Max(1, t.TotalMilliseconds);
+    private static float Ms(TimeSpan t) => (float)Math.Max(1, t.TotalMilliseconds);
 
-    static string Cut(string? s, int max) => s is null ? "" : s.Length > max ? s[..max] : s;
+    private static string Cut(string? s, int max) => s is null ? "" : s.Length > max ? s[..max] : s;
 
     /// <summary>What the agent may see of a browser error: a known kind, or Playwright's first line when it is plain words
     /// (never a path, a URL or a stack).</summary>
-    static string Safe(Exception e)
+    private static string Safe(Exception e)
     {
-        if (e is System.TimeoutException) return Msg("timedOut");
-        if (NetError().Match(e.Message) is { Success: true } net) return Msg("loadFailed", ("error", net.Value));
+        if (e is System.TimeoutException)
+        {
+            return Msg("timedOut");
+        }
+
+        if (NetError().Match(e.Message) is { Success: true } net)
+        {
+            return Msg("loadFailed", ("error", net.Value));
+        }
+
         var first = Prefix().Replace(e.Message.Split('\n')[0], "").Trim();
         return first.Length is > 0 and <= 200 && Plain().IsMatch(first) ? first : Msg("browserFailed");
     }
@@ -1029,57 +1332,96 @@ internal sealed class ResponseCache(long maxBytes, int maxEntries = 1000)
 
     internal sealed record Entry(string Url, int Status, Dictionary<string, string> Headers, byte[] Body, DateTime Until);
 
-    readonly Dictionary<string, LinkedListNode<Entry>> _byUrl = new(StringComparer.Ordinal);
-    readonly LinkedList<Entry> _order = new(); // oldest first
-    long _bytes;
+    private readonly Dictionary<string, LinkedListNode<Entry>> _byUrl = new(StringComparer.Ordinal);
+    private readonly LinkedList<Entry> _order = new(); // oldest first
+    private long _bytes;
 
     public Entry? Get(string url)
     {
-        lock (_order)
+        lock (this._order)
         {
-            if (!_byUrl.TryGetValue(url, out var node)) return null;
-            if (node.Value.Until > DateTime.UtcNow) return node.Value;
-            Remove(node);
+            if (!this._byUrl.TryGetValue(url, out var node))
+            {
+                return null;
+            }
+
+            if (node.Value.Until > DateTime.UtcNow)
+            {
+                return node.Value;
+            }
+
+            this.Remove(node);
             return null;
         }
     }
 
     public void Put(string url, WebResponse r, Dictionary<string, string> headers, byte[] body)
     {
-        if (Lifetime(r) is not { } life || body.Length > maxBytes) return;
-        lock (_order)
+        if (Lifetime(r) is not { } life || body.Length > maxBytes)
         {
-            if (_byUrl.TryGetValue(url, out var old)) Remove(old);
-            while (_order.Count > 0 && (_bytes + body.Length > maxBytes || _order.Count >= maxEntries)) Remove(_order.First!);
-            _byUrl[url] = _order.AddLast(new Entry(url, r.Status, new(headers, StringComparer.OrdinalIgnoreCase), body, DateTime.UtcNow + life));
-            _bytes += body.Length;
+            return;
+        }
+
+        lock (this._order)
+        {
+            if (this._byUrl.TryGetValue(url, out var old))
+            {
+                this.Remove(old);
+            }
+
+            while (this._order.Count > 0 && (this._bytes + body.Length > maxBytes || this._order.Count >= maxEntries))
+            {
+                this.Remove(this._order.First!);
+            }
+
+            this._byUrl[url] = this._order.AddLast(new Entry(url, r.Status, new(headers, StringComparer.OrdinalIgnoreCase), body, DateTime.UtcNow + life));
+            this._bytes += body.Length;
         }
     }
 
     public void Clear()
     {
-        lock (_order) { _byUrl.Clear(); _order.Clear(); _bytes = 0; }
+        lock (this._order) { this._byUrl.Clear(); this._order.Clear(); this._bytes = 0; }
     }
 
-    void Remove(LinkedListNode<Entry> node)
+    private void Remove(LinkedListNode<Entry> node)
     {
-        _order.Remove(node);
-        _byUrl.Remove(node.Value.Url);
-        _bytes -= node.Value.Body.Length;
+        this._order.Remove(node);
+        this._byUrl.Remove(node.Value.Url);
+        this._bytes -= node.Value.Body.Length;
     }
 
     /// <summary>How long a response may be kept, or null when it may not be.</summary>
     internal static TimeSpan? Lifetime(WebResponse r)
     {
-        if (r.Status != 200 || r.Truncated || r.Error != null) return null;
+        if (r.Status != 200 || r.Truncated || r.Error != null)
+        {
+            return null;
+        }
+
         string Values(string name) => string.Join(",", r.Headers.Where(h => h.Key.Equals(name, StringComparison.OrdinalIgnoreCase)).Select(h => h.Value)).ToLowerInvariant();
-        if (r.Headers.Any(h => h.Key.Equals("set-cookie", StringComparison.OrdinalIgnoreCase))) return null;
-        if (Values("vary").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Any(v => v is not ("accept-encoding" or "user-agent"))) return null;
+        if (r.Headers.Any(h => h.Key.Equals("set-cookie", StringComparison.OrdinalIgnoreCase)))
+        {
+            return null;
+        }
+
+        if (Values("vary").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Any(v => v is not ("accept-encoding" or "user-agent")))
+        {
+            return null;
+        }
+
         long maxAge = 0;
         foreach (var d in Values("cache-control").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
-            if (d is "no-store" or "no-cache" or "private" || d.StartsWith("no-cache=", StringComparison.Ordinal) || d.StartsWith("private=", StringComparison.Ordinal)) return null;
-            if (d.StartsWith("max-age=", StringComparison.Ordinal) && long.TryParse(d.AsSpan(8).Trim('"'), NumberStyles.None, CultureInfo.InvariantCulture, out var n)) maxAge = n;
+            if (d is "no-store" or "no-cache" or "private" || d.StartsWith("no-cache=", StringComparison.Ordinal) || d.StartsWith("private=", StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            if (d.StartsWith("max-age=", StringComparison.Ordinal) && long.TryParse(d.AsSpan(8).Trim('"'), NumberStyles.None, CultureInfo.InvariantCulture, out var n))
+            {
+                maxAge = n;
+            }
         }
         return maxAge > 0 ? TimeSpan.FromSeconds(Math.Min(maxAge, 86_400)) : null;
     }

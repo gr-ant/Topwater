@@ -1,9 +1,12 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
 // A Microsoft Agent Framework agent whose one tool is a Topwater shell.
 //
 //   OPENAI_API_KEY=... dotnet run --project examples/AgentFrameworkAgent
 //   OPENAI_API_KEY=... OPENAI_MODEL=gpt-5-mini dotnet run --project examples/AgentFrameworkAgent "your question"
 //
 // Any IChatClient works the same way: Azure OpenAI, Ollama, or Anthropic's (anthropicClient.AsIChatClient(model)).
+using System;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using OpenAI;

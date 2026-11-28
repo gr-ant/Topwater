@@ -1,8 +1,16 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
+using System;
+using System.Collections.Generic;
 using System.Formats.Tar;
 using System.Globalization;
+using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
 using static Topwater.Containers.ContainerExport;
 
 namespace Topwater.Containers;
@@ -19,7 +27,7 @@ public sealed class ContainerImportOptions
     public bool RestoreSession { get; init; } = true;
     /// <summary>Limits (MaxFileSystemBytes, MaxStringBytes, MaxExtractEntries, ...) and the host name of the new machine. The user comes from the container.</summary>
     public ShellOptions? Limits { get; init; }
-        }
+}
 
 /// <summary>What <c>docker inspect</c> says about a container or image: <c>Config.User</c>, <c>Config.WorkingDir</c>, <c>Config.Env</c> ("NAME=value").</summary>
 public sealed record ContainerConfig(string? User = null, string? WorkingDir = null, IReadOnlyList<string>? Env = null);
@@ -42,7 +50,7 @@ public static class ContainerImport
     public static Task<ContainerImportResult> FromContainerAsync(string container, ContainerImportOptions? options = null, CancellationToken cancellationToken = default) =>
         OffContext.Run(() => FromContainerCoreAsync(container, options, cancellationToken));
 
-    static async Task<ContainerImportResult> FromContainerCoreAsync(string container, ContainerImportOptions? options, CancellationToken cancellationToken)
+    private static async Task<ContainerImportResult> FromContainerCoreAsync(string container, ContainerImportOptions? options, CancellationToken cancellationToken)
     {
         using var doc = JsonDocument.Parse(await Docker.RunAsync(["container", "inspect", container], cancellationToken: cancellationToken));
         var c = doc.RootElement[0].GetProperty("Config");
@@ -62,7 +70,7 @@ public static class ContainerImport
     public static Task<ContainerImportResult> FromImageAsync(string image, ContainerImportOptions? options = null, CancellationToken cancellationToken = default) =>
         OffContext.Run(() => FromImageCoreAsync(image, options, cancellationToken));
 
-    static async Task<ContainerImportResult> FromImageCoreAsync(string image, ContainerImportOptions? options, CancellationToken cancellationToken)
+    private static async Task<ContainerImportResult> FromImageCoreAsync(string image, ContainerImportOptions? options, CancellationToken cancellationToken)
     {
         var id = (await Docker.RunAsync(["create", image, "true"], cancellationToken: cancellationToken)).Trim();
         try { return await FromContainerAsync(id, options, cancellationToken); }
@@ -81,7 +89,7 @@ public static class ContainerImport
         ContainerImportOptions? options = null, CancellationToken cancellationToken = default) =>
         OffContext.Run(() => FromTarCoreAsync(rootfs, config, changes, options, cancellationToken));
 
-    static async Task<ContainerImportResult> FromTarCoreAsync(Stream rootfs, ContainerConfig config, IEnumerable<string>? changes, ContainerImportOptions? options, CancellationToken cancellationToken)
+    private static async Task<ContainerImportResult> FromTarCoreAsync(Stream rootfs, ContainerConfig config, IEnumerable<string>? changes, ContainerImportOptions? options, CancellationToken cancellationToken)
     {
         var importer = new Importer(config, changes ?? [], options ?? new());
         await importer.ReadAsync(rootfs, cancellationToken);
@@ -89,7 +97,7 @@ public static class ContainerImport
     }
 
     /// <summary>The paths a Topwater export wrote or deleted, in docker diff's format; empty for other images. They're in the image, not the container's diff.</summary>
-    static async Task<List<string>> TopwaterPathsAsync(string container, long max, CancellationToken ct)
+    private static async Task<List<string>> TopwaterPathsAsync(string container, long max, CancellationToken ct)
     {
         var lines = new List<string>();
         try
@@ -99,7 +107,10 @@ public static class ContainerImport
                 s = new TarHeaderGuard(s);
                 using var tar = new TarReader(s);
                 if (await tar.GetNextEntryAsync(cancellationToken: ct) is { EntryType: TarEntryType.RegularFile or TarEntryType.V7RegularFile, DataStream: { } data } entry && entry.Length <= max)
+                {
                     lines.AddRange(PathsLines(await new StreamReader(data).ReadToEndAsync(ct)));
+                }
+
                 await s.CopyToAsync(Stream.Null, ct);
             }, cancellationToken: ct);
         }
@@ -108,10 +119,10 @@ public static class ContainerImport
     }
 
     /// <summary>/etc/topwater/paths: NUL-terminated entries; an image from before that has one per line.</summary>
-    static string[] PathsLines(string text) => text.Split(text.Contains('\0') ? '\0' : '\n');
+    private static string[] PathsLines(string text) => text.Split(text.Contains('\0') ? '\0' : '\n');
 
-    static readonly Regex UserName = new(@"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}\z");
-    static readonly Regex VarName = new(@"^[A-Za-z_][A-Za-z0-9_]*\z");
+    private static readonly Regex s_userName = new(@"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}\z");
+    private static readonly Regex s_varName = new(@"^[A-Za-z_][A-Za-z0-9_]*\z");
 
     /// <summary>The most bytes one tar metadata entry (a PAX extended header, or a GNU long name or long link) may hold.</summary>
     public const int MaxTarHeaderBytes = 1 << 20;
@@ -120,88 +131,123 @@ public static class ContainerImport
     /// Passes a tar through, following its headers block by block as TarReader does (a PAX <c>size</c> included), and refuses a
     /// metadata entry larger than <see cref="MaxTarHeaderBytes"/> before TarReader reads it: TarReader holds one whole in memory.
     /// </summary>
-    sealed class TarHeaderGuard(Stream inner) : Stream
+    private sealed class TarHeaderGuard(Stream inner) : Stream
     {
-        readonly byte[] _header = new byte[512];
-        readonly MemoryStream _pax = new();
-        long _pos, _next, _paxEnd, _paxSize = -1;
-        int _zeros;
+        private readonly byte[] _header = new byte[512];
+        private readonly MemoryStream _pax = new();
+        private long _pos, _next, _paxEnd, _paxSize = -1;
+        private int _zeros;
 
-        public override int Read(byte[] buffer, int offset, int count) => Inspect(buffer.AsSpan(offset, inner.Read(buffer, offset, count)));
-        public override int Read(Span<byte> buffer) => Inspect(buffer[..inner.Read(buffer)]);
-        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken ct) => ReadAsync(buffer.AsMemory(offset, count), ct).AsTask();
+        public override int Read(byte[] buffer, int offset, int count) => this.Inspect(buffer.AsSpan(offset, inner.Read(buffer, offset, count)));
+        public override int Read(Span<byte> buffer) => this.Inspect(buffer[..inner.Read(buffer)]);
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken ct) => this.ReadAsync(buffer.AsMemory(offset, count), ct).AsTask();
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
         {
             int n = await inner.ReadAsync(buffer, ct);
-            return Inspect(buffer.Span[..n]);
+            return this.Inspect(buffer.Span[..n]);
         }
 
-        int Inspect(ReadOnlySpan<byte> data)
+        private int Inspect(ReadOnlySpan<byte> data)
         {
             int n = data.Length;
-            while (data.Length > 0 && _zeros < 2)
+            while (data.Length > 0 && this._zeros < 2)
             {
-                if (_pos < _next)
+                if (this._pos < this._next)
                 {
-                    int skip = (int)Math.Min(data.Length, _next - _pos);
-                    if (_pos < _paxEnd) _pax.Write(data[..(int)Math.Min(skip, _paxEnd - _pos)]);
-                    _pos += skip;
+                    int skip = (int)Math.Min(data.Length, this._next - this._pos);
+                    if (this._pos < this._paxEnd)
+                    {
+                        this._pax.Write(data[..(int)Math.Min(skip, this._paxEnd - this._pos)]);
+                    }
+
+                    this._pos += skip;
                     data = data[skip..];
                     continue;
                 }
-                int at = (int)(_pos - _next), take = Math.Min(512 - at, data.Length);
-                data[..take].CopyTo(_header.AsSpan(at));
-                _pos += take;
+                int at = (int)(this._pos - this._next), take = Math.Min(512 - at, data.Length);
+                data[..take].CopyTo(this._header.AsSpan(at));
+                this._pos += take;
                 data = data[take..];
-                if (at + take == 512) Header();
+                if (at + take == 512)
+                {
+                    this.Header();
+                }
             }
             return n;
         }
 
-        void Header()
+        private void Header()
         {
-            if (_header.All(b => b == 0)) { _zeros++; _next += 512; return; }
-            _zeros = 0;
-            if (_paxEnd > 0) { _paxSize = PaxSize(); _paxEnd = 0; _pax.SetLength(0); }
-            char type = (char)_header[156];
-            long size = Size();
+            if (this._header.All(b => b == 0)) { this._zeros++; this._next += 512; return; }
+            this._zeros = 0;
+            if (this._paxEnd > 0) { this._paxSize = this.PaxSize(); this._paxEnd = 0; this._pax.SetLength(0); }
+            char type = (char)this._header[156];
+            long size = this.Size();
             if (type is 'x' or 'g' or 'L' or 'K')
             {
-                if (size > MaxTarHeaderBytes) throw new InvalidDataException($"a tar {(type is 'x' or 'g' ? "extended header" : "long name")} of {size} bytes, larger than {MaxTarHeaderBytes} bytes");
-                if (type == 'x') _paxEnd = _next + 512 + size;
+                if (size > MaxTarHeaderBytes)
+                {
+                    throw new InvalidDataException($"a tar {(type is 'x' or 'g' ? "extended header" : "long name")} of {size} bytes, larger than {MaxTarHeaderBytes} bytes");
+                }
+
+                if (type == 'x')
+                {
+                    this._paxEnd = this._next + 512 + size;
+                }
             }
             else
             {
-                if (_paxSize >= 0) size = _paxSize; // a PAX size applies to the one entry after it
-                _paxSize = -1;
+                if (this._paxSize >= 0)
+                {
+                    size = this._paxSize; // a PAX size applies to the one entry after it
+                }
+
+                this._paxSize = -1;
             }
-            _next += 512 + (size + 511) / 512 * 512;
+            this._next += 512 + (size + 511) / 512 * 512;
         }
 
         // the header's size field: octal digits between NULs and spaces, or base-256 when its first bit is set
-        long Size()
+        private long Size()
         {
-            var f = _header.AsSpan(124, 12);
+            var f = this._header.AsSpan(124, 12);
             if ((f[0] & 0x80) != 0)
             {
-                if (f[0] != 0x80 || f[1] != 0 || f[2] != 0 || f[3] != 0) throw new InvalidDataException("a tar entry size out of range");
+                if (f[0] != 0x80 || f[1] != 0 || f[2] != 0 || f[3] != 0)
+                {
+                    throw new InvalidDataException("a tar entry size out of range");
+                }
+
                 long v = 0;
-                foreach (var b in f[4..]) v = v << 8 | b;
+                foreach (var b in f[4..])
+                {
+                    v = v << 8 | b;
+                }
+
                 return v;
             }
             var digits = f.Trim((ReadOnlySpan<byte>)[0, (byte)' ']);
             long size = 0;
-            foreach (var b in digits) size = b is >= (byte)'0' and <= (byte)'7' ? size * 8 + (b - '0') : throw new InvalidDataException("a tar entry size is not octal");
+            foreach (var b in digits)
+            {
+                size = b is >= (byte)'0' and <= (byte)'7' ? size * 8 + (b - '0') : throw new InvalidDataException("a tar entry size is not octal");
+            }
+
             return size;
         }
 
         // a PAX header's "size" record, which TarReader takes as the next entry's length; -1 without one
-        long PaxSize()
+        private long PaxSize()
         {
             long found = -1;
-            foreach (var record in Encoding.UTF8.GetString(_pax.GetBuffer(), 0, (int)_pax.Length).Split('\n'))
+            foreach (var record in Encoding.UTF8.GetString(this._pax.GetBuffer(), 0, (int)this._pax.Length).Split('\n'))
+            {
                 if (record.IndexOf(' ') is var sp and > 0 && record[(sp + 1)..].StartsWith("size=", StringComparison.Ordinal))
+                {
                     found = long.TryParse(record[(sp + 6)..], NumberStyles.None, CultureInfo.InvariantCulture, out var v) ? v : throw new InvalidDataException("a tar extended header holds a bad size");
+                }
+            }
+
             return found;
         }
 
@@ -216,7 +262,7 @@ public static class ContainerImport
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
-    sealed class Item(bool isDirectory, int mode, int uid, DateTime mtime, byte[]? data)
+    private sealed class Item(bool isDirectory, int mode, int uid, DateTime mtime, byte[]? data)
     {
         public bool IsDirectory = isDirectory;
         public int Mode = mode, Uid = uid;
@@ -225,61 +271,89 @@ public static class ContainerImport
         public string? LinkTarget; // a symbolic link: the path it holds
     }
 
-    sealed class Importer
+    private sealed class Importer
     {
-        readonly ContainerConfig _config;
-        readonly ContainerImportOptions _o;
-        readonly ShellOptions _limits;
-        readonly ContainerReport _report = new();
-        readonly HashSet<string> _changed = new(StringComparer.Ordinal);
-        readonly List<string> _deleted = [], _prefixes = [];
-        readonly Dictionary<string, Item> _items = new(StringComparer.Ordinal);
-        readonly Dictionary<string, string> _links = new(StringComparer.Ordinal);
-        readonly Dictionary<string, byte[]> _captured = new(StringComparer.Ordinal); // /etc/passwd, the session script, histories
-        long _bytes;
-        int _count;
+        private readonly ContainerConfig _config;
+        private readonly ContainerImportOptions _o;
+        private readonly ShellOptions _limits;
+        private readonly ContainerReport _report = new();
+        private readonly HashSet<string> _changed = new(StringComparer.Ordinal);
+        private readonly List<string> _deleted = [], _prefixes = [];
+        private readonly Dictionary<string, Item> _items = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, string> _links = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, byte[]> _captured = new(StringComparer.Ordinal); // /etc/passwd, the session script, histories
+        private long _bytes;
+        private int _count;
 
         public Importer(ContainerConfig config, IEnumerable<string> changes, ContainerImportOptions options)
         {
-            _config = config;
-            _o = options;
-            _limits = options.Limits ?? new ShellOptions();
+            this._config = config;
+            this._o = options;
+            this._limits = options.Limits ?? new ShellOptions();
             foreach (var line in changes)
             {
-                if (line.Length < 3 || line[1] != ' ' || line[2] != '/') continue;
+                if (line.Length < 3 || line[1] != ' ' || line[2] != '/')
+                {
+                    continue;
+                }
+
                 var path = line[2..].TrimEnd('\r');
-                if (line[0] == 'D') _deleted.Add(path); else _changed.Add(path);
+                if (line[0] == 'D')
+                {
+                    this._deleted.Add(path);
+                }
+                else
+                {
+                    this._changed.Add(path);
+                }
             }
-            foreach (var p in options.Paths) _prefixes.Add(VirtualFileSystem.Normalize("/", p));
+            foreach (var p in options.Paths)
+            {
+                this._prefixes.Add(VirtualFileSystem.Normalize("/", p));
+            }
         }
 
-        bool Selected(string path) => _changed.Contains(path) || _prefixes.Any(p => p == "/" || Under(path, p));
+        private bool Selected(string path) => this._changed.Contains(path) || this._prefixes.Any(p => p == "/" || Under(path, p));
 
-        static string Canonical(string name)
+        private static string Canonical(string name)
         {
             var n = name.StartsWith("./", StringComparison.Ordinal) ? name[2..] : name;
-            if (n.EndsWith('/')) n = n[..^1];
+            if (n.EndsWith('/'))
+            {
+                n = n[..^1];
+            }
+
             var path = "/" + n;
             if (path.Length > 4096 || path.Contains('\0') || VirtualFileSystem.Normalize("/", path) != path)
+            {
                 throw new InvalidDataException($"not a canonical path in the container's filesystem: {JsonSerializer.Serialize(name)}");
+            }
+
             return path;
         }
 
-        static bool Captured(string path) =>
+        private static bool Captured(string path) =>
             path is "/etc/passwd" or SessionPath || path.EndsWith("/.bash_history", StringComparison.Ordinal) && (path == "/root/.bash_history" || VirtualFileSystem.GetParent(VirtualFileSystem.GetParent(path)) == "/home");
 
         public async Task ReadAsync(Stream stream, CancellationToken ct)
         {
             // an empty seekable stream stays as it is: TarReader reads it as an empty archive only when it can see its length
-            if (!stream.CanSeek || stream.Length > stream.Position) stream = new TarHeaderGuard(stream);
+            if (!stream.CanSeek || stream.Length > stream.Position)
+            {
+                stream = new TarHeaderGuard(stream);
+            }
+
             try
             {
                 using var tar = new TarReader(stream);
                 while (await tar.GetNextEntryAsync(cancellationToken: ct) is { } e)
                 {
-                    await EntryAsync(e, ct);
+                    await this.EntryAsync(e, ct);
                     // read what's left ourselves: TarReader can lose its place skipping unread data on a forward-only stream
-                    if (e.DataStream != null) await e.DataStream.CopyToAsync(Stream.Null, ct);
+                    if (e.DataStream != null)
+                    {
+                        await e.DataStream.CopyToAsync(Stream.Null, ct);
+                    }
                 }
                 await stream.CopyToAsync(Stream.Null, ct); // the end-of-archive padding, so docker isn't left blocked writing it
             }
@@ -289,24 +363,36 @@ public static class ContainerImport
             }
         }
 
-        async Task EntryAsync(TarEntry e, CancellationToken ct)
+        private async Task EntryAsync(TarEntry e, CancellationToken ct)
         {
             var path = Canonical(e.Name);
             bool file = e.EntryType is TarEntryType.RegularFile or TarEntryType.V7RegularFile or TarEntryType.ContiguousFile;
-            bool selected = path != "/" && Selected(path);
+            bool selected = path != "/" && this.Selected(path);
             byte[]? data = null;
-            bool captured = file && Captured(path) && e.Length <= _limits.MaxStringBytes;
+            bool captured = file && Captured(path) && e.Length <= this._limits.MaxStringBytes;
             if (captured) // held whether imported or not (every /home/*/.bash_history), so counted either way
             {
-                AddBytes(e.Length);
-                _captured[path] = data = await ReadAsync(e, e.Length, ct);
+                this.AddBytes(e.Length);
+                this._captured[path] = data = await ReadAsync(e, e.Length, ct);
             }
-            if (!selected) return;
-            if (++_count > _limits.MaxExtractEntries) throw new InvalidDataException($"more than {_limits.MaxExtractEntries} entries to import (MaxExtractEntries)");
-            if (Under(path, "/etc/topwater")) return; // a Topwater export's own files
+            if (!selected)
+            {
+                return;
+            }
+
+            if (++this._count > this._limits.MaxExtractEntries)
+            {
+                throw new InvalidDataException($"more than {this._limits.MaxExtractEntries} entries to import (MaxExtractEntries)");
+            }
+
+            if (Under(path, "/etc/topwater"))
+            {
+                return; // a Topwater export's own files
+            }
+
             if (Simulated.Any(s => Under(path, s)) || DockerManaged.Contains(path))
             {
-                _report.Skip(path, "Topwater simulates it, or docker writes it at run time; kept Topwater's");
+                this._report.Skip(path, "Topwater simulates it, or docker writes it at run time; kept Topwater's");
                 return;
             }
             var mode = (int)e.Mode & 0xFFF;
@@ -314,45 +400,63 @@ public static class ContainerImport
             switch (e.EntryType)
             {
                 case TarEntryType.Directory:
-                    _items[path] = new Item(true, mode, e.Uid, mtime, null);
+                    this._items[path] = new Item(true, mode, e.Uid, mtime, null);
                     break;
                 case var _ when file:
                     if (!captured)
                     {
-                        AddBytes(e.Length);
+                        this.AddBytes(e.Length);
                         data = await ReadAsync(e, e.Length, ct);
                     }
-                    if (!_o.IncludeBinaries && data!.AsSpan().StartsWith("\u007fELF"u8))
+                    if (!this._o.IncludeBinaries && data!.AsSpan().StartsWith("\u007fELF"u8))
                     {
-                        _report.Skip(path, "an ELF executable; Topwater can't run it (see IncludeBinaries)");
-                        if (!captured) _bytes -= e.Length;
+                        this._report.Skip(path, "an ELF executable; Topwater can't run it (see IncludeBinaries)");
+                        if (!captured)
+                        {
+                            this._bytes -= e.Length;
+                        }
+
                         break;
                     }
-                    _items[path] = new Item(false, mode, e.Uid, mtime, data);
+                    this._items[path] = new Item(false, mode, e.Uid, mtime, data);
                     break;
                 case TarEntryType.SymbolicLink:
                     // kept as the link it is: it is only a path, resolved in the machine with the agent's permissions
-                    if (e.LinkName is not { Length: > 0 and <= 4096 }) _report.Skip(path, "a symbolic link with an empty or overlong target");
-                    else _items[path] = new Item(false, 0x1FF, e.Uid, mtime, []) { LinkTarget = e.LinkName };
+                    if (e.LinkName is not { Length: > 0 and <= 4096 })
+                    {
+                        this._report.Skip(path, "a symbolic link with an empty or overlong target");
+                    }
+                    else
+                    {
+                        this._items[path] = new Item(false, 0x1FF, e.Uid, mtime, []) { LinkTarget = e.LinkName };
+                    }
+
                     break;
                 case TarEntryType.HardLink:
-                    _links[path] = Canonical(e.LinkName);
+                    this._links[path] = Canonical(e.LinkName);
                     break;
                 default:
-                    _report.Skip(path, $"a {e.EntryType} entry, not a file or directory");
+                    this._report.Skip(path, $"a {e.EntryType} entry, not a file or directory");
                     break;
             }
         }
 
-        void AddBytes(long n)
+        private void AddBytes(long n)
         {
-            if ((_bytes += n) > _limits.MaxFileSystemBytes) throw new InvalidDataException($"the files to import hold more than {_limits.MaxFileSystemBytes} bytes (MaxFileSystemBytes)");
+            if ((this._bytes += n) > this._limits.MaxFileSystemBytes)
+            {
+                throw new InvalidDataException($"the files to import hold more than {this._limits.MaxFileSystemBytes} bytes (MaxFileSystemBytes)");
+            }
         }
 
         /// <summary>Reads an entry's data, never more than its header claims.</summary>
-        static async Task<byte[]> ReadAsync(TarEntry e, long length, CancellationToken ct)
+        private static async Task<byte[]> ReadAsync(TarEntry e, long length, CancellationToken ct)
         {
-            if (e.DataStream == null || length == 0) return [];
+            if (e.DataStream == null || length == 0)
+            {
+                return [];
+            }
+
             var data = new byte[length];
             await e.DataStream.ReadExactlyAsync(data, ct);
             return data;
@@ -360,137 +464,208 @@ public static class ContainerImport
 
         public async Task<ContainerImportResult> FinishAsync()
         {
-            ResolveLinks();
+            this.ResolveLinks();
 
             // owners by the container's own /etc/passwd
-            var accounts = Account.ParsePasswd(_captured.TryGetValue("/etc/passwd", out var pw) ? Encoding.UTF8.GetString(pw) : null);
-            string Owner(int uid) => accounts.FirstOrDefault(a => a.Uid == uid)?.Name is { } n && UserName.IsMatch(n) ? n : uid == 0 ? "root" : uid.ToString();
+            var accounts = Account.ParsePasswd(this._captured.TryGetValue("/etc/passwd", out var pw) ? Encoding.UTF8.GetString(pw) : null);
+            string Owner(int uid) => accounts.FirstOrDefault(a => a.Uid == uid)?.Name is { } n && s_userName.IsMatch(n) ? n : uid == 0 ? "root" : uid.ToString();
 
-            var user = (_config.User ?? "").Split(':')[0];
-            if (user.Length == 0) user = "root";
-            else if (int.TryParse(user, System.Globalization.NumberStyles.None, null, out var uid)) user = Owner(uid);
-            if (!UserName.IsMatch(user))
+            var user = (this._config.User ?? "").Split(':')[0];
+            if (user.Length == 0)
             {
-                _report.Skip("user " + JsonSerializer.Serialize(user), "not a valid user name; imported as root");
+                user = "root";
+            }
+            else if (int.TryParse(user, System.Globalization.NumberStyles.None, null, out var uid))
+            {
+                user = Owner(uid);
+            }
+
+            if (!s_userName.IsMatch(user))
+            {
+                this._report.Skip("user " + JsonSerializer.Serialize(user), "not a valid user name; imported as root");
                 user = "root";
             }
             var home = accounts.FirstOrDefault(a => a.Name == user)?.Home ?? "/home/" + user;
-            var hostname = _limits.Hostname;
+            var hostname = this._limits.Hostname;
             var machine = SnapshotData.Default(user, hostname);
             var fs = machine.Files;
 
-            foreach (var path in _deleted)
+            foreach (var path in this._deleted)
             {
-                if (_items.ContainsKey(path) || !fs.TryGetValue(path, out var f)) continue;
+                if (this._items.ContainsKey(path) || !fs.TryGetValue(path, out var f))
+                {
+                    continue;
+                }
+
                 if (Simulated.Any(s => Under(path, s)) || IsStub(f) || AccountFiles.Contains(path) || DockerManaged.Contains(path))
-                    _report.Skip(path, "deleted in the container, but Topwater's machine needs it");
-                else { machine.RemoveTree(path); _report._deleted.Add(path); }
+                {
+                    this._report.Skip(path, "deleted in the container, but Topwater's machine needs it");
+                }
+                else { machine.RemoveTree(path); this._report._deleted.Add(path); }
             }
 
             var strict = new UTF8Encoding(false, throwOnInvalidBytes: true);
-            foreach (var (path, item) in _items.OrderBy(i => i.Key, StringComparer.Ordinal))
+            foreach (var (path, item) in this._items.OrderBy(i => i.Key, StringComparer.Ordinal))
             {
                 // a crafted archive can hold entries below a symbolic link; a real filesystem can't
                 var p = VirtualFileSystem.GetParent(path);
-                while (p != "/" && fs.GetValueOrDefault(p)?.LinkTarget == null) p = VirtualFileSystem.GetParent(p);
-                if (p != "/") { _report.Skip(path, $"below {p}, a symbolic link"); continue; }
-                Ensure(machine, VirtualFileSystem.GetParent(path));
-                if (fs.TryGetValue(path, out var old) && (old.IsDirectory != item.IsDirectory || item.LinkTarget != null)) machine.RemoveTree(path);
+                while (p != "/" && fs.GetValueOrDefault(p)?.LinkTarget == null)
+                {
+                    p = VirtualFileSystem.GetParent(p);
+                }
+
+                if (p != "/") { this._report.Skip(path, $"below {p}, a symbolic link"); continue; }
+                this.Ensure(machine, VirtualFileSystem.GetParent(path));
+                if (fs.TryGetValue(path, out var old) && (old.IsDirectory != item.IsDirectory || item.LinkTarget != null))
+                {
+                    machine.RemoveTree(path);
+                }
+
                 bool binary = false;
-                if (!item.IsDirectory && item.LinkTarget == null) try { strict.GetString(item.Data!); } catch (DecoderFallbackException) { binary = true; }
+                if (!item.IsDirectory && item.LinkTarget == null)
+                {
+                    try { strict.GetString(item.Data!); } catch (DecoderFallbackException) { binary = true; }
+                }
+
                 fs[path] = new FileItem(path, item.IsDirectory, item.Mode, Owner(item.Uid), item.Mtime, item.Data, binary, LinkTarget: item.LinkTarget);
-                _report._carried.Add(path);
+                this._report._carried.Add(path);
             }
 
             // an image Topwater exported: undo the export's additions, take the history back
-            bool topwater = _captured.TryGetValue(SessionPath, out var session);
+            bool topwater = this._captured.TryGetValue(SessionPath, out var session);
             var bashrc = home + "/.bashrc";
             if (topwater && machine.Text(bashrc) is { } rc && rc.LastIndexOf(BashrcHook, StringComparison.Ordinal) is var at and >= 0)
+            {
                 fs[bashrc] = fs[bashrc] with { Data = Encoding.UTF8.GetBytes(rc.Remove(at, BashrcHook.Length)) };
-            var history = _captured.TryGetValue(home + "/.bash_history", out var h) ? History(Encoding.UTF8.GetString(h)) : [];
-            if (topwater && fs.Remove(home + "/.bash_history")) _report._carried.Remove(home + "/.bash_history");
+            }
 
-            foreach (var kv in _config.Env ?? [])
+            var history = this._captured.TryGetValue(home + "/.bash_history", out var h) ? History(Encoding.UTF8.GetString(h)) : [];
+            if (topwater && fs.Remove(home + "/.bash_history"))
+            {
+                this._report._carried.Remove(home + "/.bash_history");
+            }
+
+            foreach (var kv in this._config.Env ?? [])
             {
                 var eq = kv.IndexOf('=');
                 var name = eq > 0 ? kv[..eq] : kv;
-                if (eq > 0 && VarName.IsMatch(name) && !ManagedVariables.Contains(name)) machine.SetExported(name, kv[(eq + 1)..]);
-                else _report.Skip("environment " + JsonSerializer.Serialize(name), "not a variable a shell can hold");
+                if (eq > 0 && s_varName.IsMatch(name) && !ManagedVariables.Contains(name))
+                {
+                    machine.SetExported(name, kv[(eq + 1)..]);
+                }
+                else
+                {
+                    this._report.Skip("environment " + JsonSerializer.Serialize(name), "not a variable a shell can hold");
+                }
             }
 
-            if (_config.WorkingDir?.Length > 4096) throw new InvalidDataException("the working directory is longer than 4096 characters");
-            var cwd = string.IsNullOrEmpty(_config.WorkingDir) ? "/" : VirtualFileSystem.Normalize("/", _config.WorkingDir);
-            Ensure(machine, cwd);
+            if (this._config.WorkingDir?.Length > 4096)
+            {
+                throw new InvalidDataException("the working directory is longer than 4096 characters");
+            }
+
+            var cwd = string.IsNullOrEmpty(this._config.WorkingDir) ? "/" : VirtualFileSystem.Normalize("/", this._config.WorkingDir);
+            this.Ensure(machine, cwd);
             machine.SetExported("PWD", cwd);
             machine.Manifest["cwd"] = cwd;
             machine.Manifest["history"] = new System.Text.Json.Nodes.JsonArray(history.Select(x => (System.Text.Json.Nodes.JsonNode?)x).ToArray());
             var options = new ShellOptions
             {
-                User = user, Hostname = hostname, MaxLoopIterations = _limits.MaxLoopIterations, MaxExtractBytes = _limits.MaxExtractBytes,
-                MaxExtractEntries = _limits.MaxExtractEntries, MaxCallDuration = _limits.MaxCallDuration, MaxFileSystemBytes = _limits.MaxFileSystemBytes,
-                MaxStringBytes = _limits.MaxStringBytes,
+                User = user, Hostname = hostname, MaxLoopIterations = this._limits.MaxLoopIterations, MaxExtractBytes = this._limits.MaxExtractBytes,
+                MaxExtractEntries = this._limits.MaxExtractEntries, MaxCallDuration = this._limits.MaxCallDuration, MaxFileSystemBytes = this._limits.MaxFileSystemBytes,
+                MaxStringBytes = this._limits.MaxStringBytes,
             };
             var snapshot = machine.ToSnapshot(options);
 
-            if (topwater && _o.RestoreSession)
+            if (topwater && this._o.RestoreSession)
             {
                 // the session script runs in the simulated shell, like any agent command: the container's content never reaches the host
                 var shell = new Shell(options);
                 shell.Restore(snapshot);
                 var r = await shell.RunAsync(Encoding.UTF8.GetString(session!));
-                if (r.ExitCode != 0) _report.Skip(SessionPath, $"the session script ended with exit code {r.ExitCode}: {r.Stderr.Trim()}");
+                if (r.ExitCode != 0)
+                {
+                    this._report.Skip(SessionPath, $"the session script ended with exit code {r.ExitCode}: {r.Stderr.Trim()}");
+                }
+
                 var after = SnapshotData.Read(shell.Snapshot());
                 after.Manifest["history"] = machine.Manifest["history"]!.DeepClone();
                 after.Manifest["cwd"] = cwd;
-                foreach (var k in new[] { "lastExitCode", "lastArg", "pipeStatus" }) after.Manifest.Remove(k);
+                foreach (var k in new[] { "lastExitCode", "lastArg", "pipeStatus" })
+                {
+                    after.Manifest.Remove(k);
+                }
+
                 snapshot = after.ToSnapshot(options);
             }
-            _report.Skip("file groups", "Topwater files have an owner but no group; the container's gids are dropped");
-            return new ContainerImportResult(snapshot, _report);
+            this._report.Skip("file groups", "Topwater files have an owner but no group; the container's gids are dropped");
+            return new ContainerImportResult(snapshot, this._report);
         }
 
         /// <summary>Makes <paramref name="dir"/> and its parents directories, replacing files in the way.</summary>
-        void Ensure(SnapshotData machine, string dir)
+        private void Ensure(SnapshotData machine, string dir)
         {
-            if (dir == "/") return;
-            Ensure(machine, VirtualFileSystem.GetParent(dir));
+            if (dir == "/")
+            {
+                return;
+            }
+
+            this.Ensure(machine, VirtualFileSystem.GetParent(dir));
             if (machine.Files.TryGetValue(dir, out var f))
             {
-                if (f.IsDirectory) return;
-                _report.Skip(dir, "a file in Topwater's machine, a directory in the container; replaced");
+                if (f.IsDirectory)
+                {
+                    return;
+                }
+
+                this._report.Skip(dir, "a file in Topwater's machine, a directory in the container; replaced");
                 machine.Files.Remove(dir);
             }
             machine.Files[dir] = new FileItem(dir, true, 0x1ED, "root", DateTime.UtcNow);
         }
 
         /// <summary>Hard links whose target was imported become copies of it (a file, or a symbolic link); the others are skipped.</summary>
-        void ResolveLinks()
+        private void ResolveLinks()
         {
-            foreach (var (link, target) in _links)
+            foreach (var (link, target) in this._links)
             {
                 var t = target;
-                for (int hop = 0; hop < 8 && _links.TryGetValue(t, out var next); hop++) t = next;
-                if (!_items.TryGetValue(t, out var item) || item.IsDirectory)
+                for (int hop = 0; hop < 8 && this._links.TryGetValue(t, out var next); hop++)
                 {
-                    _report.Skip(link, $"a hard link to {target}, which wasn't imported");
+                    t = next;
+                }
+
+                if (!this._items.TryGetValue(t, out var item) || item.IsDirectory)
+                {
+                    this._report.Skip(link, $"a hard link to {target}, which wasn't imported");
                     continue;
                 }
-                _items[link] = item;
+                this._items[link] = item;
             }
         }
 
         /// <summary>A .bash_history: one command per line, or, with timestamps (#1700000000), one entry per timestamp.</summary>
-        static List<string> History(string text)
+        private static List<string> History(string text)
         {
             var lines = text.Split('\n');
-            if (lines.Length > 0 && lines[^1].Length == 0) lines = lines[..^1];
+            if (lines.Length > 0 && lines[^1].Length == 0)
+            {
+                lines = lines[..^1];
+            }
+
             var list = new List<string>();
             bool stamped = false;
             foreach (var line in lines)
             {
                 if (line.Length > 1 && line[0] == '#' && line[1..].All(char.IsAsciiDigit)) { stamped = true; list.Add(""); continue; }
-                if (stamped && list.Count > 0) list[^1] = list[^1].Length == 0 ? line : list[^1] + "\n" + line;
-                else list.Add(line);
+                if (stamped && list.Count > 0)
+                {
+                    list[^1] = list[^1].Length == 0 ? line : list[^1] + "\n" + line;
+                }
+                else
+                {
+                    list.Add(line);
+                }
             }
             return list.Where(e => e.Length > 0).ToList();
         }

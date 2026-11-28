@@ -1,7 +1,14 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
+using System;
+using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Topwater;
 
@@ -29,29 +36,29 @@ public static class ToolCommandExtensions
     }
 }
 
-sealed class ToolGroup(string program, string? description, List<ToolSpec> tools, ToolInvoker invoke)
+internal sealed class ToolGroup(string program, string? description, List<ToolSpec> tools, ToolInvoker invoke)
 {
     /// <param name="Schema">The property as declared (description, default).</param>
     /// <param name="Shape">The same after following $ref and unwrapping Optional[T] (type, items, enum).</param>
-    sealed record Param(string Name, string Flag, string Type, string? ItemType, bool Required, JsonElement Schema, JsonElement Shape);
+    private sealed record Param(string Name, string Flag, string Type, string? ItemType, bool Required, JsonElement Schema, JsonElement Shape);
 
-    sealed class HelpRequested : Exception;
+    private sealed class HelpRequested : Exception;
 
-    static bool Prop(JsonElement e, string name, out JsonElement value)
+    private static bool Prop(JsonElement e, string name, out JsonElement value)
     {
         value = default;
         return e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out value);
     }
 
-    static string Kebab(string s) => s.Replace('_', '-').Replace('.', '-').Replace('/', '-').Replace(' ', '-');
-    static string FirstLine(string? s) => (s ?? "").Trim().Split('\n')[0].Trim();
+    private static string Kebab(string s) => s.Replace('_', '-').Replace('.', '-').Replace('/', '-').Replace(' ', '-');
+    private static string FirstLine(string? s) => (s ?? "").Trim().Split('\n')[0].Trim();
 
     public async Task<int> RunAsync(CommandContext ctx)
     {
         var args = ctx.Args;
         if (args.Count == 0 || args[0] is "--help" or "-h" or "help")
         {
-            ctx.Stdout.Write(GroupHelp());
+            ctx.Stdout.Write(this.GroupHelp());
             return 0;
         }
         var tool = tools.FirstOrDefault(t => t.Name == args[0]) ?? tools.FirstOrDefault(t => Kebab(t.Name) == Kebab(args[0]));
@@ -62,10 +69,10 @@ sealed class ToolGroup(string program, string? description, List<ToolSpec> tools
         }
         var parameters = Params(tool);
         JsonObject call;
-        try { call = Parse(tool, parameters, args.Skip(1).ToList(), ctx); }
+        try { call = this.Parse(tool, parameters, args.Skip(1).ToList(), ctx); }
         catch (HelpRequested)
         {
-            ctx.Stdout.Write(ToolHelp(tool, parameters));
+            ctx.Stdout.Write(this.ToolHelp(tool, parameters));
             return 0;
         }
         catch (FormatException e)
@@ -82,22 +89,32 @@ sealed class ToolGroup(string program, string? description, List<ToolSpec> tools
         return 1;
     }
 
-    string GroupHelp()
+    private string GroupHelp()
     {
         var sb = new StringBuilder();
-        if (!string.IsNullOrWhiteSpace(description)) sb.Append(description.Trim()).Append("\n\n");
+        if (!string.IsNullOrWhiteSpace(description))
+        {
+            sb.Append(description.Trim()).Append("\n\n");
+        }
+
         sb.Append($"Usage: {program} TOOL [--option value]...\n       {program} TOOL --help\n\nTools:\n");
         int width = tools.Count == 0 ? 0 : Math.Min(32, tools.Max(t => Kebab(t.Name).Length));
         foreach (var t in tools)
+        {
             sb.Append("  ").Append(Kebab(t.Name).PadRight(width)).Append("  ").Append(FirstLine(t.Description)).Append('\n');
+        }
+
         return sb.ToString();
     }
 
-    static List<Param> Params(ToolSpec tool)
+    private static List<Param> Params(ToolSpec tool)
     {
         var result = new List<Param>();
         if (tool.InputSchema.ValueKind != JsonValueKind.Object || !tool.InputSchema.TryGetProperty("properties", out var props) || props.ValueKind != JsonValueKind.Object)
+        {
             return result;
+        }
+
         var required = tool.InputSchema.TryGetProperty("required", out var req) && req.ValueKind == JsonValueKind.Array
             ? req.EnumerateArray().Where(r => r.ValueKind == JsonValueKind.String).Select(r => r.GetString()).ToHashSet() : [];
         foreach (var p in props.EnumerateObject())
@@ -111,32 +128,56 @@ sealed class ToolGroup(string program, string? description, List<ToolSpec> tools
     }
 
     /// <summary>Follows a local $ref and unwraps "T or null" (how Pydantic writes Optional[T]) to T's schema.</summary>
-    static JsonElement Resolve(JsonElement schema, JsonElement root, int depth = 0)
+    private static JsonElement Resolve(JsonElement schema, JsonElement root, int depth = 0)
     {
-        if (schema.ValueKind != JsonValueKind.Object || depth > 8) return schema;
+        if (schema.ValueKind != JsonValueKind.Object || depth > 8)
+        {
+            return schema;
+        }
+
         if (Prop(schema, "$ref", out var r) && r.ValueKind == JsonValueKind.String && r.GetString()!.StartsWith("#/"))
         {
             var target = root;
             foreach (var segment in r.GetString()![2..].Split('/'))
-                if (!Prop(target, segment.Replace("~1", "/").Replace("~0", "~"), out target)) return schema;
+            {
+                if (!Prop(target, segment.Replace("~1", "/").Replace("~0", "~"), out target))
+                {
+                    return schema;
+                }
+            }
+
             return Resolve(target, root, depth + 1);
         }
         foreach (var key in new[] { "anyOf", "oneOf" })
+        {
             if (Prop(schema, key, out var options) && options.ValueKind == JsonValueKind.Array)
             {
                 var real = options.EnumerateArray().Select(o => Resolve(o, root, depth + 1)).Where(o => TypeOf(o) != "null").ToList();
-                if (real.Count == 1) return real[0];
+                if (real.Count == 1)
+                {
+                    return real[0];
+                }
             }
+        }
+
         return schema;
     }
 
     /// <summary>The JSON Schema type of a resolved property; "" when it is not stated or is a union of several types.</summary>
-    static string TypeOf(JsonElement schema)
+    private static string TypeOf(JsonElement schema)
     {
-        if (schema.ValueKind != JsonValueKind.Object) return "";
+        if (schema.ValueKind != JsonValueKind.Object)
+        {
+            return "";
+        }
+
         if (schema.TryGetProperty("type", out var t))
         {
-            if (t.ValueKind == JsonValueKind.String) return t.GetString()!;
+            if (t.ValueKind == JsonValueKind.String)
+            {
+                return t.GetString()!;
+            }
+
             if (t.ValueKind == JsonValueKind.Array)
             {
                 // ["string","null"] is a string; ["integer","string"] accepts either, so the value is not type-checked here
@@ -147,12 +188,16 @@ sealed class ToolGroup(string program, string? description, List<ToolSpec> tools
         return schema.TryGetProperty("enum", out var e) && e.ValueKind == JsonValueKind.Array && e.EnumerateArray().All(x => x.ValueKind == JsonValueKind.String) ? "string" : "";
     }
 
-    string ToolHelp(ToolSpec tool, List<Param> parameters)
+    private string ToolHelp(ToolSpec tool, List<Param> parameters)
     {
         var sb = new StringBuilder();
         var usage = string.Join(" ", parameters.Where(p => p.Required).Select(p => p.Type == "boolean" ? p.Flag : $"{p.Flag} {Placeholder(p)}"));
         sb.Append($"Usage: {program} {Kebab(tool.Name)}{(usage.Length > 0 ? " " + usage : "")}{(parameters.Any(p => !p.Required) ? " [options]" : "")}\n");
-        if (!string.IsNullOrWhiteSpace(tool.Description)) sb.Append('\n').Append(tool.Description.Trim()).Append('\n');
+        if (!string.IsNullOrWhiteSpace(tool.Description))
+        {
+            sb.Append('\n').Append(tool.Description.Trim()).Append('\n');
+        }
+
         if (parameters.Count > 0)
         {
             sb.Append("\nOptions:\n");
@@ -162,12 +207,31 @@ sealed class ToolGroup(string program, string? description, List<ToolSpec> tools
             {
                 var p = parameters[i];
                 var notes = new List<string>();
-                if ((Prop(p.Schema, "description", out var d) || Prop(p.Shape, "description", out d)) && d.ValueKind == JsonValueKind.String) notes.Add(d.GetString()!.Trim().ReplaceLineEndings(" "));
-                if (p.Required) notes.Add("(required)");
-                if (p.Type == "array") notes.Add("(repeatable)");
+                if ((Prop(p.Schema, "description", out var d) || Prop(p.Shape, "description", out d)) && d.ValueKind == JsonValueKind.String)
+                {
+                    notes.Add(d.GetString()!.Trim().ReplaceLineEndings(" "));
+                }
+
+                if (p.Required)
+                {
+                    notes.Add("(required)");
+                }
+
+                if (p.Type == "array")
+                {
+                    notes.Add("(repeatable)");
+                }
+
                 if (Prop(p.Shape, "enum", out var e) && e.ValueKind == JsonValueKind.Array)
+                {
                     notes.Add("(one of: " + string.Join(", ", e.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.String ? x.GetString() : x.GetRawText())) + ")");
-                if (Prop(p.Schema, "default", out var def)) notes.Add($"(default: {(def.ValueKind == JsonValueKind.String ? def.GetString() : def.GetRawText())})");
+                }
+
+                if (Prop(p.Schema, "default", out var def))
+                {
+                    notes.Add($"(default: {(def.ValueKind == JsonValueKind.String ? def.GetString() : def.GetRawText())})");
+                }
+
                 sb.Append("  ").Append(left[i].PadRight(width)).Append("  ").Append(string.Join(" ", notes)).Append('\n');
             }
         }
@@ -175,12 +239,17 @@ sealed class ToolGroup(string program, string? description, List<ToolSpec> tools
         return sb.ToString();
     }
 
-    static string Placeholder(Param p) => (p.Type == "array" ? p.ItemType : p.Type) switch
+    private static string Placeholder(Param p) => (p.Type == "array" ? p.ItemType : p.Type) switch
     {
-        "integer" => "INT", "number" => "NUM", "object" => "JSON", "string" => "TEXT", "boolean" => "BOOL", _ => "VALUE",
+        "integer" => "INT",
+        "number" => "NUM",
+        "object" => "JSON",
+        "string" => "TEXT",
+        "boolean" => "BOOL",
+        _ => "VALUE",
     };
 
-    JsonObject Parse(ToolSpec tool, List<Param> parameters, List<string> args, CommandContext ctx)
+    private JsonObject Parse(ToolSpec tool, List<Param> parameters, List<string> args, CommandContext ctx)
     {
         // --json gives the base object and named options override it, whichever comes first on the command line
         JsonObject call = new(), fromJson = new();
@@ -188,9 +257,16 @@ sealed class ToolGroup(string program, string? description, List<ToolSpec> tools
         {
             string arg = args[i];
             // only in option position, so `--title -h` passes "-h" as the title
-            if (arg is "--help" or "-h" && !parameters.Any(x => x.Flag == "--help")) throw new HelpRequested();
+            if (arg is "--help" or "-h" && !parameters.Any(x => x.Flag == "--help"))
+            {
+                throw new HelpRequested();
+            }
+
             if (!arg.StartsWith("--") || arg.Length == 2)
+            {
                 throw new FormatException($"unexpected argument '{arg}'; arguments are passed as --name value");
+            }
+
             string flag = arg, inline = "";
             bool hasInline = false;
             int eq = arg.IndexOf('=');
@@ -201,10 +277,18 @@ sealed class ToolGroup(string program, string? description, List<ToolSpec> tools
             if (flag == "--json" && !parameters.Any(x => x.Flag == "--json"))
             {
                 string raw = Next();
-                if (raw == "-") raw = ctx.StdinText;
+                if (raw == "-")
+                {
+                    raw = ctx.StdinText;
+                }
+
                 JsonNode? node;
                 try { node = JsonNode.Parse(raw); } catch (JsonException e) { throw new FormatException($"--json is not valid JSON: {e.Message}"); }
-                if (node is not JsonObject obj) throw new FormatException("--json must be a JSON object");
+                if (node is not JsonObject obj)
+                {
+                    throw new FormatException("--json must be a JSON object");
+                }
+
                 foreach (var kv in obj.ToList()) { obj.Remove(kv.Key); fromJson[kv.Key] = kv.Value; }
                 continue;
             }
@@ -223,8 +307,15 @@ sealed class ToolGroup(string program, string? description, List<ToolSpec> tools
             {
                 bool value = !negated;
                 // a following true/false is taken as the value, so `--flag false` works as well as `--no-flag`
-                if (hasInline) value = ParseBool(inline, flag) ^ negated;
-                else if (!negated && i + 1 < args.Count && args[i + 1] is "true" or "false") value = args[++i] == "true";
+                if (hasInline)
+                {
+                    value = ParseBool(inline, flag) ^ negated;
+                }
+                else if (!negated && i + 1 < args.Count && args[i + 1] is "true" or "false")
+                {
+                    value = args[++i] == "true";
+                }
+
                 call[p.Name] = value;
             }
             else if (p.Type == "array")
@@ -232,33 +323,46 @@ sealed class ToolGroup(string program, string? description, List<ToolSpec> tools
                 string raw = Next();
                 var array = call[p.Name] as JsonArray ?? [];
                 if (raw.TrimStart().StartsWith('[') && TryJson(raw) is JsonArray whole)
+                {
                     foreach (var item in whole.ToList()) { whole.Remove(item); array.Add(item); }
-                else array.Add(Convert(raw, p.ItemType ?? "", flag));
+                }
+                else
+                {
+                    array.Add(Convert(raw, p.ItemType ?? "", flag));
+                }
+
                 call[p.Name] = array;
             }
-            else call[p.Name] = Convert(Next(), p.Type, flag);
+            else
+            {
+                call[p.Name] = Convert(Next(), p.Type, flag);
+            }
         }
 
         foreach (var kv in call.ToList()) { call.Remove(kv.Key); fromJson[kv.Key] = kv.Value; }
         call = fromJson;
         var missing = parameters.Where(p => p.Required && !call.ContainsKey(p.Name)).Select(p => p.Flag).ToList();
-        if (missing.Count > 0) throw new FormatException("missing required option" + (missing.Count > 1 ? "s " : " ") + string.Join(", ", missing));
+        if (missing.Count > 0)
+        {
+            throw new FormatException("missing required option" + (missing.Count > 1 ? "s " : " ") + string.Join(", ", missing));
+        }
+
         return call;
     }
 
-    static bool ParseBool(string s, string flag) => s.ToLowerInvariant() switch
+    private static bool ParseBool(string s, string flag) => s.ToLowerInvariant() switch
     {
         "true" or "1" or "yes" => true,
         "false" or "0" or "no" => false,
         _ => throw new FormatException($"option {flag} expects true or false, got '{s}'"),
     };
 
-    static JsonNode? TryJson(string raw)
+    private static JsonNode? TryJson(string raw)
     {
         try { return JsonNode.Parse(raw); } catch (JsonException) { return null; }
     }
 
-    static JsonNode? Convert(string raw, string type, string flag)
+    private static JsonNode? Convert(string raw, string type, string flag)
     {
         switch (type)
         {
@@ -278,7 +382,7 @@ sealed class ToolGroup(string program, string? description, List<ToolSpec> tools
         }
     }
 
-    static bool TryJsonValue(string raw, out JsonNode? node)
+    private static bool TryJsonValue(string raw, out JsonNode? node)
     {
         try { node = JsonNode.Parse(raw); return true; } catch (JsonException) { node = null; return false; }
     }

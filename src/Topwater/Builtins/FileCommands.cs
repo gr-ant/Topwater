@@ -1,14 +1,20 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
 // Files: ls, cat, mkdir, touch, rm, rmdir, cp, mv, ln, find, tree, stat, du, df, chmod, chown, chgrp, less, more, file. See docs/architecture.md.
+using System;
+using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text;
 using System.Text.Json;
+using System.Threading.Tasks;
 
 namespace Topwater;
 
 internal static partial class Builtins
 {
     /// <summary>A filesystem error "/abs/dir/x: reason" as ("arg/x", reason): the path shown the way the user typed it.</summary>
-    static (string Path, string Reason) Typed(ShellException e, string arg, string abs)
+    private static (string Path, string Reason) Typed(ShellException e, string arg, string abs)
     {
         int i = e.Message.LastIndexOf(": ", StringComparison.Ordinal);
         var path = i < 0 ? abs : e.Message[..i];
@@ -16,10 +22,14 @@ internal static partial class Builtins
     }
 
     /// <summary>touch -t [[CC]YY]MMDDhhmm[.ss]; a two-digit year 69-99 is 19YY, else 20YY.</summary>
-    static DateTime? TouchStamp(string t, DateTime now)
+    private static DateTime? TouchStamp(string t, DateTime now)
     {
         var m = System.Text.RegularExpressions.Regex.Match(t, @"^(\d{2}|\d{4})?(\d{2})(\d{2})(\d{2})(\d{2})(?:\.(\d{2}))?$");
-        if (!m.Success) return null;
+        if (!m.Success)
+        {
+            return null;
+        }
+
         var y = m.Groups[1].Value;
         int year = y.Length == 0 ? now.Year : y.Length == 4 ? int.Parse(y) : int.Parse(y) + (int.Parse(y) >= 69 ? 1900 : 2000);
         try
@@ -31,20 +41,28 @@ internal static partial class Builtins
     }
 
     /// <summary>ls -h: powers of 1024, rounded up; one decimal below 10 (4.0K, 1.1M), whole numbers above (121K).</summary>
-    static string HumanSize(long n)
+    private static string HumanSize(long n)
     {
-        if (n < 1024) return n.ToString(CultureInfo.InvariantCulture);
+        if (n < 1024)
+        {
+            return n.ToString(CultureInfo.InvariantCulture);
+        }
+
         double v = n;
         int u = -1;
         do { v /= 1024; u++; } while (v >= 1024 && u < 5);
-        if (Math.Ceiling(v * 10) / 10 is var tenths and < 10) return tenths.ToString("0.0", CultureInfo.InvariantCulture) + "KMGTPE"[u];
+        if (Math.Ceiling(v * 10) / 10 is var tenths and < 10)
+        {
+            return tenths.ToString("0.0", CultureInfo.InvariantCulture) + "KMGTPE"[u];
+        }
+
         v = Math.Ceiling(v);
         return v >= 1024 && u < 5 ? "1.0" + "KMGTPE"[u + 1] : v.ToString("0", CultureInfo.InvariantCulture) + "KMGTPE"[u];
     }
 
     /// <summary>ls -l's date: "Nov 25 16:52" within the last six months, else "Jan  2  2020" (also for future times);
     /// or in a --time-style: full-iso, long-iso, iso, or +FORMAT (FORMAT for old times, NEWLINE FORMAT for recent ones).</summary>
-    static string LsDate(DateTime t, DateTime now, string? style = null)
+    private static string LsDate(DateTime t, DateTime now, string? style = null)
     {
         bool recent = t <= now && (now - t).TotalSeconds < 15778476;
         return style switch
@@ -57,26 +75,33 @@ internal static partial class Builtins
         };
     }
 
-    static readonly string[] TimeStyles = ["full-iso", "long-iso", "iso", "locale", "posix-full-iso", "posix-long-iso", "posix-iso", "posix-locale"];
+    private static readonly string[] s_timeStyles = ["full-iso", "long-iso", "iso", "locale", "posix-full-iso", "posix-long-iso", "posix-iso", "posix-locale"];
 
     /// <summary>ls --time-style: a style name, a unique abbreviation of one, or +FORMAT; posix- styles act as the plain
     /// ones, since the locale is not POSIX.</summary>
-    static string TimeStyle(string arg)
+    private static string TimeStyle(string arg)
     {
-        if (arg.StartsWith('+')) return arg;
-        var hits = TimeStyles.Contains(arg) ? [arg] : TimeStyles.Where(s => s.StartsWith(arg, StringComparison.Ordinal)).ToArray();
+        if (arg.StartsWith('+'))
+        {
+            return arg;
+        }
+
+        var hits = s_timeStyles.Contains(arg) ? [arg] : s_timeStyles.Where(s => s.StartsWith(arg, StringComparison.Ordinal)).ToArray();
         if (hits.Length != 1)
+        {
             throw new ShellException(CommandSpec.Message("ls", "badTimeStyle", ("problem", hits.Length == 0 ? "invalid" : "ambiguous"), ("value", arg)), 2);
+        }
+
         return hits[0].StartsWith("posix-", StringComparison.Ordinal) ? hits[0][6..] : hits[0];
     }
 
     /// <summary>ls -s: the space a file takes, in KiB (or -h units).</summary>
-    static string BlockSize(FileStat st, bool human) => human ? HumanSize(st.Blocks * 512) : (st.Blocks / 2).ToString(CultureInfo.InvariantCulture);
+    private static string BlockSize(FileStat st, bool human) => human ? HumanSize(st.Blocks * 512) : (st.Blocks / 2).ToString(CultureInfo.InvariantCulture);
 
     /// <summary>ls -l rows, each column as wide as its widest entry (owners left-aligned, numbers right-aligned).</summary>
     /// <param name="widthFrom">More entries that count toward the widths: ls sizes the columns for its file operands
     /// over all operands, directories included.</param>
-    static IEnumerable<string> LongEntries(CommandContext ctx, IEnumerable<(string Abs, string Name)> entries, bool human, IEnumerable<string>? widthFrom = null,
+    private static IEnumerable<string> LongEntries(CommandContext ctx, IEnumerable<(string Abs, string Name)> entries, bool human, IEnumerable<string>? widthFrom = null,
         string? style = null, bool blocks = false, bool follow = false, Func<FileStat, string>? classify = null)
     {
         var now = ctx.Fs.Clock();
@@ -85,7 +110,11 @@ internal static partial class Builtins
         var rows = entries.Select(e => (Broken: follow && !ctx.Fs.Exists(e.Abs), e.Name, e.Abs))
             .Select(e => (St: ctx.Fs.Stat(e.Abs, follow && !e.Broken), e.Broken, e.Name, e.Abs)).Select(r => (r.St, r.Broken, r.Name, r.Abs,
             Links: r.St.Links.ToString(CultureInfo.InvariantCulture), Size: Size(r.St))).ToList();
-        if (rows.Count == 0) yield break;
+        if (rows.Count == 0)
+        {
+            yield break;
+        }
+
         var all = rows.Where(r => !r.Broken).Select(r => r.St).Concat((widthFrom ?? []).Select(p => ctx.Fs.Stat(p, follow))).ToList();
         int Width(Func<FileStat, string> f) => all.Select(s => f(s).Length).DefaultIfEmpty(1).Max();
         int lw = Width(s => s.Links.ToString(CultureInfo.InvariantCulture)), ow = Width(s => s.Owner), sw = Width(Size), bw = Width(s => BlockSize(s, human));
@@ -105,17 +134,21 @@ internal static partial class Builtins
         }
     }
 
-    static string ShowNonprinting(string line) => string.Concat(line.Select(c =>
+    private static string ShowNonprinting(string line) => string.Concat(line.Select(c =>
         c == '\t' || (c >= 32 && c < 127) || c > 159 ? c.ToString() : c == 127 ? "^?" : c < 32 ? "^" + (char)(c + 64) : "M-^" + (char)(c - 64)));
 
-    static bool LooksJson(string t)
+    private static bool LooksJson(string t)
     {
         var s = t.TrimStart();
-        if (s.Length == 0 || s[0] is not ('{' or '[')) return false;
+        if (s.Length == 0 || s[0] is not ('{' or '['))
+        {
+            return false;
+        }
+
         try { JsonDocument.Parse(t); return true; } catch (JsonException) { return false; }
     }
 
-    static void RegisterFileCommands(Shell shell)
+    private static void RegisterFileCommands(Shell shell)
     {
         shell.Register("ls", ctx =>
         {
@@ -147,15 +180,29 @@ internal static partial class Builtins
             List<string> Ordered(IEnumerable<string> ps)
             {
                 var list = ps.OrderBy(p => p, StringComparer.Ordinal).ToList();
-                if (a.Has('t')) list = list.OrderByDescending(p => StatOf(p).Modified).ToList();
-                if (a.Has('S')) list = list.OrderByDescending(p => StatOf(p).Size).ToList();
-                if (a.Has('r')) list.Reverse();
+                if (a.Has('t'))
+                {
+                    list = list.OrderByDescending(p => StatOf(p).Modified).ToList();
+                }
+
+                if (a.Has('S'))
+                {
+                    list = list.OrderByDescending(p => StatOf(p).Size).ToList();
+                }
+
+                if (a.Has('r'))
+                {
+                    list.Reverse();
+                }
+
                 return list;
             }
             var files = Ordered(paths.Where(p => Exists(p) && (a.Has('d') || !fs.IsDirectory(ctx.ResolvePath(p), FollowOperand(p)))));
             foreach (var p in paths.Where(p => !Exists(p))) { ctx.Stderr.WriteLine("ls: " + CommandSpec.Message("ls", "cannotAccess", ("file", p), ("errno", fs.WhyMissing(ctx.ResolvePath(p), deref || p.EndsWith('/'))))); code = 2; }
             foreach (var group in files.GroupBy(p => deref || a.Has('H') || p.EndsWith('/')))
+            {
                 Show(group.Select(f => (ctx.ResolvePath(f), f)), group.Key, paths.Except(files).Where(Exists).Select(ctx.ResolvePath));
+            }
 
             var dirs = Ordered(paths.Except(files).Where(p => fs.IsDirectory(ctx.ResolvePath(p))));
             bool first = files.Count == 0;
@@ -169,35 +216,69 @@ internal static partial class Builtins
                     code = 2;
                     return;
                 }
-                if (paths.Count > 1 || a.Has('R')) ctx.Stdout.WriteLine((first ? "" : "\n") + label + ":");
+                if (paths.Count > 1 || a.Has('R'))
+                {
+                    ctx.Stdout.WriteLine((first ? "" : "\n") + label + ":");
+                }
+
                 first = false;
                 if (!fs.CanRead(abs)) { ctx.Stderr.WriteLine("ls: " + CommandSpec.Message("ls", "cannotOpenDirectory", ("file", label), ("errno", "Permission denied"))); code = 2; return; }
                 var entries = fs.List(abs).Where(n => a.Has('a') || a.Has('A') || !n.StartsWith('.')).ToList();
                 if (deref && (lng || blocks)) // a link leading nowhere: an error, then a row of question marks
+                {
                     foreach (var n in entries.Where(n => !fs.Exists(VirtualFileSystem.Normalize(abs, n))))
                     {
                         ctx.Stderr.WriteLine("ls: " + CommandSpec.Message("ls", "cannotAccess", ("file", (label == "." ? "" : label.TrimEnd('/') + "/") + n), ("errno", fs.WhyMissing(VirtualFileSystem.Normalize(abs, n)))));
                         code = 1;
                     }
+                }
+
                 FileStat St(string n) => fs.Stat(VirtualFileSystem.Normalize(abs, n), deref && fs.Exists(VirtualFileSystem.Normalize(abs, n)));
-                if (a.Has('t')) entries = entries.OrderByDescending(n => St(n).Modified).ToList();
-                if (a.Has('S')) entries = entries.OrderByDescending(n => St(n).Size).ToList();
-                if (a.Has('a')) entries.InsertRange(0, [".", ".."]);
-                if (a.Has('r')) entries.Reverse();
+                if (a.Has('t'))
+                {
+                    entries = entries.OrderByDescending(n => St(n).Modified).ToList();
+                }
+
+                if (a.Has('S'))
+                {
+                    entries = entries.OrderByDescending(n => St(n).Size).ToList();
+                }
+
+                if (a.Has('a'))
+                {
+                    entries.InsertRange(0, [".", ".."]);
+                }
+
+                if (a.Has('r'))
+                {
+                    entries.Reverse();
+                }
+
                 if (lng || blocks)
                 {
                     long kib = entries.Sum(n => St(n).Blocks / 2);
                     ctx.Stdout.WriteLine($"total {(human ? HumanSize(kib * 1024) : kib)}");
                 }
                 Show(entries.Select(n => (VirtualFileSystem.Normalize(abs, n), n)), deref);
-                if (!a.Has('R')) return;
+                if (!a.Has('R'))
+                {
+                    return;
+                }
+
                 foreach (var n in entries.Where(n => n is not "." and not ".."))
                 {
                     var child = VirtualFileSystem.Normalize(abs, n);
-                    if (fs.IsDirectory(child, deref)) ListDir(child, label.TrimEnd('/') + "/" + n);
+                    if (fs.IsDirectory(child, deref))
+                    {
+                        ListDir(child, label.TrimEnd('/') + "/" + n);
+                    }
                 }
             }
-            foreach (var d in dirs) ListDir(ctx.ResolvePath(d), d);
+            foreach (var d in dirs)
+            {
+                ListDir(ctx.ResolvePath(d), d);
+            }
+
             return code;
         });
 
@@ -215,14 +296,34 @@ internal static partial class Builtins
                 foreach (var raw in SplitLines(text))
                 {
                     var line = raw;
-                    if (a.Has('s') && line.Length == 0 && prevBlank) continue;
+                    if (a.Has('s') && line.Length == 0 && prevBlank)
+                    {
+                        continue;
+                    }
+
                     prevBlank = line.Length == 0;
-                    if (nonprint) line = ShowNonprinting(line);
-                    if (tabs) line = line.Replace("\t", "^I");
-                    if (!(a.Has('b') && line.Length == 0) && (a.Has('n') || a.Has('b'))) sb.Append($"{++lineNo,6}\t");
+                    if (nonprint)
+                    {
+                        line = ShowNonprinting(line);
+                    }
+
+                    if (tabs)
+                    {
+                        line = line.Replace("\t", "^I");
+                    }
+
+                    if (!(a.Has('b') && line.Length == 0) && (a.Has('n') || a.Has('b')))
+                    {
+                        sb.Append($"{++lineNo,6}\t");
+                    }
+
                     sb.Append(line).Append(ends ? "$\n" : "\n");
                 }
-                if (sb.Length > 0 && !text.EndsWith('\n')) sb.Length -= ends ? 2 : 1; // an unterminated last line gets neither a newline nor a $
+                if (sb.Length > 0 && !text.EndsWith('\n'))
+                {
+                    sb.Length -= ends ? 2 : 1; // an unterminated last line gets neither a newline nor a $
+                }
+
                 ctx.Stdout.Write(sb.ToString());
             }
             return code;
@@ -231,7 +332,11 @@ internal static partial class Builtins
         shell.Register("mkdir", ctx =>
         {
             var a = Args.Parse(ctx.Args, CommandSpec.Of("mkdir"));
-            if (a.Positional.Count == 0) throw new UsageException(CommandSpec.Message("mkdir", "missingOperand"));
+            if (a.Positional.Count == 0)
+            {
+                throw new UsageException(CommandSpec.Message("mkdir", "missingOperand"));
+            }
+
             int code = 0;
             foreach (var p in a.Positional)
             {
@@ -245,31 +350,60 @@ internal static partial class Builtins
         {
             // shortcut: one modification time per file; -a and -m both set it
             var a = Args.Parse(ctx.Args, CommandSpec.Of("touch"));
-            if (a.Positional.Count == 0) throw new UsageException(CommandSpec.Message("touch", "missingFileOperand"));
+            if (a.Positional.Count == 0)
+            {
+                throw new UsageException(CommandSpec.Message("touch", "missingFileOperand"));
+            }
+
             DateTime? when = null;
             if (a.Value('r') is { } reference)
             {
                 var abs = ctx.ResolvePath(reference);
-                if (!ctx.Fs.Exists(abs)) throw new ShellException(CommandSpec.Message("touch", "failedToGetAttributes", ("file", reference), ("reason", ctx.Fs.WhyMissing(abs))));
+                if (!ctx.Fs.Exists(abs))
+                {
+                    throw new ShellException(CommandSpec.Message("touch", "failedToGetAttributes", ("file", reference), ("reason", ctx.Fs.WhyMissing(abs))));
+                }
+
                 when = ctx.Fs.Stat(abs).Modified;
             }
             if (a.Value('d') is { } d)
+            {
                 try { when = ParseDate(d, when ?? ctx.Fs.Clock()); }
                 catch (ShellException) { throw new ShellException(CommandSpec.Message("touch", "invalidDateFormat", ("value", d))); }
-            if (a.Value('t') is { } t) when = TouchStamp(t, ctx.Fs.Clock()) ?? throw new ShellException(CommandSpec.Message("touch", "invalidDateFormat", ("value", t)));
+            }
+
+            if (a.Value('t') is { } t)
+            {
+                when = TouchStamp(t, ctx.Fs.Clock()) ?? throw new ShellException(CommandSpec.Message("touch", "invalidDateFormat", ("value", t)));
+            }
+
             int code = 0;
             foreach (var p in a.Positional)
             {
                 var path = ctx.ResolvePath(p);
-                if (a.Has('c') && !ctx.Fs.Exists(path)) continue;
+                if (a.Has('c') && !ctx.Fs.Exists(path))
+                {
+                    continue;
+                }
                 // the owner may set any time; others need write access, which only lets them set the current time
                 try
                 {
-                    if (a.Has('h') && ctx.Fs.IsSymlink(path)) ctx.Fs.SetModifiedTime(path, when ?? ctx.Fs.Clock(), follow: false);
-                    else if (!ctx.Fs.Exists(path)) { ctx.Fs.Touch(path); if (when is { } w) ctx.Fs.SetModifiedTime(path, w); }
+                    if (a.Has('h') && ctx.Fs.IsSymlink(path))
+                    {
+                        ctx.Fs.SetModifiedTime(path, when ?? ctx.Fs.Clock(), follow: false);
+                    }
+                    else if (!ctx.Fs.Exists(path))
+                    {
+                        ctx.Fs.Touch(path); if (when is { } w)
+                        {
+                            ctx.Fs.SetModifiedTime(path, w);
+                        }
+                    }
                     else
+                    {
                         try { ctx.Fs.SetModifiedTime(path, when ?? ctx.Fs.Clock()); }
                         catch (ShellException) when (when == null || !ctx.Fs.CanWrite(path)) { ctx.Fs.Touch(path); }
+                    }
                 }
                 catch (ShellException e) { ctx.Stderr.WriteLine("touch: " + CommandSpec.Message("touch", "cannotTouch", ("file", p), ("reason", Typed(e, p, path).Reason))); code = 1; }
             }
@@ -280,7 +414,11 @@ internal static partial class Builtins
         {
             var a = Args.Parse(ctx.Args, CommandSpec.Of("rm"));
             bool recursive = a.Has('r') || a.Has('R');
-            if (a.Positional.Count == 0 && !a.Has('f')) throw new UsageException(CommandSpec.Message("rm", "missingOperand"));
+            if (a.Positional.Count == 0 && !a.Has('f'))
+            {
+                throw new UsageException(CommandSpec.Message("rm", "missingOperand"));
+            }
+
             int code = 0;
             foreach (var p in a.Positional)
             {
@@ -300,8 +438,11 @@ internal static partial class Builtins
                 {
                     // like GNU rm: "link/" is the directory it leads to, which is emptied; the link itself is no directory to remove
                     foreach (var n in ctx.Fs.List(abs))
+                    {
                         try { ctx.Fs.Delete(abs + "/" + n, recursive: true); }
                         catch (ShellException e) { var (path, why) = Typed(e, p.TrimEnd('/') + "/" + n, abs + "/" + n); ctx.Stderr.WriteLine("rm: " + CommandSpec.Message("rm", "cannotRemove", ("file", path), ("reason", why))); }
+                    }
+
                     if (!a.Has('f')) { ctx.Stderr.WriteLine("rm: " + CommandSpec.Message("rm", "cannotRemove", ("file", p), ("reason", "Not a directory"))); code = 1; }
                     continue;
                 }
@@ -314,7 +455,11 @@ internal static partial class Builtins
         shell.Register("rmdir", ctx =>
         {
             var a = Args.Parse(ctx.Args, CommandSpec.Of("rmdir"));
-            if (a.Positional.Count == 0) throw new UsageException(CommandSpec.Message("rmdir", "missingOperand"));
+            if (a.Positional.Count == 0)
+            {
+                throw new UsageException(CommandSpec.Message("rmdir", "missingOperand"));
+            }
+
             int code = 0;
             foreach (var arg in a.Positional)
             {
@@ -325,8 +470,17 @@ internal static partial class Builtins
                     var abs = ctx.ResolvePath(p);
                     string? why = !ctx.Fs.IsDirectory(abs, follow: false) ? (ctx.Fs.Exists(abs, follow: false) ? "Not a directory" : ctx.Fs.WhyMissing(abs)) : null;
                     if (why == null)
-                        try { ctx.Fs.Delete(abs); if (a.Has('v')) ctx.Stdout.WriteLine($"rmdir: removing directory, {QuoteAlways(p)}"); }
+                    {
+                        try
+                        {
+                            ctx.Fs.Delete(abs); if (a.Has('v'))
+                            {
+                                ctx.Stdout.WriteLine($"rmdir: removing directory, {QuoteAlways(p)}");
+                            }
+                        }
                         catch (ShellException e) { why = Typed(e, p, abs).Reason; }
+                    }
+
                     if (why != null) { ctx.Stderr.WriteLine("rmdir: " + CommandSpec.Message("rmdir", "failedToRemove", ("file", p), ("reason", why))); code = 1; break; }
                 }
             }
@@ -340,13 +494,25 @@ internal static partial class Builtins
             string? control = null;
             var args = ctx.Args.Where(x =>
             {
-                if (move || !(x == "--backup" || x.StartsWith("--backup=", StringComparison.Ordinal))) return true;
+                if (move || !(x == "--backup" || x.StartsWith("--backup=", StringComparison.Ordinal)))
+                {
+                    return true;
+                }
+
                 control = x.Length > 9 ? x[9..] : "";
                 return false;
             }).ToList();
             var a = Args.Parse(args, CommandSpec.Of(ctx.Name));
-            if (a.Has('b')) control ??= "";
-            if (control == "") control = ctx.Shell.Environment.GetValueOrDefault("VERSION_CONTROL", "existing");
+            if (a.Has('b'))
+            {
+                control ??= "";
+            }
+
+            if (control == "")
+            {
+                control = ctx.Shell.Environment.GetValueOrDefault("VERSION_CONTROL", "existing");
+            }
+
             var backup = control switch
             {
                 null or "none" or "off" => null,
@@ -358,16 +524,27 @@ internal static partial class Builtins
             var suffix = a.Value('S') ?? ctx.Shell.Environment.GetValueOrDefault("SIMPLE_BACKUP_SUFFIX", "~");
             // cp follows a symbolic link it is given unless copying recursively (-r, -a) or told not to; -L follows them all
             bool followTop = !move && !(a.Has('P') || a.Has('d') || a.Has('a')) && (a.Has('L') || a.Has('H') || !(a.Has('r') || a.Has('R')));
-            if (a.Positional.Count < 2) throw new UsageException(a.Positional.Count == 0 ? CommandSpec.Message(ctx.Name, "missingFileOperand") : CommandSpec.Message(ctx.Name, "missingDestination", ("file", a.Positional[0])));
+            if (a.Positional.Count < 2)
+            {
+                throw new UsageException(a.Positional.Count == 0 ? CommandSpec.Message(ctx.Name, "missingFileOperand") : CommandSpec.Message(ctx.Name, "missingDestination", ("file", a.Positional[0])));
+            }
+
             var sources = a.Positional.Take(a.Positional.Count - 1).ToList();
             var destArg = a.Positional[^1];
             var dest = ctx.ResolvePath(destArg);
             bool destIsDir = ctx.Fs.IsDirectory(dest);
             if ((sources.Count > 1 || destArg.EndsWith('/') && !ctx.Fs.IsDirectory(ctx.ResolvePath(sources[0]))) && !destIsDir)
             {
-                if (sources.Count == 1 && !ctx.Fs.Exists(ctx.ResolvePath(sources[0]))) throw new ShellException(CommandSpec.Message(ctx.Name, "cannotStat", ("file", sources[0]), ("errno", "No such file or directory")));
+                if (sources.Count == 1 && !ctx.Fs.Exists(ctx.ResolvePath(sources[0])))
+                {
+                    throw new ShellException(CommandSpec.Message(ctx.Name, "cannotStat", ("file", sources[0]), ("errno", "No such file or directory")));
+                }
+
                 if (sources.Count > 1)
+                {
                     throw new ShellException(CommandSpec.Message(ctx.Name, "targetFailed", ("file", destArg), ("errno", ctx.Fs.Exists(dest) ? "Not a directory" : "No such file or directory")));
+                }
+
                 throw new ShellException(move ? CommandSpec.Message("mv", "cannotMove", ("source", sources[0]), ("dest", destArg), ("errno", "Not a directory")) : CommandSpec.Message("cp", "cannotCreate", ("kind", "regular file"), ("file", destArg), ("errno", "Not a directory")));
             }
             int code = 0;
@@ -382,7 +559,11 @@ internal static partial class Builtins
                 { ctx.Stderr.WriteLine("cp: " + CommandSpec.Message("cp", "sameFile", ("source", s), ("dest", destIsDir ? destArg.TrimEnd('/') + "/" + VirtualFileSystem.GetName(src) : destArg))); code = 1; continue; }
                 if (!move && ctx.Fs.IsFile(src, followTop) && ctx.Fs.IsSymlink(target) && !ctx.Fs.Exists(target))
                 { ctx.Stderr.WriteLine("cp: " + CommandSpec.Message("cp", "danglingSymlink", ("file", destIsDir ? destArg.TrimEnd('/') + "/" + VirtualFileSystem.GetName(src) : destArg))); code = 1; continue; }
-                if (target == "/dev/null" && !move) continue; // copying to /dev/null discards the data
+                if (target == "/dev/null" && !move)
+                {
+                    continue; // copying to /dev/null discards the data
+                }
+
                 var shown = destIsDir ? destArg.TrimEnd('/') + "/" + VirtualFileSystem.GetName(src) : destArg;
                 bool srcDir = ctx.Fs.IsDirectory(src, followTop);
                 // mv onto another name of the same file, or onto the file a link names, loses it; mv refuses as GNU mv does
@@ -400,15 +581,32 @@ internal static partial class Builtins
                     ctx.Stderr.WriteLine($"{ctx.Name}: {clash}");
                     code = 1;
                     // cp creates the copy and fills it until it reaches the copy itself
-                    if (!move && clashKey == "intoItself") CopyIntoItself(ctx, src, target, []);
+                    if (!move && clashKey == "intoItself")
+                    {
+                        CopyIntoItself(ctx, src, target, []);
+                    }
+
                     continue;
                 }
-                if (backup != null && ctx.Fs.IsFile(target, follow: false)) ctx.Fs.Move(target, BackupName(ctx.Fs, target, backup, suffix));
-                if (move && srcDir && ctx.Fs.IsDirectory(target)) ctx.Fs.Delete(target); // an empty directory is replaced
+                if (backup != null && ctx.Fs.IsFile(target, follow: false))
+                {
+                    ctx.Fs.Move(target, BackupName(ctx.Fs, target, backup, suffix));
+                }
+
+                if (move && srcDir && ctx.Fs.IsDirectory(target))
+                {
+                    ctx.Fs.Delete(target); // an empty directory is replaced
+                }
+
                 try
                 {
-                    if (move) ctx.Fs.Move(src, target);
-                    else ctx.Fs.Copy(src, target, (abs, dir) =>
+                    if (move)
+                    {
+                        ctx.Fs.Move(src, target);
+                    }
+                    else
+                    {
+                        ctx.Fs.Copy(src, target, (abs, dir) =>
                     {
                         var p = Typed(new ShellException(abs + ": "), s, src).Path;
                         ctx.Stderr.WriteLine("cp: " + CommandSpec.Message("cp", dir ? "cannotAccess" : "cannotOpen", ("file", p), ("errno", "Permission denied")));
@@ -419,6 +617,7 @@ internal static partial class Builtins
                         ctx.Stderr.WriteLine("cp: " + (why == "cyclic" ? CommandSpec.Message("cp", "cyclicLink", ("file", p)) : CommandSpec.Message("cp", "cannotStat", ("file", p), ("errno", why))));
                         code = 1;
                     }, ctx.CancellationToken.ThrowIfCancellationRequested, preserve: a.Has('p') || a.Has('a'));
+                    }
                 }
                 catch (ShellException e) when (e.Message.Contains(" into itself, ") || e.Message.Contains(" to a subdirectory of itself, "))
                 {
@@ -440,7 +639,10 @@ internal static partial class Builtins
                     code = 1;
                     continue;
                 }
-                if (a.Has('v')) ctx.Stdout.WriteLine($"{(move ? "renamed " : "")}'{s}' -> '{(destIsDir ? destArg.TrimEnd('/') + "/" + VirtualFileSystem.GetName(src) : destArg)}'");
+                if (a.Has('v'))
+                {
+                    ctx.Stdout.WriteLine($"{(move ? "renamed " : "")}'{s}' -> '{(destIsDir ? destArg.TrimEnd('/') + "/" + VirtualFileSystem.GetName(src) : destArg)}'");
+                }
             }
             return Task.FromResult(code);
         };
@@ -465,9 +667,19 @@ internal static partial class Builtins
             foreach (var name in ctx.Fs.List(from).ToList())
             {
                 var child = VirtualFileSystem.Normalize(from, name);
-                if (created.Contains(child)) return false;
-                if (!ctx.Fs.IsDirectory(child)) ctx.Fs.Copy(child, VirtualFileSystem.Normalize(to, name));
-                else if (!CopyIntoItself(ctx, child, VirtualFileSystem.Normalize(to, name), created)) return false;
+                if (created.Contains(child))
+                {
+                    return false;
+                }
+
+                if (!ctx.Fs.IsDirectory(child))
+                {
+                    ctx.Fs.Copy(child, VirtualFileSystem.Normalize(to, name));
+                }
+                else if (!CopyIntoItself(ctx, child, VirtualFileSystem.Normalize(to, name), created))
+                {
+                    return false;
+                }
             }
             return true;
         }
@@ -480,13 +692,26 @@ internal static partial class Builtins
             bool sym = a.Has('s');
             var ops = a.Positional;
             var into = a.Value('t');
-            if (into == null && !a.Has('T') && (ops.Count > 2 || ops.Count == 2 && fs.IsDirectory(ctx.ResolvePath(ops[^1]), !a.Has('n')))) into = ops[^1];
+            if (into == null && !a.Has('T') && (ops.Count > 2 || ops.Count == 2 && fs.IsDirectory(ctx.ResolvePath(ops[^1]), !a.Has('n'))))
+            {
+                into = ops[^1];
+            }
+
             if (ops.Count == 0 || (ops.Count == 1 && a.Has('T') && into == null))
+            {
                 throw new UsageException(ops.Count == 0 ? CommandSpec.Message("ln", "missingFileOperand") : CommandSpec.Message("ln", "missingDestination", ("file", ops[0])));
-            if (into != null && a.Value('t') == null) ops = ops.Take(ops.Count - 1).ToList();
+            }
+
+            if (into != null && a.Value('t') == null)
+            {
+                ops = ops.Take(ops.Count - 1).ToList();
+            }
+
             if (into != null && !fs.IsDirectory(ctx.ResolvePath(into)))
+            {
                 throw new ShellException(a.Value('t') != null && !fs.Exists(ctx.ResolvePath(into)) ? CommandSpec.Message("ln", "failedToAccess", ("file", into), ("errno", fs.WhyMissing(ctx.ResolvePath(into))))
                     : fs.Exists(ctx.ResolvePath(into)) ? CommandSpec.Message("ln", "targetNotDirectory", ("file", into)) : CommandSpec.Message("ln", "targetFailed", ("file", into), ("errno", "No such file or directory")));
+            }
             // (what the link points to, the link's name): `ln f` links into ".", `ln f d` into d when it is a directory
             var pairs = into != null || ops.Count == 1
                 ? ops.Select(t => (t, (into == null ? "" : into.TrimEnd('/') + "/") + VirtualFileSystem.GetName(t))).ToList()
@@ -511,7 +736,10 @@ internal static partial class Builtins
                         { ctx.Stderr.WriteLine("ln: " + CommandSpec.Message("ln", "sameFile", ("source", target), ("dest", name))); code = 1; continue; }
                         fs.Delete(abs);
                     }
-                    if (!sym) fs.CreateHardLink(src, abs, a.Has('L'));
+                    if (!sym)
+                    {
+                        fs.CreateHardLink(src, abs, a.Has('L'));
+                    }
                     else
                     {
                         var stored = target;
@@ -522,13 +750,23 @@ internal static partial class Builtins
                             var dir = VirtualFileSystem.GetParent(abs);
                             var from = (fs.RealPath(dir, out _) ?? dir).Split('/', StringSplitOptions.RemoveEmptyEntries);
                             int common = 0;
-                            while (common < to.Length && common < from.Length && to[common] == from[common]) common++;
+                            while (common < to.Length && common < from.Length && to[common] == from[common])
+                            {
+                                common++;
+                            }
+
                             stored = string.Join('/', Enumerable.Repeat("..", from.Length - common).Concat(to.Skip(common)));
-                            if (stored.Length == 0) stored = ".";
+                            if (stored.Length == 0)
+                            {
+                                stored = ".";
+                            }
                         }
                         fs.CreateSymlink(abs, stored);
                     }
-                    if (a.Has('v')) ctx.Stdout.WriteLine($"{QuoteAlways(shownName)} {(sym ? "->" : "=>")} {QuoteAlways(target)}");
+                    if (a.Has('v'))
+                    {
+                        ctx.Stdout.WriteLine($"{QuoteAlways(shownName)} {(sym ? "->" : "=>")} {QuoteAlways(target)}");
+                    }
                 }
                 catch (ShellException e) { ctx.Stderr.WriteLine(Fail(Reason(e), arrow: Reason(e) != "File exists")); code = 1; }
             }
@@ -543,7 +781,11 @@ internal static partial class Builtins
             int maxDepth = a.Value('L') is { } l ? int.Parse(l) : int.MaxValue;
             var root = a.Positional.FirstOrDefault() ?? ".";
             var abs = ctx.ResolvePath(root);
-            if (!ctx.Fs.IsDirectory(abs)) throw new ShellException(CommandSpec.Message("tree", "errorOpeningDir", ("dir", root)));
+            if (!ctx.Fs.IsDirectory(abs))
+            {
+                throw new ShellException(CommandSpec.Message("tree", "errorOpeningDir", ("dir", root)));
+            }
+
             int dirs = 0, files = 0;
             var sb = new StringBuilder(root + "\n");
             void Walk(string dir, string prefix, int depth)
@@ -558,9 +800,15 @@ internal static partial class Builtins
                     if (ctx.Fs.IsDirectory(child, follow: false))
                     {
                         dirs++;
-                        if (depth < maxDepth) Walk(child, prefix + (last ? "    " : "│   "), depth + 1);
+                        if (depth < maxDepth)
+                        {
+                            Walk(child, prefix + (last ? "    " : "│   "), depth + 1);
+                        }
                     }
-                    else files++;
+                    else
+                    {
+                        files++;
+                    }
                 }
             }
             Walk(abs, "", 1);
@@ -594,9 +842,23 @@ internal static partial class Builtins
                         if (fmt[i] != '%' || i + 1 >= fmt.Length) { sb.Append(fmt[i]); continue; }
                         sb.Append(fmt[++i] switch
                         {
-                            'n' => p, 'N' => named, 's' => st.Size.ToString(), 'F' => type, 'a' => mode, 'A' => rwx, 'U' => owner, 'G' => owner,
-                            'u' => uid, 'g' => uid, 'y' => mtime, 'Y' => new DateTimeOffset(st.Modified).ToUnixTimeSeconds().ToString(),
-                            'b' => st.Blocks.ToString(), 'B' => "512", 'h' => st.Links.ToString(), 'i' => (Math.Abs(abs.GetHashCode()) % 1000000).ToString(), '%' => "%",
+                            'n' => p,
+                            'N' => named,
+                            's' => st.Size.ToString(),
+                            'F' => type,
+                            'a' => mode,
+                            'A' => rwx,
+                            'U' => owner,
+                            'G' => owner,
+                            'u' => uid,
+                            'g' => uid,
+                            'y' => mtime,
+                            'Y' => new DateTimeOffset(st.Modified).ToUnixTimeSeconds().ToString(),
+                            'b' => st.Blocks.ToString(),
+                            'B' => "512",
+                            'h' => st.Links.ToString(),
+                            'i' => (Math.Abs(abs.GetHashCode()) % 1000000).ToString(),
+                            '%' => "%",
                             var c => "%" + c,
                         });
                     }
@@ -624,12 +886,24 @@ internal static partial class Builtins
                 if (!ctx.Fs.IsDirectory(abs, follow: false))
                 {
                     long kb = ctx.Fs.Stat(abs, follow: false).Blocks / 2;
-                    if (a.Has('a') && depth <= maxDepth || depth == 0) ctx.Stdout.WriteLine($"{Fmt(kb)}\t{display}");
+                    if (a.Has('a') && depth <= maxDepth || depth == 0)
+                    {
+                        ctx.Stdout.WriteLine($"{Fmt(kb)}\t{display}");
+                    }
+
                     return kb;
                 }
                 long sum = 4;
-                foreach (var n in ctx.Fs.List(abs)) sum += Walk(VirtualFileSystem.Normalize(abs, n), display.TrimEnd('/') + "/" + n, depth + 1);
-                if (depth <= maxDepth) ctx.Stdout.WriteLine($"{Fmt(sum)}\t{display}");
+                foreach (var n in ctx.Fs.List(abs))
+                {
+                    sum += Walk(VirtualFileSystem.Normalize(abs, n), display.TrimEnd('/') + "/" + n, depth + 1);
+                }
+
+                if (depth <= maxDepth)
+                {
+                    ctx.Stdout.WriteLine($"{Fmt(sum)}\t{display}");
+                }
+
                 return sum;
             }
             foreach (var p in a.Positional.DefaultIfEmpty("."))
@@ -638,7 +912,11 @@ internal static partial class Builtins
                 if (!ctx.Fs.Exists(abs, follow: false)) { ctx.Stderr.WriteLine("du: " + CommandSpec.Message("du", "cannotAccess", ("file", p), ("errno", "No such file or directory"))); code = 1; continue; }
                 total += Walk(abs, p, 0);
             }
-            if (a.Has('c')) ctx.Stdout.WriteLine($"{Fmt(total)}\ttotal");
+            if (a.Has('c'))
+            {
+                ctx.Stdout.WriteLine($"{Fmt(total)}\ttotal");
+            }
+
             return code;
         });
 
@@ -650,7 +928,11 @@ internal static partial class Builtins
             int pct = size == 0 ? 0 : (int)Math.Ceiling(used * 100.0 / size);
             static string H(long b)
             {
-                if (b < 1024) return b.ToString();
+                if (b < 1024)
+                {
+                    return b.ToString();
+                }
+
                 double v = b; int u = 0;
                 do { v /= 1024; u++; } while (Math.Ceiling(v) >= 1024 && u < 4);
                 return (v < 10 ? (Math.Ceiling(v * 10) / 10).ToString("0.0") : Math.Ceiling(v).ToString("0")) + "KMGT"[u - 1]; // df -h rounds up
@@ -666,7 +948,11 @@ internal static partial class Builtins
         CommandHandler chown = ctx =>
         {
             var files = ctx.Args.Where(x => !x.StartsWith('-')).Skip(1).ToList(); // first operand is the owner
-            if (files.Count == 0) throw new UsageException(CommandSpec.Message(ctx.Name, "missingOperand"));
+            if (files.Count == 0)
+            {
+                throw new UsageException(CommandSpec.Message(ctx.Name, "missingOperand"));
+            }
+
             var owner = ctx.Args.First(x => !x.StartsWith('-')).Split(':')[0];
             int code = 0;
             foreach (var f in files)
@@ -684,7 +970,11 @@ internal static partial class Builtins
         CommandHandler pager = ctx =>
         {
             int code = 0;
-            foreach (var (_, text) in Inputs(ctx, ctx.Args.Where(x => !x.StartsWith('-') && !x.StartsWith('+')).ToList(), () => code = 1)) ctx.Stdout.Write(text);
+            foreach (var (_, text) in Inputs(ctx, ctx.Args.Where(x => !x.StartsWith('-') && !x.StartsWith('+')).ToList(), () => code = 1))
+            {
+                ctx.Stdout.Write(text);
+            }
+
             return Task.FromResult(code);
         };
         shell.Register("less", pager);
@@ -698,7 +988,10 @@ internal static partial class Builtins
                 var abs = ctx.ResolvePath(p);
                 string desc;
                 if (!ctx.Fs.Exists(abs)) { desc = CommandSpec.Message("file", "cannotOpen", ("file", p)); code = 1; }
-                else if (ctx.Fs.IsDirectory(abs)) desc = "directory";
+                else if (ctx.Fs.IsDirectory(abs))
+                {
+                    desc = "directory";
+                }
                 else
                 {
                     var data = ctx.Fs.ReadAllBytes(abs);
@@ -731,18 +1024,45 @@ internal static class Chmod
         {
             if (arg == "--reference" || arg.StartsWith("--reference=", StringComparison.Ordinal))
             {
-                if (arg == "--reference" && args.Count == 0) throw new UsageException(CommandSpec.Message("chmod", "referenceNeedsArgument"));
+                if (arg == "--reference" && args.Count == 0)
+                {
+                    throw new UsageException(CommandSpec.Message("chmod", "referenceNeedsArgument"));
+                }
+
                 reference = arg.Contains('=') ? arg[12..] : args.Dequeue();
             }
-            else if (arg is "-R" or "--recursive") recursive = true;
-            else if (arg is "-v" or "--verbose") verbose = true;
-            else if (arg is "-c" or "--changes") changes = true;
-            else if (arg is "-f" or "--silent" or "--quiet") quiet = true;
-            else if (arg.StartsWith("--") && arg.Length > 2) throw new UsageException(CommandSpec.Message("chmod", "unrecognizedOption", ("option", arg)));
+            else if (arg is "-R" or "--recursive")
+            {
+                recursive = true;
+            }
+            else if (arg is "-v" or "--verbose")
+            {
+                verbose = true;
+            }
+            else if (arg is "-c" or "--changes")
+            {
+                changes = true;
+            }
+            else if (arg is "-f" or "--silent" or "--quiet")
+            {
+                quiet = true;
+            }
+            else if (arg.StartsWith("--") && arg.Length > 2)
+            {
+                throw new UsageException(CommandSpec.Message("chmod", "unrecognizedOption", ("option", arg)));
+            }
             else if (arg.Length > 1 && arg[0] == '-' && arg.FirstOrDefault(c => !"-rwxXstugoa+=,01234567".Contains(c)) is var bad and not '\0')
+            {
                 throw new UsageException(CommandSpec.Message("chmod", "invalidOption", ("option", bad.ToString())));
-            else if (spec == null && reference == null) spec = arg; // may look like an option, e.g. -x or -w
-            else files.Add(arg);
+            }
+            else if (spec == null && reference == null)
+            {
+                spec = arg; // may look like an option, e.g. -x or -w
+            }
+            else
+            {
+                files.Add(arg);
+            }
         }
         if (reference != null)
         {
@@ -754,27 +1074,49 @@ internal static class Chmod
                 return Task.FromResult(1);
             }
             spec = Convert.ToString(ctx.Fs.Stat(rpath).Mode & 0xFFF, 8);
-            if (files.Count == 0) throw new UsageException(CommandSpec.Message("chmod", "missingOperand"));
+            if (files.Count == 0)
+            {
+                throw new UsageException(CommandSpec.Message("chmod", "missingOperand"));
+            }
         }
-        if (spec == null || files.Count == 0) throw new UsageException(spec == null ? CommandSpec.Message("chmod", "missingOperand") : CommandSpec.Message("chmod", "missingOperandAfter", ("operand", spec)));
+        if (spec == null || files.Count == 0)
+        {
+            throw new UsageException(spec == null ? CommandSpec.Message("chmod", "missingOperand") : CommandSpec.Message("chmod", "missingOperandAfter", ("operand", spec)));
+        }
+
         int code = 0;
         void Apply(string display, string path)
         {
             var st = ctx.Fs.Stat(path);
             var mode = Parse(spec, st.Mode, st.IsDirectory, ctx.Fs.Umask);
             try { ctx.Fs.Chmod(path, mode); }
-            catch (ShellException) { if (!quiet) ctx.Stderr.WriteLine("chmod: " + CommandSpec.Message("chmod", "cannotChangePermissions", ("file", display))); code = 1; return; }
+            catch (ShellException) { if (!quiet) { ctx.Stderr.WriteLine("chmod: " + CommandSpec.Message("chmod", "cannotChangePermissions", ("file", display))); } code = 1; return; }
             string Fmt(int m) => $"{Convert.ToString(m, 8).PadLeft(4, '0')} ({VirtualFileSystem.FormatMode(st.IsDirectory, m)[1..]})";
-            if (mode != st.Mode && (verbose || changes)) ctx.Stdout.WriteLine($"mode of '{display}' changed from {Fmt(st.Mode)} to {Fmt(mode)}");
-            else if (mode == st.Mode && verbose) ctx.Stdout.WriteLine($"mode of '{display}' retained as {Fmt(mode)}");
+            if (mode != st.Mode && (verbose || changes))
+            {
+                ctx.Stdout.WriteLine($"mode of '{display}' changed from {Fmt(st.Mode)} to {Fmt(mode)}");
+            }
+            else if (mode == st.Mode && verbose)
+            {
+                ctx.Stdout.WriteLine($"mode of '{display}' retained as {Fmt(mode)}");
+            }
+
             if (recursive && st.IsDirectory && ctx.Fs.CanRead(path))
+            {
                 foreach (var n in ctx.Fs.List(path))
                 {
                     var shown = display.TrimEnd('/') + "/" + n;
                     // like chmod -R, links met on the way are left alone
-                    if (!ctx.Fs.IsSymlink(VirtualFileSystem.Normalize(path, n))) Apply(shown, VirtualFileSystem.Normalize(path, n));
-                    else if (verbose) ctx.Stdout.WriteLine($"neither symbolic link '{shown}' nor referent has been changed");
+                    if (!ctx.Fs.IsSymlink(VirtualFileSystem.Normalize(path, n)))
+                    {
+                        Apply(shown, VirtualFileSystem.Normalize(path, n));
+                    }
+                    else if (verbose)
+                    {
+                        ctx.Stdout.WriteLine($"neither symbolic link '{shown}' nor referent has been changed");
+                    }
                 }
+            }
         }
         foreach (var f in files)
         {
@@ -788,23 +1130,34 @@ internal static class Chmod
     /// <param name="umask">With no u, g, o or a, the bits the umask covers are left alone.</param>
     public static int Parse(string spec, int mode, bool isDir, int umask = 0)
     {
-        if (System.Text.RegularExpressions.Regex.IsMatch(spec, "^[0-7]{1,4}$")) return Convert.ToInt32(spec, 8);
+        if (System.Text.RegularExpressions.Regex.IsMatch(spec, "^[0-7]{1,4}$"))
+        {
+            return Convert.ToInt32(spec, 8);
+        }
+
         foreach (var clause in spec.Split(','))
         {
             var m = System.Text.RegularExpressions.Regex.Match(clause, "^([ugoa]*)([-+=])([rwxXt]*)$");
-            if (!m.Success) throw new ShellException(CommandSpec.Message("chmod", "invalidMode", ("mode", spec)));
+            if (!m.Success)
+            {
+                throw new ShellException(CommandSpec.Message("chmod", "invalidMode", ("mode", spec)));
+            }
+
             var who = m.Groups[1].Value is "" or "a" ? "ugo" : m.Groups[1].Value.Replace("a", "ugo");
             int bits = 0;
             bool sticky = false;
             foreach (var c in m.Groups[3].Value)
+            {
                 switch (c)
                 {
                     case 'r': bits |= 4; break;
                     case 'w': bits |= 2; break;
                     case 'x': bits |= 1; break;
-                    case 'X': if (isDir || (mode & 0b001_001_001) != 0) bits |= 1; break;
+                    case 'X': if (isDir || (mode & 0b001_001_001) != 0) { bits |= 1; } break;
                     case 't': sticky = true; break;
                 }
+            }
+
             int mask = 0, clear = 0;
             foreach (var w in who)
             {
@@ -812,7 +1165,11 @@ internal static class Chmod
                 mask |= bits << shift;
                 clear |= 7 << shift;
             }
-            if (m.Groups[1].Value == "") mask &= ~umask;
+            if (m.Groups[1].Value == "")
+            {
+                mask &= ~umask;
+            }
+
             int stickyBit = sticky ? 0x200 : 0;
             mode = m.Groups[2].Value switch
             {

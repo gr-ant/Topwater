@@ -1,8 +1,16 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
+using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Topwater.Tests;
 
@@ -10,41 +18,63 @@ namespace Topwater.Tests;
 /// only this port checks: hostile sources, limits, snapshots, recordings and the local folder source.</summary>
 public class MountTests
 {
-    static readonly string Root = FindRoot();
-    static readonly string MountsDir = Path.Combine(Root, "tests", "mounts");
-    static readonly JsonObject Cases = (JsonObject)JsonNode.Parse(File.ReadAllText(Path.Combine(MountsDir, "cases.json")))!;
+    private static readonly string s_root = FindRoot();
+    private static readonly string s_mountsDir = Path.Combine(s_root, "tests", "mounts");
+    private static readonly JsonObject s_cases = (JsonObject)JsonNode.Parse(File.ReadAllText(Path.Combine(s_mountsDir, "cases.json")))!;
 
-    static string FindRoot()
+    private static string FindRoot()
     {
         for (var d = new DirectoryInfo(AppContext.BaseDirectory); d != null; d = d.Parent)
-            if (File.Exists(Path.Combine(d.FullName, "tests", "mounts", "cases.json"))) return d.FullName;
+        {
+            if (File.Exists(Path.Combine(d.FullName, "tests", "mounts", "cases.json")))
+            {
+                return d.FullName;
+            }
+        }
+
         throw new FileNotFoundException("tests/mounts/cases.json");
     }
 
-    static Dictionary<string, object?> Files(JsonObject o) => o.ToDictionary(kv => kv.Key, kv => (object?)kv.Value?.GetValue<string>());
+    private static Dictionary<string, object?> Files(JsonObject o) => o.ToDictionary(kv => kv.Key, kv => (object?)kv.Value?.GetValue<string>());
 
-    static MemorySource Memory(params (string Path, object Content)[] files) => new(files.ToDictionary(f => f.Path, f => (object?)f.Content));
+    private static MemorySource Memory(params (string Path, object Content)[] files) => new(files.ToDictionary(f => f.Path, f => (object?)f.Content));
 
-    static JsonObject ChangeJson(MountChange c)
+    private static JsonObject ChangeJson(MountChange c)
     {
         var d = new JsonObject { ["kind"] = c.Kind.ToString().ToLowerInvariant(), ["path"] = c.Path };
-        if (c.To != null) d["to"] = c.To;
-        if (c.Version != null) d["version"] = c.Version;
-        if (c.Content != null) d["content"] = Encoding.UTF8.GetString(c.Content);
+        if (c.To != null)
+        {
+            d["to"] = c.To;
+        }
+
+        if (c.Version != null)
+        {
+            d["version"] = c.Version;
+        }
+
+        if (c.Content != null)
+        {
+            d["content"] = Encoding.UTF8.GetString(c.Content);
+        }
+
         return d;
     }
 
-    static JsonObject SourceJson(MemorySource src)
+    private static JsonObject SourceJson(MemorySource src)
     {
         var o = new JsonObject();
-        foreach (var (p, v) in src.Tree()) o[p] = v == null ? null : Encoding.UTF8.GetString(v);
+        foreach (var (p, v) in src.Tree())
+        {
+            o[p] = v == null ? null : Encoding.UTF8.GetString(v);
+        }
+
         return o;
     }
 
     /// <summary>Runs a case's steps and returns what each produced, in the shape the file's `expect` holds.</summary>
-    static async Task<List<JsonNode?>> RunCase(JsonObject c)
+    private static async Task<List<JsonNode?>> RunCaseAsync(JsonObject c)
     {
-        var src = new MemorySource(Files((JsonObject)Cases["files"]!));
+        var src = new MemorySource(Files((JsonObject)s_cases["files"]!));
         var sh = new Shell();
         var mode = c["mode"]!.GetValue<string>() switch { "staged" => MountMode.Staged, "live" => MountMode.Live, _ => MountMode.ReadOnly };
         await sh.MountAsync("/mnt/src", src, mode);
@@ -56,7 +86,10 @@ public class MountTests
                 var r = await sh.RunAsync(run.GetValue<string>());
                 output.Add(new JsonObject { ["stdout"] = r.Stdout, ["stderr"] = r.Stderr, ["exitCode"] = r.ExitCode });
             }
-            else if (step.ContainsKey("changes")) output.Add(new JsonArray([.. sh.PendingChanges("/mnt/src").Select(ChangeJson)]));
+            else if (step.ContainsKey("changes"))
+            {
+                output.Add(new JsonArray([.. sh.PendingChanges("/mnt/src").Select(ChangeJson)]));
+            }
             else if (step.ContainsKey("apply") || step.ContainsKey("applySubset"))
             {
                 var pending = sh.PendingChanges("/mnt/src");
@@ -69,7 +102,10 @@ public class MountTests
                 output.Add(new JsonArray([.. src.Calls.Where(x => x.Op == "read").Select(x => (JsonNode)x.Path)]));
                 src.Calls.Clear();
             }
-            else if (step.ContainsKey("source")) output.Add(SourceJson(src));
+            else if (step.ContainsKey("source"))
+            {
+                output.Add(SourceJson(src));
+            }
             else if (step["sourceSet"] is JsonArray set) { src.Set(set[0]!.GetValue<string>(), set[1]!.GetValue<string>()); output.Add(null); }
             else if (step["sourceRemove"] is { } rm) { src.Remove(rm.GetValue<string>()); output.Add(null); }
             else if (step.ContainsKey("discard")) { sh.DiscardChanges("/mnt/src"); output.Add(null); }
@@ -77,23 +113,25 @@ public class MountTests
         return output;
     }
 
-    public static IEnumerable<object[]> CaseNames() => ((JsonArray)Cases["cases"]!).Select(c => new object[] { c!["name"]!.GetValue<string>() });
+    public static IEnumerable<object[]> CaseNames() => ((JsonArray)s_cases["cases"]!).Select(c => new object[] { c!["name"]!.GetValue<string>() });
 
     [Theory]
     [MemberData(nameof(CaseNames))]
-    public async Task SharedCase(string name)
+    public async Task SharedCaseAsync(string name)
     {
-        var c = ((JsonArray)Cases["cases"]!).Cast<JsonObject>().Single(x => x["name"]!.GetValue<string>() == name);
-        var got = await RunCase(c);
+        var c = ((JsonArray)s_cases["cases"]!).Cast<JsonObject>().Single(x => x["name"]!.GetValue<string>() == name);
+        var got = await RunCaseAsync(c);
         var steps = (JsonArray)c["steps"]!;
         for (int i = 0; i < steps.Count; i++)
+        {
             Assert.True(JsonNode.DeepEquals(steps[i]!["expect"], got[i]), $"step {i} ({steps[i]!.ToJsonString()}):\n{got[i]?.ToJsonString()}");
+        }
     }
 
     // ---------- what only this port checks ----------
 
     /// <summary>A source that lists names no file can have, a duplicate, and an endless supply of entries.</summary>
-    sealed class Hostile(int count = 5) : IMountSource
+    private sealed class Hostile(int count = 5) : IMountSource
     {
         public int Asked;
         public string Type => "hostile";
@@ -102,7 +140,7 @@ public class MountTests
 
         public Task<IReadOnlyList<MountEntry>> ListAsync(string path, int maxEntries, CancellationToken cancellationToken)
         {
-            Asked = maxEntries;
+            this.Asked = maxEntries;
             List<MountEntry> bad = [new("", false), new(".", true), new("..", true), new("a/b", false), new("nul\0", false), new(new string('x', 256), false),
                 new("ok", false, 3, Version: "1"), new("ok", false, 9, Version: "2"), new("neg", false, -1), null!];
             return Task.FromResult<IReadOnlyList<MountEntry>>([.. bad, .. Enumerable.Range(0, count).Select(i => new MountEntry($"z{i}", false, 1, Version: "v"))]);
@@ -116,7 +154,7 @@ public class MountTests
 
     /// <summary>A MemorySource seen through a store that doesn't know sizes before reading, or that changes an entry's version
     /// when it moves (as Drive's ETags do).</summary>
-    sealed class Wrapped(MemorySource inner, bool unknownSizes = false, bool newVersionOnRename = false) : IMountSource
+    private sealed class Wrapped(MemorySource inner, bool unknownSizes = false, bool newVersionOnRename = false) : IMountSource
     {
         public string Type => inner.Type;
         public string Id => inner.Id;
@@ -133,14 +171,18 @@ public class MountTests
         public async Task<string?> RenameAsync(string path, string to, string? expectedVersion, CancellationToken ct)
         {
             await inner.RenameAsync(path, to, expectedVersion, ct);
-            if (!newVersionOnRename) return null;
+            if (!newVersionOnRename)
+            {
+                return null;
+            }
+
             inner.Set(to, inner.Tree()[to]!);
             return (await inner.StatAsync(to, ct))!.Version;
         }
     }
 
     [Fact]
-    public async Task HostileNamesAreSkippedAndListingIsBounded()
+    public async Task HostileNamesAreSkippedAndListingIsBoundedAsync()
     {
         var sh = new Shell(new ShellOptions { MaxExtractEntries = 4 });
         var h = new Hostile();
@@ -154,10 +196,10 @@ public class MountTests
         Assert.Equal(2, (await sh.RunAsync("mount -r /mnt/h")).Stderr.Split("mount: /mnt/h:").Length - 1);
     }
 
-    static long FreshBytes() => new Shell().Fs.UsedBytes;
+    private static long FreshBytes() => new Shell().Fs.UsedBytes;
 
     [Fact]
-    public async Task AFileBiggerThanTheDiskIsNotFetched()
+    public async Task AFileBiggerThanTheDiskIsNotFetchedAsync()
     {
         var src = Memory(("big.bin", new byte[5000]), ("small.txt", "s\n"));
         var sh = new Shell(new ShellOptions { MaxFileSystemBytes = FreshBytes() + 4000 });
@@ -168,7 +210,7 @@ public class MountTests
     }
 
     [Fact]
-    public async Task FetchedFilesAreEvictedToMakeRoom()
+    public async Task FetchedFilesAreEvictedToMakeRoomAsync()
     {
         var src = Memory(("a", Encoding.ASCII.GetBytes(new string('a', 3000))), ("b", Encoding.ASCII.GetBytes(new string('b', 3000))));
         var sh = new Shell(new ShellOptions { MaxFileSystemBytes = FreshBytes() + 4000 });
@@ -180,19 +222,19 @@ public class MountTests
     }
 
     [Fact]
-    public async Task ASlowSourceFailsTheCommandNotTheSession()
+    public async Task ASlowSourceFailsTheCommandNotTheSessionAsync()
     {
         var src = Memory(("slow.txt", "s\n"), ("fast.txt", "f\n"));
         var sh = new Shell(new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(0.5) });
         await sh.MountAsync("/mnt/s", src);
-        src.Hook = async (op, path) => { if (path == "/slow.txt") await Task.Delay(5000); };
+        src.Hook = async (op, path) => { if (path == "/slow.txt") { await Task.Delay(5000); } };
         var r = await sh.RunAsync("cat /mnt/s/slow.txt");
         Assert.True(r.Stderr.Contains("the source did not answer in time") || r.ExitCode == 124, r.Stderr);
         Assert.Equal("f\n", (await sh.RunAsync("cat /mnt/s/fast.txt")).Stdout);
     }
 
     [Fact]
-    public async Task SourceFailuresAreReportedAndRetried()
+    public async Task SourceFailuresAreReportedAndRetriedAsync()
     {
         var src = Memory(("a.txt", "a\n"));
         var sh = new Shell();
@@ -214,7 +256,7 @@ public class MountTests
     }
 
     [Fact]
-    public async Task TheSourceNeverSeesPathsOutsideIt()
+    public async Task TheSourceNeverSeesPathsOutsideItAsync()
     {
         var src = Memory(("a.txt", "a\n"));
         var sh = new Shell();
@@ -225,7 +267,7 @@ public class MountTests
     }
 
     [Fact]
-    public async Task MountPointRules()
+    public async Task MountPointRulesAsync()
     {
         var sh = new Shell();
         var src = new MemorySource();
@@ -242,7 +284,7 @@ public class MountTests
     }
 
     /// <summary>Every entry of a zip, inflated, as one string.</summary>
-    static string Unzipped(byte[] raw)
+    private static string Unzipped(byte[] raw)
     {
         using var z = new ZipArchive(new MemoryStream(raw));
         var sb = new StringBuilder();
@@ -250,14 +292,14 @@ public class MountTests
         return sb.ToString();
     }
 
-    static JsonNode Manifest(byte[] raw)
+    private static JsonNode Manifest(byte[] raw)
     {
         using var z = new ZipArchive(new MemoryStream(raw));
         return JsonNode.Parse(new StreamReader(z.GetEntry("manifest.json")!.Open()).ReadToEnd())!;
     }
 
     [Fact]
-    public async Task SnapshotKeepsTheDefinitionAndTheChangesNotTheFiles()
+    public async Task SnapshotKeepsTheDefinitionAndTheChangesNotTheFilesAsync()
     {
         var src = Memory(("a.txt", "secret\n"), ("b.txt", "b\n"));
         var sh = new Shell();
@@ -301,7 +343,7 @@ public class MountTests
     }
 
     [Fact]
-    public async Task ACommandInAMountDirectoryFetchesIt()
+    public async Task ACommandInAMountDirectoryFetchesItAsync()
     {
         var sh = new Shell();
         await sh.MountAsync("/mnt/s", Memory(("d/a.txt", "hello\n")));
@@ -309,7 +351,7 @@ public class MountTests
     }
 
     [Fact]
-    public async Task AFileDeletedInARenamedDirectory()
+    public async Task AFileDeletedInARenamedDirectoryAsync()
     {
         var src = Memory(("d/a.txt", "a\n"), ("d/b.txt", "b\n"));
         var sh = new Shell();
@@ -324,7 +366,7 @@ public class MountTests
     public Task ARelativeMountPointIsRefused() => Assert.ThrowsAsync<ArgumentException>(() => new Shell().MountAsync("mnt/s", new MemorySource()));
 
     [Fact]
-    public async Task TheTimeLimitStillEndsTheCallDuringARefresh()
+    public async Task TheTimeLimitStillEndsTheCallDuringARefreshAsync()
     {
         var src = Memory(("a", "a"));
         var sh = new Shell(new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(0.3) });
@@ -334,7 +376,7 @@ public class MountTests
     }
 
     [Fact]
-    public async Task AWorkingDirectoryInsideAMountSurvivesARestore()
+    public async Task AWorkingDirectoryInsideAMountSurvivesARestoreAsync()
     {
         var sh = new Shell();
         await sh.MountAsync("/mnt/s", Memory(("d/a.txt", "a\n")));
@@ -346,7 +388,7 @@ public class MountTests
     }
 
     [Fact]
-    public async Task ForkUsesTheSameSource()
+    public async Task ForkUsesTheSameSourceAsync()
     {
         var sh = new Shell();
         await sh.MountAsync("/mnt/s", Memory(("a.txt", "a\n")), MountMode.Staged);
@@ -364,7 +406,7 @@ public class MountTests
     }
 
     [Fact]
-    public async Task BadMountsInASnapshotAreRefused()
+    public async Task BadMountsInASnapshotAreRefusedAsync()
     {
         var buf = new MemoryStream();
         var sh = new Shell();
@@ -380,15 +422,28 @@ public class MountTests
             using var z = new ZipArchive(new MemoryStream(buf.ToArray()));
             var m = JsonNode.Parse(new StreamReader(z.GetEntry("manifest.json")!.Open()).ReadToEnd())!;
             var mount = (JsonObject)m["mounts"]![0]!;
-            foreach (var (k, v) in (JsonObject)JsonNode.Parse(b)!) mount[k] = v?.DeepClone();
+            foreach (var (k, v) in (JsonObject)JsonNode.Parse(b)!)
+            {
+                mount[k] = v?.DeepClone();
+            }
+
             var output = new MemoryStream();
             using (var w = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true))
+            {
                 foreach (var e in z.Entries)
                 {
                     using var s = w.CreateEntry(e.FullName).Open();
-                    if (e.FullName == "manifest.json") s.Write(Encoding.UTF8.GetBytes(m.ToJsonString()));
-                    else e.Open().CopyTo(s);
+                    if (e.FullName == "manifest.json")
+                    {
+                        s.Write(Encoding.UTF8.GetBytes(m.ToJsonString()));
+                    }
+                    else
+                    {
+                        e.Open().CopyTo(s);
+                    }
                 }
+            }
+
             output.Position = 0;
             Assert.Throws<InvalidDataException>(() => ShellSnapshot.Load(output));
         }
@@ -399,19 +454,28 @@ public class MountTests
             m["mounts"] = new JsonArray([.. Enumerable.Range(0, 1001).Select(i => (JsonNode?)JsonNode.Parse($$"""{"path": "/mnt/m{{i}}", "mode": "read-only", "type": "memory", "id": "memory"}"""))]);
             var output = new MemoryStream();
             using (var w = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true))
+            {
                 foreach (var e in z.Entries)
                 {
                     using var s = w.CreateEntry(e.FullName).Open();
-                    if (e.FullName == "manifest.json") s.Write(Encoding.UTF8.GetBytes(m.ToJsonString()));
-                    else e.Open().CopyTo(s);
+                    if (e.FullName == "manifest.json")
+                    {
+                        s.Write(Encoding.UTF8.GetBytes(m.ToJsonString()));
+                    }
+                    else
+                    {
+                        e.Open().CopyTo(s);
+                    }
                 }
+            }
+
             output.Position = 0;
             Assert.Contains("more than 1000 mounts", Assert.Throws<InvalidDataException>(() => ShellSnapshot.Load(output)).Message);
         }
     }
 
     [Fact]
-    public async Task ARecordingReplaysWithoutTheSource()
+    public async Task ARecordingReplaysWithoutTheSourceAsync()
     {
         var src = Memory(("a.txt", "a\n"), ("d/b.txt", "b\n"));
         var sh = new Shell();
@@ -434,22 +498,28 @@ public class MountTests
         Assert.Equal("cat: /mnt/s/c.txt: read /c.txt is not in the Topwater recording (run the command again to retry)\n", r.Stderr);
     }
 
-    sealed class TempDir : IDisposable
+    private sealed class TempDir : IDisposable
     {
         public readonly string Path = Directory.CreateTempSubdirectory("topwater-mount-").FullName;
-        public string this[string rel] => System.IO.Path.Combine(Path, rel);
+        public string this[string rel] => System.IO.Path.Combine(this.Path, rel);
         public void Dispose()
         {
-            foreach (var d in Directory.EnumerateDirectories(Path, "*", SearchOption.AllDirectories)) try { File.SetUnixFileMode(d, (UnixFileMode)0x1C0); } catch (IOException) { }
-            Directory.Delete(Path, recursive: true);
+            foreach (var d in Directory.EnumerateDirectories(this.Path, "*", SearchOption.AllDirectories))
+            {
+#pragma warning disable CA1416 // the tests run on Linux and macOS
+                try { File.SetUnixFileMode(d, (UnixFileMode)0x1C0); } catch (IOException) { }
+#pragma warning restore CA1416
+            }
+
+            Directory.Delete(this.Path, recursive: true);
         }
     }
 
-    static List<string> Tree(string root) =>
+    private static List<string> Tree(string root) =>
         [.. Directory.EnumerateFileSystemEntries(root, "*", SearchOption.AllDirectories).Select(p => Path.GetRelativePath(root, p)).Order(StringComparer.Ordinal)];
 
     [Fact]
-    public async Task LocalFolderSourceWorks()
+    public async Task LocalFolderSourceWorksAsync()
     {
         using var tmp = new TempDir();
         var root = tmp["vault"];
@@ -492,7 +562,7 @@ public class MountTests
 
     // ---------- review 046: regression tests ----------
 
-    static string HostFolder(TempDir tmp)
+    private static string HostFolder(TempDir tmp)
     {
         var root = tmp["notes"];
         Directory.CreateDirectory(Path.Combine(root, "docs"));
@@ -501,7 +571,7 @@ public class MountTests
         return root;
     }
 
-    static readonly string[] HostTree = ["a.md", "docs", Path.Combine("docs", "keep.md")];
+    private static readonly string[] s_hostTree = ["a.md", "docs", Path.Combine("docs", "keep.md")];
 
     /// <summary>hostile.snap (security review 046): mode live, a rename, a mkdir and a write into the host's folder.</summary>
     [Theory]
@@ -509,16 +579,24 @@ public class MountTests
     [InlineData(MountMode.ReadOnly, true, false)]
     [InlineData(MountMode.ReadOnly, false, false)]
     [InlineData(MountMode.Staged, true, true)]
-    public async Task AHostileSnapshotNeverWritesToARealSource(MountMode mode, bool writable, bool unmount)
+    public async Task AHostileSnapshotNeverWritesToARealSourceAsync(MountMode mode, bool writable, bool unmount)
     {
         using var tmp = new TempDir();
         var root = HostFolder(tmp);
         var sh = new Shell();
         await sh.MountAsync("/mnt/notes", new LocalFolderSource(root, writable, "notes"), mode);
-        if (unmount) sh.Unmount("/mnt/notes");
-        sh.Restore(ShellSnapshot.Load(File.OpenRead(Path.Combine(MountsDir, "hostile.snap"))));
-        foreach (var c in new[] { "true", "echo hi > /mnt/notes/x.md; ls /mnt/notes", "mount" }) await sh.RunAsync(c);
-        Assert.Equal(HostTree, Tree(root));
+        if (unmount)
+        {
+            sh.Unmount("/mnt/notes");
+        }
+
+        sh.Restore(ShellSnapshot.Load(File.OpenRead(Path.Combine(s_mountsDir, "hostile.snap"))));
+        foreach (var c in new[] { "true", "echo hi > /mnt/notes/x.md; ls /mnt/notes", "mount" })
+        {
+            await sh.RunAsync(c);
+        }
+
+        Assert.Equal(s_hostTree, Tree(root));
         var m = sh.Mounts[0];
         Assert.Equal(unmount ? MountMode.Live : mode, m.Mode);
         Assert.Equal(unmount, m.Error != null);
@@ -531,7 +609,7 @@ public class MountTests
     }
 
     [Fact]
-    public async Task AForkOfAReplayShellNeverReachesTheRealSource()
+    public async Task AForkOfAReplayShellNeverReachesTheRealSourceAsync()
     {
         var src = new MemorySource(new Dictionary<string, object?> { ["a.md"] = "one\n" }, id: "m");
         var sh = new Shell();
@@ -551,7 +629,7 @@ public class MountTests
     }
 
     [Fact]
-    public async Task UnmountForgetsTheSource()
+    public async Task UnmountForgetsTheSourceAsync()
     {
         var sh = new Shell();
         await sh.MountAsync("/mnt/s", Memory(("a.md", "x\n")), MountMode.Staged);
@@ -561,12 +639,16 @@ public class MountTests
         Assert.Equal("unavailable: no source for memory:memory", sh.Mounts[0].Error);
     }
 
-    static void MakeFifo(string path) => Process.Start("mkfifo", [path])!.WaitForExit();
+    private static void MakeFifo(string path) => Process.Start("mkfifo", [path])!.WaitForExit();
 
     [Fact]
-    public async Task AFifoNeverBlocksTheCall()
+    public async Task AFifoNeverBlocksTheCallAsync()
     {
-        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS()) return;
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
+        {
+            return;
+        }
+
         using var tmp = new TempDir();
         var root = tmp["v"];
         Directory.CreateDirectory(root);
@@ -584,7 +666,7 @@ public class MountTests
     }
 
     [Fact]
-    public async Task BackslashNamesNeverReachAFolder()
+    public async Task BackslashNamesNeverReachAFolderAsync()
     {
         using var tmp = new TempDir();
         var root = HostFolder(tmp);
@@ -593,14 +675,14 @@ public class MountTests
         var r = await sh.RunAsync(@"echo evil > '/mnt/n/..\..\outside\win.txt'");
         Assert.Contains("not a name a file can have here", r.Stderr);
         Assert.DoesNotContain(root, r.Stderr);
-        Assert.Equal(HostTree, Tree(root));
+        Assert.Equal(s_hostTree, Tree(root));
         r = await sh.RunAsync("echo ok > /mnt/n/good.md"); // a change that failed doesn't hold up the next ones, and is reported once
         Assert.Equal("", r.Stderr);
         Assert.Equal("ok\n", File.ReadAllText(Path.Combine(root, "good.md")));
     }
 
     [Fact]
-    public async Task SourceErrorsReachTheAgentOnlyWhenMeantForIt()
+    public async Task SourceErrorsReachTheAgentOnlyWhenMeantForItAsync()
     {
         var src = Memory(("a.md", "a\n"), ("b.md", "b\n"));
         var sh = new Shell();
@@ -618,9 +700,13 @@ public class MountTests
     }
 
     [Fact]
-    public async Task LocalFolderErrorsShowNoHostPath()
+    public async Task LocalFolderErrorsShowNoHostPathAsync()
     {
-        if (OperatingSystem.IsWindows()) return;
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
         using var tmp = new TempDir();
         var root = HostFolder(tmp);
         var sh = new Shell();
@@ -634,7 +720,7 @@ public class MountTests
     }
 
     [Fact]
-    public async Task LongNamesWriteAndLeaveNoTemporaryFile()
+    public async Task LongNamesWriteAndLeaveNoTemporaryFileAsync()
     {
         using var tmp = new TempDir();
         var root = HostFolder(tmp);
@@ -646,7 +732,7 @@ public class MountTests
         Assert.DoesNotContain(Directory.EnumerateFiles(root), f => f.EndsWith(".tmp"));
     }
 
-    static async Task WithListBudget(int budget, Func<Task> run)
+    private static async Task WithListBudgetAsync(int budget, Func<Task> run)
     {
         var saved = MountManager.ListBudget;
         MountManager.ListBudget = budget;
@@ -655,10 +741,17 @@ public class MountTests
     }
 
     [Fact]
-    public Task ALargeSourceIsListedInParts() => WithListBudget(5, async () =>
+    public Task ALargeSourceIsListedInParts() => WithListBudgetAsync(5, async () =>
     {
         var files = new Dictionary<string, object?>();
-        for (int i = 0; i < 4; i++) for (int j = 0; j < 3; j++) files[$"d{i}/f{j}.txt"] = $"{i}{j}\n";
+        for (int i = 0; i < 4; i++)
+        {
+            for (int j = 0; j < 3; j++)
+            {
+                files[$"d{i}/f{j}.txt"] = $"{i}{j}\n";
+            }
+        }
+
         var src = new MemorySource(files);
         var sh = new Shell();
         await sh.MountAsync("/mnt/s", src);
@@ -674,13 +767,17 @@ public class MountTests
         Assert.Equal("32\n12\n", (await sh.RunAsync("cat /mnt/s/d3/f2.txt; find /mnt/s -type f | wc -l")).Stdout);
         var deep = new Shell();
         var deepFiles = new Dictionary<string, object?> { ["a/b/c/f.txt"] = "deep\n" };
-        for (int i = 0; i < 5; i++) deepFiles[$"z{i}.txt"] = "";
+        for (int i = 0; i < 5; i++)
+        {
+            deepFiles[$"z{i}.txt"] = "";
+        }
+
         await deep.MountAsync("/mnt/s", new MemorySource(deepFiles));
         Assert.Equal("deep\n", (await deep.RunAsync("cat /mnt/s/a/b/c/f.txt")).Stdout); // every unlisted directory on the way is listed first
     });
 
     [Fact]
-    public Task ARestoreFromAFileDoesNotListEverythingInOneCall() => WithListBudget(3, async () =>
+    public Task ARestoreFromAFileDoesNotListEverythingInOneCall() => WithListBudgetAsync(3, async () =>
     {
         var src = new MemorySource(Enumerable.Range(0, 10).ToDictionary(i => $"d{i}/f.txt", _ => (object?)"x"));
         var sh = new Shell();
@@ -695,7 +792,7 @@ public class MountTests
     });
 
     [Fact]
-    public async Task UnknownSizesShowAfterFetching()
+    public async Task UnknownSizesShowAfterFetchingAsync()
     {
         var sh = new Shell();
         await sh.MountAsync("/mnt/p", new Wrapped(Memory(("page.md", "twelve bytes")), unknownSizes: true));
@@ -704,7 +801,7 @@ public class MountTests
     }
 
     [Fact]
-    public async Task ARenameTakesTheVersionTheSourceReturns()
+    public async Task ARenameTakesTheVersionTheSourceReturnsAsync()
     {
         var inner = Memory(("a.md", "a\n"));
         var sh = new Shell();
@@ -716,7 +813,7 @@ public class MountTests
     }
 
     [Fact]
-    public async Task MountNamesWhatTheSourceCannotDo()
+    public async Task MountNamesWhatTheSourceCannotDoAsync()
     {
         var src = Memory(("a.md", "a\n"));
         src.Capabilities = MountCapabilities.Write;
@@ -726,7 +823,7 @@ public class MountTests
     }
 
     [Fact]
-    public async Task TheToolDescriptionNamesTheMounts()
+    public async Task TheToolDescriptionNamesTheMountsAsync()
     {
         var sh = new Shell();
         await sh.MountAsync("/mnt/vault", new MemorySource(id: "v"));
@@ -737,7 +834,7 @@ public class MountTests
     }
 
     [Fact]
-    public async Task AReplacedFolderWhoseFilesMovedOut()
+    public async Task AReplacedFolderWhoseFilesMovedOutAsync()
     {
         var src = Memory(("a/x.md", "x\n"), ("a/y.md", "y\n"), ("b/z.md", "z\n"), ("c.md", "c\n"), ("d/e/f.md", "f\n"));
         var sh = new Shell();
@@ -751,7 +848,7 @@ public class MountTests
 
     /// <summary>Random mkdir, mv, rm and edits on a staged mount: applying the change set makes the source match the mount.</summary>
     [Fact]
-    public async Task RandomChangeSetsApplyToWhatTheMountShows()
+    public async Task RandomChangeSetsApplyToWhatTheMountShowsAsync()
     {
         for (int seed = 0; seed < 120; seed++)
         {
@@ -764,7 +861,14 @@ public class MountTests
             {
                 var files = (await Run("cd /mnt/s && find . -mindepth 1")).Split('\n', StringSplitOptions.RemoveEmptyEntries).ToList();
                 var dirs = new List<string>();
-                foreach (var p in files) if ((await Run($"test -d /mnt/s/{p} && echo y")).Length > 0) dirs.Add(p);
+                foreach (var p in files)
+                {
+                    if ((await Run($"test -d /mnt/s/{p} && echo y")).Length > 0)
+                    {
+                        dirs.Add(p);
+                    }
+                }
+
                 dirs.Add(".");
                 var pick = files.Count > 0 ? files[rnd.Next(files.Count)] : ".";
                 string Dir() => dirs[rnd.Next(dirs.Count)];
@@ -796,14 +900,14 @@ public class MountTests
 
     // ---------- files from every port ----------
 
-    static readonly string[] FixtureCommands =
+    private static readonly string[] s_fixtureCommands =
     [
         "cat /mnt/s/a.txt; echo more >> /mnt/s/a.txt; mv /mnt/s/d/b.txt /mnt/s/d/c.txt; rm /mnt/s/old.txt; mkdir /mnt/s/e",
         "echo y > /mnt/l/x.txt", "echo z > /mnt/l/x.txt",
     ];
 
     /// <summary>The scenario each port records into tests/mounts/mounts-from-&lt;port&gt;.topwater (TOPWATER_WRITE_FIXTURES=1 rewrites it).</summary>
-    static async Task<byte[]> MakeFixture()
+    private static async Task<byte[]> MakeFixtureAsync()
     {
         var src = Memory(("a.txt", "a\n"), ("d/b.txt", "b\n"), ("old.txt", "o\n"));
         var live = new MemorySource(new Dictionary<string, object?> { ["x.txt"] = "x\n" }, id: "live");
@@ -811,10 +915,10 @@ public class MountTests
         await sh.MountAsync("/mnt/s", src, MountMode.Staged);
         await sh.MountAsync("/mnt/l", live, MountMode.Live);
         var rec = sh.StartRecording(new RecordingOptions { Metadata = { ["source"] = "csharp port" } });
-        await sh.RunAsync(FixtureCommands[0]);
-        await sh.RunAsync(FixtureCommands[1]);
+        await sh.RunAsync(s_fixtureCommands[0]);
+        await sh.RunAsync(s_fixtureCommands[1]);
         live.Set("x.txt", "theirs\n");
-        await sh.RunAsync(FixtureCommands[2]);
+        await sh.RunAsync(s_fixtureCommands[2]);
         rec.Stop();
         var buf = new MemoryStream();
         rec.Save(buf);
@@ -822,24 +926,32 @@ public class MountTests
     }
 
     [Fact]
-    public async Task ThisPortsMountFixtureIsCurrent()
+    public async Task ThisPortsMountFixtureIsCurrentAsync()
     {
-        var path = Path.Combine(MountsDir, "mounts-from-csharp.topwater");
-        if (System.Environment.GetEnvironmentVariable("TOPWATER_WRITE_FIXTURES") == "1" || !File.Exists(path)) File.WriteAllBytes(path, await MakeFixture());
-        await CheckFixture(File.ReadAllBytes(path));
+        var path = Path.Combine(s_mountsDir, "mounts-from-csharp.topwater");
+        if (System.Environment.GetEnvironmentVariable("TOPWATER_WRITE_FIXTURES") == "1" || !File.Exists(path))
+        {
+            File.WriteAllBytes(path, await MakeFixtureAsync());
+        }
+
+        await CheckFixtureAsync(File.ReadAllBytes(path));
     }
 
     [Theory]
     [InlineData("python")]
     [InlineData("typescript")]
-    public async Task MountFilesFromOtherPorts(string port)
+    public async Task MountFilesFromOtherPortsAsync(string port)
     {
-        var path = Path.Combine(MountsDir, $"mounts-from-{port}.topwater");
-        if (!File.Exists(path)) return; // written by that port's tests
-        await CheckFixture(File.ReadAllBytes(path));
+        var path = Path.Combine(s_mountsDir, $"mounts-from-{port}.topwater");
+        if (!File.Exists(path))
+        {
+            return; // written by that port's tests
+        }
+
+        await CheckFixtureAsync(File.ReadAllBytes(path));
     }
 
-    static async Task CheckFixture(byte[] raw)
+    private static async Task CheckFixtureAsync(byte[] raw)
     {
         var sh = Shell.Load(new MemoryStream(raw));
         Assert.Equal([("/mnt/l", MountMode.Live, "memory", "live", 1), ("/mnt/s", MountMode.Staged, "memory", "memory", 4)],
@@ -848,7 +960,7 @@ public class MountTests
             sh.SnapshotChanges("/mnt/s").Select(c => (c.Kind, c.Path, c.To)));
         Assert.Equal("z\n"u8.ToArray(), sh.SnapshotChanges("/mnt/l")[0].Content);
         var rec = Recording.Load(new MemoryStream(raw));
-        Assert.Equal(FixtureCommands, rec.Calls.Select(c => c.Command));
+        Assert.Equal(s_fixtureCommands, rec.Calls.Select(c => c.Command));
         Assert.Contains(rec.MountStart, x => x.Op == "list");
         Assert.Contains(rec.Calls[0].Mounts!, x => x.Op == "read");
         Assert.Contains(rec.Calls[1].Mounts!, x => x.Op == "write");
@@ -859,13 +971,13 @@ public class MountTests
 
     /// <summary>docs/mounts.md's complete C# source is the WikiSource below, as written there; it runs.</summary>
     [Fact]
-    public async Task TheDocumentedSourceRuns()
+    public async Task TheDocumentedSourceRunsAsync()
     {
         static string Lines(string s) => string.Join("\n", s.Replace("\r", "").Split('\n').Select(l => l.TrimEnd()));
-        var doc = Lines(File.ReadAllText(Path.Combine(Root, "docs", "mounts.md")));
+        var doc = Lines(File.ReadAllText(Path.Combine(s_root, "docs", "mounts.md")));
         int start = doc.IndexOf("sealed class WikiSource", StringComparison.Ordinal);
         int end = doc.IndexOf("\n}\n", start, StringComparison.Ordinal) + 2;
-        Assert.Contains(doc[start..end], Lines(File.ReadAllText(Path.Combine(Root, "tests", "Topwater.Tests", "MountTests.cs"))));
+        Assert.Contains(doc[start..end], Lines(File.ReadAllText(Path.Combine(s_root, "tests", "Topwater.Tests", "MountTests.cs"))));
 
         var shell = new Shell();
         var wiki = new WikiSource("team", new() { ["plan.md"] = "# Plan\nDraft\n" });
@@ -878,19 +990,28 @@ public class MountTests
     }
 
     /// <summary>A snapshot with its manifest's mounts replaced by <paramref name="mounts"/>.</summary>
-    static MemoryStream WithMounts(byte[] raw, JsonArray mounts)
+    private static MemoryStream WithMounts(byte[] raw, JsonArray mounts)
     {
         using var z = new ZipArchive(new MemoryStream(raw));
         var m = JsonNode.Parse(new StreamReader(z.GetEntry("manifest.json")!.Open()).ReadToEnd())!;
         m["mounts"] = mounts;
         var output = new MemoryStream();
         using (var w = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true))
+        {
             foreach (var e in z.Entries)
             {
                 using var s = w.CreateEntry(e.FullName).Open();
-                if (e.FullName == "manifest.json") s.Write(Encoding.UTF8.GetBytes(m.ToJsonString()));
-                else e.Open().CopyTo(s);
+                if (e.FullName == "manifest.json")
+                {
+                    s.Write(Encoding.UTF8.GetBytes(m.ToJsonString()));
+                }
+                else
+                {
+                    e.Open().CopyTo(s);
+                }
             }
+        }
+
         output.Position = 0;
         return output;
     }
@@ -898,7 +1019,7 @@ public class MountTests
     [Theory]
     [InlineData("/mnt/other")] // the host's source at a path the host never chose
     [InlineData("/mnt/s", "/mnt/t")] // at its own path and a second one
-    public async Task AHostileSnapshotCantAttachAHostSourceElsewhere(params string[] paths)
+    public async Task AHostileSnapshotCantAttachAHostSourceElsewhereAsync(params string[] paths)
     {
         var src = Memory(("a.txt", "a\n"));
         var sh = new Shell();
@@ -920,7 +1041,7 @@ public class MountTests
     }
 
     [Fact]
-    public async Task TheHostsTokenCancelsSourceCalls()
+    public async Task TheHostsTokenCancelsSourceCallsAsync()
     {
         var src = Memory(("a.txt", "a\n"));
         var sh = new Shell();
@@ -955,28 +1076,32 @@ public class MountTests
     }
 
     /// <summary>A device-like source: writing a command to /cmd changes /state (and makes /new appear); /state can't be written.</summary>
-    sealed class Device(bool isVolatile = true) : IMountSource
+    private sealed class Device(bool isVolatile = true) : IMountSource
     {
         public readonly MemorySource Inner = new(new Dictionary<string, object?> { ["cmd"] = "", ["state"] = "idle\n", ["d/x"] = "" });
         public string Type => "device";
         public string Id => "dev";
         public bool Volatile => isVolatile;
         public MountCapabilities Capabilities => MountCapabilities.Write;
-        public Task<IReadOnlyList<MountEntry>> ListAsync(string path, int maxEntries, CancellationToken ct) => Inner.ListAsync(path, maxEntries, ct);
-        public Task<MountEntry?> StatAsync(string path, CancellationToken ct) => Inner.StatAsync(path, ct);
-        public Task<byte[]> ReadAsync(string path, long maxBytes, CancellationToken ct) => Inner.ReadAsync(path, maxBytes, ct);
+        public Task<IReadOnlyList<MountEntry>> ListAsync(string path, int maxEntries, CancellationToken ct) => this.Inner.ListAsync(path, maxEntries, ct);
+        public Task<MountEntry?> StatAsync(string path, CancellationToken ct) => this.Inner.StatAsync(path, ct);
+        public Task<byte[]> ReadAsync(string path, long maxBytes, CancellationToken ct) => this.Inner.ReadAsync(path, maxBytes, ct);
 
         public async Task<string> WriteAsync(string path, byte[] data, string? expectedVersion, CancellationToken ct)
         {
-            if (path != "/cmd") throw new MountSourceException($"{path}: read-only");
-            Inner.Set("state", Encoding.UTF8.GetString(data).Trim() + "ed\n");
-            Inner.Set("new", "");
-            return (await Inner.StatAsync(path, ct))!.Version;
+            if (path != "/cmd")
+            {
+                throw new MountSourceException($"{path}: read-only");
+            }
+
+            this.Inner.Set("state", Encoding.UTF8.GetString(data).Trim() + "ed\n");
+            this.Inner.Set("new", "");
+            return (await this.Inner.StatAsync(path, ct))!.Version;
         }
     }
 
     [Fact]
-    public async Task AVolatileSourceIsListedAgainAfterEveryWriteAndEveryCall()
+    public async Task AVolatileSourceIsListedAgainAfterEveryWriteAndEveryCallAsync()
     {
         var dev = new Device();
         var sh = new Shell();
@@ -1004,7 +1129,7 @@ public class MountTests
     }
 
     [Fact]
-    public Task WritingIntoADirectoryNotListedYetListsItFirst() => WithListBudget(1, async () =>
+    public Task WritingIntoADirectoryNotListedYetListsItFirst() => WithListBudgetAsync(1, async () =>
     {
         var src = Memory(("a/x.txt", "x\n"), ("b/y.txt", "y\n"));
         var sh = new Shell();
@@ -1017,46 +1142,58 @@ public class MountTests
     });
 }
 
-sealed class WikiSource(string space, Dictionary<string, string> pages) : IMountSource
+internal sealed class WikiSource(string space, Dictionary<string, string> pages) : IMountSource
 {
-    readonly Dictionary<string, byte[]> _pages = pages.ToDictionary(p => p.Key, p => System.Text.Encoding.UTF8.GetBytes(p.Value));
+    private readonly Dictionary<string, byte[]> _pages = pages.ToDictionary(p => p.Key, p => System.Text.Encoding.UTF8.GetBytes(p.Value));
     public string Type => "wiki";
     public string Id => space;                       // saved in snapshots: never the token
     public MountCapabilities Capabilities => MountCapabilities.Write | MountCapabilities.Delete;
 
-    static string ETag(byte[] data) => Convert.ToHexString(SHA1.HashData(data))[..12].ToLowerInvariant();
+    private static string ETag(byte[] data) => Convert.ToHexString(SHA1.HashData(data))[..12].ToLowerInvariant();
 
-    byte[] Page(string path) => path.Count(c => c == '/') == 1 && _pages.TryGetValue(path[1..], out var d)
+    private byte[] Page(string path) => path.Count(c => c == '/') == 1 && this._pages.TryGetValue(path[1..], out var d)
         ? d : throw new MountSourceException($"{path}: no such page");
 
     public Task<IReadOnlyList<MountEntry>> ListAsync(string path, int maxEntries, CancellationToken cancellationToken) =>
         path == "/" ? Task.FromResult<IReadOnlyList<MountEntry>>(
-                [.. _pages.OrderBy(p => p.Key, StringComparer.Ordinal).Take(maxEntries).Select(p => new MountEntry(p.Key, false, p.Value.Length, null, ETag(p.Value)))])
+                [.. this._pages.OrderBy(p => p.Key, StringComparer.Ordinal).Take(maxEntries).Select(p => new MountEntry(p.Key, false, p.Value.Length, null, ETag(p.Value)))])
             : throw new MountSourceException($"{path}: pages have no folders");
 
     public Task<MountEntry?> StatAsync(string path, CancellationToken cancellationToken) =>
         Task.FromResult(path == "/" ? new MountEntry("", true)
-            : _pages.TryGetValue(path[1..], out var d) ? new MountEntry(path[1..], false, d.Length, null, ETag(d)) : null);
+            : this._pages.TryGetValue(path[1..], out var d) ? new MountEntry(path[1..], false, d.Length, null, ETag(d)) : null);
 
     public Task<byte[]> ReadAsync(string path, long maxBytes, CancellationToken cancellationToken)
     {
-        var data = Page(path);
+        var data = this.Page(path);
         return data.Length > maxBytes ? throw new MountSourceException($"{path}: too large") : Task.FromResult(data);
     }
 
     public Task<string> WriteAsync(string path, byte[] data, string? expectedVersion, CancellationToken cancellationToken)
     {
-        var now = path.Length > 1 && _pages.TryGetValue(path[1..], out var d) ? ETag(d) : null;
-        if (now != expectedVersion) throw new MountConflictException($"{path}: edited by someone else");
-        if (path.Count(c => c == '/') != 1 || !path.EndsWith(".md")) throw new MountSourceException($"{path}: a page is a .md file at the top");
-        _pages[path[1..]] = data;
+        var now = path.Length > 1 && this._pages.TryGetValue(path[1..], out var d) ? ETag(d) : null;
+        if (now != expectedVersion)
+        {
+            throw new MountConflictException($"{path}: edited by someone else");
+        }
+
+        if (path.Count(c => c == '/') != 1 || !path.EndsWith(".md"))
+        {
+            throw new MountSourceException($"{path}: a page is a .md file at the top");
+        }
+
+        this._pages[path[1..]] = data;
         return Task.FromResult(ETag(data));
     }
 
     public Task DeleteAsync(string path, string? expectedVersion, CancellationToken cancellationToken)
     {
-        if (ETag(Page(path)) != expectedVersion) throw new MountConflictException($"{path}: edited by someone else");
-        _pages.Remove(path[1..]);
+        if (ETag(this.Page(path)) != expectedVersion)
+        {
+            throw new MountConflictException($"{path}: edited by someone else");
+        }
+
+        this._pages.Remove(path[1..]);
         return Task.CompletedTask;
     }
 }

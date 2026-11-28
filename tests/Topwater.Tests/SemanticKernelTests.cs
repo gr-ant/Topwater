@@ -1,5 +1,7 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
+using System.Threading.Tasks;
 using Microsoft.SemanticKernel;
-using Topwater;
 using Topwater.AI;
 
 namespace Topwater.Tests;
@@ -8,7 +10,7 @@ namespace Topwater.Tests;
 public class SemanticKernelTests
 {
     [Fact]
-    public async Task ShellIsAKernelPlugin()
+    public async Task ShellIsAKernelPluginAsync()
     {
         var shell = new Shell();
         var kernel = new Kernel();

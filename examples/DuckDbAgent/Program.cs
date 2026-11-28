@@ -1,3 +1,5 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
 // End-to-end check: a real model answers questions about three CSV files with the real DuckDB CLI
 // (https://duckdb.org), exposed inside the simulated machine through the host bridge.
 //
@@ -7,7 +9,11 @@
 //
 // DuckDB is a real program: it runs on your machine, in a private copy of the agent's home directory, inside
 // bubblewrap with the network off when bwrap is installed.
+using System;
+using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
+using System.Linq;
 using System.Text.Json;
 using Topwater;
 
@@ -51,7 +57,13 @@ var q2 = orders.Where(o => o.Date >= new DateOnly(2024, 4, 1) && o.Date <= new D
 var bySpend = orders.GroupBy(o => o.Customer).Select(g => (Key: g.Key, Value: g.Sum(o => o.Qty * price[o.Sku]))).OrderByDescending(x => x.Value).ToList();
 // each question must have one right answer
 foreach (var ranking in new[] { byRegion, q2, bySpend })
-    if (ranking[0].Value == ranking[1].Value) throw new InvalidOperationException($"tie for first place: {ranking[0]} / {ranking[1]}; change the seed");
+{
+    if (ranking[0].Value == ranking[1].Value)
+    {
+        throw new InvalidOperationException($"tie for first place: {ranking[0]} / {ranking[1]}; change the seed");
+    }
+}
+
 var expected = new Dictionary<string, object>
 {
     ["top_region_2024"] = byRegion[0].Key,
@@ -66,7 +78,11 @@ var expected = new Dictionary<string, object>
 if (args is ["--seed-only", var dir])
 {
     Directory.CreateDirectory(dir);
-    foreach (var (name, text) in csv) File.WriteAllText(Path.Combine(dir, name), text);
+    foreach (var (name, text) in csv)
+    {
+        File.WriteAllText(Path.Combine(dir, name), text);
+    }
+
     Console.WriteLine(JsonSerializer.Serialize(expected, new JsonSerializerOptions { WriteIndented = true }));
     return 0;
 }
@@ -90,6 +106,7 @@ catch (FileNotFoundException)
     return 2;
 }
 using var _ = duck;
+
 var key = Environment.GetEnvironmentVariable("GEMINI_API_KEY");
 if (string.IsNullOrEmpty(key)) { Console.Error.WriteLine("set GEMINI_API_KEY"); return 2; }
 
@@ -122,10 +139,17 @@ RunLog.Save(logPath, run);
 const string Answers = "/home/agent/answers.json";
 JsonElement? got = null;
 if (shell.Fs.IsFile(Answers))
+{
     try { got = JsonDocument.Parse(shell.Fs.ReadAllText(Answers)).RootElement; } catch (JsonException) { }
+}
+
 bool Matches(string k)
 {
-    if (got is not { ValueKind: JsonValueKind.Object } o || !o.TryGetProperty(k, out var v)) return false;
+    if (got is not { ValueKind: JsonValueKind.Object } o || !o.TryGetProperty(k, out var v))
+    {
+        return false;
+    }
+
     var text = v.ValueKind == JsonValueKind.String ? v.GetString()! : v.GetRawText();
     return expected[k] switch
     {
@@ -136,14 +160,22 @@ bool Matches(string k)
 var checks = new List<(string label, bool ok)> { ("~/answers.json exists and is a JSON object", got is { ValueKind: JsonValueKind.Object }) };
 checks.AddRange(expected.Select(e => ($"{e.Key} = {Convert.ToString(e.Value, inv)}", Matches(e.Key))));
 Console.WriteLine($"\n=== DuckDB questions: {run.Commands.Count} commands, {run.Commands.Count(c => c.ExitCode != 0)} non-zero exits\n{run.Answer}\n");
-foreach (var (label, ok) in checks) Console.WriteLine($"  {(ok ? "PASS" : "FAIL")}  {label}");
+foreach (var (label, ok) in checks)
+{
+    Console.WriteLine($"  {(ok ? "PASS" : "FAIL")}  {label}");
+}
+
 Console.WriteLine($"\n{(checks.All(c => c.ok) ? "PASSED" : "FAILED")} ({checks.Count(c => c.ok)}/{checks.Count})\ntranscript: {logPath}");
 return checks.All(c => c.ok) ? 0 : 1;
 
 // bubblewrap with no network where it is available; otherwise DuckDB runs unsandboxed, like any host command
 static Func<IReadOnlyList<string>, string, IReadOnlyList<string>>? Sandbox()
 {
-    if (!OperatingSystem.IsLinux()) return null;
+    if (!OperatingSystem.IsLinux())
+    {
+        return null;
+    }
+
     try { return HostSandbox.Bubblewrap(); }
     catch (Exception e) when (e is FileNotFoundException or InvalidOperationException)
     {

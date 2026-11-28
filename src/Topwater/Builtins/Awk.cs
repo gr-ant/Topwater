@@ -1,4 +1,9 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
+using System;
+using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -21,29 +26,37 @@ internal readonly struct AV
     public readonly string? S;
     public readonly double N;
     public readonly byte K;
-    AV(string? s, double n, byte k) { S = s; N = n; K = k; }
+    private AV(string? s, double n, byte k) { this.S = s; this.N = n; this.K = k; }
     public static AV Num(double n) => new(null, n, 0);
     public static AV Str(string s) => new(s, 0, 1);
     public static AV StrNum(string s) => new(s, 0, 2);
     public static readonly AV Uninit = new("", 0, 3);
     public static AV Bool(bool b) => Num(b ? 1 : 0);
 
-    static readonly Regex NumRe = new(@"^\s*[-+]?(\d+\.?\d*([eE][-+]?\d+)?|\.\d+([eE][-+]?\d+)?)\s*$");
-    static readonly Regex LeadRe = new(@"^\s*[-+]?(\d+\.?\d*([eE][-+]?\d+)?|\.\d+([eE][-+]?\d+)?)");
+    private static readonly Regex s_numRe = new(@"^\s*[-+]?(\d+\.?\d*([eE][-+]?\d+)?|\.\d+([eE][-+]?\d+)?)\s*$");
+    private static readonly Regex s_leadRe = new(@"^\s*[-+]?(\d+\.?\d*([eE][-+]?\d+)?|\.\d+([eE][-+]?\d+)?)");
 
-    public bool LooksNumeric => K == 2 && NumRe.IsMatch(S!);
-    public bool IsNumeric => K is 0 or 3 || LooksNumeric;
+    public bool LooksNumeric => this.K == 2 && s_numRe.IsMatch(this.S!);
+    public bool IsNumeric => this.K is 0 or 3 || this.LooksNumeric;
 
     public double ToNum()
     {
-        if (K == 0) return N;
-        if (K == 3) return 0;
-        var m = LeadRe.Match(S!);
+        if (this.K == 0)
+        {
+            return this.N;
+        }
+
+        if (this.K == 3)
+        {
+            return 0;
+        }
+
+        var m = s_leadRe.Match(this.S!);
         return m.Success ? double.Parse(m.Value, NumberStyles.Float, CultureInfo.InvariantCulture) : 0;
     }
 
-    public string ToStr() => K == 0 ? AwkFormat.Number(N) : S!;
-    public bool Truthy => K switch { 0 => N != 0, 1 => S!.Length > 0, 2 => LooksNumeric ? ToNum() != 0 : S!.Length > 0, _ => false };
+    public string ToStr() => this.K == 0 ? AwkFormat.Number(this.N) : this.S!;
+    public bool Truthy => this.K switch { 0 => this.N != 0, 1 => this.S!.Length > 0, 2 => this.LooksNumeric ? this.ToNum() != 0 : this.S!.Length > 0, _ => false };
 }
 
 internal static class AwkFormat
@@ -64,9 +77,21 @@ internal static class AwkFormat
 
     public static string G(double v, int prec, bool upper, bool alt = false)
     {
-        if (double.IsNaN(v)) return "-nan"; // shortcut: mawk shows x86's default NaN (0/0, x%0, log(-1)) as -nan; a negated one would be nan
-        if (double.IsInfinity(v)) return v > 0 ? "inf" : "-inf";
-        if (v == 0) return "0";
+        if (double.IsNaN(v))
+        {
+            return "-nan"; // shortcut: mawk shows x86's default NaN (0/0, x%0, log(-1)) as -nan; a negated one would be nan
+        }
+
+        if (double.IsInfinity(v))
+        {
+            return v > 0 ? "inf" : "-inf";
+        }
+
+        if (v == 0)
+        {
+            return "0";
+        }
+
         int p = prec == 0 ? 1 : prec;
         var e = E(v, p - 1, upper);
         int x = int.Parse(e[(e.IndexOfAny(['e', 'E']) + 1)..], CultureInfo.InvariantCulture);
@@ -75,27 +100,38 @@ internal static class AwkFormat
         {
             int i = e.IndexOfAny(['e', 'E']);
             var mant = e[..i];
-            if (!alt && mant.Contains('.')) mant = mant.TrimEnd('0').TrimEnd('.');
+            if (!alt && mant.Contains('.'))
+            {
+                mant = mant.TrimEnd('0').TrimEnd('.');
+            }
+
             r = mant + e[i..];
         }
         else
         {
             r = v.ToString("F" + (p - 1 - x), CultureInfo.InvariantCulture);
-            if (!alt && r.Contains('.')) r = r.TrimEnd('0').TrimEnd('.');
+            if (!alt && r.Contains('.'))
+            {
+                r = r.TrimEnd('0').TrimEnd('.');
+            }
         }
         return r;
     }
 
-    static readonly Regex Spec = new(@"%([-+ #0]*)(\*|\d+)?(?:\.(\*|\d*))?([diouxXeEfFgGcs%])");
+    private static readonly Regex s_spec = new(@"%([-+ #0]*)(\*|\d+)?(?:\.(\*|\d*))?([diouxXeEfFgGcs%])");
 
     public static string Sprintf(string fmt, IReadOnlyList<AV> args)
     {
         int next = 0;
         AV Next() => next < args.Count ? args[next++] : AV.Uninit;
-        return Spec.Replace(fmt, m =>
+        return s_spec.Replace(fmt, m =>
         {
             char conv = m.Groups[4].Value[0];
-            if (conv == '%') return "%";
+            if (conv == '%')
+            {
+                return "%";
+            }
+
             var flags = m.Groups[1].Value;
             int width = m.Groups[2].Value == "*" ? (int)Next().ToNum() : m.Groups[2].Value.Length > 0 ? int.Parse(m.Groups[2].Value) : 0;
             int? prec = m.Groups[3].Success ? m.Groups[3].Value == "*" ? (int)Next().ToNum() : m.Groups[3].Value.Length > 0 ? int.Parse(m.Groups[3].Value) : 0 : null;
@@ -112,13 +148,25 @@ internal static class AwkFormat
                     long l = double.IsNaN(n) ? 0 : (long)Math.Clamp(Math.Truncate(n), -9.2e18, 9.2e18);
                     sign = l < 0 ? "-" : flags.Contains('+') ? "+" : flags.Contains(' ') ? " " : "";
                     body = Math.Abs(l).ToString(CultureInfo.InvariantCulture);
-                    if (prec is { } dp) body = body.PadLeft(dp, '0');
+                    if (prec is { } dp)
+                    {
+                        body = body.PadLeft(dp, '0');
+                    }
+
                     break;
                 case 'o' or 'x' or 'X' or 'u':
                     var u = (long)Math.Truncate(arg.ToNum());
                     body = conv == 'u' ? u.ToString(CultureInfo.InvariantCulture) : Convert.ToString(u, conv == 'o' ? 8 : 16);
-                    if (conv == 'X') body = body.ToUpperInvariant();
-                    if (flags.Contains('#') && u != 0) body = (conv == 'o' ? "0" : conv == 'x' ? "0x" : conv == 'X' ? "0X" : "") + body;
+                    if (conv == 'X')
+                    {
+                        body = body.ToUpperInvariant();
+                    }
+
+                    if (flags.Contains('#') && u != 0)
+                    {
+                        body = (conv == 'o' ? "0" : conv == 'x' ? "0x" : conv == 'X' ? "0X" : "") + body;
+                    }
+
                     break;
                 case 'e' or 'E' or 'f' or 'F' or 'g' or 'G':
                     var d = arg.ToNum();
@@ -138,13 +186,29 @@ internal static class AwkFormat
                 default: // s
                     numeric = false;
                     body = arg.ToStr();
-                    if (prec is { } sp && sp < body.Length) body = body[..sp];
+                    if (prec is { } sp && sp < body.Length)
+                    {
+                        body = body[..sp];
+                    }
+
                     break;
             }
             int len = sign.Length + body.Length;
-            if (len >= width) return sign + body;
-            if (flags.Contains('-')) return (sign + body).PadRight(width);
-            if (flags.Contains('0') && numeric && !(prec != null && conv is 'd' or 'i')) return sign + body.PadLeft(width - sign.Length, '0');
+            if (len >= width)
+            {
+                return sign + body;
+            }
+
+            if (flags.Contains('-'))
+            {
+                return (sign + body).PadRight(width);
+            }
+
+            if (flags.Contains('0') && numeric && !(prec != null && conv is 'd' or 'i'))
+            {
+                return sign + body.PadLeft(width - sign.Length, '0');
+            }
+
             return (sign + body).PadLeft(width);
         });
     }
@@ -153,39 +217,39 @@ internal static class AwkFormat
 internal sealed class AwkRunner
 {
     // ---------- AST ----------
-    abstract record Node;
-    sealed record NumN(double V) : Node;
-    sealed record StrN(string V) : Node;
-    sealed record RegexN(string Pattern) : Node;
-    sealed record VarN(string Name) : Node;
-    sealed record FieldN(Node Index) : Node;
-    sealed record IndexN(string Name, List<Node> Keys) : Node;
-    sealed record AssignN(Node Target, string Op, Node Value) : Node;
-    sealed record CondN(Node C, Node A, Node B) : Node;
-    sealed record BinN(string Op, Node L, Node R) : Node;
-    sealed record UnN(string Op, Node E) : Node;
-    sealed record IncrN(Node Target, bool Inc, bool Prefix) : Node;
-    sealed record MatchN(Node S, Node Re, bool Negate) : Node;
-    sealed record InN(List<Node> Keys, string Array) : Node;
-    sealed record ConcatN(Node L, Node R) : Node;
-    sealed record CallN(string Name, List<Node> Args) : Node;
-    sealed record UserCallN(string Name, List<Node> Args) : Node;
+    private abstract record Node;
+    private sealed record NumN(double V) : Node;
+    private sealed record StrN(string V) : Node;
+    private sealed record RegexN(string Pattern) : Node;
+    private sealed record VarN(string Name) : Node;
+    private sealed record FieldN(Node Index) : Node;
+    private sealed record IndexN(string Name, List<Node> Keys) : Node;
+    private sealed record AssignN(Node Target, string Op, Node Value) : Node;
+    private sealed record CondN(Node C, Node A, Node B) : Node;
+    private sealed record BinN(string Op, Node L, Node R) : Node;
+    private sealed record UnN(string Op, Node E) : Node;
+    private sealed record IncrN(Node Target, bool Inc, bool Prefix) : Node;
+    private sealed record MatchN(Node S, Node Re, bool Negate) : Node;
+    private sealed record InN(List<Node> Keys, string Array) : Node;
+    private sealed record ConcatN(Node L, Node R) : Node;
+    private sealed record CallN(string Name, List<Node> Args) : Node;
+    private sealed record UserCallN(string Name, List<Node> Args) : Node;
     /// <summary>getline [var] [&lt; file]; Cmd is set for `cmd | getline`.</summary>
-    sealed record GetlineN(Node? Target, Node? File, Node? Cmd) : Node;
+    private sealed record GetlineN(Node? Target, Node? File, Node? Cmd) : Node;
 
-    abstract record Stmt;
-    sealed record BlockS(List<Stmt> Body) : Stmt;
-    sealed record ExprS(Node E) : Stmt;
-    sealed record PrintS(bool Printf, List<Node> Args, string? RedirOp, Node? Dest) : Stmt;
-    sealed record IfS(Node C, Stmt Then, Stmt? Else) : Stmt;
-    sealed record WhileS(Node C, Stmt Body, bool DoWhile) : Stmt;
-    sealed record ForS(Stmt? Init, Node? C, Stmt? Step, Stmt Body) : Stmt;
-    sealed record ForInS(string Var, string Array, Stmt Body) : Stmt;
-    sealed record SimpleS(string Kind, Node? Arg) : Stmt; // next, exit, break, continue
-    sealed record DeleteS(string Array, List<Node>? Keys) : Stmt;
-    sealed record ReturnS(Node? Value) : Stmt;
+    private abstract record Stmt;
+    private sealed record BlockS(List<Stmt> Body) : Stmt;
+    private sealed record ExprS(Node E) : Stmt;
+    private sealed record PrintS(bool Printf, List<Node> Args, string? RedirOp, Node? Dest) : Stmt;
+    private sealed record IfS(Node C, Stmt Then, Stmt? Else) : Stmt;
+    private sealed record WhileS(Node C, Stmt Body, bool DoWhile) : Stmt;
+    private sealed record ForS(Stmt? Init, Node? C, Stmt? Step, Stmt Body) : Stmt;
+    private sealed record ForInS(string Var, string Array, Stmt Body) : Stmt;
+    private sealed record SimpleS(string Kind, Node? Arg) : Stmt; // next, exit, break, continue
+    private sealed record DeleteS(string Array, List<Node>? Keys) : Stmt;
+    private sealed record ReturnS(Node? Value) : Stmt;
 
-    sealed class Rule
+    private sealed class Rule
     {
         public string Kind = "main"; // BEGIN | END | main
         public Node? Pattern, Pattern2;
@@ -193,14 +257,14 @@ internal sealed class AwkRunner
         public bool InRange;
     }
 
-    sealed class NextEx : Exception;
-    sealed class ExitEx : Exception;
-    sealed class BreakEx : Exception;
-    sealed class ContinueEx : Exception;
-    sealed class ReturnEx(AV value) : Exception { public AV Value { get; } = value; }
+    private sealed class NextEx : Exception;
+    private sealed class ExitEx : Exception;
+    private sealed class BreakEx : Exception;
+    private sealed class ContinueEx : Exception;
+    private sealed class ReturnEx(AV value) : Exception { public AV Value { get; } = value; }
 
     /// <summary>A user function call: parameters are locals; array arguments are passed by reference.</summary>
-    sealed class Frame(IEnumerable<string> parameters)
+    private sealed class Frame(IEnumerable<string> parameters)
     {
         public readonly HashSet<string> Params = [.. parameters];
         public readonly Dictionary<string, AV> Scalars = new(StringComparer.Ordinal);
@@ -208,30 +272,30 @@ internal sealed class AwkRunner
         public readonly Dictionary<string, string> Pending = new(StringComparer.Ordinal); // parameter -> unset global passed for it
     }
 
-    readonly CommandContext _ctx;
-    readonly Dictionary<string, AV> _vars = new(StringComparer.Ordinal);
-    readonly Dictionary<string, Dictionary<string, AV>> _arrays = new(StringComparer.Ordinal);
-    readonly Dictionary<string, Regex> _regexes = new(StringComparer.Ordinal);
-    readonly List<(string Path, bool Append, StringBuilder Text)> _outputs = [];
-    readonly Random _random = new(0);
-    List<string> _fields = [""];
-    int _exitCode;
-    long _iterations;
-    Dictionary<string, (List<string> Params, BlockS Body)> _functions = [];
-    readonly List<Frame> _frames = [];
-    IEnumerator<string> _input = Enumerable.Empty<string>().GetEnumerator(); // the main input's records, shared by the rules and getline
-    readonly Dictionary<string, IEnumerator<string>> _getlineFiles = new(StringComparer.Ordinal);
+    private readonly CommandContext _ctx;
+    private readonly Dictionary<string, AV> _vars = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Dictionary<string, AV>> _arrays = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Regex> _regexes = new(StringComparer.Ordinal);
+    private readonly List<(string Path, bool Append, StringBuilder Text)> _outputs = [];
+    private readonly Random _random = new(0);
+    private List<string> _fields = [""];
+    private int _exitCode;
+    private long _iterations;
+    private Dictionary<string, (List<string> Params, BlockS Body)> _functions = [];
+    private readonly List<Frame> _frames = [];
+    private IEnumerator<string> _input = Enumerable.Empty<string>().GetEnumerator(); // the main input's records, shared by the rules and getline
+    private readonly Dictionary<string, IEnumerator<string>> _getlineFiles = new(StringComparer.Ordinal);
 
-    public AwkRunner(CommandContext ctx) => _ctx = ctx;
+    public AwkRunner(CommandContext ctx) => this._ctx = ctx;
 
-    AwkError Err(string msg) => new(msg);
-    sealed class AwkError(string message) : ShellException(message, 2);
+    private AwkError Err(string msg) => new(msg);
+    private sealed class AwkError(string message) : ShellException(message, 2);
 
     // ---------- driver ----------
 
     public int Run()
     {
-        var args = _ctx.Args;
+        var args = this._ctx.Args;
         string? program = null;
         var assigns = new List<string>();
         var operands = new List<string>();
@@ -243,437 +307,684 @@ internal sealed class AwkRunner
             if (a == "--") { i++; break; }
             if (a == "--version" || (a == "-W" && i + 1 < args.Count && args[i + 1] == "version"))
             {
-                _ctx.Stdout.WriteLine(CommandSpec.Of("awk").Version);
+                this._ctx.Stdout.WriteLine(CommandSpec.Of("awk").Version);
                 return 0;
             }
-            if (a.Length < 2 || a[0] != '-') break;
-            string Val(string flag) => a.Length > 2 ? a[2..] : ++i < args.Count ? args[i] : throw Err($"option requires an argument -- {flag}");
-            if (a.StartsWith("-F")) fs = Val("F");
-            else if (a.StartsWith("-v")) assigns.Add(Val("v"));
-            else if (a.StartsWith("-f")) { var source = Val("f"); program = source is "-" or "/dev/stdin" ? _ctx.StdinText : _ctx.Fs.ReadAllText(_ctx.ResolvePath(source)); }
-            else throw Err($"unknown option {a}");
+            if (a.Length < 2 || a[0] != '-')
+            {
+                break;
+            }
+
+            string Val(string flag) => a.Length > 2 ? a[2..] : ++i < args.Count ? args[i] : throw this.Err($"option requires an argument -- {flag}");
+            if (a.StartsWith("-F"))
+            {
+                fs = Val("F");
+            }
+            else if (a.StartsWith("-v"))
+            {
+                assigns.Add(Val("v"));
+            }
+            else if (a.StartsWith("-f")) { var source = Val("f"); program = source is "-" or "/dev/stdin" ? this._ctx.StdinText : this._ctx.Fs.ReadAllText(this._ctx.ResolvePath(source)); }
+            else
+            {
+                throw this.Err($"unknown option {a}");
+            }
         }
         if (program == null)
         {
-            if (i >= args.Count) throw Err("usage: awk [-F fs][-v var=value][prog | -f progfile][file ...]");
+            if (i >= args.Count)
+            {
+                throw this.Err("usage: awk [-F fs][-v var=value][prog | -f progfile][file ...]");
+            }
+
             program = args[i++];
         }
         operands.AddRange(args.Skip(i));
 
         var parser = new AwkParser(program);
         var rules = parser.Parse();
-        _functions = parser.Functions;
-        SetVar("FS", AV.Str(fs == null ? " " : fs == "t" ? "\t" : Builtins.Unescape(fs)));
-        SetVar("OFS", AV.Str(" "));
-        SetVar("ORS", AV.Str("\n"));
-        SetVar("RS", AV.Str("\n"));
-        SetVar("SUBSEP", AV.Str("\u001c"));
-        SetVar("CONVFMT", AV.Str("%.6g"));
-        SetVar("OFMT", AV.Str("%.6g"));
-        SetVar("NR", AV.Num(0));
-        SetVar("FNR", AV.Num(0));
-        SetVar("RSTART", AV.Num(0));
-        SetVar("RLENGTH", AV.Num(-1));
-        SetVar("FILENAME", AV.Str(""));
-        var environ = _arrays["ENVIRON"] = new(StringComparer.Ordinal);
-        foreach (var (k, v) in _ctx.Shell.Environment) environ[k] = AV.StrNum(v);
-        foreach (var a in assigns) Assign(a);
+        this._functions = parser.Functions;
+        this.SetVar("FS", AV.Str(fs == null ? " " : fs == "t" ? "\t" : Builtins.Unescape(fs)));
+        this.SetVar("OFS", AV.Str(" "));
+        this.SetVar("ORS", AV.Str("\n"));
+        this.SetVar("RS", AV.Str("\n"));
+        this.SetVar("SUBSEP", AV.Str("\u001c"));
+        this.SetVar("CONVFMT", AV.Str("%.6g"));
+        this.SetVar("OFMT", AV.Str("%.6g"));
+        this.SetVar("NR", AV.Num(0));
+        this.SetVar("FNR", AV.Num(0));
+        this.SetVar("RSTART", AV.Num(0));
+        this.SetVar("RLENGTH", AV.Num(-1));
+        this.SetVar("FILENAME", AV.Str(""));
+        var environ = this._arrays["ENVIRON"] = new(StringComparer.Ordinal);
+        foreach (var (k, v) in this._ctx.Shell.Environment)
+        {
+            environ[k] = AV.StrNum(v);
+        }
 
-        _input = InputRecords(operands).GetEnumerator();
+        foreach (var a in assigns)
+        {
+            this.Assign(a);
+        }
+
+        this._input = this.InputRecords(operands).GetEnumerator();
         try
         {
-            foreach (var r in rules.Where(r => r.Kind == "BEGIN")) Exec(r.Action!);
-            if (rules.Any(r => r.Kind != "BEGIN")) ProcessInput(rules);
+            foreach (var r in rules.Where(r => r.Kind == "BEGIN"))
+            {
+                this.Exec(r.Action!);
+            }
+
+            if (rules.Any(r => r.Kind != "BEGIN"))
+            {
+                this.ProcessInput(rules);
+            }
         }
         catch (ExitEx) { }
         try
         {
-            foreach (var r in rules.Where(r => r.Kind == "END")) Exec(r.Action!);
+            foreach (var r in rules.Where(r => r.Kind == "END"))
+            {
+                this.Exec(r.Action!);
+            }
         }
         catch (ExitEx) { }
 
-        foreach (var (path, append, text) in _outputs)
-            if (append) _ctx.Fs.AppendAllText(path, text.ToString()); else _ctx.Fs.WriteAllText(path, text.ToString());
-        return _exitCode;
+        foreach (var (path, append, text) in this._outputs)
+        {
+            if (append)
+            {
+                this._ctx.Fs.AppendAllText(path, text.ToString());
+            }
+            else
+            {
+                this._ctx.Fs.WriteAllText(path, text.ToString());
+            }
+        }
+
+        return this._exitCode;
     }
 
-    bool Assign(string assignment)
+    private bool Assign(string assignment)
     {
         var m = Regex.Match(assignment, @"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", RegexOptions.Singleline);
-        if (!m.Success) return false;
-        SetVar(m.Groups[1].Value, AV.StrNum(Builtins.Unescape(m.Groups[2].Value)));
+        if (!m.Success)
+        {
+            return false;
+        }
+
+        this.SetVar(m.Groups[1].Value, AV.StrNum(Builtins.Unescape(m.Groups[2].Value)));
         return true;
     }
 
     /// <summary>The main input: records of each file operand in turn (var=value operands are applied when reached), or stdin.</summary>
-    IEnumerable<string> InputRecords(List<string> operands)
+    private IEnumerable<string> InputRecords(List<string> operands)
     {
         bool readAny = false;
         foreach (var op in operands)
         {
-            if (Assign(op)) continue;
+            if (this.Assign(op))
+            {
+                continue;
+            }
+
             readAny = true;
             string name, text;
-            if (op == "-") (name, text) = ("", _ctx.StdinText);
+            if (op == "-")
+            {
+                (name, text) = ("", this._ctx.StdinText);
+            }
             else
             {
-                var path = _ctx.ResolvePath(op);
-                if (!_ctx.Fs.IsFile(path))
+                var path = this._ctx.ResolvePath(op);
+                if (!this._ctx.Fs.IsFile(path))
                 {
-                    _ctx.Stderr.WriteLine($"awk: cannot open \"{op}\" ({(_ctx.Fs.IsDirectory(path) ? "Is a directory" : "No such file or directory")})");
-                    _exitCode = 2;
+                    this._ctx.Stderr.WriteLine($"awk: cannot open \"{op}\" ({(this._ctx.Fs.IsDirectory(path) ? "Is a directory" : "No such file or directory")})");
+                    this._exitCode = 2;
                     continue;
                 }
-                (name, text) = (op, _ctx.Fs.ReadAllText(path));
+                (name, text) = (op, this._ctx.Fs.ReadAllText(path));
             }
-            _vars["FILENAME"] = AV.Str(name);
-            _vars["FNR"] = AV.Num(0);
-            foreach (var r in Records(text)) yield return r;
+            this._vars["FILENAME"] = AV.Str(name);
+            this._vars["FNR"] = AV.Num(0);
+            foreach (var r in this.Records(text))
+            {
+                yield return r;
+            }
         }
         if (!readAny)
         {
-            _vars["FILENAME"] = AV.Str("");
-            foreach (var r in Records(_ctx.StdinText)) yield return r;
+            this._vars["FILENAME"] = AV.Str("");
+            foreach (var r in this.Records(this._ctx.StdinText))
+            {
+                yield return r;
+            }
         }
     }
 
-    void ProcessInput(List<Rule> rules)
+    private void ProcessInput(List<Rule> rules)
     {
         var main = rules.Where(r => r.Kind == "main").ToList();
-        while (_input.MoveNext())
+        while (this._input.MoveNext())
         {
-            _ctx.CancellationToken.ThrowIfCancellationRequested(); // slow patterns over many records: the call's time limit
-            _vars["NR"] = AV.Num(_vars["NR"].ToNum() + 1);
-            _vars["FNR"] = AV.Num(_vars["FNR"].ToNum() + 1);
-            SetRecord(_input.Current);
+            this._ctx.CancellationToken.ThrowIfCancellationRequested(); // slow patterns over many records: the call's time limit
+            this._vars["NR"] = AV.Num(this._vars["NR"].ToNum() + 1);
+            this._vars["FNR"] = AV.Num(this._vars["FNR"].ToNum() + 1);
+            this.SetRecord(this._input.Current);
             try
             {
                 foreach (var r in main)
-                    if (Matches(r)) { if (r.Action != null) Exec(r.Action); else Print(new PrintS(false, [], null, null)); }
+                {
+                    if (this.Matches(r))
+                    {
+                        if (r.Action != null)
+                        {
+                            this.Exec(r.Action);
+                        }
+                        else
+                        {
+                            this.Print(new PrintS(false, [], null, null));
+                        }
+                    }
+                }
             }
             catch (NextEx) { }
         }
     }
 
     /// <summary>Splits input into records on RS: newline, one character, a regex, or "" (blank-line separated paragraphs).</summary>
-    List<string> Records(string text)
+    private List<string> Records(string text)
     {
-        var rs = _vars["RS"].ToStr();
-        if (rs == "\n") return Builtins.SplitLines(text);
-        if (rs.Length == 0) return Regex.Split(text.Trim('\n'), @"\n\n+").Where(p => p.Length > 0).ToList();
-        var parts = rs.Length == 1 ? text.Split(rs[0]).ToList() : GetRegex(rs).Split(text).ToList();
-        if (parts.Count > 0 && parts[^1].Length == 0) parts.RemoveAt(parts.Count - 1);
+        var rs = this._vars["RS"].ToStr();
+        if (rs == "\n")
+        {
+            return Builtins.SplitLines(text);
+        }
+
+        if (rs.Length == 0)
+        {
+            return Regex.Split(text.Trim('\n'), @"\n\n+").Where(p => p.Length > 0).ToList();
+        }
+
+        var parts = rs.Length == 1 ? text.Split(rs[0]).ToList() : this.GetRegex(rs).Split(text).ToList();
+        if (parts.Count > 0 && parts[^1].Length == 0)
+        {
+            parts.RemoveAt(parts.Count - 1);
+        }
+
         return parts;
     }
 
-    bool Matches(Rule r)
+    private bool Matches(Rule r)
     {
-        if (r.Pattern == null) return true;
-        if (r.Pattern2 == null) return Eval(r.Pattern).Truthy;
-        if (r.InRange)
+        if (r.Pattern == null)
         {
-            if (Eval(r.Pattern2).Truthy) r.InRange = false;
             return true;
         }
-        if (!Eval(r.Pattern).Truthy) return false;
-        r.InRange = !Eval(r.Pattern2).Truthy;
+
+        if (r.Pattern2 == null)
+        {
+            return this.Eval(r.Pattern).Truthy;
+        }
+
+        if (r.InRange)
+        {
+            if (this.Eval(r.Pattern2).Truthy)
+            {
+                r.InRange = false;
+            }
+
+            return true;
+        }
+        if (!this.Eval(r.Pattern).Truthy)
+        {
+            return false;
+        }
+
+        r.InRange = !this.Eval(r.Pattern2).Truthy;
         return true;
     }
 
     // ---------- variables & fields ----------
 
     /// <summary>The current function frame when name is one of its parameters, else null.</summary>
-    Frame? Local(string name) => _frames.Count > 0 && _frames[^1].Params.Contains(name) ? _frames[^1] : null;
+    private Frame? Local(string name) => this._frames.Count > 0 && this._frames[^1].Params.Contains(name) ? this._frames[^1] : null;
 
-    bool IsArray(string name) => Local(name) is { } f ? f.Arrays.ContainsKey(name) : _arrays.ContainsKey(name);
+    private bool IsArray(string name) => this.Local(name) is { } f ? f.Arrays.ContainsKey(name) : this._arrays.ContainsKey(name);
 
-    AV GetVar(string name)
+    private AV GetVar(string name)
     {
-        if (Local(name) is { } f)
+        if (this.Local(name) is { } f)
         {
-            if (f.Arrays.ContainsKey(name)) throw Err($"attempt to use array {name} in a scalar context");
+            if (f.Arrays.ContainsKey(name))
+            {
+                throw this.Err($"attempt to use array {name} in a scalar context");
+            }
+
             return f.Scalars.GetValueOrDefault(name, AV.Uninit);
         }
-        return name == "NF" ? AV.Num(_fields.Count - 1) : _vars.GetValueOrDefault(name, AV.Uninit);
+        return name == "NF" ? AV.Num(this._fields.Count - 1) : this._vars.GetValueOrDefault(name, AV.Uninit);
     }
 
-    void SetVar(string name, AV v)
+    private void SetVar(string name, AV v)
     {
-        if (Local(name) is { } f)
+        if (this.Local(name) is { } f)
         {
-            if (f.Arrays.ContainsKey(name)) throw Err($"can't assign to {name}; it's an array name.");
+            if (f.Arrays.ContainsKey(name))
+            {
+                throw this.Err($"can't assign to {name}; it's an array name.");
+            }
+
             f.Scalars[name] = v;
             return;
         }
         if (name == "NF")
         {
             int n = Math.Max(0, (int)v.ToNum());
-            while (_fields.Count - 1 < n) _fields.Add("");
-            if (_fields.Count - 1 > n) _fields.RemoveRange(n + 1, _fields.Count - 1 - n);
-            Rebuild();
+            while (this._fields.Count - 1 < n)
+            {
+                this._fields.Add("");
+            }
+
+            if (this._fields.Count - 1 > n)
+            {
+                this._fields.RemoveRange(n + 1, this._fields.Count - 1 - n);
+            }
+
+            this.Rebuild();
             return;
         }
-        if (_arrays.ContainsKey(name)) throw Err($"can't assign to {name}; it's an array name.");
-        _vars[name] = v;
+        if (this._arrays.ContainsKey(name))
+        {
+            throw this.Err($"can't assign to {name}; it's an array name.");
+        }
+
+        this._vars[name] = v;
     }
 
-    void SetRecord(string line)
+    private void SetRecord(string line)
     {
-        var fs = _vars["FS"].ToStr();
-        if (_vars["RS"].ToStr().Length == 0 && fs != " ") // paragraph mode: newline always separates fields too
+        var fs = this._vars["FS"].ToStr();
+        if (this._vars["RS"].ToStr().Length == 0 && fs != " ") // paragraph mode: newline always separates fields too
+        {
             fs = fs.Length == 0 ? "\n" : $"(?:{(fs.Length > 1 ? fs : Regex.Escape(fs))})|\n";
-        _fields = [line];
-        _fields.AddRange(SplitFields(line, fs));
+        }
+
+        this._fields = [line];
+        this._fields.AddRange(this.SplitFields(line, fs));
     }
 
     /// <summary>Number to string with CONVFMT (integers stay integers).</summary>
-    string Str(AV v) => v.K == 0 ? AwkFormat.Number(v.N, _vars["CONVFMT"].ToStr() is { Length: > 0 } f ? f : null) : v.ToStr();
+    private string Str(AV v) => v.K == 0 ? AwkFormat.Number(v.N, this._vars["CONVFMT"].ToStr() is { Length: > 0 } f ? f : null) : v.ToStr();
 
-    List<string> SplitFields(string s, string fs)
+    private List<string> SplitFields(string s, string fs)
     {
-        if (s.Length == 0) return [];
-        if (fs == " ") return s.Split(new[] { ' ', '\t', '\n' }, StringSplitOptions.RemoveEmptyEntries).ToList();
-        if (fs.Length == 1 && fs != "\\") return s.Split(fs[0]).ToList();
-        if (fs.Length == 0) return s.Select(c => c.ToString()).ToList();
-        return GetRegex(fs).Split(s).ToList();
-    }
-
-    void Rebuild() => _fields[0] = string.Join(GetVar("OFS").ToStr(), _fields.Skip(1));
-
-    string GetField(int i)
-    {
-        if (i < 0) throw Err($"trying to access out of range field {i}");
-        return i < _fields.Count ? _fields[i] : "";
-    }
-
-    void SetField(int i, string v)
-    {
-        if (i < 0) throw Err($"trying to access out of range field {i}");
-        if (i == 0) { SetRecord(v); return; }
-        while (_fields.Count <= i) _fields.Add("");
-        _fields[i] = v;
-        Rebuild();
-    }
-
-    Dictionary<string, AV> Array(string name)
-    {
-        if (Local(name) is { } f)
+        if (s.Length == 0)
         {
-            if (f.Scalars.TryGetValue(name, out var sv) && sv.K != 3) throw Err($"can't use scalar {name} as array");
+            return [];
+        }
+
+        if (fs == " ")
+        {
+            return s.Split(new[] { ' ', '\t', '\n' }, StringSplitOptions.RemoveEmptyEntries).ToList();
+        }
+
+        if (fs.Length == 1 && fs != "\\")
+        {
+            return s.Split(fs[0]).ToList();
+        }
+
+        if (fs.Length == 0)
+        {
+            return s.Select(c => c.ToString()).ToList();
+        }
+
+        return this.GetRegex(fs).Split(s).ToList();
+    }
+
+    private void Rebuild() => this._fields[0] = string.Join(this.GetVar("OFS").ToStr(), this._fields.Skip(1));
+
+    private string GetField(int i)
+    {
+        if (i < 0)
+        {
+            throw this.Err($"trying to access out of range field {i}");
+        }
+
+        return i < this._fields.Count ? this._fields[i] : "";
+    }
+
+    private void SetField(int i, string v)
+    {
+        if (i < 0)
+        {
+            throw this.Err($"trying to access out of range field {i}");
+        }
+
+        if (i == 0) { this.SetRecord(v); return; }
+        while (this._fields.Count <= i)
+        {
+            this._fields.Add("");
+        }
+
+        this._fields[i] = v;
+        this.Rebuild();
+    }
+
+    private Dictionary<string, AV> Array(string name)
+    {
+        if (this.Local(name) is { } f)
+        {
+            if (f.Scalars.TryGetValue(name, out var sv) && sv.K != 3)
+            {
+                throw this.Err($"can't use scalar {name} as array");
+            }
+
             if (f.Pending.Remove(name, out var global))
             {
-                if (!_arrays.TryGetValue(global, out var shared)) _arrays[global] = shared = new(StringComparer.Ordinal);
+                if (!this._arrays.TryGetValue(global, out var shared))
+                {
+                    this._arrays[global] = shared = new(StringComparer.Ordinal);
+                }
+
                 f.Arrays[name] = shared;
             }
-            if (!f.Arrays.TryGetValue(name, out var local)) f.Arrays[name] = local = new(StringComparer.Ordinal);
+            if (!f.Arrays.TryGetValue(name, out var local))
+            {
+                f.Arrays[name] = local = new(StringComparer.Ordinal);
+            }
+
             return local;
         }
-        if (_vars.ContainsKey(name) && _vars[name].K != 3) throw Err($"can't use scalar {name} as array");
-        if (!_arrays.TryGetValue(name, out var arr)) _arrays[name] = arr = new(StringComparer.Ordinal);
+        if (this._vars.ContainsKey(name) && this._vars[name].K != 3)
+        {
+            throw this.Err($"can't use scalar {name} as array");
+        }
+
+        if (!this._arrays.TryGetValue(name, out var arr))
+        {
+            this._arrays[name] = arr = new(StringComparer.Ordinal);
+        }
+
         return arr;
     }
 
-    string Key(List<Node> keys) => string.Join(GetVar("SUBSEP").ToStr(), keys.Select(k => Str(Eval(k))));
+    private string Key(List<Node> keys) => string.Join(this.GetVar("SUBSEP").ToStr(), keys.Select(k => this.Str(this.Eval(k))));
 
-    Regex GetRegex(string pattern)
+    private Regex GetRegex(string pattern)
     {
-        if (_regexes.TryGetValue(pattern, out var re)) return re;
+        if (this._regexes.TryGetValue(pattern, out var re))
+        {
+            return re;
+        }
+
         try { re = new Regex(Builtins.PosixToNet(pattern, extended: true, bracketEscapes: true), RegexOptions.CultureInvariant, Shell.RegexTimeout); }
-        catch (ArgumentException e) { throw Err($"invalid regular expression /{pattern}/: {e.Message}"); }
-        return _regexes[pattern] = re;
+        catch (ArgumentException e) { throw this.Err($"invalid regular expression /{pattern}/: {e.Message}"); }
+        return this._regexes[pattern] = re;
     }
 
-    Regex RegexOf(Node n) => GetRegex(n is RegexN r ? r.Pattern : Eval(n).ToStr());
+    private Regex RegexOf(Node n) => this.GetRegex(n is RegexN r ? r.Pattern : this.Eval(n).ToStr());
 
-    AV Get(Node lv) => lv switch
+    private AV Get(Node lv) => lv switch
     {
-        VarN v => GetVar(v.Name),
-        FieldN f => AV.StrNum(GetField((int)Eval(f.Index).ToNum())),
-        IndexN ix => Array(ix.Name) is var arr && Key(ix.Keys) is var k && arr.TryGetValue(k, out var val) ? val : arr[k] = AV.Uninit,
-        _ => throw Err("invalid assignment target"),
+        VarN v => this.GetVar(v.Name),
+        FieldN f => AV.StrNum(this.GetField((int)this.Eval(f.Index).ToNum())),
+        IndexN ix => this.Array(ix.Name) is var arr && this.Key(ix.Keys) is var k && arr.TryGetValue(k, out var val) ? val : arr[k] = AV.Uninit,
+        _ => throw this.Err("invalid assignment target"),
     };
 
-    void Set(Node lv, AV v)
+    private void Set(Node lv, AV v)
     {
         switch (lv)
         {
-            case VarN var: SetVar(var.Name, v); break;
-            case FieldN f: SetField((int)Eval(f.Index).ToNum(), v.ToStr()); break;
-            case IndexN ix: Array(ix.Name)[Key(ix.Keys)] = v; break;
-            default: throw Err("invalid assignment target");
+            case VarN var: this.SetVar(var.Name, v); break;
+            case FieldN f: this.SetField((int)this.Eval(f.Index).ToNum(), v.ToStr()); break;
+            case IndexN ix: this.Array(ix.Name)[this.Key(ix.Keys)] = v; break;
+            default: throw this.Err("invalid assignment target");
         }
     }
 
     // ---------- statements ----------
 
-    void Exec(Stmt s)
+    private void Exec(Stmt s)
     {
         Shell.CheckStack();
         switch (s)
         {
-            case BlockS b: foreach (var x in b.Body) Exec(x); break;
-            case ExprS e: Eval(e.E); break;
-            case PrintS p: Print(p); break;
+            case BlockS b: foreach (var x in b.Body) { this.Exec(x); } break;
+            case ExprS e: this.Eval(e.E); break;
+            case PrintS p: this.Print(p); break;
             case IfS i:
-                if (Eval(i.C).Truthy) Exec(i.Then);
-                else if (i.Else != null) Exec(i.Else);
+                if (this.Eval(i.C).Truthy)
+                {
+                    this.Exec(i.Then);
+                }
+                else if (i.Else != null)
+                {
+                    this.Exec(i.Else);
+                }
+
                 break;
             case WhileS w:
-                if (w.DoWhile) { do { if (!Loop(w.Body)) break; } while (Eval(w.C).Truthy); }
-                else while (Eval(w.C).Truthy) { if (!Loop(w.Body)) break; }
+                if (w.DoWhile) { do { if (!this.Loop(w.Body)) { break; } } while (this.Eval(w.C).Truthy); }
+                else
+                {
+                    while (this.Eval(w.C).Truthy)
+                    {
+                        if (!this.Loop(w.Body))
+                        {
+                            break;
+                        }
+                    }
+                }
+
                 break;
             case ForS f:
-                if (f.Init != null) Exec(f.Init);
-                while (f.C == null || Eval(f.C).Truthy)
+                if (f.Init != null)
                 {
-                    if (!Loop(f.Body)) break;
-                    if (f.Step != null) Exec(f.Step);
+                    this.Exec(f.Init);
+                }
+
+                while (f.C == null || this.Eval(f.C).Truthy)
+                {
+                    if (!this.Loop(f.Body))
+                    {
+                        break;
+                    }
+
+                    if (f.Step != null)
+                    {
+                        this.Exec(f.Step);
+                    }
                 }
                 break;
             case ForInS fi:
-                foreach (var k in Array(fi.Array).Keys.ToList())
+                foreach (var k in this.Array(fi.Array).Keys.ToList())
                 {
-                    SetVar(fi.Var, AV.StrNum(k));
-                    if (!Loop(fi.Body)) break;
+                    this.SetVar(fi.Var, AV.StrNum(k));
+                    if (!this.Loop(fi.Body))
+                    {
+                        break;
+                    }
                 }
                 break;
             case SimpleS { Kind: "next" }: throw new NextEx();
             case SimpleS { Kind: "exit" } ex:
-                if (ex.Arg != null) _exitCode = (int)Eval(ex.Arg).ToNum();
+                if (ex.Arg != null)
+                {
+                    this._exitCode = (int)this.Eval(ex.Arg).ToNum();
+                }
+
                 throw new ExitEx();
             case SimpleS { Kind: "break" }: throw new BreakEx();
             case SimpleS { Kind: "continue" }: throw new ContinueEx();
             case ReturnS r:
-                if (_frames.Count == 0) throw Err("return outside function");
-                throw new ReturnEx(r.Value == null ? AV.Uninit : Eval(r.Value));
+                if (this._frames.Count == 0)
+                {
+                    throw this.Err("return outside function");
+                }
+
+                throw new ReturnEx(r.Value == null ? AV.Uninit : this.Eval(r.Value));
             case DeleteS d:
-                if (d.Keys == null) Array(d.Array).Clear();
-                else Array(d.Array).Remove(Key(d.Keys));
+                if (d.Keys == null)
+                {
+                    this.Array(d.Array).Clear();
+                }
+                else
+                {
+                    this.Array(d.Array).Remove(this.Key(d.Keys));
+                }
+
                 break;
         }
     }
 
-    LimitExceeded TooLarge() => Shell.TooLarge("awk: string", _ctx.Shell.Options.MaxStringBytes, "build smaller strings or print as you go");
+    private LimitExceeded TooLarge() => Shell.TooLarge("awk: string", this._ctx.Shell.Options.MaxStringBytes, "build smaller strings or print as you go");
 
     /// <summary>Runs a loop body; false means `break`.</summary>
-    bool Loop(Stmt body)
+    private bool Loop(Stmt body)
     {
-        if (++_iterations > 10_000_000) throw Err("loop iteration limit exceeded");
-        _ctx.CancellationToken.ThrowIfCancellationRequested();
-        try { Exec(body); return true; }
+        if (++this._iterations > 10_000_000)
+        {
+            throw this.Err("loop iteration limit exceeded");
+        }
+
+        this._ctx.CancellationToken.ThrowIfCancellationRequested();
+        try { this.Exec(body); return true; }
         catch (BreakEx) { return false; }
         catch (ContinueEx) { return true; }
     }
 
-    string OutputString(AV v) => v.K == 0 ? AwkFormat.Number(v.N, GetVar("OFMT").ToStr()) : v.ToStr();
+    private string OutputString(AV v) => v.K == 0 ? AwkFormat.Number(v.N, this.GetVar("OFMT").ToStr()) : v.ToStr();
 
-    void Print(PrintS p)
+    private void Print(PrintS p)
     {
         string text;
         if (p.Printf)
         {
-            if (p.Args.Count == 0) throw Err("printf: no format");
-            text = AwkFormat.Sprintf(Eval(p.Args[0]).ToStr(), p.Args.Skip(1).Select(Eval).ToList());
+            if (p.Args.Count == 0)
+            {
+                throw this.Err("printf: no format");
+            }
+
+            text = AwkFormat.Sprintf(this.Eval(p.Args[0]).ToStr(), p.Args.Skip(1).Select(this.Eval).ToList());
         }
         else
         {
-            text = (p.Args.Count == 0 ? _fields[0] : string.Join(GetVar("OFS").ToStr(), p.Args.Select(a => OutputString(Eval(a)))))
-                   + GetVar("ORS").ToStr();
+            text = (p.Args.Count == 0 ? this._fields[0] : string.Join(this.GetVar("OFS").ToStr(), p.Args.Select(a => this.OutputString(this.Eval(a)))))
+                   + this.GetVar("ORS").ToStr();
         }
-        if (p.Dest == null) { _ctx.Stdout.Write(text); return; }
-        var dest = Eval(p.Dest).ToStr();
-        if (dest is "/dev/stdout" or "-") { _ctx.Stdout.Write(text); return; }
-        if (dest == "/dev/stderr") { _ctx.Stderr.Write(text); return; }
-        var path = _ctx.ResolvePath(dest);
-        var existing = _outputs.FindIndex(o => o.Path == path);
-        if (existing < 0) { _outputs.Add((path, p.RedirOp == ">>", new StringBuilder())); existing = _outputs.Count - 1; }
-        _outputs[existing].Text.Append(text);
+        if (p.Dest == null) { this._ctx.Stdout.Write(text); return; }
+        var dest = this.Eval(p.Dest).ToStr();
+        if (dest is "/dev/stdout" or "-") { this._ctx.Stdout.Write(text); return; }
+        if (dest == "/dev/stderr") { this._ctx.Stderr.Write(text); return; }
+        var path = this._ctx.ResolvePath(dest);
+        var existing = this._outputs.FindIndex(o => o.Path == path);
+        if (existing < 0) { this._outputs.Add((path, p.RedirOp == ">>", new StringBuilder())); existing = this._outputs.Count - 1; }
+        this._outputs[existing].Text.Append(text);
     }
 
     // ---------- expressions ----------
 
-    static int Compare(AV a, AV b) =>
+    private static int Compare(AV a, AV b) =>
         a.IsNumeric && b.IsNumeric ? a.ToNum().CompareTo(b.ToNum()) : string.CompareOrdinal(a.ToStr(), b.ToStr());
 
-    AV Eval(Node n)
+    private AV Eval(Node n)
     {
         Shell.CheckStack();
         switch (n)
         {
             case NumN x: return AV.Num(x.V);
             case StrN s: return AV.Str(s.V);
-            case RegexN r: return AV.Bool(GetRegex(r.Pattern).IsMatch(_fields[0]));
-            case VarN or FieldN or IndexN: return Get(n);
+            case RegexN r: return AV.Bool(this.GetRegex(r.Pattern).IsMatch(this._fields[0]));
+            case VarN or FieldN or IndexN: return this.Get(n);
             case AssignN a:
             {
-                var v = Eval(a.Value);
+                var v = this.Eval(a.Value);
                 if (a.Op != "=")
                 {
-                    double l = Get(a.Target).ToNum(), r = v.ToNum();
-                    v = AV.Num(Arith(a.Op[..^1], l, r));
+                    double l = this.Get(a.Target).ToNum(), r = v.ToNum();
+                    v = AV.Num(this.Arith(a.Op[..^1], l, r));
                 }
-                Set(a.Target, v);
+                this.Set(a.Target, v);
                 return v;
             }
-            case CondN c: return Eval(c.C).Truthy ? Eval(c.A) : Eval(c.B);
-            case BinN { Op: "&&" } b: return AV.Bool(Eval(b.L).Truthy && Eval(b.R).Truthy);
-            case BinN { Op: "||" } b: return AV.Bool(Eval(b.L).Truthy || Eval(b.R).Truthy);
+            case CondN c: return this.Eval(c.C).Truthy ? this.Eval(c.A) : this.Eval(c.B);
+            case BinN { Op: "&&" } b: return AV.Bool(this.Eval(b.L).Truthy && this.Eval(b.R).Truthy);
+            case BinN { Op: "||" } b: return AV.Bool(this.Eval(b.L).Truthy || this.Eval(b.R).Truthy);
             case BinN b:
             {
-                var l = Eval(b.L);
-                var r = Eval(b.R);
+                var l = this.Eval(b.L);
+                var r = this.Eval(b.R);
                 return b.Op switch
                 {
-                    "<" => AV.Bool(Compare(l, r) < 0), "<=" => AV.Bool(Compare(l, r) <= 0),
-                    ">" => AV.Bool(Compare(l, r) > 0), ">=" => AV.Bool(Compare(l, r) >= 0),
-                    "==" => AV.Bool(Compare(l, r) == 0), "!=" => AV.Bool(Compare(l, r) != 0),
-                    _ => AV.Num(Arith(b.Op, l.ToNum(), r.ToNum())),
+                    "<" => AV.Bool(Compare(l, r) < 0),
+                    "<=" => AV.Bool(Compare(l, r) <= 0),
+                    ">" => AV.Bool(Compare(l, r) > 0),
+                    ">=" => AV.Bool(Compare(l, r) >= 0),
+                    "==" => AV.Bool(Compare(l, r) == 0),
+                    "!=" => AV.Bool(Compare(l, r) != 0),
+                    _ => AV.Num(this.Arith(b.Op, l.ToNum(), r.ToNum())),
                 };
             }
             case UnN u:
-                var e = Eval(u.E);
+                var e = this.Eval(u.E);
                 return u.Op switch { "!" => AV.Bool(!e.Truthy), "-" => AV.Num(-e.ToNum()), _ => AV.Num(e.ToNum()) };
             case IncrN inc:
             {
-                var old = Get(inc.Target).ToNum();
+                var old = this.Get(inc.Target).ToNum();
                 var nv = old + (inc.Inc ? 1 : -1);
-                Set(inc.Target, AV.Num(nv));
+                this.Set(inc.Target, AV.Num(nv));
                 return AV.Num(inc.Prefix ? nv : old);
             }
-            case MatchN m: return AV.Bool(RegexOf(m.Re).IsMatch(Eval(m.S).ToStr()) != m.Negate);
-            case InN i: return AV.Bool(Array(i.Array).ContainsKey(Key(i.Keys)));
+            case MatchN m: return AV.Bool(this.RegexOf(m.Re).IsMatch(this.Eval(m.S).ToStr()) != m.Negate);
+            case InN i: return AV.Bool(this.Array(i.Array).ContainsKey(this.Key(i.Keys)));
             case ConcatN c:
             {
-                var (l, r) = (Str(Eval(c.L)), Str(Eval(c.R)));
-                if (l.Length + (long)r.Length > _ctx.Shell.Options.MaxStringBytes) throw TooLarge();
+                var (l, r) = (this.Str(this.Eval(c.L)), this.Str(this.Eval(c.R)));
+                if (l.Length + (long)r.Length > this._ctx.Shell.Options.MaxStringBytes)
+                {
+                    throw this.TooLarge();
+                }
+
                 return AV.Str(l + r);
             }
-            case CallN call: return Call(call);
-            case UserCallN u: return UserCall(u);
-            case GetlineN g: return Getline(g);
+            case CallN call: return this.Call(call);
+            case UserCallN u: return this.UserCall(u);
+            case GetlineN g: return this.Getline(g);
         }
-        throw Err("unsupported expression");
+        throw this.Err("unsupported expression");
     }
 
-    double Arith(string op, double l, double r) => op switch
+    private double Arith(string op, double l, double r) => op switch
     {
-        "+" => l + r, "-" => l - r, "*" => l * r,
+        "+" => l + r,
+        "-" => l - r,
+        "*" => l * r,
         "/" => l / r, // mawk (Ubuntu's awk): IEEE results, inf or -nan, not an error
         "%" => r == 0 ? double.NaN : l % r,
         "^" or "**" => Math.Pow(l, r),
-        _ => throw Err($"unknown operator {op}"),
+        _ => throw this.Err($"unknown operator {op}"),
     };
 
-    AV Call(CallN c)
+    private AV Call(CallN c)
     {
         var a = c.Args;
-        string S(int i) => i < a.Count ? Str(Eval(a[i])) : "";
-        double N(int i) => i < a.Count ? Eval(a[i]).ToNum() : 0;
+        string S(int i) => i < a.Count ? this.Str(this.Eval(a[i])) : "";
+        double N(int i) => i < a.Count ? this.Eval(a[i]).ToNum() : 0;
         switch (c.Name)
         {
             case "length":
-                if (a.Count == 0) return AV.Num(_fields[0].Length);
-                if (a[0] is VarN v && IsArray(v.Name)) return AV.Num(Array(v.Name).Count);
+                if (a.Count == 0)
+                {
+                    return AV.Num(this._fields[0].Length);
+                }
+
+                if (a[0] is VarN v && this.IsArray(v.Name))
+                {
+                    return AV.Num(this.Array(v.Name).Count);
+                }
+
                 return AV.Num(S(0).Length);
             case "substr":
             {
@@ -687,21 +998,37 @@ internal sealed class AwkRunner
             case "index": return AV.Num(S(0).IndexOf(S(1), StringComparison.Ordinal) + 1);
             case "split":
             {
-                if (a.Count < 2 || a[1] is not VarN target) throw Err("split: second argument must be an array name");
-                var parts = a.Count > 2 ? (a[2] is RegexN re ? GetRegex(re.Pattern).Split(S(0)).ToList() : SplitFields(S(0), S(2))) : SplitFields(S(0), GetVar("FS").ToStr());
-                if (S(0).Length == 0) parts = [];
-                var dest = Array(target.Name);
+                if (a.Count < 2 || a[1] is not VarN target)
+                {
+                    throw this.Err("split: second argument must be an array name");
+                }
+
+                var parts = a.Count > 2 ? (a[2] is RegexN re ? this.GetRegex(re.Pattern).Split(S(0)).ToList() : this.SplitFields(S(0), S(2))) : this.SplitFields(S(0), this.GetVar("FS").ToStr());
+                if (S(0).Length == 0)
+                {
+                    parts = [];
+                }
+
+                var dest = this.Array(target.Name);
                 dest.Clear();
-                for (int i = 0; i < parts.Count; i++) dest[(i + 1).ToString(CultureInfo.InvariantCulture)] = AV.StrNum(parts[i]);
+                for (int i = 0; i < parts.Count; i++)
+                {
+                    dest[(i + 1).ToString(CultureInfo.InvariantCulture)] = AV.StrNum(parts[i]);
+                }
+
                 return AV.Num(parts.Count);
             }
             case "sub" or "gsub":
             {
-                if (a.Count < 2) throw Err($"{c.Name}: requires at least 2 arguments");
-                var re = RegexOf(a[0]);
+                if (a.Count < 2)
+                {
+                    throw this.Err($"{c.Name}: requires at least 2 arguments");
+                }
+
+                var re = this.RegexOf(a[0]);
                 var repl = S(1);
                 var target = a.Count > 2 ? a[2] : new FieldN(new NumN(0));
-                var src = Get(target).ToStr();
+                var src = this.Get(target).ToStr();
                 int count = 0, pos = 0;
                 // one builder rather than Regex.Replace, which holds a string per match until the end
                 var sb = new StringBuilder();
@@ -711,25 +1038,45 @@ internal sealed class AwkRunner
                     sb.Append(src, pos, m.Index - pos);
                     for (int i = 0; i < repl.Length; i++)
                     {
-                        if (repl[i] == '\\' && i + 1 < repl.Length && repl[i + 1] is '&' or '\\') sb.Append(repl[++i]);
-                        else if (repl[i] == '&') sb.Append(src, m.Index, m.Length);
-                        else sb.Append(repl[i]);
+                        if (repl[i] == '\\' && i + 1 < repl.Length && repl[i + 1] is '&' or '\\')
+                        {
+                            sb.Append(repl[++i]);
+                        }
+                        else if (repl[i] == '&')
+                        {
+                            sb.Append(src, m.Index, m.Length);
+                        }
+                        else
+                        {
+                            sb.Append(repl[i]);
+                        }
                     }
                     pos = m.Index + m.Length;
-                    if (sb.Length > _ctx.Shell.Options.MaxStringBytes) throw TooLarge();
-                    if (c.Name == "sub") break;
+                    if (sb.Length > this._ctx.Shell.Options.MaxStringBytes)
+                    {
+                        throw this.TooLarge();
+                    }
+
+                    if (c.Name == "sub")
+                    {
+                        break;
+                    }
                 }
-                if (count > 0) Set(target, AV.Str(sb.Append(src, pos, src.Length - pos).ToString()));
+                if (count > 0)
+                {
+                    this.Set(target, AV.Str(sb.Append(src, pos, src.Length - pos).ToString()));
+                }
+
                 return AV.Num(count);
             }
             case "match":
             {
-                var m = RegexOf(a[1]).Match(S(0));
-                SetVar("RSTART", AV.Num(m.Success ? m.Index + 1 : 0));
-                SetVar("RLENGTH", AV.Num(m.Success ? m.Length : -1));
+                var m = this.RegexOf(a[1]).Match(S(0));
+                this.SetVar("RSTART", AV.Num(m.Success ? m.Index + 1 : 0));
+                this.SetVar("RLENGTH", AV.Num(m.Success ? m.Length : -1));
                 return AV.Num(m.Success ? m.Index + 1 : 0);
             }
-            case "sprintf": return AV.Str(AwkFormat.Sprintf(S(0), a.Skip(1).Select(Eval).ToList()));
+            case "sprintf": return AV.Str(AwkFormat.Sprintf(S(0), a.Skip(1).Select(this.Eval).ToList()));
             case "tolower": return AV.Str(S(0).ToLowerInvariant());
             case "toupper": return AV.Str(S(0).ToUpperInvariant());
             case "int": return AV.Num(Math.Truncate(N(0)));
@@ -739,91 +1086,135 @@ internal sealed class AwkRunner
             case "sin": return AV.Num(Math.Sin(N(0)));
             case "cos": return AV.Num(Math.Cos(N(0)));
             case "atan2": return AV.Num(Math.Atan2(N(0), N(1)));
-            case "rand": return AV.Num(_random.NextDouble());
+            case "rand": return AV.Num(this._random.NextDouble());
             case "srand": return AV.Num(0);
             case "fflush": return AV.Num(0);
             case "close":
             {
                 var name = S(0);
-                return AV.Num(_getlineFiles.Remove(_ctx.ResolvePath(name)) || _outputs.Any(o => o.Path == _ctx.ResolvePath(name)) ? 0 : -1);
+                return AV.Num(this._getlineFiles.Remove(this._ctx.ResolvePath(name)) || this._outputs.Any(o => o.Path == this._ctx.ResolvePath(name)) ? 0 : -1);
             }
-            case "system": throw Err("system() is not supported");
+            case "system": throw this.Err("system() is not supported");
         }
-        throw Err($"calling undefined function {c.Name}");
+        throw this.Err($"calling undefined function {c.Name}");
     }
 
-    AV UserCall(UserCallN c)
+    private AV UserCall(UserCallN c)
     {
-        if (!_functions.TryGetValue(c.Name, out var fn)) throw Err($"function `{c.Name}' not defined");
-        if (c.Args.Count > fn.Params.Count) throw Err($"function `{c.Name}' called with more arguments than declared");
-        if (_frames.Count >= 200) throw Err($"function `{c.Name}': call nesting too deep");
+        if (!this._functions.TryGetValue(c.Name, out var fn))
+        {
+            throw this.Err($"function `{c.Name}' not defined");
+        }
+
+        if (c.Args.Count > fn.Params.Count)
+        {
+            throw this.Err($"function `{c.Name}' called with more arguments than declared");
+        }
+
+        if (this._frames.Count >= 200)
+        {
+            throw this.Err($"function `{c.Name}': call nesting too deep");
+        }
+
         var frame = new Frame(fn.Params);
         for (int i = 0; i < c.Args.Count; i++)
         {
             var (param, arg) = (fn.Params[i], c.Args[i]);
-            if (arg is VarN v && IsArray(v.Name)) frame.Arrays[param] = Array(v.Name); // arrays are passed by reference
-            else if (arg is VarN g && Local(g.Name) == null && !_vars.ContainsKey(g.Name) && g.Name != "NF") frame.Pending[param] = g.Name; // may become a global array
-            else frame.Scalars[param] = Eval(arg);
+            if (arg is VarN v && this.IsArray(v.Name))
+            {
+                frame.Arrays[param] = this.Array(v.Name); // arrays are passed by reference
+            }
+            else if (arg is VarN g && this.Local(g.Name) == null && !this._vars.ContainsKey(g.Name) && g.Name != "NF")
+            {
+                frame.Pending[param] = g.Name; // may become a global array
+            }
+            else
+            {
+                frame.Scalars[param] = this.Eval(arg);
+            }
         }
-        _frames.Add(frame);
+        this._frames.Add(frame);
         try
         {
-            Exec(fn.Body);
+            this.Exec(fn.Body);
             return AV.Uninit;
         }
         catch (ReturnEx r) { return r.Value; }
-        finally { _frames.RemoveAt(_frames.Count - 1); }
+        finally { this._frames.RemoveAt(this._frames.Count - 1); }
     }
 
-    AV Getline(GetlineN g)
+    private AV Getline(GetlineN g)
     {
-        if (g.Cmd != null) throw Err("\"command\" | getline is not supported");
+        if (g.Cmd != null)
+        {
+            throw this.Err("\"command\" | getline is not supported");
+        }
+
         string record;
         if (g.File != null)
         {
-            var name = Eval(g.File).ToStr();
-            var key = name is "-" or "/dev/stdin" ? "-" : _ctx.ResolvePath(name);
-            if (!_getlineFiles.TryGetValue(key, out var it))
+            var name = this.Eval(g.File).ToStr();
+            var key = name is "-" or "/dev/stdin" ? "-" : this._ctx.ResolvePath(name);
+            if (!this._getlineFiles.TryGetValue(key, out var it))
             {
-                if (key != "-" && !_ctx.Fs.IsFile(key)) return AV.Num(-1);
-                _getlineFiles[key] = it = Records(key == "-" ? _ctx.StdinText : _ctx.Fs.ReadAllText(key)).GetEnumerator();
+                if (key != "-" && !this._ctx.Fs.IsFile(key))
+                {
+                    return AV.Num(-1);
+                }
+
+                this._getlineFiles[key] = it = this.Records(key == "-" ? this._ctx.StdinText : this._ctx.Fs.ReadAllText(key)).GetEnumerator();
             }
-            if (!it.MoveNext()) return AV.Num(0);
+            if (!it.MoveNext())
+            {
+                return AV.Num(0);
+            }
+
             record = it.Current;
         }
         else
         {
-            if (!_input.MoveNext()) return AV.Num(0);
-            record = _input.Current;
-            _vars["NR"] = AV.Num(_vars["NR"].ToNum() + 1);
-            _vars["FNR"] = AV.Num(_vars["FNR"].ToNum() + 1);
+            if (!this._input.MoveNext())
+            {
+                return AV.Num(0);
+            }
+
+            record = this._input.Current;
+            this._vars["NR"] = AV.Num(this._vars["NR"].ToNum() + 1);
+            this._vars["FNR"] = AV.Num(this._vars["FNR"].ToNum() + 1);
         }
-        if (g.Target == null) SetRecord(record);
-        else Set(g.Target, AV.StrNum(record));
+        if (g.Target == null)
+        {
+            this.SetRecord(record);
+        }
+        else
+        {
+            this.Set(g.Target, AV.StrNum(record));
+        }
+
         return AV.Num(1);
     }
 
     // ---------- parser ----------
 
-    enum TK { Num, Str, Regex, Name, Func, Call, Keyword, Op, Newline, EOF }
-    readonly record struct Tok(TK Kind, string Text, double Num = 0);
+    private enum TK { Num, Str, Regex, Name, Func, Call, Keyword, Op, Newline, EOF }
+    private readonly record struct Tok(TK Kind, string Text, double Num = 0);
 
-    sealed class AwkParser
+    private sealed class AwkParser
     {
-        static readonly HashSet<string> Keywords = ["BEGIN", "END", "if", "else", "while", "for", "do", "break", "continue", "next", "nextfile", "exit", "delete", "in", "print", "printf", "getline", "function", "func", "return"];
-        static readonly HashSet<string> Funcs = ["length", "substr", "index", "split", "sub", "gsub", "match", "sprintf", "tolower", "toupper", "int", "sqrt", "exp", "log", "sin", "cos", "atan2", "rand", "srand", "system", "close", "fflush"];
-        static readonly string[] Ops = ["**=", "+=", "-=", "*=", "/=", "%=", "^=", "**", "==", "<=", ">=", "!=", "++", "--", "&&", "||", ">>", "!~", "{", "}", "(", ")", "[", "]", ";", ",", "+", "-", "*", "/", "%", "^", "!", ">", "<", "|", "?", ":", "~", "$", "="];
-        static readonly HashSet<string> AssignOps = ["=", "+=", "-=", "*=", "/=", "%=", "^=", "**="];
+        private static readonly HashSet<string> s_keywords = ["BEGIN", "END", "if", "else", "while", "for", "do", "break", "continue", "next", "nextfile", "exit", "delete", "in", "print", "printf", "getline", "function", "func", "return"];
+        private static readonly HashSet<string> s_funcs = ["length", "substr", "index", "split", "sub", "gsub", "match", "sprintf", "tolower", "toupper", "int", "sqrt", "exp", "log", "sin", "cos", "atan2", "rand", "srand", "system", "close", "fflush"];
+        private static readonly string[] s_ops = ["**=", "+=", "-=", "*=", "/=", "%=", "^=", "**", "==", "<=", ">=", "!=", "++", "--", "&&", "||", ">>", "!~", "{", "}", "(", ")", "[", "]", ";", ",", "+", "-", "*", "/", "%", "^", "!", ">", "<", "|", "?", ":", "~", "$", "="];
+        private static readonly HashSet<string> s_assignOps = ["=", "+=", "-=", "*=", "/=", "%=", "^=", "**="];
 
-        readonly List<Tok> _t;
-        int _p;
+        private readonly List<Tok> _t;
+        private int _p;
         public readonly Dictionary<string, (List<string> Params, BlockS Body)> Functions = new(StringComparer.Ordinal);
 
-        public AwkParser(string src) => _t = Lex(src);
+        public AwkParser(string src) => this._t = Lex(src);
 
-        static AwkError Err(string m) => new($"syntax error: {m}");
+        private static AwkError Err(string m) => new($"syntax error: {m}");
 
-        static List<Tok> Lex(string s)
+        private static List<Tok> Lex(string s)
         {
             var toks = new List<Tok>();
             bool RegexAllowed() => toks.Count == 0 || toks[^1] switch
@@ -838,7 +1229,7 @@ internal sealed class AwkRunner
                 char c = s[i];
                 if (c is ' ' or '\t' or '\r') { i++; continue; }
                 if (c == '\\' && i + 1 < s.Length && s[i + 1] == '\n') { i += 2; continue; }
-                if (c == '#') { while (i < s.Length && s[i] != '\n') i++; continue; }
+                if (c == '#') { while (i < s.Length && s[i] != '\n') { i++; } continue; }
                 if (c == '\n') { toks.Add(new(TK.Newline, "\n")); i++; continue; }
                 if (char.IsDigit(c) || (c == '.' && i + 1 < s.Length && char.IsDigit(s[i + 1])))
                 {
@@ -859,9 +1250,16 @@ internal sealed class AwkRunner
                             char n = s[++i];
                             sb.Append(n switch { 'n' => "\n", 't' => "\t", 'r' => "\r", '\\' => "\\", '"' => "\"", '/' => "/", 'a' => "\a", 'b' => "\b", 'f' => "\f", 'v' => "\v", _ => "\\" + n });
                         }
-                        else sb.Append(s[i]);
+                        else
+                        {
+                            sb.Append(s[i]);
+                        }
                     }
-                    if (i >= s.Length) throw Err("non-terminated string");
+                    if (i >= s.Length)
+                    {
+                        throw Err("non-terminated string");
+                    }
+
                     i++;
                     toks.Add(new(TK.Str, sb.ToString()));
                     continue;
@@ -872,18 +1270,41 @@ internal sealed class AwkRunner
                     bool inClass = false;
                     for (i++; i < s.Length && (s[i] != '/' || inClass); i++)
                     {
-                        if (s[i] == '\n') throw Err("newline in regex");
+                        if (s[i] == '\n')
+                        {
+                            throw Err("newline in regex");
+                        }
+
                         if (s[i] == '\\' && i + 1 < s.Length)
                         {
-                            if (s[i + 1] == '/') sb.Append('/'); else sb.Append(s[i]).Append(s[i + 1]);
+                            if (s[i + 1] == '/')
+                            {
+                                sb.Append('/');
+                            }
+                            else
+                            {
+                                sb.Append(s[i]).Append(s[i + 1]);
+                            }
+
                             i++;
                             continue;
                         }
-                        if (s[i] == '[') inClass = true;
-                        else if (s[i] == ']') inClass = false;
+                        if (s[i] == '[')
+                        {
+                            inClass = true;
+                        }
+                        else if (s[i] == ']')
+                        {
+                            inClass = false;
+                        }
+
                         sb.Append(s[i]);
                     }
-                    if (i >= s.Length) throw Err("non-terminated regular expression");
+                    if (i >= s.Length)
+                    {
+                        throw Err("non-terminated regular expression");
+                    }
+
                     i++;
                     toks.Add(new(TK.Regex, sb.ToString()));
                     continue;
@@ -891,15 +1312,23 @@ internal sealed class AwkRunner
                 if (char.IsLetter(c) || c == '_')
                 {
                     int j = i;
-                    while (j < s.Length && (char.IsLetterOrDigit(s[j]) || s[j] == '_')) j++;
+                    while (j < s.Length && (char.IsLetterOrDigit(s[j]) || s[j] == '_'))
+                    {
+                        j++;
+                    }
+
                     var w = s[i..j];
-                    var kind = Keywords.Contains(w) ? TK.Keyword : Funcs.Contains(w) ? TK.Func : TK.Name;
-                    if (kind == TK.Name && j < s.Length && s[j] == '(') kind = TK.Call; // a user-defined function call: no space allowed before the (
+                    var kind = s_keywords.Contains(w) ? TK.Keyword : s_funcs.Contains(w) ? TK.Func : TK.Name;
+                    if (kind == TK.Name && j < s.Length && s[j] == '(')
+                    {
+                        kind = TK.Call; // a user-defined function call: no space allowed before the (
+                    }
+
                     toks.Add(new(kind, w));
                     i = j;
                     continue;
                 }
-                var op = Ops.FirstOrDefault(o => string.CompareOrdinal(s, i, o, 0, o.Length) == 0) ?? throw Err($"unexpected character '{c}'");
+                var op = s_ops.FirstOrDefault(o => string.CompareOrdinal(s, i, o, 0, o.Length) == 0) ?? throw Err($"unexpected character '{c}'");
                 toks.Add(new(TK.Op, op));
                 i += op.Length;
             }
@@ -907,426 +1336,510 @@ internal sealed class AwkRunner
             return toks;
         }
 
-        Tok Peek => _t[_p];
-        Tok PeekAt(int o) => _t[Math.Min(_p + o, _t.Count - 1)];
-        bool IsOp(string o) => Peek.Kind == TK.Op && Peek.Text == o;
-        bool IsKw(string k) => Peek.Kind == TK.Keyword && Peek.Text == k;
-        bool Accept(string o) { if (!IsOp(o)) return false; _p++; return true; }
-        void Expect(string o) { if (!Accept(o)) throw Err($"expected '{o}' near '{Peek.Text}'"); }
-        void SkipNewlines() { while (Peek.Kind == TK.Newline) _p++; }
-        void SkipTerminators() { while (Peek.Kind == TK.Newline || IsOp(";")) _p++; }
+        private Tok Peek => this._t[this._p];
+        private Tok PeekAt(int o) => this._t[Math.Min(this._p + o, this._t.Count - 1)];
+        private bool IsOp(string o) => this.Peek.Kind == TK.Op && this.Peek.Text == o;
+        private bool IsKw(string k) => this.Peek.Kind == TK.Keyword && this.Peek.Text == k;
+        private bool Accept(string o) { if (!this.IsOp(o)) { return false; } this._p++; return true; }
+        private void Expect(string o)
+        {
+            if (!this.Accept(o))
+            {
+                throw Err($"expected '{o}' near '{this.Peek.Text}'");
+            }
+        }
+        private void SkipNewlines()
+        {
+            while (this.Peek.Kind == TK.Newline)
+            {
+                this._p++;
+            }
+        }
+        private void SkipTerminators()
+        {
+            while (this.Peek.Kind == TK.Newline || this.IsOp(";"))
+            {
+                this._p++;
+            }
+        }
 
         public List<Rule> Parse()
         {
             var rules = new List<Rule>();
-            SkipTerminators();
-            while (Peek.Kind != TK.EOF)
+            this.SkipTerminators();
+            while (this.Peek.Kind != TK.EOF)
             {
                 var r = new Rule();
-                if (IsKw("BEGIN") || IsKw("END")) { r.Kind = Peek.Text; _p++; SkipNewlines(); r.Action = Block(); }
-                else if (IsKw("function") || IsKw("func"))
+                if (this.IsKw("BEGIN") || this.IsKw("END")) { r.Kind = this.Peek.Text; this._p++; this.SkipNewlines(); r.Action = this.Block(); }
+                else if (this.IsKw("function") || this.IsKw("func"))
                 {
-                    _p++;
-                    var name = Peek.Kind is TK.Name or TK.Call ? Peek.Text : throw Err("function name expected");
-                    _p++;
-                    Expect("(");
+                    this._p++;
+                    var name = this.Peek.Kind is TK.Name or TK.Call ? this.Peek.Text : throw Err("function name expected");
+                    this._p++;
+                    this.Expect("(");
                     var parameters = new List<string>();
-                    while (!IsOp(")"))
+                    while (!this.IsOp(")"))
                     {
-                        parameters.Add(Peek.Kind == TK.Name ? Peek.Text : throw Err("function parameter name expected"));
-                        _p++;
-                        if (!Accept(",")) break;
-                        SkipNewlines();
+                        parameters.Add(this.Peek.Kind == TK.Name ? this.Peek.Text : throw Err("function parameter name expected"));
+                        this._p++;
+                        if (!this.Accept(","))
+                        {
+                            break;
+                        }
+
+                        this.SkipNewlines();
                     }
-                    Expect(")");
-                    SkipNewlines();
-                    Functions[name] = (parameters, Block());
-                    SkipTerminators();
+                    this.Expect(")");
+                    this.SkipNewlines();
+                    this.Functions[name] = (parameters, this.Block());
+                    this.SkipTerminators();
                     continue;
                 }
                 else
                 {
-                    if (!IsOp("{"))
+                    if (!this.IsOp("{"))
                     {
-                        r.Pattern = Expr(false);
-                        if (Accept(",")) { SkipNewlines(); r.Pattern2 = Expr(false); }
+                        r.Pattern = this.Expr(false);
+                        if (this.Accept(",")) { this.SkipNewlines(); r.Pattern2 = this.Expr(false); }
                     }
-                    if (IsOp("{")) r.Action = Block();
+                    if (this.IsOp("{"))
+                    {
+                        r.Action = this.Block();
+                    }
                 }
                 rules.Add(r);
-                SkipTerminators();
+                this.SkipTerminators();
             }
             return rules;
         }
 
-        BlockS Block()
+        private BlockS Block()
         {
-            Expect("{");
+            this.Expect("{");
             var body = new List<Stmt>();
             while (true)
             {
-                SkipTerminators();
-                if (Accept("}")) break;
-                if (Peek.Kind == TK.EOF) throw Err("unexpected end of program, missing '}'");
-                body.Add(Statement());
+                this.SkipTerminators();
+                if (this.Accept("}"))
+                {
+                    break;
+                }
+
+                if (this.Peek.Kind == TK.EOF)
+                {
+                    throw Err("unexpected end of program, missing '}'");
+                }
+
+                body.Add(this.Statement());
             }
             return new BlockS(body);
         }
 
-        void EndSimple()
+        private void EndSimple()
         {
-            if (Peek.Kind == TK.Newline || IsOp(";")) { _p++; return; }
-            if (IsOp("}") || Peek.Kind == TK.EOF) return;
-            throw Err($"unexpected '{Peek.Text}'");
+            if (this.Peek.Kind == TK.Newline || this.IsOp(";")) { this._p++; return; }
+            if (this.IsOp("}") || this.Peek.Kind == TK.EOF)
+            {
+                return;
+            }
+
+            throw Err($"unexpected '{this.Peek.Text}'");
         }
 
-        Stmt Statement()
+        private Stmt Statement()
         {
             Shell.CheckStack();
-            if (IsOp("{")) return Block();
-            if (IsOp(";")) { _p++; return new BlockS([]); }
-            if (Peek.Kind == TK.Keyword)
+            if (this.IsOp("{"))
             {
-                switch (Peek.Text)
+                return this.Block();
+            }
+
+            if (this.IsOp(";")) { this._p++; return new BlockS([]); }
+            if (this.Peek.Kind == TK.Keyword)
+            {
+                switch (this.Peek.Text)
                 {
                     case "if":
                     {
-                        _p++;
-                        Expect("(");
-                        var c = Expr(false);
-                        Expect(")");
-                        SkipNewlines();
-                        var then = Statement();
-                        int save = _p;
-                        SkipTerminators();
-                        if (IsKw("else")) { _p++; SkipNewlines(); return new IfS(c, then, Statement()); }
-                        _p = save;
+                        this._p++;
+                        this.Expect("(");
+                        var c = this.Expr(false);
+                        this.Expect(")");
+                        this.SkipNewlines();
+                        var then = this.Statement();
+                        int save = this._p;
+                        this.SkipTerminators();
+                        if (this.IsKw("else")) { this._p++; this.SkipNewlines(); return new IfS(c, then, this.Statement()); }
+                        this._p = save;
                         return new IfS(c, then, null);
                     }
                     case "while":
                     {
-                        _p++;
-                        Expect("(");
-                        var c = Expr(false);
-                        Expect(")");
-                        if (IsOp(";")) { _p++; return new WhileS(c, new BlockS([]), false); }
-                        SkipNewlines();
-                        return new WhileS(c, Statement(), false);
+                        this._p++;
+                        this.Expect("(");
+                        var c = this.Expr(false);
+                        this.Expect(")");
+                        if (this.IsOp(";")) { this._p++; return new WhileS(c, new BlockS([]), false); }
+                        this.SkipNewlines();
+                        return new WhileS(c, this.Statement(), false);
                     }
                     case "do":
                     {
-                        _p++;
-                        SkipNewlines();
-                        var body = Statement();
-                        SkipTerminators();
-                        if (!IsKw("while")) throw Err("expected 'while' after 'do' body");
-                        _p++;
-                        Expect("(");
-                        var c = Expr(false);
-                        Expect(")");
-                        EndSimple();
+                        this._p++;
+                        this.SkipNewlines();
+                        var body = this.Statement();
+                        this.SkipTerminators();
+                        if (!this.IsKw("while"))
+                        {
+                            throw Err("expected 'while' after 'do' body");
+                        }
+
+                        this._p++;
+                        this.Expect("(");
+                        var c = this.Expr(false);
+                        this.Expect(")");
+                        this.EndSimple();
                         return new WhileS(c, body, true);
                     }
                     case "for":
                     {
-                        _p++;
-                        Expect("(");
-                        if (Peek.Kind == TK.Name && PeekAt(1) is { Kind: TK.Keyword, Text: "in" } && PeekAt(2).Kind == TK.Name && PeekAt(3) is { Kind: TK.Op, Text: ")" })
+                        this._p++;
+                        this.Expect("(");
+                        if (this.Peek.Kind == TK.Name && this.PeekAt(1) is { Kind: TK.Keyword, Text: "in" } && this.PeekAt(2).Kind == TK.Name && this.PeekAt(3) is { Kind: TK.Op, Text: ")" })
                         {
-                            var v = Peek.Text;
-                            var arr = PeekAt(2).Text;
-                            _p += 4;
-                            SkipNewlines();
-                            return new ForInS(v, arr, Statement());
+                            var v = this.Peek.Text;
+                            var arr = this.PeekAt(2).Text;
+                            this._p += 4;
+                            this.SkipNewlines();
+                            return new ForInS(v, arr, this.Statement());
                         }
-                        Stmt? init = IsOp(";") ? null : new ExprS(Expr(false));
-                        Expect(";");
-                        SkipNewlines();
-                        Node? cond = IsOp(";") ? null : Expr(false);
-                        Expect(";");
-                        SkipNewlines();
-                        Stmt? step = IsOp(")") ? null : new ExprS(Expr(false));
-                        Expect(")");
-                        if (IsOp(";")) { _p++; return new ForS(init, cond, step, new BlockS([])); }
-                        SkipNewlines();
-                        return new ForS(init, cond, step, Statement());
+                        Stmt? init = this.IsOp(";") ? null : new ExprS(this.Expr(false));
+                        this.Expect(";");
+                        this.SkipNewlines();
+                        Node? cond = this.IsOp(";") ? null : this.Expr(false);
+                        this.Expect(";");
+                        this.SkipNewlines();
+                        Stmt? step = this.IsOp(")") ? null : new ExprS(this.Expr(false));
+                        this.Expect(")");
+                        if (this.IsOp(";")) { this._p++; return new ForS(init, cond, step, new BlockS([])); }
+                        this.SkipNewlines();
+                        return new ForS(init, cond, step, this.Statement());
                     }
                     case "next" or "break" or "continue" or "nextfile":
                     {
-                        var k = Peek.Text == "nextfile" ? "next" : Peek.Text;
-                        _p++;
-                        EndSimple();
+                        var k = this.Peek.Text == "nextfile" ? "next" : this.Peek.Text;
+                        this._p++;
+                        this.EndSimple();
                         return new SimpleS(k, null);
                     }
                     case "exit":
                     {
-                        _p++;
-                        Node? arg = Peek.Kind is TK.Newline or TK.EOF || IsOp(";") || IsOp("}") ? null : Expr(false);
-                        EndSimple();
+                        this._p++;
+                        Node? arg = this.Peek.Kind is TK.Newline or TK.EOF || this.IsOp(";") || this.IsOp("}") ? null : this.Expr(false);
+                        this.EndSimple();
                         return new SimpleS("exit", arg);
                     }
                     case "delete":
                     {
-                        _p++;
-                        var name = Peek.Kind == TK.Name ? Peek.Text : throw Err("delete: expected array name");
-                        _p++;
+                        this._p++;
+                        var name = this.Peek.Kind == TK.Name ? this.Peek.Text : throw Err("delete: expected array name");
+                        this._p++;
                         List<Node>? keys = null;
-                        if (Accept("[")) { keys = ExprList(false); Expect("]"); }
-                        EndSimple();
+                        if (this.Accept("[")) { keys = this.ExprList(false); this.Expect("]"); }
+                        this.EndSimple();
                         return new DeleteS(name, keys);
                     }
                     case "print" or "printf":
                     {
-                        bool printf = Peek.Text == "printf";
-                        _p++;
+                        bool printf = this.Peek.Text == "printf";
+                        this._p++;
                         List<Node> args = [];
-                        if (IsOp("("))
+                        if (this.IsOp("("))
                         {
-                            int save = _p;
-                            _p++;
-                            var list = ExprList(false);
-                            if (Accept(")") && (Peek.Kind is TK.Newline or TK.EOF || IsOp(";") || IsOp("}") || IsOp(">") || IsOp(">>") || IsOp("|"))) args = list;
-                            else { _p = save; args = ExprList(true); }
+                            int save = this._p;
+                            this._p++;
+                            var list = this.ExprList(false);
+                            if (this.Accept(")") && (this.Peek.Kind is TK.Newline or TK.EOF || this.IsOp(";") || this.IsOp("}") || this.IsOp(">") || this.IsOp(">>") || this.IsOp("|")))
+                            {
+                                args = list;
+                            }
+                            else { this._p = save; args = this.ExprList(true); }
                         }
-                        else if (!(Peek.Kind is TK.Newline or TK.EOF || IsOp(";") || IsOp("}") || IsOp(">") || IsOp(">>") || IsOp("|"))) args = ExprList(true);
+                        else if (!(this.Peek.Kind is TK.Newline or TK.EOF || this.IsOp(";") || this.IsOp("}") || this.IsOp(">") || this.IsOp(">>") || this.IsOp("|")))
+                        {
+                            args = this.ExprList(true);
+                        }
+
                         string? redir = null;
                         Node? dest = null;
-                        if (IsOp(">") || IsOp(">>")) { redir = Peek.Text; _p++; dest = Concat(true); }
-                        else if (IsOp("|")) throw new AwkError("output pipes (print | \"cmd\") are not supported");
-                        EndSimple();
+                        if (this.IsOp(">") || this.IsOp(">>")) { redir = this.Peek.Text; this._p++; dest = this.Concat(true); }
+                        else if (this.IsOp("|"))
+                        {
+                            throw new AwkError("output pipes (print | \"cmd\") are not supported");
+                        }
+
+                        this.EndSimple();
                         return new PrintS(printf, args, redir, dest);
                     }
                     case "return":
                     {
-                        _p++;
-                        Node? value = Peek.Kind is TK.Newline or TK.EOF || IsOp(";") || IsOp("}") ? null : Expr(false);
-                        EndSimple();
+                        this._p++;
+                        Node? value = this.Peek.Kind is TK.Newline or TK.EOF || this.IsOp(";") || this.IsOp("}") ? null : this.Expr(false);
+                        this.EndSimple();
                         return new ReturnS(value);
                     }
                 }
             }
-            var e = Expr(false);
-            EndSimple();
+            var e = this.Expr(false);
+            this.EndSimple();
             return new ExprS(e);
         }
 
-        List<Node> ExprList(bool noGt)
+        private List<Node> ExprList(bool noGt)
         {
-            var list = new List<Node> { Expr(noGt) };
-            while (Accept(",")) { SkipNewlines(); list.Add(Expr(noGt)); }
+            var list = new List<Node> { this.Expr(noGt) };
+            while (this.Accept(",")) { this.SkipNewlines(); list.Add(this.Expr(noGt)); }
             return list;
         }
 
-        static bool IsLValue(Node n) => n is VarN or FieldN or IndexN;
+        private static bool IsLValue(Node n) => n is VarN or FieldN or IndexN;
 
-        Node Expr(bool noGt)
+        private Node Expr(bool noGt)
         {
             Shell.CheckStack();
-            var lhs = Ternary(noGt);
-            if (Peek.Kind == TK.Op && AssignOps.Contains(Peek.Text) && IsLValue(lhs))
+            var lhs = this.Ternary(noGt);
+            if (this.Peek.Kind == TK.Op && s_assignOps.Contains(this.Peek.Text) && IsLValue(lhs))
             {
-                var op = Peek.Text;
-                _p++;
-                SkipNewlines();
-                return new AssignN(lhs, op, Expr(noGt));
+                var op = this.Peek.Text;
+                this._p++;
+                this.SkipNewlines();
+                return new AssignN(lhs, op, this.Expr(noGt));
             }
             return lhs;
         }
 
-        Node Ternary(bool noGt)
+        private Node Ternary(bool noGt)
         {
-            var c = Or(noGt);
-            if (!Accept("?")) return c;
-            SkipNewlines();
-            var a = Expr(noGt);
-            SkipNewlines();
-            Expect(":");
-            SkipNewlines();
-            return new CondN(c, a, Expr(noGt));
-        }
-
-        Node Or(bool noGt)
-        {
-            var l = And(noGt);
-            while (Accept("||")) { SkipNewlines(); l = new BinN("||", l, And(noGt)); }
-            return l;
-        }
-
-        Node And(bool noGt)
-        {
-            var l = In(noGt);
-            while (Accept("&&")) { SkipNewlines(); l = new BinN("&&", l, In(noGt)); }
-            return l;
-        }
-
-        Node In(bool noGt)
-        {
-            var l = Match(noGt);
-            while (IsKw("in"))
+            var c = this.Or(noGt);
+            if (!this.Accept("?"))
             {
-                _p++;
-                var name = Peek.Kind == TK.Name ? Peek.Text : throw Err("expected array name after 'in'");
-                _p++;
+                return c;
+            }
+
+            this.SkipNewlines();
+            var a = this.Expr(noGt);
+            this.SkipNewlines();
+            this.Expect(":");
+            this.SkipNewlines();
+            return new CondN(c, a, this.Expr(noGt));
+        }
+
+        private Node Or(bool noGt)
+        {
+            var l = this.And(noGt);
+            while (this.Accept("||")) { this.SkipNewlines(); l = new BinN("||", l, this.And(noGt)); }
+            return l;
+        }
+
+        private Node And(bool noGt)
+        {
+            var l = this.In(noGt);
+            while (this.Accept("&&")) { this.SkipNewlines(); l = new BinN("&&", l, this.In(noGt)); }
+            return l;
+        }
+
+        private Node In(bool noGt)
+        {
+            var l = this.Match(noGt);
+            while (this.IsKw("in"))
+            {
+                this._p++;
+                var name = this.Peek.Kind == TK.Name ? this.Peek.Text : throw Err("expected array name after 'in'");
+                this._p++;
                 l = new InN([l], name);
             }
             return l;
         }
 
-        Node Match(bool noGt)
+        private Node Match(bool noGt)
         {
-            var l = Comparison(noGt);
-            while (IsOp("~") || IsOp("!~"))
+            var l = this.Comparison(noGt);
+            while (this.IsOp("~") || this.IsOp("!~"))
             {
-                bool neg = Peek.Text == "!~";
-                _p++;
-                l = new MatchN(l, Comparison(noGt), neg);
+                bool neg = this.Peek.Text == "!~";
+                this._p++;
+                l = new MatchN(l, this.Comparison(noGt), neg);
             }
             return l;
         }
 
-        Node Comparison(bool noGt)
+        private Node Comparison(bool noGt)
         {
-            var l = Concat(noGt);
-            while (IsOp("|") && PeekAt(1) is { Kind: TK.Keyword, Text: "getline" })
+            var l = this.Concat(noGt);
+            while (this.IsOp("|") && this.PeekAt(1) is { Kind: TK.Keyword, Text: "getline" })
             {
-                _p += 2;
-                l = new GetlineN(GetlineTarget(), null, l);
+                this._p += 2;
+                l = new GetlineN(this.GetlineTarget(), null, l);
             }
-            if (Peek.Kind == TK.Op && Peek.Text is "<" or "<=" or "==" or "!=" or ">=" || (IsOp(">") && !noGt))
+            if (this.Peek.Kind == TK.Op && this.Peek.Text is "<" or "<=" or "==" or "!=" or ">=" || (this.IsOp(">") && !noGt))
             {
-                var op = Peek.Text;
-                _p++;
-                return new BinN(op, l, Concat(noGt));
+                var op = this.Peek.Text;
+                this._p++;
+                return new BinN(op, l, this.Concat(noGt));
             }
             return l;
         }
 
-        bool StartsConcat() => Peek.Kind is TK.Num or TK.Str or TK.Name or TK.Func or TK.Call or TK.Regex || IsOp("$") || IsOp("(");
+        private bool StartsConcat() => this.Peek.Kind is TK.Num or TK.Str or TK.Name or TK.Func or TK.Call or TK.Regex || this.IsOp("$") || this.IsOp("(");
 
         /// <summary>The optional variable after getline.</summary>
-        Node? GetlineTarget()
+        private Node? GetlineTarget()
         {
-            if (Peek.Kind != TK.Name && !IsOp("$")) return null;
-            var target = Primary();
+            if (this.Peek.Kind != TK.Name && !this.IsOp("$"))
+            {
+                return null;
+            }
+
+            var target = this.Primary();
             return IsLValue(target) ? target : throw Err("getline: expected a variable");
         }
 
-        Node Concat(bool noGt)
+        private Node Concat(bool noGt)
         {
-            var l = Additive();
-            while (StartsConcat()) l = new ConcatN(l, Additive());
+            var l = this.Additive();
+            while (this.StartsConcat())
+            {
+                l = new ConcatN(l, this.Additive());
+            }
+
             return l;
         }
 
-        Node Additive()
+        private Node Additive()
         {
-            var l = Multiplicative();
-            while (IsOp("+") || IsOp("-")) { var op = Peek.Text; _p++; l = new BinN(op, l, Multiplicative()); }
+            var l = this.Multiplicative();
+            while (this.IsOp("+") || this.IsOp("-")) { var op = this.Peek.Text; this._p++; l = new BinN(op, l, this.Multiplicative()); }
             return l;
         }
 
-        Node Multiplicative()
+        private Node Multiplicative()
         {
-            var l = Unary();
-            while (IsOp("*") || IsOp("/") || IsOp("%")) { var op = Peek.Text; _p++; l = new BinN(op, l, Unary()); }
+            var l = this.Unary();
+            while (this.IsOp("*") || this.IsOp("/") || this.IsOp("%")) { var op = this.Peek.Text; this._p++; l = new BinN(op, l, this.Unary()); }
             return l;
         }
 
-        Node Unary()
+        private Node Unary()
         {
             Shell.CheckStack();
-            if (IsOp("!") || IsOp("-") || IsOp("+")) { var op = Peek.Text; _p++; return new UnN(op, Unary()); }
-            return Power();
+            if (this.IsOp("!") || this.IsOp("-") || this.IsOp("+")) { var op = this.Peek.Text; this._p++; return new UnN(op, this.Unary()); }
+            return this.Power();
         }
 
-        Node Power()
+        private Node Power()
         {
-            var b = Postfix();
-            if (IsOp("^") || IsOp("**")) { _p++; return new BinN("^", b, Unary()); }
+            var b = this.Postfix();
+            if (this.IsOp("^") || this.IsOp("**")) { this._p++; return new BinN("^", b, this.Unary()); }
             return b;
         }
 
-        Node Postfix()
+        private Node Postfix()
         {
-            var e = Prefix();
-            if (IsLValue(e) && (IsOp("++") || IsOp("--"))) { var inc = Peek.Text == "++"; _p++; return new IncrN(e, inc, false); }
+            var e = this.Prefix();
+            if (IsLValue(e) && (this.IsOp("++") || this.IsOp("--"))) { var inc = this.Peek.Text == "++"; this._p++; return new IncrN(e, inc, false); }
             return e;
         }
 
-        Node Prefix()
+        private Node Prefix()
         {
-            if (IsOp("++") || IsOp("--"))
+            if (this.IsOp("++") || this.IsOp("--"))
             {
-                var inc = Peek.Text == "++";
-                _p++;
-                var t = Prefix();
-                if (!IsLValue(t)) throw Err("++ or -- needs a variable");
+                var inc = this.Peek.Text == "++";
+                this._p++;
+                var t = this.Prefix();
+                if (!IsLValue(t))
+                {
+                    throw Err("++ or -- needs a variable");
+                }
+
                 return new IncrN(t, inc, true);
             }
-            return Primary();
+            return this.Primary();
         }
 
-        Node Primary()
+        private Node Primary()
         {
-            var t = Peek;
+            var t = this.Peek;
             switch (t.Kind)
             {
-                case TK.Num: _p++; return new NumN(t.Num);
-                case TK.Str: _p++; return new StrN(t.Text);
-                case TK.Regex: _p++; return new RegexN(t.Text);
+                case TK.Num: this._p++; return new NumN(t.Num);
+                case TK.Str: this._p++; return new StrN(t.Text);
+                case TK.Regex: this._p++; return new RegexN(t.Text);
                 case TK.Op when t.Text == "$":
-                    _p++;
-                    return new FieldN(IsOp("++") || IsOp("--") ? Prefix() : Primary());
+                    this._p++;
+                    return new FieldN(this.IsOp("++") || this.IsOp("--") ? this.Prefix() : this.Primary());
                 case TK.Op when t.Text == "(":
                 {
-                    _p++;
-                    var list = ExprList(false);
-                    Expect(")");
-                    if (list.Count == 1) return list[0];
-                    if (!IsKw("in")) throw Err("expected 'in' after (a, b)");
-                    _p++;
-                    var name = Peek.Kind == TK.Name ? Peek.Text : throw Err("expected array name");
-                    _p++;
+                    this._p++;
+                    var list = this.ExprList(false);
+                    this.Expect(")");
+                    if (list.Count == 1)
+                    {
+                        return list[0];
+                    }
+
+                    if (!this.IsKw("in"))
+                    {
+                        throw Err("expected 'in' after (a, b)");
+                    }
+
+                    this._p++;
+                    var name = this.Peek.Kind == TK.Name ? this.Peek.Text : throw Err("expected array name");
+                    this._p++;
                     return new InN(list, name);
                 }
                 case TK.Op when t.Text is "-" or "+" or "!":
-                    return Unary();
+                    return this.Unary();
                 case TK.Func:
                 {
-                    _p++;
-                    if (!Accept("("))
+                    this._p++;
+                    if (!this.Accept("("))
                     {
-                        if (t.Text == "length") return new CallN("length", []);
+                        if (t.Text == "length")
+                        {
+                            return new CallN("length", []);
+                        }
+
                         throw Err($"expected '(' after {t.Text}");
                     }
-                    var args = IsOp(")") ? [] : ExprList(false);
-                    Expect(")");
+                    var args = this.IsOp(")") ? [] : this.ExprList(false);
+                    this.Expect(")");
                     return new CallN(t.Text, args);
                 }
                 case TK.Name:
                 {
-                    _p++;
-                    if (Accept("["))
+                    this._p++;
+                    if (this.Accept("["))
                     {
-                        var keys = ExprList(false);
-                        Expect("]");
+                        var keys = this.ExprList(false);
+                        this.Expect("]");
                         return new IndexN(t.Text, keys);
                     }
                     return new VarN(t.Text);
                 }
                 case TK.Keyword when t.Text == "getline":
                 {
-                    _p++;
-                    var target = GetlineTarget();
-                    Node? file = Accept("<") ? Primary() : null;
+                    this._p++;
+                    var target = this.GetlineTarget();
+                    Node? file = this.Accept("<") ? this.Primary() : null;
                     return new GetlineN(target, file, null);
                 }
                 case TK.Call:
                 {
-                    _p++;
-                    Expect("(");
-                    var args = IsOp(")") ? [] : ExprList(false);
-                    Expect(")");
+                    this._p++;
+                    this.Expect("(");
+                    var args = this.IsOp(")") ? [] : this.ExprList(false);
+                    this.Expect(")");
                     return new UserCallN(t.Text, args);
                 }
             }

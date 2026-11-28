@@ -1,5 +1,12 @@
-using System.Net;
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net.Http;
 using System.Text;
+using System.Threading;
 
 namespace Topwater;
 
@@ -29,13 +36,14 @@ public sealed class ApiEndpoint(string baseUrl)
 public static class ApiCommandExtensions
 {
     // headers that cannot carry a credential, change the destination or smuggle a second request
-    static readonly string[] AllowedHeaders = ["Accept", "Accept-Language", "Content-Type", "If-Match", "If-None-Match"];
-    const int MaxRequestBytes = 1_000_000; // shortcut: fixed upload cap, make it an ApiEndpoint option when a host needs bigger uploads
+    private static readonly string[] s_allowedHeaders = ["Accept", "Accept-Language", "Content-Type", "If-Match", "If-None-Match"];
+    private const int MaxRequestBytes = 1_000_000; // shortcut: fixed upload cap, make it an ApiEndpoint option when a host needs bigger uploads
 
-    static readonly HttpClient DefaultClient = new(new SocketsHttpHandler
+    private static readonly HttpClient s_defaultClient = new(new SocketsHttpHandler
     {
         AllowAutoRedirect = false, UseCookies = false, PooledConnectionLifetime = TimeSpan.FromMinutes(2),
-    }) { Timeout = System.Threading.Timeout.InfiniteTimeSpan };
+    })
+    { Timeout = System.Threading.Timeout.InfiniteTimeSpan };
 
     /// <summary>
     /// Registers <paramref name="program"/> (e.g. <c>api</c>) so the agent can call the given HTTP APIs by alias:
@@ -50,17 +58,31 @@ public static class ApiCommandExtensions
         foreach (var (alias, e) in endpoints)
         {
             if (!Uri.TryCreate(e.BaseUrl, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps && !(e.AllowHttp && uri.Scheme == Uri.UriSchemeHttp))
+            {
                 throw new ArgumentException($"{alias}: the base URL must be an absolute https:// URL (set AllowHttp for http://)", nameof(endpoints));
+            }
+
             if (uri.UserInfo.Length > 0 || uri.Query.Length > 0 || uri.Fragment.Length > 0)
+            {
                 throw new ArgumentException($"{alias}: the base URL must not contain user info, a query or a fragment", nameof(endpoints));
+            }
+
             if (e.Methods.Any(m => !IsToken(m)) || BadAuthHeader(e.AuthHeader))
+            {
                 throw new ArgumentException($"{alias}: invalid method or credential header", nameof(endpoints));
+            }
+
             bases[alias] = uri;
         }
         for (var h = handler; h != null; h = (h as DelegatingHandler)?.InnerHandler)
+        {
             if (h is HttpClientHandler { AllowAutoRedirect: true } or SocketsHttpHandler { AllowAutoRedirect: true })
+            {
                 throw new ArgumentException("the handler follows redirects, which would send the credential to wherever they point; set AllowAutoRedirect = false", nameof(handler));
-        var client = handler is null ? DefaultClient : new HttpClient(handler, disposeHandler: false) { Timeout = System.Threading.Timeout.InfiniteTimeSpan };
+            }
+        }
+
+        var client = handler is null ? s_defaultClient : new HttpClient(handler, disposeHandler: false) { Timeout = System.Threading.Timeout.InfiniteTimeSpan };
 
         string Help()
         {
@@ -74,7 +96,7 @@ public static class ApiCommandExtensions
             sb.Append("\nOptions:\n");
             sb.Append("  -d, --data BODY        request body; @FILE reads a file, - reads stdin (Content-Type defaults to application/json)\n");
             sb.Append("  -q, --query KEY=VALUE  add a query parameter (repeatable)\n");
-            sb.Append($"  -H, --header 'NAME: VALUE'  one of {string.Join(", ", AllowedHeaders)}\n");
+            sb.Append($"  -H, --header 'NAME: VALUE'  one of {string.Join(", ", s_allowedHeaders)}\n");
             sb.Append("  -i, --include          print the status line and response headers before the body\n");
             sb.Append("\nThe response body goes to stdout. A status outside 2xx exits 1 with the status on stderr; redirects are not followed.\n");
             return sb.ToString();
@@ -107,34 +129,71 @@ public static class ApiCommandExtensions
                 {
                     case "-i" or "--include": include = true; break;
                     case "-d" or "--data":
-                        if ((data = Next()) is null) return Usage($"{flag} needs a value");
+                        if ((data = Next()) is null)
+                        {
+                            return Usage($"{flag} needs a value");
+                        }
+
                         break;
                     case "-q" or "--query":
-                        if (Next() is not { } kv || kv.IndexOf('=') is not (var at and > 0)) return Usage($"{flag} expects KEY=VALUE");
+                        if (Next() is not { } kv || kv.IndexOf('=') is not (var at and > 0))
+                        {
+                            return Usage($"{flag} expects KEY=VALUE");
+                        }
                         // escaped, so a value cannot add parameters, a fragment or a line break
                         query.Add(Uri.EscapeDataString(kv[..at]) + "=" + Uri.EscapeDataString(kv[(at + 1)..]));
                         break;
                     case "-H" or "--header":
-                        if (Next() is not { } hv || hv.IndexOf(':') is not (var colon and > 0)) return Usage($"{flag} expects 'NAME: VALUE'");
-                        var name = AllowedHeaders.FirstOrDefault(h => h.Equals(hv[..colon].Trim(), StringComparison.OrdinalIgnoreCase));
+                        if (Next() is not { } hv || hv.IndexOf(':') is not (var colon and > 0))
+                        {
+                            return Usage($"{flag} expects 'NAME: VALUE'");
+                        }
+
+                        var name = s_allowedHeaders.FirstOrDefault(h => h.Equals(hv[..colon].Trim(), StringComparison.OrdinalIgnoreCase));
                         var value = hv[(colon + 1)..].Trim();
-                        if (name is null) return Usage($"header '{hv[..colon].Trim()}' is not allowed; allowed: {string.Join(", ", AllowedHeaders)}");
-                        if (value.Any(char.IsControl)) return Usage("header values cannot contain control characters");
+                        if (name is null)
+                        {
+                            return Usage($"header '{hv[..colon].Trim()}' is not allowed; allowed: {string.Join(", ", s_allowedHeaders)}");
+                        }
+
+                        if (value.Any(char.IsControl))
+                        {
+                            return Usage("header values cannot contain control characters");
+                        }
+
                         headers.Add((name, value));
                         break;
                     default:
-                        if (arg.StartsWith('-') && arg.Length > 1) return Usage($"unknown option {arg}");
+                        if (arg.StartsWith('-') && arg.Length > 1)
+                        {
+                            return Usage($"unknown option {arg}");
+                        }
+
                         positional.Add(arg);
                         break;
                 }
             }
-            if (positional.Count != 3) return Usage("expected METHOD ENDPOINT PATH, e.g. " + $"`{program} get {endpoints.Keys.FirstOrDefault() ?? "NAME"} /path`");
+            if (positional.Count != 3)
+            {
+                return Usage("expected METHOD ENDPOINT PATH, e.g. " + $"`{program} get {endpoints.Keys.FirstOrDefault() ?? "NAME"} /path`");
+            }
+
             var (method, alias, path) = (positional[0].ToUpperInvariant(), positional[1], positional[2]);
-            if (!endpoints.TryGetValue(alias, out var ep)) return Usage($"unknown endpoint '{alias}'; endpoints: {string.Join(", ", endpoints.Keys)}");
+            if (!endpoints.TryGetValue(alias, out var ep))
+            {
+                return Usage($"unknown endpoint '{alias}'; endpoints: {string.Join(", ", endpoints.Keys)}");
+            }
+
             if (!IsToken(method) || !ep.Methods.Any(m => m.Equals(method, StringComparison.OrdinalIgnoreCase)))
+            {
                 return Usage($"{method} is not allowed for {alias}; allowed: {string.Join(", ", ep.Methods.Select(m => m.ToUpperInvariant()))}");
+            }
+
             var baseUri = bases[alias];
-            if (BuildUri(baseUri, ep.Paths, path, query) is not { } uri) return Usage($"path '{Printable(path)}' is not allowed for {alias}" + (ep.Paths is { Count: > 0 } ps ? $"; allowed: {string.Join(", ", ps)}" : ""));
+            if (BuildUri(baseUri, ep.Paths, path, query) is not { } uri)
+            {
+                return Usage($"path '{Printable(path)}' is not allowed for {alias}" + (ep.Paths is { Count: > 0 } ps ? $"; allowed: {string.Join(", ", ps)}" : ""));
+            }
 
             byte[]? body = null;
             if (data is not null)
@@ -146,7 +205,10 @@ public static class ApiCommandExtensions
                         : Encoding.UTF8.GetBytes(data);
                 }
                 catch (Exception e) when (e is ShellException or IOException or UnauthorizedAccessException) { return Usage(e.Message); }
-                if (body.Length > MaxRequestBytes) return Usage($"the request body is {body.Length} bytes; the limit is {MaxRequestBytes}");
+                if (body.Length > MaxRequestBytes)
+                {
+                    return Usage($"the request body is {body.Length} bytes; the limit is {MaxRequestBytes}");
+                }
             }
 
             string credential;
@@ -165,7 +227,9 @@ public static class ApiCommandExtensions
             {
                 if (name == "Content-Type") { request.Content ??= new ByteArrayContent([]); request.Content.Headers.Remove(name); }
                 if (!(name == "Content-Type" ? request.Content!.Headers.TryAddWithoutValidation(name, value) : request.Headers.TryAddWithoutValidation(name, value)))
+                {
                     return Usage($"invalid {name} header");
+                }
             }
             if (credential.Length > 0 && (credential.Any(char.IsControl) || !request.Headers.TryAddWithoutValidation(ep.AuthHeader, credential)))
             { ctx.Stderr.WriteLine($"{program}: the credentials for {alias} are not a valid header value"); return 1; }
@@ -187,17 +251,25 @@ public static class ApiCommandExtensions
                     {
                         var chunk = new byte[16384];
                         for (int n; buffer.Length <= limit && (n = await stream.ReadAsync(chunk, timeout.Token)) > 0;)
+                        {
                             buffer.Write(chunk, 0, (int)Math.Min(n, limit + 1 - buffer.Length));
+                        }
                     }
                     var bytes = buffer.ToArray();
                     // a compressed body would hide the credential from the scrub: decode it first (within the same cap)
                     var encoding = string.Join(",", response.Content.Headers.ContentEncoding).Trim().ToLowerInvariant();
                     if (encoding is not ("" or "identity"))
+                    {
                         bytes = (encoding is "gzip" or "x-gzip" or "deflate" ? WebSession.Inflate(bytes, encoding != "deflate", limit + 1) : null)
                             ?? throw new HttpRequestException($"unsupported content encoding {encoding}");
+                    }
+
                     truncated = bytes.Length > ep.MaxResponseBytes;
                     text = Scrub(Encoding.UTF8.GetString(bytes));
-                    if (truncated && text.Length > ep.MaxResponseBytes) text = text[..ep.MaxResponseBytes];
+                    if (truncated && text.Length > ep.MaxResponseBytes)
+                    {
+                        text = text[..ep.MaxResponseBytes];
+                    }
                 }
             }
             catch (OperationCanceledException) when (ctx.CancellationToken.IsCancellationRequested) { throw; }
@@ -215,12 +287,23 @@ public static class ApiCommandExtensions
             {
                 var sb = new StringBuilder(statusLine).Append('\n');
                 foreach (var h in response.Headers.Concat(response.Content.Headers))
+                {
                     sb.Append(h.Key).Append(": ").Append(string.Join(", ", h.Value)).Append('\n');
+                }
+
                 ctx.Stdout.Write(Scrub(sb.Append('\n').ToString()));
             }
             ctx.Stdout.Write(text.Length == 0 || text.EndsWith('\n') ? text : text + "\n");
-            if (truncated) ctx.Stderr.WriteLine($"{program}: response truncated at {ep.MaxResponseBytes} bytes");
-            if (status is >= 200 and < 300) return truncated ? 1 : 0;
+            if (truncated)
+            {
+                ctx.Stderr.WriteLine($"{program}: response truncated at {ep.MaxResponseBytes} bytes");
+            }
+
+            if (status is >= 200 and < 300)
+            {
+                return truncated ? 1 : 0;
+            }
+
             ctx.Stderr.WriteLine(Scrub(status is >= 300 and < 400
                 ? $"{program}: {statusLine} (redirect to {response.Headers.Location?.OriginalString ?? "nowhere"} not followed)"
                 : $"{program}: {statusLine}"));
@@ -233,51 +316,84 @@ public static class ApiCommandExtensions
         new[] { credential, credential.IndexOf(' ') is var sp and > 0 ? credential[(sp + 1)..].Trim() : "" }
             .Where(s => s.Length >= 8).Distinct().OrderByDescending(s => s.Length).ToArray();  // a very short "secret" would shred ordinary output
 
-    static bool IsToken(string s) => s.Length > 0 && s.All(char.IsAsciiLetter);
+    private static bool IsToken(string s) => s.Length > 0 && s.All(char.IsAsciiLetter);
     // the agent may set the allowed headers, so the credential cannot live in one of them
-    static bool BadAuthHeader(string name) => name.Length == 0 || name.Any(c => c <= ' ' || c >= 127 || c == ':') ||
-        AllowedHeaders.Contains(name, StringComparer.OrdinalIgnoreCase) || name.Equals("Host", StringComparison.OrdinalIgnoreCase);
-    static string Printable(string s) => new(s.Select(c => char.IsControl(c) ? '?' : c).ToArray());
+    private static bool BadAuthHeader(string name) => name.Length == 0 || name.Any(c => c <= ' ' || c >= 127 || c == ':') ||
+        s_allowedHeaders.Contains(name, StringComparer.OrdinalIgnoreCase) || name.Equals("Host", StringComparison.OrdinalIgnoreCase);
+    private static string Printable(string s) => new(s.Select(c => char.IsControl(c) ? '?' : c).ToArray());
 
     /// <summary>
     /// The URL for <paramref name="path"/> under <paramref name="baseUri"/>, or null when the path could reach anything else:
     /// another origin, a place above the base path, or outside the allowed prefixes.
     /// </summary>
-    static Uri? BuildUri(Uri baseUri, IReadOnlyList<string>? allowed, string path, IEnumerable<string> extraQuery)
+    private static Uri? BuildUri(Uri baseUri, IReadOnlyList<string>? allowed, string path, IEnumerable<string> extraQuery)
     {
         int q = path.IndexOf('?');
         string rawPath = q < 0 ? path : path[..q], rawQuery = q < 0 ? "" : path[(q + 1)..];
         // a leading single slash and nothing that can start an authority, user info, fragment, or a second line
-        if (!rawPath.StartsWith('/') || rawPath.StartsWith("//") || path.Any(c => c is '\\' or '@' or '#' || char.IsControl(c) || c > 127)) return null;
-        if (rawQuery.Contains('%') && !IsCleanlyEscaped(rawQuery)) return null;
+        if (!rawPath.StartsWith('/') || rawPath.StartsWith("//") || path.Any(c => c is '\\' or '@' or '#' || char.IsControl(c) || c > 127))
+        {
+            return null;
+        }
+
+        if (rawQuery.Contains('%') && !IsCleanlyEscaped(rawQuery))
+        {
+            return null;
+        }
 
         var segments = new List<string>();
         var parts = rawPath[1..].Split('/');
         for (int i = 0; i < parts.Length; i++)
         {
             var seg = parts[i];
-            if (seg.Length == 0 && i < parts.Length - 1) return null;  // "//" anywhere could read as an authority
-            if (seg.Contains('%') && !IsCleanlyEscaped(seg)) return null;
+            if (seg.Length == 0 && i < parts.Length - 1)
+            {
+                return null;  // "//" anywhere could read as an authority
+            }
+
+            if (seg.Contains('%') && !IsCleanlyEscaped(seg))
+            {
+                return null;
+            }
+
             var decoded = Uri.UnescapeDataString(seg);
             // decoded once and checked, so %2e%2e, %2f and double-encoded (%252e) tricks cannot reach a server that decodes again
-            if (decoded.Contains('/') || decoded.Contains('%') || decoded.Any(c => c == '\\' || char.IsControl(c))) return null;
+            if (decoded.Contains('/') || decoded.Contains('%') || decoded.Any(c => c == '\\' || char.IsControl(c)))
+            {
+                return null;
+            }
+
             var dots = decoded.Split(';')[0];
             if (dots is "." or "..")
             {
-                if (dots != decoded) return null;  // "..;" is ".." to some Java servers
-                if (dots == "..") { if (segments.Count == 0) return null; segments.RemoveAt(segments.Count - 1); }
-                if (i == parts.Length - 1) segments.Add("");   // "/a/." is the directory "/a/"
+                if (dots != decoded)
+                {
+                    return null;  // "..;" is ".." to some Java servers
+                }
+
+                if (dots == "..") { if (segments.Count == 0) { return null; } segments.RemoveAt(segments.Count - 1); }
+                if (i == parts.Length - 1)
+                {
+                    segments.Add("");   // "/a/." is the directory "/a/"
+                }
+
                 continue;
             }
             segments.Add(seg);
         }
         var relative = "/" + string.Join('/', segments);
-        if (allowed is { Count: > 0 } && !allowed.Any(p => UnderPrefix(relative, p))) return null;
+        if (allowed is { Count: > 0 } && !allowed.Any(p => UnderPrefix(relative, p)))
+        {
+            return null;
+        }
 
         var basePath = baseUri.AbsolutePath.TrimEnd('/');
         var queryText = string.Join('&', new[] { rawQuery }.Where(s => s.Length > 0).Concat(extraQuery));
         var text = baseUri.GetLeftPart(UriPartial.Authority) + basePath + relative + (queryText.Length > 0 ? "?" + queryText : "");
-        if (!Uri.TryCreate(text, UriKind.Absolute, out var uri)) return null;
+        if (!Uri.TryCreate(text, UriKind.Absolute, out var uri))
+        {
+            return null;
+        }
         // belt and braces: whatever the parsing above missed, the result must still be the same origin under the base path
         bool same = uri.Scheme == baseUri.Scheme && uri.IdnHost == baseUri.IdnHost && uri.Port == baseUri.Port && uri.UserInfo.Length == 0
             && (uri.AbsolutePath == basePath || uri.AbsolutePath.StartsWith(basePath + "/", StringComparison.Ordinal));
@@ -285,14 +401,20 @@ public static class ApiCommandExtensions
     }
 
     /// <summary>Every % starts a valid escape.</summary>
-    static bool IsCleanlyEscaped(string s)
+    private static bool IsCleanlyEscaped(string s)
     {
         for (int i = s.IndexOf('%'); i >= 0; i = s.IndexOf('%', i + 1))
-            if (i + 2 >= s.Length || !Uri.IsHexDigit(s[i + 1]) || !Uri.IsHexDigit(s[i + 2])) return false;
+        {
+            if (i + 2 >= s.Length || !Uri.IsHexDigit(s[i + 1]) || !Uri.IsHexDigit(s[i + 2]))
+            {
+                return false;
+            }
+        }
+
         return true;
     }
 
     /// <summary>Prefix match on whole segments: "/search" allows "/search" and "/search/x" but not "/searchadmin".</summary>
-    static bool UnderPrefix(string path, string prefix) =>
+    private static bool UnderPrefix(string path, string prefix) =>
         path.StartsWith(prefix, StringComparison.Ordinal) && (prefix.EndsWith('/') || path.Length == prefix.Length || path[prefix.Length] == '/');
 }

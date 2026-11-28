@@ -1,10 +1,14 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
+using System.Threading.Tasks;
+
 namespace Topwater.Tests;
 
 /// <summary>Regression tests for behaviour that differed from real bash / GNU tools. The tabular cases are in tests/corpus/review-fixes.jsonl.</summary>
 public class ReviewFixTests
 {
     [Fact]
-    public async Task LoopLimitCountsBodyRuns()
+    public async Task LoopLimitCountsBodyRunsAsync()
     {
         var shell = new Shell(new ShellOptions { MaxLoopIterations = 3 });
         Assert.Equal("1\n2\n3\n", (await shell.RunAsync("printf '1\\n2\\n3\\n' | while read -r l; do echo $l; done")).ToToolOutput());
@@ -12,7 +16,7 @@ public class ReviewFixTests
     }
 
     [Fact]
-    public async Task DateBeyondWhatThePortHoldsIsAnInvalidDate()
+    public async Task DateBeyondWhatThePortHoldsIsAnInvalidDateAsync()
     {
         // GNU accepts @99999999999999 (year 3170843); here it is refused with touch's own message, never an exception's
         var r = await new Shell().RunAsync("cd /tmp && touch -d @99999999999999 f; echo $?; ls f");
@@ -21,7 +25,7 @@ public class ReviewFixTests
     }
 
     [Fact]
-    public async Task UmaskLastsAcrossCallsAndSparesTheHostsOwnFiles()
+    public async Task UmaskLastsAcrossCallsAndSparesTheHostsOwnFilesAsync()
     {
         var shell = new Shell();
         await shell.RunAsync("umask 077");
@@ -31,7 +35,7 @@ public class ReviewFixTests
     }
 
     [Fact]
-    public async Task ForkKeepsTheUmask()
+    public async Task ForkKeepsTheUmaskAsync()
     {
         var shell = new Shell();
         await shell.RunAsync("umask 027");

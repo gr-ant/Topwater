@@ -1,19 +1,26 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Net;
+using System.Net.Http;
 using System.Net.Sockets;
 using System.Text;
-using Topwater;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Topwater.Tests;
 
 /// <summary>The `api` command: authenticated HTTP calls the agent can make but not redirect or read the credential of.</summary>
 public class ApiCommandTests
 {
-    const string Token = "s3cr3t-T0KEN-value";
+    private const string Token = "s3cr3t-T0KEN-value";
 
-    sealed record Seen(string Method, Uri Uri, Dictionary<string, string> Headers, string Body);
+    private sealed record Seen(string Method, Uri Uri, Dictionary<string, string> Headers, string Body);
 
     /// <summary>Records every request and answers with <see cref="Respond"/>.</summary>
-    sealed class Stub : HttpMessageHandler
+    private sealed class Stub : HttpMessageHandler
     {
         public List<Seen> Requests { get; } = [];
         public Func<HttpRequestMessage, HttpResponseMessage> Respond { get; set; } = _ => new(HttpStatusCode.OK) { Content = new StringContent("""{"ok":true}""") };
@@ -22,12 +29,12 @@ public class ApiCommandTests
         {
             var headers = request.Headers.Concat(request.Content?.Headers ?? Enumerable.Empty<KeyValuePair<string, IEnumerable<string>>>())
                 .ToDictionary(h => h.Key, h => string.Join(", ", h.Value), StringComparer.OrdinalIgnoreCase);
-            Requests.Add(new(request.Method.Method, request.RequestUri!, headers, request.Content is null ? "" : await request.Content.ReadAsStringAsync(cancellationToken)));
-            return Respond(request);
+            this.Requests.Add(new(request.Method.Method, request.RequestUri!, headers, request.Content is null ? "" : await request.Content.ReadAsStringAsync(cancellationToken)));
+            return this.Respond(request);
         }
     }
 
-    static (Shell shell, Stub stub) Make(Action<Dictionary<string, ApiEndpoint>>? more = null)
+    private static (Shell shell, Stub stub) Make(Action<Dictionary<string, ApiEndpoint>>? more = null)
     {
         var stub = new Stub();
         var endpoints = new Dictionary<string, ApiEndpoint>
@@ -46,7 +53,7 @@ public class ApiCommandTests
     }
 
     [Fact]
-    public async Task GetsWithTheCredentialAndPipesTheBody()
+    public async Task GetsWithTheCredentialAndPipesTheBodyAsync()
     {
         var (sh, stub) = Make();
         var r = await sh.RunAsync("api get jira /issue/PROJ-1 --query 'fields=summary,status' -q 'x=a b&c=d#e' | jq -r .ok");
@@ -63,7 +70,7 @@ public class ApiCommandTests
     }
 
     [Fact]
-    public async Task HelpListsEndpointsWithoutTheCredential()
+    public async Task HelpListsEndpointsWithoutTheCredentialAsync()
     {
         var (sh, _) = Make();
         var help = (await sh.RunAsync("api --help")).Stdout;
@@ -96,7 +103,7 @@ public class ApiCommandTests
     [InlineData("/admin?x=/issue/")]
     [InlineData("/issue/1#frag")]
     [InlineData("/issue/１")]
-    public async Task PathsCannotLeaveTheBaseOrTheAllowedPrefixes(string path)
+    public async Task PathsCannotLeaveTheBaseOrTheAllowedPrefixesAsync(string path)
     {
         var (sh, stub) = Make();
         sh.Environment["P"] = path;
@@ -110,7 +117,7 @@ public class ApiCommandTests
     [InlineData("/x/../../y")]
     [InlineData("/%2e%2e/other")]
     [InlineData("/..")]
-    public async Task WithoutPrefixesPathsStillCannotClimbAboveTheBase(string path)
+    public async Task WithoutPrefixesPathsStillCannotClimbAboveTheBaseAsync(string path)
     {
         var (sh, stub) = Make();
         sh.Environment["P"] = path;
@@ -119,7 +126,7 @@ public class ApiCommandTests
     }
 
     [Fact]
-    public async Task ControlCharactersAreRefusedEverywhere()
+    public async Task ControlCharactersAreRefusedEverywhereAsync()
     {
         var (sh, stub) = Make();
         Assert.Equal(2, (await sh.RunAsync("api get jira $'/issue/1\\r\\nX-Evil: 1'")).ExitCode);
@@ -129,7 +136,7 @@ public class ApiCommandTests
     }
 
     [Fact]
-    public async Task DotSegmentsInsideTheAllowedAreaResolve()
+    public async Task DotSegmentsInsideTheAllowedAreaResolveAsync()
     {
         var (sh, stub) = Make();
         Assert.Equal(0, (await sh.RunAsync("api get jira /issue/A/../B/./C")).ExitCode);
@@ -140,7 +147,7 @@ public class ApiCommandTests
     }
 
     [Fact]
-    public async Task MethodsAreAllowListedAndGetIsTheDefault()
+    public async Task MethodsAreAllowListedAndGetIsTheDefaultAsync()
     {
         var (sh, stub) = Make();
         foreach (var cmd in new[] { "api post jira /issue --data '{}'", "api delete jira /issue/1", "api put crm /contacts/1 -d x", "api 'GET /x HTTP/1.1' crm /a" })
@@ -155,7 +162,7 @@ public class ApiCommandTests
     }
 
     [Fact]
-    public async Task BodyFromFileAndStdin()
+    public async Task BodyFromFileAndStdinAsync()
     {
         var (sh, stub) = Make();
         sh.Fs.WriteAllText("/home/agent/c.json", "{\"from\":\"file\"}");
@@ -181,7 +188,7 @@ public class ApiCommandTests
     [InlineData("Proxy-Authorization: x")]
     [InlineData("Transfer-Encoding: chunked")]
     [InlineData("Content-Length: 5")]
-    public async Task TheAgentCannotSetSensitiveHeaders(string header)
+    public async Task TheAgentCannotSetSensitiveHeadersAsync(string header)
     {
         var (sh, stub) = Make();
         sh.Environment["H"] = header;
@@ -191,7 +198,7 @@ public class ApiCommandTests
     }
 
     [Fact]
-    public async Task AllowedHeadersPassThrough()
+    public async Task AllowedHeadersPassThroughAsync()
     {
         var (sh, stub) = Make();
         Assert.Equal(0, (await sh.RunAsync("api get crm /contacts -H 'accept: text/csv'")).ExitCode);
@@ -199,7 +206,7 @@ public class ApiCommandTests
     }
 
     [Fact]
-    public async Task EchoedCredentialsAreScrubbed()
+    public async Task EchoedCredentialsAreScrubbedAsync()
     {
         var (sh, stub) = Make();
         stub.Respond = _ =>
@@ -217,7 +224,7 @@ public class ApiCommandTests
     }
 
     [Fact]
-    public async Task ACredentialCutByTheSizeCapIsStillScrubbed()
+    public async Task ACredentialCutByTheSizeCapIsStillScrubbedAsync()
     {
         var (sh, stub) = Make(e => e["big"] = new("https://big.example") { Auth = () => Token, AuthHeader = "X-Key", MaxResponseBytes = 100 });
         stub.Respond = _ => new(HttpStatusCode.OK) { Content = new StringContent(new string('a', 95) + Token + new string('b', 5000)) };
@@ -229,7 +236,7 @@ public class ApiCommandTests
     }
 
     [Fact]
-    public async Task ErrorsAndRedirectsExitOneWithTheBodyKept()
+    public async Task ErrorsAndRedirectsExitOneWithTheBodyKeptAsync()
     {
         var (sh, stub) = Make();
         stub.Respond = _ => new(HttpStatusCode.NotFound) { Content = new StringContent("""{"error":"no such issue"}""") };
@@ -246,7 +253,7 @@ public class ApiCommandTests
     }
 
     [Fact]
-    public async Task FailuresBecomeOneLineErrors()
+    public async Task FailuresBecomeOneLineErrorsAsync()
     {
         var (sh, stub) = Make();
         stub.Respond = _ => throw new HttpRequestException("boom", new SocketException((int)SocketError.HostNotFound));
@@ -261,7 +268,7 @@ public class ApiCommandTests
     }
 
     [Fact]
-    public async Task TheTimeoutIsEnforcedByTheCommand()
+    public async Task TheTimeoutIsEnforcedByTheCommandAsync()
     {
         var stub = new SlowHandler();
         var sh = new Shell().RegisterApi("api", new Dictionary<string, ApiEndpoint> { ["s"] = new("https://s.example") { Timeout = TimeSpan.FromMilliseconds(100) } }, stub);
@@ -269,7 +276,7 @@ public class ApiCommandTests
         Assert.Equal((1, "api: s did not answer within 0.1 s\n"), (r.ExitCode, r.Stderr));
     }
 
-    sealed class SlowHandler : HttpMessageHandler
+    private sealed class SlowHandler : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -279,7 +286,7 @@ public class ApiCommandTests
     }
 
     [Fact]
-    public async Task AuthFailuresDoNotLeakTheirMessage()
+    public async Task AuthFailuresDoNotLeakTheirMessageAsync()
     {
         var (sh, stub) = Make(e => e["vault"] = new("https://v.example") { Auth = () => throw new InvalidOperationException($"vault said {Token}") });
         var r = await sh.RunAsync("api get vault /x");
@@ -288,11 +295,14 @@ public class ApiCommandTests
     }
 
     [Fact]
-    public async Task UsageErrorsExitTwoWithoutACall()
+    public async Task UsageErrorsExitTwoWithoutACallAsync()
     {
         var (sh, stub) = Make();
         foreach (var cmd in new[] { "api get", "api get nope /x", "api get jira /issue/1 --bogus", "api get jira /issue/1 -q novalue", "api get jira /issue/1 extra" })
+        {
             Assert.Equal(2, (await sh.RunAsync(cmd)).ExitCode);
+        }
+
         Assert.Empty(stub.Requests);
     }
 
@@ -310,10 +320,10 @@ public class ApiCommandTests
         Reg(new("http://localhost") { AllowHttp = true }, new HttpClientHandler { AllowAutoRedirect = false });
     }
 
-    sealed class LoggingHandler : DelegatingHandler;
+    private sealed class LoggingHandler : DelegatingHandler;
 
     [Fact]
-    public async Task RealSocketRoundTripWithoutFollowingRedirects()
+    public async Task RealSocketRoundTripWithoutFollowingRedirectsAsync()
     {
         int port;
         using (var probe = new TcpListener(IPAddress.Loopback, 0)) { probe.Start(); port = ((IPEndPoint)probe.LocalEndpoint).Port; probe.Stop(); }

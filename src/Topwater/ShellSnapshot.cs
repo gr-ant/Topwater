@@ -1,5 +1,11 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
+using System;
+using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
@@ -22,11 +28,11 @@ public sealed class ShellSnapshot
     /// without links is still written as version 1, so older Topwater can load it. Version 3 added mounts (a reader that doesn't
     /// know them would load the machine without them); only a snapshot with mounts is written as version 3.</summary>
     public const int FormatVersion = 3;
-    const string FormatName = "topwater-snapshot";
+    private const string FormatName = "topwater-snapshot";
 
     internal ShellSnapshot(VirtualFileSystem fs, ShellState state, string user, string hostname, DateTime created)
     {
-        _fs = fs; _state = state; User = user; Hostname = hostname; Created = created;
+        this._fs = fs; this._state = state; this.User = user; this.Hostname = hostname; this.Created = created;
     }
 
     /// <summary>A snapshot whose machine is built by <paramref name="load"/> when first used: a recording's checkpoint, read
@@ -34,30 +40,41 @@ public sealed class ShellSnapshot
     /// after a recorder's last call.</summary>
     internal ShellSnapshot(Func<ShellSnapshot> load, string user, string hostname, DateTime created, Kept? kept = null)
     {
-        _load = load; _kept = kept; User = user; Hostname = hostname; Created = created;
+        this._load = load; this._kept = kept; this.User = user; this.Hostname = hostname; this.Created = created;
     }
 
-    VirtualFileSystem? _fs;
-    ShellState? _state;
-    Func<ShellSnapshot>? _load;
-    readonly Kept? _kept;
+    private VirtualFileSystem? _fs;
+    private ShellState? _state;
+    private Func<ShellSnapshot>? _load;
+    private readonly Kept? _kept;
 
     // never handed out: Restore copies from it
-    internal VirtualFileSystem Fs => _fs ?? Built()._fs!;
-    internal ShellState State => _state ?? Built()._state!;
+    internal VirtualFileSystem Fs => this._fs ?? this.Built()._fs!;
+    internal ShellState State => this._state ?? this.Built()._state!;
 
     /// <summary>Builds the machine now if it is still to be read.</summary>
-    internal void Build() => _ = Fs;
+    internal void Build() => _ = this.Fs;
 
-    ShellSnapshot Built()
+    private ShellSnapshot Built()
     {
-        lock ((object?)_kept ?? this)
+        lock ((object?)this._kept ?? this)
         {
-            if (_fs != null) return this;
-            var built = _load!();
-            (_fs, _state) = (built._fs!, built._state!);
-            if (_kept == null) _load = null; // built once for good
-            else _kept.Add(this);
+            if (this._fs != null)
+            {
+                return this;
+            }
+
+            var built = this._load!();
+            (this._fs, this._state) = (built._fs!, built._state!);
+            if (this._kept == null)
+            {
+                this._load = null; // built once for good
+            }
+            else
+            {
+                this._kept.Add(this);
+            }
+
             return built;
         }
     }
@@ -65,11 +82,11 @@ public sealed class ShellSnapshot
     /// <summary>The few lazily read snapshots of one file that stay built; older ones are dropped and read again when needed.</summary>
     internal sealed class Kept(int capacity)
     {
-        readonly Queue<ShellSnapshot> _built = new();
+        private readonly Queue<ShellSnapshot> _built = new();
         public void Add(ShellSnapshot s)
         {
-            _built.Enqueue(s);
-            while (_built.Count > capacity) { var old = _built.Dequeue(); (old._fs, old._state) = (null, null); }
+            this._built.Enqueue(s);
+            while (this._built.Count > capacity) { var old = this._built.Dequeue(); (old._fs, old._state) = (null, null); }
         }
     }
 
@@ -79,7 +96,7 @@ public sealed class ShellSnapshot
     /// <summary>When the snapshot was taken (UTC).</summary>
     public DateTime Created { get; }
 
-    static readonly JsonSerializerOptions Json = new()
+    private static readonly JsonSerializerOptions s_json = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingDefault,
@@ -92,7 +109,7 @@ public sealed class ShellSnapshot
     public void Save(Stream stream)
     {
         using var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true);
-        WriteTo(zip, "manifest.json", new HashSet<string>(StringComparer.Ordinal));
+        this.WriteTo(zip, "manifest.json", new HashSet<string>(StringComparer.Ordinal));
     }
 
     /// <summary>Writes this machine's manifest as <paramref name="name"/> and the blobs not yet in <paramref name="written"/>,
@@ -101,7 +118,7 @@ public sealed class ShellSnapshot
     {
         var files = new List<FileEntry>();
         bool links = false;
-        foreach (var e in Fs.Entries())
+        foreach (var e in this.Fs.Entries())
         {
             var entry = new FileEntry
             {
@@ -119,16 +136,21 @@ public sealed class ShellSnapshot
                 {
                     entry.Blob = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
                     if (written.Add(entry.Blob))
-                        using (var s = zip.CreateEntry("blobs/" + entry.Blob, CompressionLevel.Fastest).Open()) s.Write(bytes);
+                    {
+                        using (var s = zip.CreateEntry("blobs/" + entry.Blob, CompressionLevel.Fastest).Open())
+                        {
+                            s.Write(bytes);
+                        }
+                    }
                 }
             }
             files.Add(entry);
         }
-        var st = State;
+        var st = this.State;
         var names = new SortedSet<string>(st.Variables.Keys.Concat(st.Arrays.Keys).Concat(st.Attributes.Keys), StringComparer.Ordinal);
         var manifest = new Manifest
         {
-            Format = FormatName, Version = st.Mounts.Count > 0 ? 3 : links ? 2 : 1, Created = FormatTime(Created), User = User, Hostname = Hostname, Cwd = st.Cwd,
+            Format = FormatName, Version = st.Mounts.Count > 0 ? 3 : links ? 2 : 1, Created = FormatTime(this.Created), User = this.User, Hostname = this.Hostname, Cwd = st.Cwd,
             Files = files,
             Variables = names.Select(n => new VariableEntry
             {
@@ -148,7 +170,7 @@ public sealed class ShellSnapshot
             Mounts = st.Mounts.Count > 0 ? [.. st.Mounts.Select(d => MountJson.From(d, zip, written))] : null,
         };
         using var m = zip.CreateEntry(name, CompressionLevel.Fastest).Open();
-        JsonSerializer.Serialize(m, manifest, Json);
+        JsonSerializer.Serialize(m, manifest, s_json);
     }
 
     /// <summary>
@@ -193,12 +215,12 @@ public sealed class ShellSnapshot
     // \z, not $: $ also matches before a final newline
     internal static readonly Regex UserName = new(@"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}\z");
     internal static readonly Regex HostName = new(@"^[A-Za-z0-9][A-Za-z0-9.-]{0,63}\z");
-    static readonly Regex VarName = new(@"^[A-Za-z_][A-Za-z0-9_]*\z");
-    static readonly Regex Word = new(@"^[A-Za-z0-9_+-]{1,32}\z");
+    private static readonly Regex s_varName = new(@"^[A-Za-z_][A-Za-z0-9_]*\z");
+    private static readonly Regex s_word = new(@"^[A-Za-z0-9_+-]{1,32}\z");
     internal static readonly Regex Blob = new(@"^[0-9a-f]{64}\z");
 
-    const string Invalid = "not a valid Topwater snapshot: ";
-    static InvalidDataException Bad(string why) => new(Invalid + why);
+    private const string Invalid = "not a valid Topwater snapshot: ";
+    private static InvalidDataException Bad(string why) => new(Invalid + why);
 
     /// <summary>The paths whose entry differs between two machines (added, removed, or changed in type, mode, owner, mtime,
     /// content or link), sorted. Contents are shared between snapshots, so an unchanged file compares by reference.</summary>
@@ -207,7 +229,13 @@ public sealed class ShellSnapshot
         var old = before.Fs.Entries().ToDictionary(e => e.Path, StringComparer.Ordinal);
         var changed = new List<string>();
         foreach (var e in after.Fs.Entries())
-            if (!old.Remove(e.Path, out var o) || o != e) changed.Add(e.Path);
+        {
+            if (!old.Remove(e.Path, out var o) || o != e)
+            {
+                changed.Add(e.Path);
+            }
+        }
+
         changed.AddRange(old.Keys);
         changed.Sort(StringComparer.Ordinal);
         return changed;
@@ -231,13 +259,25 @@ public sealed class ShellSnapshot
             ReadCapped(stream, input, maxBytes, "the file");
             input.Position = 0;
         }
-        else if (stream.Length - stream.Position > maxBytes) throw Bad($"the file is larger than {maxBytes} bytes");
+        else if (stream.Length - stream.Position > maxBytes)
+        {
+            throw Bad($"the file is larger than {maxBytes} bytes");
+        }
+
         long maxEntries = (long)Recording.MaxSnapshotsFileSystems * o.MaxExtractEntries + Recording.MaxSnapshots + 2;
-        if (ZipEntryCount(input, maxEntries) is var count && count > maxEntries) throw Bad($"{(count == maxEntries + 1 ? "more than " + maxEntries : count)} zip entries, more than {maxEntries} (4 x MaxExtractEntries + 1002)");
+        if (ZipEntryCount(input, maxEntries) is var count && count > maxEntries)
+        {
+            throw Bad($"{(count == maxEntries + 1 ? "more than " + maxEntries : count)} zip entries, more than {maxEntries} (4 x MaxExtractEntries + 1002)");
+        }
+
         var zip = new ZipArchive(input, ZipArchiveMode.Read, leaveOpen: input == stream);
         // one name, one entry: readers that pick the first or the last of two must never see different files
         var names = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var e in zip.Entries) if (!names.Add(e.FullName)) { zip.Dispose(); throw Bad($"entry {JsonSerializer.Serialize(e.FullName)} appears twice"); }
+        foreach (var e in zip.Entries)
+        {
+            if (!names.Add(e.FullName)) { zip.Dispose(); throw Bad($"entry {JsonSerializer.Serialize(e.FullName)} appears twice"); }
+        }
+
         return zip;
     }
 
@@ -256,21 +296,36 @@ public sealed class ShellSnapshot
         {
             for (int i = tail.Length - 22; i >= 0; i--)
             {
-                if (BitConverter.ToUInt32(tail, i) != 0x06054b50) continue;
+                if (BitConverter.ToUInt32(tail, i) != 0x06054b50)
+                {
+                    continue;
+                }
+
                 long stated = BitConverter.ToUInt16(tail, i + 10), directory = BitConverter.ToUInt32(tail, i + 16);
                 // zip64: the locator just before points at the zip64 record, which holds the real count and offset
                 if ((stated == 0xFFFF || directory == 0xFFFFFFFF) && i >= 20 && BitConverter.ToUInt32(tail, i - 20) == 0x07064b50)
                 {
                     var offset = BitConverter.ToInt64(tail, i - 12);
-                    if (offset < 0 || offset > length - 56) return long.MaxValue;
+                    if (offset < 0 || offset > length - 56)
+                    {
+                        return long.MaxValue;
+                    }
+
                     var record = new byte[56];
                     s.Position = start + offset;
                     s.ReadExactly(record);
-                    if (BitConverter.ToUInt32(record, 0) != 0x06064b50) return long.MaxValue;
+                    if (BitConverter.ToUInt32(record, 0) != 0x06064b50)
+                    {
+                        return long.MaxValue;
+                    }
+
                     stated = (long)Math.Min(BitConverter.ToUInt64(record, 32), long.MaxValue);
                     directory = (long)Math.Min(BitConverter.ToUInt64(record, 48), long.MaxValue);
                 }
-                if (stated > cap) return stated;
+                if (stated > cap)
+                {
+                    return stated;
+                }
                 // the stated count is the file's word: count the directory's own entries too
                 long walked = 0;
                 if (directory >= 0 && directory < length)
@@ -283,7 +338,10 @@ public sealed class ShellSnapshot
                     {
                         walked++;
                         int rest = BitConverter.ToUInt16(head, 28) + BitConverter.ToUInt16(head, 30) + BitConverter.ToUInt16(head, 32);
-                        if (reader.ReadAtLeast(skip.AsSpan(0, rest), rest, throwOnEndOfStream: false) < rest) break;
+                        if (reader.ReadAtLeast(skip.AsSpan(0, rest), rest, throwOnEndOfStream: false) < rest)
+                        {
+                            break;
+                        }
                     }
                 }
                 return Math.Max(stated, walked);
@@ -297,7 +355,7 @@ public sealed class ShellSnapshot
     internal static ShellSnapshot ReadManifest(ZipArchive zip, string name, ShellOptions o, Action<int>? countFiles = null, Func<byte[], byte[]>? countManifest = null)
     {
         var bytes = ReadManifestBytes(zip, name, o);
-        var m = JsonSerializer.Deserialize<Manifest>(countManifest?.Invoke(bytes) ?? bytes, Json)!;
+        var m = JsonSerializer.Deserialize<Manifest>(countManifest?.Invoke(bytes) ?? bytes, s_json)!;
 
         var user = Check(m.User, UserName, "user");
         var hostname = Check(m.Hostname, HostName, "hostname");
@@ -314,21 +372,39 @@ public sealed class ShellSnapshot
     {
         var manifestEntry = zip.GetEntry(name) ?? throw Bad($"{name} is missing");
         var json = new MemoryStream();
-        using (var s = manifestEntry.Open()) ReadCapped(s, json, MaxManifestBytes(o), name);
+        using (var s = manifestEntry.Open())
+        {
+            ReadCapped(s, json, MaxManifestBytes(o), name);
+        }
+
         var bytes = json.ToArray();
-        if (check) CheckVersion(JsonSerializer.Deserialize<Probe>(bytes, Json), name);
+        if (check)
+        {
+            CheckVersion(JsonSerializer.Deserialize<Probe>(bytes, s_json), name);
+        }
+
         return bytes;
     }
 
     /// <summary>A manifest as its reader sees it, written again: the same machine gives the same bytes whatever the key order.</summary>
-    internal static byte[] CanonicalManifest(byte[] manifest) => JsonSerializer.SerializeToUtf8Bytes(JsonSerializer.Deserialize<Manifest>(manifest, Json), Json);
+    internal static byte[] CanonicalManifest(byte[] manifest) => JsonSerializer.SerializeToUtf8Bytes(JsonSerializer.Deserialize<Manifest>(manifest, s_json), s_json);
 
-    static void CheckVersion(Probe? probe, string name)
+    private static void CheckVersion(Probe? probe, string name)
     {
-        if (probe?.Format != FormatName) throw Bad($"{name} is not a Topwater snapshot manifest");
+        if (probe?.Format != FormatName)
+        {
+            throw Bad($"{name} is not a Topwater snapshot manifest");
+        }
+
         if (probe.Version > FormatVersion)
+        {
             throw new NotSupportedException($"snapshot format version {probe.Version} is newer than this version of Topwater supports ({FormatVersion}); upgrade Topwater to load it");
-        if (probe.Version < 1) throw Bad($"unknown format version {probe.Version}");
+        }
+
+        if (probe.Version < 1)
+        {
+            throw Bad($"unknown format version {probe.Version}");
+        }
     }
 
     /// <summary>
@@ -343,17 +419,38 @@ public sealed class ShellSnapshot
         var probe = new Probe();
         var files = new List<FileEntry>();
         var r = new Utf8JsonReader(bytes);
-        if (!r.Read() || r.TokenType != JsonTokenType.StartObject) throw Bad("the manifest is not an object");
+        if (!r.Read() || r.TokenType != JsonTokenType.StartObject)
+        {
+            throw Bad("the manifest is not an object");
+        }
+
         while (r.Read() && r.TokenType == JsonTokenType.PropertyName)
         {
             var name = r.GetString();
             r.Read();
-            if (name == "format") probe.Format = r.TokenType == JsonTokenType.String ? r.GetString() : null;
-            else if (name == "version") probe.Version = r.TokenType == JsonTokenType.Number && r.TryGetInt32(out var v) ? v : throw Bad($"{what}: bad version");
+            if (name == "format")
+            {
+                probe.Format = r.TokenType == JsonTokenType.String ? r.GetString() : null;
+            }
+            else if (name == "version")
+            {
+                probe.Version = r.TokenType == JsonTokenType.Number && r.TryGetInt32(out var v) ? v : throw Bad($"{what}: bad version");
+            }
             else if (name is "user" or "hostname" or "created")
             {
                 var value = r.TokenType == JsonTokenType.String ? r.GetString() : null;
-                if (name == "user") user = value; else if (name == "hostname") hostname = value; else created = value;
+                if (name == "user")
+                {
+                    user = value;
+                }
+                else if (name == "hostname")
+                {
+                    hostname = value;
+                }
+                else
+                {
+                    created = value;
+                }
             }
             else if (name == "files" && r.TokenType == JsonTokenType.StartArray)
             {
@@ -372,7 +469,10 @@ public sealed class ShellSnapshot
                     }
                 }
             }
-            else r.Skip();
+            else
+            {
+                r.Skip();
+            }
         }
         CheckVersion(probe, what);
         var u = Check(user, UserName, "user");
@@ -385,21 +485,36 @@ public sealed class ShellSnapshot
 
     /// <summary>Checks a manifest's entry count and file bytes against the limits; returns the bytes held once (hard links
     /// share their first name's).</summary>
-    static long CheckSizes(List<FileEntry> files, ShellOptions o)
+    private static long CheckSizes(List<FileEntry> files, ShellOptions o)
     {
-        if (files.Count > o.MaxExtractEntries) throw Bad($"more than {o.MaxExtractEntries} files and directories (MaxExtractEntries)");
+        if (files.Count > o.MaxExtractEntries)
+        {
+            throw Bad($"more than {o.MaxExtractEntries} files and directories (MaxExtractEntries)");
+        }
+
         long total = 0, held = 0;
         foreach (var f in files)
         {
-            if (f?.Type != "file") continue;
+            if (f?.Type != "file")
+            {
+                continue;
+            }
+
             total += f.Size >= 0 ? f.Size : throw Bad($"{f.Path}: negative size");
-            if (f.Link == null) held += f.Size;
-            if (total > o.MaxFileSystemBytes) throw Bad($"the files hold more than {o.MaxFileSystemBytes} bytes (MaxFileSystemBytes)");
+            if (f.Link == null)
+            {
+                held += f.Size;
+            }
+
+            if (total > o.MaxFileSystemBytes)
+            {
+                throw Bad($"the files hold more than {o.MaxFileSystemBytes} bytes (MaxFileSystemBytes)");
+            }
         }
         return held;
     }
 
-    static VirtualFileSystem ReadFiles(ZipArchive zip, List<FileEntry> files, ShellOptions o)
+    private static VirtualFileSystem ReadFiles(ZipArchive zip, List<FileEntry> files, ShellOptions o)
     {
         CheckSizes(files, o);
         var fs = new VirtualFileSystem();
@@ -408,19 +523,47 @@ public sealed class ShellSnapshot
         foreach (var f in files)
         {
             if (f?.Path is not { Length: > 0 and <= 4096 } path || path[0] != '/' || path.Contains('\0') || VirtualFileSystem.Normalize("/", path) != path)
+            {
                 throw Bad($"bad path {JsonSerializer.Serialize(f?.Path)}");
-            if (f.Mode is not { Length: >= 1 and <= 4 } mode || !mode.All(c => c is >= '0' and <= '7')) throw Bad($"{path}: bad mode");
+            }
+
+            if (f.Mode is not { Length: >= 1 and <= 4 } mode || !mode.All(c => c is >= '0' and <= '7'))
+            {
+                throw Bad($"{path}: bad mode");
+            }
+
             var owner = Check(f.Owner, UserName, path + ": owner");
             var mtime = ParseTime(f.Mtime, path + ": mtime");
             string? text = null;
             byte[]? data = null;
             if (f.Link != null && (f.Link is not { Length: > 0 and <= 4096 } || f.Link[0] != '/' || VirtualFileSystem.Normalize("/", f.Link) != f.Link || f.Type == "dir"))
+            {
                 throw Bad($"{path}: bad link {JsonSerializer.Serialize(f.Link)}");
-            if (f.Type == "symlink" && f.Target is not { Length: > 0 and <= 4096 } || f.Target?.Contains('\0') == true) throw Bad($"{path}: bad symlink target");
+            }
+
+            if (f.Type == "symlink" && f.Target is not { Length: > 0 and <= 4096 } || f.Target?.Contains('\0') == true)
+            {
+                throw Bad($"{path}: bad symlink target");
+            }
+
             if (f.Type == "file" && f.Link == null) // another name of a file shares the first one's content
             {
-                if (f.ReportedSize < 0) throw Bad($"{path}: negative reportedSize");
-                if (f.Size == 0) { if (f.Binary) data = []; else text = ""; }
+                if (f.ReportedSize < 0)
+                {
+                    throw Bad($"{path}: negative reportedSize");
+                }
+
+                if (f.Size == 0)
+                {
+                    if (f.Binary)
+                    {
+                        data = [];
+                    }
+                    else
+                    {
+                        text = "";
+                    }
+                }
                 else
                 {
                     var blob = Check(f.Blob, Blob, path + ": blob");
@@ -428,27 +571,53 @@ public sealed class ShellSnapshot
                     {
                         var entry = zip.GetEntry("blobs/" + blob) ?? throw Bad($"{path}: blob {blob} is missing");
                         var raw = new MemoryStream();
-                        using (var s = entry.Open()) ReadCapped(s, raw, f.Size, "blob " + blob);
+                        using (var s = entry.Open())
+                        {
+                            ReadCapped(s, raw, f.Size, "blob " + blob);
+                        }
+
                         var b = raw.ToArray();
-                        if (b.Length != f.Size) throw Bad($"{path}: blob {blob} holds {b.Length} bytes, not {f.Size}");
-                        if (Convert.ToHexString(SHA256.HashData(b)).ToLowerInvariant() != blob) throw Bad($"{path}: blob {blob} doesn't match its hash");
+                        if (b.Length != f.Size)
+                        {
+                            throw Bad($"{path}: blob {blob} holds {b.Length} bytes, not {f.Size}");
+                        }
+
+                        if (Convert.ToHexString(SHA256.HashData(b)).ToLowerInvariant() != blob)
+                        {
+                            throw Bad($"{path}: blob {blob} doesn't match its hash");
+                        }
+
                         cache[(blob, f.Binary)] = content = f.Binary ? b : strict.GetString(b);
                     }
-                    if (f.Binary) data = (byte[])content; else text = (string)content;
+                    if (f.Binary)
+                    {
+                        data = (byte[])content;
+                    }
+                    else
+                    {
+                        text = (string)content;
+                    }
                 }
             }
-            else if (f.Type is not ("dir" or "file" or "symlink")) throw Bad($"{path}: unknown type {JsonSerializer.Serialize(f.Type)}");
+            else if (f.Type is not ("dir" or "file" or "symlink"))
+            {
+                throw Bad($"{path}: unknown type {JsonSerializer.Serialize(f.Type)}");
+            }
+
             fs.Put(new(path, f.Type == "dir", Convert.ToInt32(mode, 8), owner, mtime, text, data, f.ReportedSize, f.Type == "symlink" ? f.Target : null, f.Link));
         }
         return fs;
     }
 
-    static ShellState ReadState(Manifest m, ShellOptions o)
+    private static ShellState ReadState(Manifest m, ShellOptions o)
     {
         long chars = 0;
         void Charge(string what, long n)
         {
-            if ((chars += n) > o.MaxStringBytes) throw Bad($"{what}: variables hold more than {o.MaxStringBytes} characters (MaxStringBytes)");
+            if ((chars += n) > o.MaxStringBytes)
+            {
+                throw Bad($"{what}: variables hold more than {o.MaxStringBytes} characters (MaxStringBytes)");
+            }
         }
         var variables = new Dictionary<string, string>(StringComparer.Ordinal);
         var attributes = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -456,20 +625,43 @@ public sealed class ShellSnapshot
         var unexported = new HashSet<string>(StringComparer.Ordinal);
         foreach (var v in m.Variables ?? [])
         {
-            var name = Check(v?.Name, VarName, "variable name");
-            if (variables.ContainsKey(name) || arrays.ContainsKey(name) || attributes.ContainsKey(name)) throw Bad($"variable {name} appears twice");
-            if (v!.Attrs is { Length: > 0 } attrs) attributes[name] = attrs.Length <= 16 && attrs.All(char.IsAsciiLetter) ? attrs : throw Bad($"{name}: bad attributes");
-            if (!v.Exported) unexported.Add(name);
+            var name = Check(v?.Name, s_varName, "variable name");
+            if (variables.ContainsKey(name) || arrays.ContainsKey(name) || attributes.ContainsKey(name))
+            {
+                throw Bad($"variable {name} appears twice");
+            }
+
+            if (v!.Attrs is { Length: > 0 } attrs)
+            {
+                attributes[name] = attrs.Length <= 16 && attrs.All(char.IsAsciiLetter) ? attrs : throw Bad($"{name}: bad attributes");
+            }
+
+            if (!v.Exported)
+            {
+                unexported.Add(name);
+            }
+
             if (v.Value != null) { Charge(name, name.Length + v.Value.Length); variables[name] = v.Value; }
             if (v.Array is { } a)
             {
                 var array = new ShellArray(a.Assoc);
                 foreach (var item in a.Items ?? [])
                 {
-                    if (item is not [{ } key, { } value]) throw Bad($"{name}: an element is not a [key, value] pair");
+                    if (item is not [{ } key, { } value])
+                    {
+                        throw Bad($"{name}: an element is not a [key, value] pair");
+                    }
+
                     if (!a.Assoc && !(long.TryParse(key, NumberStyles.None, CultureInfo.InvariantCulture, out var index) && index.ToString(CultureInfo.InvariantCulture) == key))
+                    {
                         throw Bad($"{name}: bad index {JsonSerializer.Serialize(key)}");
-                    if (array.Items.ContainsKey(key)) throw Bad($"{name}: element {JsonSerializer.Serialize(key)} appears twice");
+                    }
+
+                    if (array.Items.ContainsKey(key))
+                    {
+                        throw Bad($"{name}: element {JsonSerializer.Serialize(key)} appears twice");
+                    }
+
                     Charge(name, key.Length + value.Length);
                     array.Set(key, value);
                 }
@@ -482,26 +674,91 @@ public sealed class ShellSnapshot
         long functionChars = 0;
         foreach (var f in m.Functions ?? [])
         {
-            if (f?.Name is not { Length: > 0 } name || f.Body is not { } body) throw Bad("a function without a name or body");
-            if ((functionChars += name.Length + body.Length) > o.MaxStringBytes) throw Bad($"functions hold more than {o.MaxStringBytes} characters (MaxStringBytes)");
+            if (f?.Name is not { Length: > 0 } name || f.Body is not { } body)
+            {
+                throw Bad("a function without a name or body");
+            }
+
+            if ((functionChars += name.Length + body.Length) > o.MaxStringBytes)
+            {
+                throw Bad($"functions hold more than {o.MaxStringBytes} characters (MaxStringBytes)");
+            }
             // the body is parsed again, as `name() body`, and must come back as exactly that one function
             Script parsed;
             try { parsed = Parser.Parse(name + "() " + body + "\n"); }
             catch (ParseException e) { throw Bad($"function {name}: {e.Message}"); }
             if (parsed.Items is not [{ Rest.Count: 0, Background: false, First: { Negate: false, Timed: false, Commands: [FunctionDef def] } }] || def.Name != name)
+            {
                 throw Bad($"function {JsonSerializer.Serialize(name)} is not one function definition");
-            if (!functions.TryAdd(name, def)) throw Bad($"function {name} appears twice");
-            if (f.Exported) exportedFunctions.Add(name);
+            }
+
+            if (!functions.TryAdd(name, def))
+            {
+                throw Bad($"function {name} appears twice");
+            }
+
+            if (f.Exported)
+            {
+                exportedFunctions.Add(name);
+            }
         }
-        foreach (var (k, v) in m.Aliases ?? []) if (v == null || k.Length == 0 || k.Any(c => char.IsWhiteSpace(c) || c is '=' or '/' or '\0')) throw Bad($"bad alias {JsonSerializer.Serialize(k)}");
-        foreach (var (k, v) in m.Traps ?? []) if (v == null) throw Bad($"trap {k} has no action"); else Check(k, Word, "trap signal");
-        foreach (var s in m.Set ?? []) if (!Shell.SnapshotSetOptions.Contains(s)) throw Bad($"unknown set option {JsonSerializer.Serialize(s)}");
-        foreach (var s in m.Shopt ?? []) Check(s, Word, "shopt name");
-        if (m.Cwd is not { Length: > 0 } cwd || cwd[0] != '/' || VirtualFileSystem.Normalize("/", cwd) != cwd) throw Bad("bad cwd");
-        if (m.LastExitCode is < 0 or > 255 || (m.PipeStatus ?? []).Any(c => c is < 0 or > 255)) throw Bad("exit codes must be 0-255");
-        if (m.Getopts is { } g && (g.Length != 2 || g[0] < 0 || g[1] < 0)) throw Bad("bad getopts state");
+        foreach (var (k, v) in m.Aliases ?? [])
+        {
+            if (v == null || k.Length == 0 || k.Any(c => char.IsWhiteSpace(c) || c is '=' or '/' or '\0'))
+            {
+                throw Bad($"bad alias {JsonSerializer.Serialize(k)}");
+            }
+        }
+
+        foreach (var (k, v) in m.Traps ?? [])
+        {
+            if (v == null)
+            {
+                throw Bad($"trap {k} has no action");
+            }
+            else
+            {
+                Check(k, s_word, "trap signal");
+            }
+        }
+
+        foreach (var s in m.Set ?? [])
+        {
+            if (!Shell.SnapshotSetOptions.Contains(s))
+            {
+                throw Bad($"unknown set option {JsonSerializer.Serialize(s)}");
+            }
+        }
+
+        foreach (var s in m.Shopt ?? [])
+        {
+            Check(s, s_word, "shopt name");
+        }
+
+        if (m.Cwd is not { Length: > 0 } cwd || cwd[0] != '/' || VirtualFileSystem.Normalize("/", cwd) != cwd)
+        {
+            throw Bad("bad cwd");
+        }
+
+        if (m.LastExitCode is < 0 or > 255 || (m.PipeStatus ?? []).Any(c => c is < 0 or > 255))
+        {
+            throw Bad("exit codes must be 0-255");
+        }
+
+        if (m.Getopts is { } g && (g.Length != 2 || g[0] < 0 || g[1] < 0))
+        {
+            throw Bad("bad getopts state");
+        }
+
         var jobs = new Dictionary<int, int>();
-        foreach (var j in m.Jobs ?? []) if (j is not [var pid, var code] || code is < 0 or > 255 || !jobs.TryAdd(pid, code)) throw Bad("bad job");
+        foreach (var j in m.Jobs ?? [])
+        {
+            if (j is not [var pid, var code] || code is < 0 or > 255 || !jobs.TryAdd(pid, code))
+            {
+                throw Bad("bad job");
+            }
+        }
+
         static List<string> Strings(List<string>? list, string what) => list?.Contains(null!) == true ? throw Bad($"null in {what}") : list ?? [];
         return new ShellState
         {
@@ -523,7 +780,7 @@ public sealed class ShellSnapshot
     /// <summary>A real session mounts a handful of sources.</summary>
     internal const int MaxMounts = 1000;
 
-    static List<SavedMount> ReadMounts(List<MountJson?>? raw, ZipArchive zip, ShellOptions o)
+    private static List<SavedMount> ReadMounts(List<MountJson?>? raw, ZipArchive zip, ShellOptions o)
     {
         var output = new List<SavedMount>();
         long total = 0, count = 0;
@@ -531,42 +788,79 @@ public sealed class ShellSnapshot
             p is { Length: > 0 and <= 4096 } && p[0] == '/' && !p.Contains('\0') && VirtualFileSystem.Normalize("/", p) == p && p != "/" ? p : throw Bad($"bad {what} {JsonSerializer.Serialize(p)}");
         foreach (var d in raw ?? [])
         {
-            if (d == null) throw Bad("a mount is not an object");
+            if (d == null)
+            {
+                throw Bad("a mount is not an object");
+            }
             // the overlap check is quadratic, and each mount lists its source on the next call
-            if (output.Count >= MaxMounts) throw Bad($"more than {MaxMounts} mounts");
+            if (output.Count >= MaxMounts)
+            {
+                throw Bad($"more than {MaxMounts} mounts");
+            }
+
             var path = Canonical(d.Path, "mount path");
             if (output.Any(x => path == x.Path || path.StartsWith(x.Path + "/", StringComparison.Ordinal) || x.Path.StartsWith(path + "/", StringComparison.Ordinal)))
+            {
                 throw Bad($"{path}: mounts overlap");
+            }
+
             var mode = MountManager.ParseMode(d.Mode) ?? throw Bad($"{path}: bad mount mode {JsonSerializer.Serialize(d.Mode)}");
             foreach (var (v, what) in new[] { (d.Type, "type"), (d.Id, "id") })
-                if (v == null || v.Length > 256 || v.Any(c => c < 32)) throw Bad($"{path}: bad source {what}");
+            {
+                if (v == null || v.Length > 256 || v.Any(c => c < 32))
+                {
+                    throw Bad($"{path}: bad source {what}");
+                }
+            }
+
             var changes = new List<MountChange>();
             foreach (var c in d.Changes ?? [])
             {
-                if (++count > o.MaxExtractEntries) throw Bad($"more than {o.MaxExtractEntries} mount changes (MaxExtractEntries)");
+                if (++count > o.MaxExtractEntries)
+                {
+                    throw Bad($"more than {o.MaxExtractEntries} mount changes (MaxExtractEntries)");
+                }
+
                 MountChangeKind kind = c?.Kind switch
                 {
-                    "write" => MountChangeKind.Write, "delete" => MountChangeKind.Delete, "rename" => MountChangeKind.Rename, "mkdir" => MountChangeKind.Mkdir,
+                    "write" => MountChangeKind.Write,
+                    "delete" => MountChangeKind.Delete,
+                    "rename" => MountChangeKind.Rename,
+                    "mkdir" => MountChangeKind.Mkdir,
                     _ => throw Bad($"{path}: bad mount change"),
                 };
                 var cp = Canonical(c!.Path, "change path");
                 var to = kind == MountChangeKind.Rename ? Canonical(c.To, "change target") : null;
-                if (c.Version is { Length: > MountManager.MaxVersion }) throw Bad($"{cp}: bad version");
+                if (c.Version is { Length: > MountManager.MaxVersion })
+                {
+                    throw Bad($"{cp}: bad version");
+                }
+
                 byte[]? content = null;
                 if (kind == MountChangeKind.Write)
                 {
                     total += c.Size;
-                    if (c.Size < 0 || total > o.MaxFileSystemBytes) throw Bad($"mount changes hold more than {o.MaxFileSystemBytes} bytes (MaxFileSystemBytes)");
+                    if (c.Size < 0 || total > o.MaxFileSystemBytes)
+                    {
+                        throw Bad($"mount changes hold more than {o.MaxFileSystemBytes} bytes (MaxFileSystemBytes)");
+                    }
+
                     content = [];
                     if (c.Size > 0)
                     {
                         var blob = Check(c.Blob, Blob, cp + ": blob");
                         var entry = zip.GetEntry("blobs/" + blob) ?? throw Bad($"{cp}: blob {blob} is missing");
                         var bytes = new MemoryStream();
-                        using (var st = entry.Open()) ReadCapped(st, bytes, c.Size, "blob " + blob);
+                        using (var st = entry.Open())
+                        {
+                            ReadCapped(st, bytes, c.Size, "blob " + blob);
+                        }
+
                         content = bytes.ToArray();
                         if (content.Length != c.Size || Convert.ToHexString(SHA256.HashData(content)).ToLowerInvariant() != blob)
+                        {
                             throw Bad($"{cp}: blob {blob} doesn't match its size and hash");
+                        }
                     }
                 }
                 changes.Add(new(kind, cp, to, kind != MountChangeKind.Mkdir ? c.Version : null, content));
@@ -576,7 +870,7 @@ public sealed class ShellSnapshot
         return output;
     }
 
-    static string Check(string? value, Regex shape, string what) =>
+    private static string Check(string? value, Regex shape, string what) =>
         value != null && shape.IsMatch(value) ? value : throw Bad($"bad {what} {JsonSerializer.Serialize(value)}");
 
     /// <summary>Copies at most <paramref name="max"/> bytes, failing past it whatever the source claims its size is.</summary>
@@ -587,7 +881,11 @@ public sealed class ShellSnapshot
         int n;
         while ((n = from.Read(buffer, 0, buffer.Length)) > 0)
         {
-            if ((total += n) > max) throw Bad($"{what} is larger than {max} bytes");
+            if ((total += n) > max)
+            {
+                throw Bad($"{what} is larger than {max} bytes");
+            }
+
             to.Write(buffer, 0, n);
         }
     }
@@ -598,25 +896,25 @@ public sealed class ShellSnapshot
 
     /// <summary>An ISO 8601 date and time (no zone: UTC) as UTC; the same shapes every port reads.</summary>
     internal static DateTime ParseTime(string? s, string what) =>
-        s != null && IsoTime.IsMatch(s.Trim()) && DateTime.TryParse(s.Trim(), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var t)
+        s != null && s_isoTime.IsMatch(s.Trim()) && DateTime.TryParse(s.Trim(), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var t)
             ? t : throw Bad($"bad {what} {JsonSerializer.Serialize(s)}");
 
-    static readonly Regex IsoTime = new(@"^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]{1,7})?)?(Z|[+-][0-9]{2}:?[0-9]{2})?\z");
+    private static readonly Regex s_isoTime = new(@"^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]{1,7})?)?(Z|[+-][0-9]{2}:?[0-9]{2})?\z");
 
     /// <summary>A JSON error's message without .NET type names: what a file's author can act on.</summary>
-    internal static string JsonError(JsonException e) => JsonTypeName.Replace(e.Message, "has the wrong type");
+    internal static string JsonError(JsonException e) => s_jsonTypeName.Replace(e.Message, "has the wrong type");
 
-    static readonly Regex JsonTypeName = new(@"could not be converted to \S+(?=\. Path:)");
+    private static readonly Regex s_jsonTypeName = new(@"could not be converted to \S+(?=\. Path:)");
 
     // ---------- the manifest (format version 1) ----------
 
-    sealed class Probe
+    private sealed class Probe
     {
         public string? Format { get; set; }
         public int Version { get; set; }
     }
 
-    sealed class Manifest
+    private sealed class Manifest
     {
         public string? Format { get; set; }
         public int Version { get; set; }
@@ -650,7 +948,7 @@ public sealed class ShellSnapshot
         public List<MountJson?>? Mounts { get; set; }
     }
 
-    sealed class MountJson
+    private sealed class MountJson
     {
         public string? Path { get; set; }
         public string? Mode { get; set; }
@@ -668,14 +966,13 @@ public sealed class ShellSnapshot
                 {
                     e.Size = data.Length;
                     e.Blob = Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
-                    if (written.Add(e.Blob)) using (var s = zip.CreateEntry("blobs/" + e.Blob, CompressionLevel.Fastest).Open()) s.Write(data);
-                }
+                    if (written.Add(e.Blob)) { using (var s = zip.CreateEntry("blobs/" + e.Blob, CompressionLevel.Fastest).Open()) { s.Write(data); } } }
                 return e;
             })],
         };
     }
 
-    sealed class ChangeJson
+    private sealed class ChangeJson
     {
         public string? Kind { get; set; }
         public string? Path { get; set; }
@@ -685,7 +982,7 @@ public sealed class ShellSnapshot
         public string? Blob { get; set; }
     }
 
-    sealed class FileEntry
+    private sealed class FileEntry
     {
         public string? Path { get; set; }
         public string? Type { get; set; }
@@ -701,7 +998,7 @@ public sealed class ShellSnapshot
         public string? Link { get; set; }
     }
 
-    sealed class VariableEntry
+    private sealed class VariableEntry
     {
         public string? Name { get; set; }
         public string? Value { get; set; }
@@ -710,14 +1007,14 @@ public sealed class ShellSnapshot
         public ArrayEntry? Array { get; set; }
     }
 
-    sealed class ArrayEntry
+    private sealed class ArrayEntry
     {
         public bool Assoc { get; set; }
         public long Next { get; set; }
         public List<string[]>? Items { get; set; }
     }
 
-    sealed class FunctionEntry
+    private sealed class FunctionEntry
     {
         public string? Name { get; set; }
         public string? Body { get; set; }
@@ -761,5 +1058,5 @@ internal sealed class ShellState
     public List<SavedMount> Mounts { get; set; } = [];
 
     public bool IsExported(string name) =>
-        Attributes.TryGetValue(name, out var a) && a.Contains('x') || Variables.ContainsKey(name) && !Unexported.Contains(name);
+        this.Attributes.TryGetValue(name, out var a) && a.Contains('x') || this.Variables.ContainsKey(name) && !this.Unexported.Contains(name);
 }

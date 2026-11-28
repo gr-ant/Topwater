@@ -1,5 +1,12 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
+using System;
+using System.Collections.Generic;
 using System.Diagnostics;
-using System.Text;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Topwater.Containers;
 
@@ -13,7 +20,7 @@ public static class Docker
     public static Task<bool> IsAvailableAsync() =>
         OffContext.Run(() => IsAvailableCoreAsync());
 
-    static async Task<bool> IsAvailableCoreAsync()
+    private static async Task<bool> IsAvailableCoreAsync()
     {
         try
         {
@@ -37,7 +44,11 @@ public static class Docker
         {
             RedirectStandardInput = stdin != null, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
         };
-        foreach (var a in args) psi.ArgumentList.Add(a);
+        foreach (var a in args)
+        {
+            psi.ArgumentList.Add(a);
+        }
+
         using var p = Process.Start(psi) ?? throw new ContainerException($"could not start {Executable}");
         var err = p.StandardError.ReadToEndAsync(CancellationToken.None);
         string output = "";
@@ -48,8 +59,15 @@ public static class Docker
                 try { await stdin(p.StandardInput.BaseStream); }
                 finally { p.StandardInput.Close(); }
             }, cancellationToken);
-            if (readStdout != null) await readStdout(p.StandardOutput.BaseStream);
-            else output = await p.StandardOutput.ReadToEndAsync(cancellationToken);
+            if (readStdout != null)
+            {
+                await readStdout(p.StandardOutput.BaseStream);
+            }
+            else
+            {
+                output = await p.StandardOutput.ReadToEndAsync(cancellationToken);
+            }
+
             await feed;
             await p.WaitForExitAsync(cancellationToken);
         }
@@ -59,7 +77,10 @@ public static class Docker
             throw;
         }
         if (p.ExitCode != 0)
+        {
             throw new ContainerException($"{Executable} {string.Join(' ', psi.ArgumentList.Take(2))} failed (exit {p.ExitCode}): {(await err).Trim()}");
+        }
+
         return output;
     }
 }

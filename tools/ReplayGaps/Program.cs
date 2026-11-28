@@ -1,3 +1,5 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
 // Measures where Topwater differs from real bash, using recorded agent sessions.
 //
 //   dotnet run --project tools/ReplayGaps -- from-runs RUNS_DIR HARNESS_START.zip OUT_DIR
@@ -9,9 +11,15 @@
 //       differing call and writes a ranked summary
 //
 // Commands in third-party recordings are untrusted: they run only inside throwaway containers with no network.
+using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
 using Topwater;
 using Topwater.Replay;
 
@@ -28,7 +36,11 @@ switch (args.FirstOrDefault())
 int FromRuns(string runsDir, string startZip, string outDir)
 {
     ShellSnapshot harnessStart;
-    using (var f = File.OpenRead(startZip)) harnessStart = ShellSnapshot.Load(f);
+    using (var f = File.OpenRead(startZip))
+    {
+        harnessStart = ShellSnapshot.Load(f);
+    }
+
     int n = 0;
     foreach (var path in Directory.GetFiles(runsDir, "*.json").Order())
     {
@@ -48,7 +60,11 @@ int FromRuns(string runsDir, string startZip, string outDir)
             else
             {
                 var sh = new Shell(Det);
-                if (name.StartsWith("office")) sh.Fs.WriteAllText("/home/agent/notes.txt", "Q3 review notes (rough)\n");
+                if (name.StartsWith("office"))
+                {
+                    sh.Fs.WriteAllText("/home/agent/notes.txt", "Q3 review notes (rough)\n");
+                }
+
                 sh.Fs.SetOwner("/home/agent", "agent", recursive: true);
                 start = sh.Snapshot();
                 app = [name.StartsWith("office") ? "officecli" : "duckdb"];
@@ -58,12 +74,23 @@ int FromRuns(string runsDir, string startZip, string outDir)
             rec.Metadata["source"] = "runs";
             rec.Metadata["transcript"] = Path.GetFileName(path);
             rec.Metadata["model"] = model;
-            foreach (var (k, v) in meta) rec.Metadata[k] = v;
+            foreach (var (k, v) in meta)
+            {
+                rec.Metadata[k] = v;
+            }
+
             int i = 0;
             foreach (var c in commands.EnumerateArray())
+            {
                 rec.Calls.Add(new RecordedCall(i++, c.GetProperty("Command").GetString()!, c.GetProperty("Stdout").GetString() ?? "", c.GetProperty("Stderr").GetString() ?? "",
                     c.GetProperty("ExitCode").GetInt32(), null, TimeSpan.Zero));
-            if (rec.Calls.Count == 0) continue;
+            }
+
+            if (rec.Calls.Count == 0)
+            {
+                continue;
+            }
+
             Directory.CreateDirectory(Path.Combine(outDir, "runs"));
             rec.Save(Path.Combine(outDir, "runs", $"{name}-{id}.topwater"));
             n++;
@@ -84,9 +111,17 @@ int FromCorpus(string sessionsPath, string outDir, int perSource, int maxCalls)
     {
         var s = JsonDocument.Parse(line).RootElement;
         var source = s.GetProperty("source").GetString()!;
-        if (taken.GetValueOrDefault(source) >= perSource) continue;
+        if (taken.GetValueOrDefault(source) >= perSource)
+        {
+            continue;
+        }
+
         var commands = s.GetProperty("commands").EnumerateArray().Select(c => c.GetString()!).Take(maxCalls).ToList();
-        if (commands.Count == 0) continue;
+        if (commands.Count == 0)
+        {
+            continue;
+        }
+
         var outputs = s.TryGetProperty("outputs", out var o) && o.ValueKind == JsonValueKind.Array ? o.EnumerateArray().ToList() : [];
         var rec = new Recording(start, Det);
         rec.Metadata["source"] = source;
@@ -134,9 +169,16 @@ async Task<int> Measure(string reportPath, string detailsPath, int workers, stri
                 ShellResult t;
                 try { t = await tw.RunAsync(call.Command); }
                 catch (Exception e) { t = new ShellResult("", "host exception: " + e.Message, 1); }
-                if (appCommand) continue; // the app's own programs exist only in Topwater
+                if (appCommand)
+                {
+                    continue; // the app's own programs exist only in Topwater
+                }
+
                 if (source == "runs" && (!Same(call.Stdout, t.Stdout) || call.ExitCode != t.ExitCode))
+                {
                     changed.Add((Path.GetFileName(file), call.Index, call.Command));
+                }
+
                 rows.Add(Classify(source, Path.GetFileName(file), call.Index, call.Command, t, l));
             }
         }
@@ -145,12 +187,21 @@ async Task<int> Measure(string reportPath, string detailsPath, int workers, stri
         {
             gate.Release();
             var n = Interlocked.Increment(ref done);
-            if (n % 20 == 0) Console.WriteLine($"  {n}/{files.Count} recordings, {rows.Count} calls");
+            if (n % 20 == 0)
+            {
+                Console.WriteLine($"  {n}/{files.Count} recordings, {rows.Count} calls");
+            }
         }
     }));
 
     await using (var details = new StreamWriter(detailsPath))
-        foreach (var r in rows.OrderBy(r => r.File).ThenBy(r => r.Index)) details.WriteLine(JsonSerializer.Serialize(r));
+    {
+        foreach (var r in rows.OrderBy(r => r.File).ThenBy(r => r.Index))
+        {
+            details.WriteLine(JsonSerializer.Serialize(r));
+        }
+    }
+
     File.WriteAllText(reportPath, Summarize(rows.ToList(), changed.ToList(), files.Count, opts.Packages));
     Console.WriteLine($"{rows.Count} calls from {files.Count} recordings -> {reportPath}");
     return 0;
@@ -175,14 +226,36 @@ static Row Classify(string source, string file, int index, string command, Shell
     var bothMissing = tMissing.Intersect(lMissing).ToList();
     string kind, key;
     bool stdoutSame = Same(t.Stdout, l.Stdout), stderrSame = Same(t.Stderr, l.Stderr);
-    if (stdoutSame && stderrSame && t.ExitCode == l.ExitCode) (kind, key) = ("match", word);
-    else if (tMissing.Except(lMissing).FirstOrDefault() is { } missing) (kind, key) = ("missing command", missing);
+    if (stdoutSame && stderrSame && t.ExitCode == l.ExitCode)
+    {
+        (kind, key) = ("match", word);
+    }
+    else if (tMissing.Except(lMissing).FirstOrDefault() is { } missing)
+    {
+        (kind, key) = ("missing command", missing);
+    }
     else if (BadOption().Match(t.Stderr) is { Success: true } opt && !BadOption().IsMatch(l.Stderr))
+    {
         (kind, key) = ("unsupported option", opt.Groups[1].Value + " " + OptionName(opt.Value));
-    else if (t.ExitCode != l.ExitCode) (kind, key) = ("wrong exit code", word);
-    else if (!stdoutSame) (kind, key) = ("wrong output", word);
-    else (kind, key) = ("different error message", word);
-    if (l.ExitCode == 124) kind = kind == "match" ? kind : "real bash timed out";
+    }
+    else if (t.ExitCode != l.ExitCode)
+    {
+        (kind, key) = ("wrong exit code", word);
+    }
+    else if (!stdoutSame)
+    {
+        (kind, key) = ("wrong output", word);
+    }
+    else
+    {
+        (kind, key) = ("different error message", word);
+    }
+
+    if (l.ExitCode == 124)
+    {
+        kind = kind == "match" ? kind : "real bash timed out";
+    }
+
     return new Row(source, file, index, command, kind, key, bothMissing, t.ExitCode, l.ExitCode, Clip(t.Stdout), Clip(l.Stdout), Clip(t.Stderr), Clip(l.Stderr));
 }
 
@@ -205,7 +278,10 @@ static string FirstWord(string command)
         line = Regex.Replace(line, @"^[A-Za-z_][A-Za-z0-9_]*=(""[^""]*""|'[^']*'|\S*)\s+(?=\S)", "");
         line = Regex.Replace(line, @"^(sudo|time|nohup|timeout\s+\S+|env)\s+", "");
         line = Regex.Replace(line, @"^[({!]\s*", "");
-        if (line == before) break;
+        if (line == before)
+        {
+            break;
+        }
     }
     var w = Regex.Match(line, @"^[^\s;|&()<>]+").Value;
     return w.Length == 0 ? "(other)" : w.StartsWith("./") ? "./script" : w.Contains('/') && Path.GetFileName(w) is { Length: > 0 } b ? b : w;
@@ -218,14 +294,25 @@ static string Summarize(List<Row> rows, List<(string File, int Index, string Com
     sb.AppendLine($"Replayed {rows.Count} calls from {recordings} recordings on Topwater and on real bash (ubuntu:24.04 + {string.Join(' ', packages)}).\n");
     sb.AppendLine("| source | calls | match | differ |\n|---|---:|---:|---:|");
     foreach (var g in bySource)
+    {
         sb.AppendLine($"| {g.Key} | {g.Count()} | {g.Count(r => r.Kind == "match")} ({100.0 * g.Count(r => r.Kind == "match") / g.Count():0}%) | {g.Count(r => r.Kind != "match")} |");
+    }
+
     sb.AppendLine($"| **all** | {rows.Count} | {rows.Count(r => r.Kind == "match")} ({100.0 * rows.Count(r => r.Kind == "match") / Math.Max(1, rows.Count):0}%) | {rows.Count(r => r.Kind != "match")} |\n");
     sb.AppendLine("| kind | calls |\n|---|---:|");
-    foreach (var g in rows.Where(r => r.Kind != "match").GroupBy(r => r.Kind).OrderByDescending(g => g.Count())) sb.AppendLine($"| {g.Key} | {g.Count()} |");
+    foreach (var g in rows.Where(r => r.Kind != "match").GroupBy(r => r.Kind).OrderByDescending(g => g.Count()))
+    {
+        sb.AppendLine($"| {g.Key} | {g.Count()} |");
+    }
+
     foreach (var kind in new[] { "missing command", "unsupported option", "wrong exit code", "wrong output", "different error message", "real bash timed out" })
     {
         var groups = rows.Where(r => r.Kind == kind).GroupBy(r => r.Key).OrderByDescending(g => g.Count()).ThenBy(g => g.Key).Take(40).ToList();
-        if (groups.Count == 0) continue;
+        if (groups.Count == 0)
+        {
+            continue;
+        }
+
         sb.AppendLine($"\n### {kind}\n\n| # | key | calls | recordings | example |\n|---:|---|---:|---:|---|");
         int i = 0;
         foreach (var g in groups)
@@ -236,11 +323,17 @@ static string Summarize(List<Row> rows, List<(string File, int Index, string Com
     }
     var both = rows.SelectMany(r => r.BothMissing).GroupBy(x => x).OrderByDescending(g => g.Count()).Take(25).ToList();
     if (both.Count > 0)
+    {
         sb.AppendLine("\n### not installed on either machine\n\n" + string.Join(", ", both.Select(g => $"`{g.Key}` {g.Count()}")));
+    }
+
     if (changed.Count > 0)
     {
         sb.AppendLine($"\n### saved example runs: calls whose stdout or exit code differ from what the agent saw\n\n{changed.Count} calls (times normalized); first ones:\n");
-        foreach (var c in changed.OrderBy(c => c.File).ThenBy(c => c.Index).Take(15)) sb.AppendLine($"- {c.File} #{c.Index}: `{Cell(c.Command, 100)}`");
+        foreach (var c in changed.OrderBy(c => c.File).ThenBy(c => c.Index).Take(15))
+        {
+            sb.AppendLine($"- {c.File} #{c.Index}: `{Cell(c.Command, 100)}`");
+        }
     }
     return sb.ToString();
 }
@@ -258,7 +351,11 @@ static (string A, string B) FirstDiff(string a, string b)
 {
     var x = Norm(a).Split('\n'); var y = Norm(b).Split('\n');
     int i = 0;
-    while (i < x.Length && i < y.Length && x[i] == y[i]) i++;
+    while (i < x.Length && i < y.Length && x[i] == y[i])
+    {
+        i++;
+    }
+
     return (i < x.Length ? x[i] : "(end)", i < y.Length ? y[i] : "(end)");
 }
 
@@ -268,10 +365,10 @@ static string Cell(string s, int max = 60)
     return s.Length <= max ? s : s[..max] + "…";
 }
 
-record Row(string Source, string File, int Index, string Command, string Kind, string Key, List<string> BothMissing,
+internal record Row(string Source, string File, int Index, string Command, string Kind, string Key, List<string> BothMissing,
     int TopwaterExit, int LinuxExit, string TopwaterStdout, string LinuxStdout, string TopwaterStderr, string LinuxStderr);
 
-partial class Program
+internal partial class Program
 {
     [GeneratedRegex(@"(?m)^(?:bash: )?(?:line \d+: )?([^\s:]+): command not found.*$")]
     internal static partial Regex NotFound();

@@ -3,7 +3,7 @@
   <PropertyGroup>
     <!-- one framework: every test drives a real Chromium, and the source is the same code on both -->
     <TargetFramework>net10.0</TargetFramework>
-    <ImplicitUsings>enable</ImplicitUsings>
+    <ImplicitUsings>disable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>

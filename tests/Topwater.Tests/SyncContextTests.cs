@@ -1,12 +1,17 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
+using System;
 using System.Collections.Concurrent;
+using System.IO;
 using System.IO.Pipelines;
 using System.Runtime.ExceptionServices;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Extensions.AI;
 using Microsoft.SemanticKernel;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
-using Topwater;
 using Topwater.AI;
 using Topwater.Mcp;
 
@@ -19,20 +24,26 @@ namespace Topwater.Tests;
 public class SyncContextTests
 {
     /// <summary>A UI thread: one thread runs everything posted to its context, in order. While it blocks, nothing runs.</summary>
-    sealed class UiContext : SynchronizationContext
+    private sealed class UiContext : SynchronizationContext
     {
-        readonly BlockingCollection<(SendOrPostCallback Callback, object? State)> _queue = new();
+        private readonly BlockingCollection<(SendOrPostCallback Callback, object? State)> _queue = new();
         public override void Post(SendOrPostCallback d, object? state)
         {
-            try { _queue.Add((d, state)); } catch (InvalidOperationException) { } // after the thread ended: dropped, as on a closed window
+            try { this._queue.Add((d, state)); } catch (InvalidOperationException) { } // after the thread ended: dropped, as on a closed window
         }
         public override void Send(SendOrPostCallback d, object? state) => throw new NotSupportedException();
-        public void Pump() { foreach (var (callback, state) in _queue.GetConsumingEnumerable()) callback(state); }
-        public void Complete() => _queue.CompleteAdding();
+        public void Pump()
+        {
+            foreach (var (callback, state) in this._queue.GetConsumingEnumerable())
+            {
+                callback(state);
+            }
+        }
+        public void Complete() => this._queue.CompleteAdding();
     }
 
     /// <summary>Runs <paramref name="body"/> on a fresh UI thread; a hang fails the test instead of the suite.</summary>
-    static void OnUiThread(Action body)
+    private static void OnUiThread(Action body)
     {
         var context = new UiContext();
         Exception? error = null;
@@ -46,19 +57,23 @@ public class SyncContextTests
                 finally { context.Complete(); }
             }, null);
             context.Pump();
-        }) { IsBackground = true };
+        })
+        { IsBackground = true };
         thread.Start();
         Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "the UI thread hung");
-        if (error != null) ExceptionDispatchInfo.Throw(error);
+        if (error != null)
+        {
+            ExceptionDispatchInfo.Throw(error);
+        }
     }
 
     /// <summary>What a UI host writes: block on the task.</summary>
-    static T Block<T>(Task<T> task)
+    private static T Block<T>(Task<T> task)
     {
         Assert.True(task.Wait(TimeSpan.FromSeconds(5)), "deadlock: the task waits for the blocked UI thread");
         return task.Result;
     }
-    static void Block(Task task) => Assert.True(task.Wait(TimeSpan.FromSeconds(5)), "deadlock: the task waits for the blocked UI thread");
+    private static void Block(Task task) => Assert.True(task.Wait(TimeSpan.FromSeconds(5)), "deadlock: the task waits for the blocked UI thread");
 
     [Fact]
     public void RunAsync_with_sleep() => OnUiThread(() =>
@@ -102,7 +117,7 @@ public class SyncContextTests
         Assert.Equal("hi\n", Block(kernel.InvokeAsync("shell", "bash", new() { ["command"] = "sleep 0.05; echo hi" })).ToString());
     });
 
-    static Recording Recorded()
+    private static Recording Recorded()
     {
         var sh = new Shell();
         using var rec = sh.StartRecording();
@@ -135,7 +150,7 @@ public class SyncContextTests
     }
 
     [Fact]
-    public async Task Mcp_mount_and_call()
+    public async Task Mcp_mount_and_callAsync()
     {
         Pipe toServer = new(), toClient = new();
         var server = McpServer.Create(new StreamServerTransport(toServer.Reader.AsStream(), toClient.Writer.AsStream()), new McpServerOptions

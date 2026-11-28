@@ -1,3 +1,9 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -10,15 +16,19 @@ internal sealed class Args
     public readonly Dictionary<char, string> Values = [];
     public readonly List<string> Positional = [];
 
-    public bool Has(char c) => Flags.Contains(c);
-    public string? Value(char c) => Values.GetValueOrDefault(c);
+    public bool Has(char c) => this.Flags.Contains(c);
+    public string? Value(char c) => this.Values.GetValueOrDefault(c);
     public readonly Dictionary<char, List<string>> Every = [];  // each value of a repeated option, in order
-    public IReadOnlyList<string> All(char c) => Every.TryGetValue(c, out var l) ? l : [];
+    public IReadOnlyList<string> All(char c) => this.Every.TryGetValue(c, out var l) ? l : [];
 
-    void Put(char c, string v)
+    private void Put(char c, string v)
     {
-        Values[c] = v;
-        if (!Every.TryGetValue(c, out var l)) Every[c] = l = [];
+        this.Values[c] = v;
+        if (!this.Every.TryGetValue(c, out var l))
+        {
+            this.Every[c] = l = [];
+        }
+
         l.Add(v);
     }
 
@@ -38,9 +48,20 @@ internal sealed class Args
                 var name = a[2..];
                 string? inline = null;
                 if (name.IndexOf('=') is var eq and > 0) { inline = name[(eq + 1)..]; name = name[..eq]; }
-                if (!map.TryGetValue(name, out var c)) throw new UsageException(CommandSpec.Format(CommandSpec.Getopt.UnrecognizedOption, ("option", a)));
-                if (valued.Contains(c)) r.Put(c, inline ?? (i + 1 < args.Count ? args[++i] : throw new UsageException(CommandSpec.Format(CommandSpec.Getopt.MissingLongArgument, ("option", name)))));
-                else r.Flags.Add(c);
+                if (!map.TryGetValue(name, out var c))
+                {
+                    throw new UsageException(CommandSpec.Format(CommandSpec.Getopt.UnrecognizedOption, ("option", a)));
+                }
+
+                if (valued.Contains(c))
+                {
+                    r.Put(c, inline ?? (i + 1 < args.Count ? args[++i] : throw new UsageException(CommandSpec.Format(CommandSpec.Getopt.MissingLongArgument, ("option", name)))));
+                }
+                else
+                {
+                    r.Flags.Add(c);
+                }
+
                 continue;
             }
             if (a.Length < 2 || a[0] != '-') { r.Positional.Add(a); continue; }
@@ -52,7 +73,11 @@ internal sealed class Args
                     r.Put(c, k + 1 < a.Length ? a[(k + 1)..] : i + 1 < args.Count ? args[++i] : throw new UsageException(CommandSpec.Format(CommandSpec.Getopt.MissingShortArgument, ("option", c.ToString()))));
                     break;
                 }
-                if (!flags.Contains(c)) throw new UsageException(CommandSpec.Format(CommandSpec.Getopt.InvalidOption, ("option", c.ToString())));
+                if (!flags.Contains(c))
+                {
+                    throw new UsageException(CommandSpec.Format(CommandSpec.Getopt.InvalidOption, ("option", c.ToString())));
+                }
+
                 r.Flags.Add(c);
             }
         }
@@ -73,8 +98,14 @@ internal sealed class Args
         foreach (var a in args)
         {
             bool isValue = result.Count > 0 && result[^1] is "-n" or "-c" or "--lines" or "--bytes";
-            if (a.Length > 1 && a[0] == '-' && a.Skip(1).All(char.IsDigit) && !isValue) result.AddRange(["-n", a[1..]]);
-            else result.Add(a);
+            if (a.Length > 1 && a[0] == '-' && a.Skip(1).All(char.IsDigit) && !isValue)
+            {
+                result.AddRange(["-n", a[1..]]);
+            }
+            else
+            {
+                result.Add(a);
+            }
         }
         return result;
     }
@@ -105,20 +136,41 @@ internal static partial class Builtins
     /// <summary>`tool --version` / `tool --help` for built-ins, so probing them looks like a real system.</summary>
     internal static bool StandardOption(CommandContext ctx, RegisteredCommand cmd, string arg)
     {
-        if (arg is not ("--version" or "--help") || !CommandSpec.Commands.TryGetValue(cmd.Name, out var spec) || !spec.StandardOptions) return false;
-        if (arg == "--version") ctx.Stdout.WriteLine(spec.Version);
-        else ctx.Stdout.Write(cmd.Usage ?? $"Usage: {cmd.Name} [OPTION]... [ARG]...\n{cmd.Description}.\n");
+        if (arg is not ("--version" or "--help") || !CommandSpec.Commands.TryGetValue(cmd.Name, out var spec) || !spec.StandardOptions)
+        {
+            return false;
+        }
+
+        if (arg == "--version")
+        {
+            ctx.Stdout.WriteLine(spec.Version);
+        }
+        else
+        {
+            ctx.Stdout.Write(cmd.Usage ?? $"Usage: {cmd.Name} [OPTION]... [ARG]...\n{cmd.Description}.\n");
+        }
+
         return true;
     }
 
     internal static List<string> SplitLines(string text)
     {
         var lines = text.Split('\n').ToList();
-        if (lines.Count > 0 && lines[^1] == "") lines.RemoveAt(lines.Count - 1);
+        if (lines.Count > 0 && lines[^1] == "")
+        {
+            lines.RemoveAt(lines.Count - 1);
+        }
+
         return lines;
     }
 
-    internal static void WriteLines(TextWriter w, IEnumerable<string> lines) { foreach (var l in lines) w.Write(l + "\n"); }
+    internal static void WriteLines(TextWriter w, IEnumerable<string> lines)
+    {
+        foreach (var l in lines)
+        {
+            w.Write(l + "\n");
+        }
+    }
 
     /// <summary>Reads each file argument (or stdin when there are none / "-"), reporting missing files to stderr.</summary>
     internal static IEnumerable<(string Name, string Text)> Inputs(CommandContext ctx, IReadOnlyList<string> files, Action onError, bool quiet = false) =>
@@ -128,7 +180,7 @@ internal static partial class Builtins
     internal static IEnumerable<(string Name, byte[] Text)> InputBytes(CommandContext ctx, IReadOnlyList<string> files, Action onError) =>
         Inputs(ctx, files, onError, ctx.Fs.ReadAllBytes, () => ByteText.Encode(ctx.StdinText), false);
 
-    static IEnumerable<(string Name, T Text)> Inputs<T>(CommandContext ctx, IReadOnlyList<string> files, Action onError, Func<string, T> read, Func<T> stdin, bool quiet)
+    private static IEnumerable<(string Name, T Text)> Inputs<T>(CommandContext ctx, IReadOnlyList<string> files, Action onError, Func<string, T> read, Func<T> stdin, bool quiet)
     {
         if (files.Count == 0) { yield return ("(standard input)", stdin()); yield break; }
         foreach (var f in files)
@@ -138,7 +190,11 @@ internal static partial class Builtins
             try { text = read(ctx.ResolvePath(f)); }
             catch (ShellException e)
             {
-                if (!quiet) ctx.Stderr.WriteLine($"{ctx.Name}: {CannotRead(ctx.Name, f, e.Message[(e.Message.LastIndexOf(':') + 2)..])}");
+                if (!quiet)
+                {
+                    ctx.Stderr.WriteLine($"{ctx.Name}: {CannotRead(ctx.Name, f, e.Message[(e.Message.LastIndexOf(':') + 2)..])}");
+                }
+
                 onError();
                 continue;
             }
@@ -169,9 +225,17 @@ internal static partial class Builtins
             // each control character becomes its own $'\t' piece between quoted runs
             var sb = new StringBuilder();
             foreach (var run in Regex.Split(s, @"([\x00-\x1f\x7f])"))
+            {
                 if (run.Length == 1 && (run[0] < 32 || run[0] == 127))
+                {
                     sb.Append("$'\\").Append(run[0] switch { '\t' => "t", '\n' => "n", '\r' => "r", _ => Convert.ToString(run[0], 8).PadLeft(3, '0') }).Append('\'');
-                else if (run.Length > 0) sb.Append(QuoteAlways(run));
+                }
+                else if (run.Length > 0)
+                {
+                    sb.Append(QuoteAlways(run));
+                }
+            }
+
             return sb.ToString();
         }
         return s.Contains('\'') && !s.Any(c => c is '"' or '$' or '`' or '\\' or '!') ? $"\"{s}\"" : "'" + s.Replace("'", "'\\''") + "'";
@@ -188,7 +252,11 @@ internal static partial class Builtins
         path = cmd.Contains('/') ? cmd
             : sh.Environment.ContainsKey("PATH") ? sh.SearchPath(cmd)
             : new[] { "/bin/", "/usr/bin/" }.Select(d => d + cmd).FirstOrDefault(p => ctx.Fs.IsFile(p));
-        if (path == null) return sh.IsAppOnly(cmd) ? null : CommandSpec.Errno.ENOENT;
+        if (path == null)
+        {
+            return sh.IsAppOnly(cmd) ? null : CommandSpec.Errno.ENOENT;
+        }
+
         var abs = ctx.ResolvePath(path);
         return !ctx.Fs.Exists(abs) ? ctx.Fs.WhyMissing(abs) : !ctx.Fs.IsFile(abs) || !ctx.Fs.CanExecute(abs) ? CommandSpec.Errno.EACCES : null;
     }

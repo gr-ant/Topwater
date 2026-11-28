@@ -1,4 +1,9 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
+using System;
+using System.IO;
 using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
 
 namespace Topwater.Replay;
 
@@ -24,9 +29,13 @@ public static class Replay
     public static Task AssertMatches(string path, Action<Shell>? configure = null, ReplayOptions? options = null, [CallerFilePath] string callerFile = "") =>
         OffContext.Run(() => AssertMatchesCoreAsync(path, configure, options, callerFile));
 
-    static async Task AssertMatchesCoreAsync(string path, Action<Shell>? configure, ReplayOptions? options, string callerFile)
+    private static async Task AssertMatchesCoreAsync(string path, Action<Shell>? configure, ReplayOptions? options, string callerFile)
     {
-        if (!Path.IsPathRooted(path) && callerFile.Length > 0) path = Path.Combine(Path.GetDirectoryName(callerFile)!, path);
+        if (!Path.IsPathRooted(path) && callerFile.Length > 0)
+        {
+            path = Path.Combine(Path.GetDirectoryName(callerFile)!, path);
+        }
+
         var recording = Recording.Load(path);
         if (Environment.GetEnvironmentVariable(RerecordVariable) is "1" or "true")
         {
@@ -38,6 +47,8 @@ public static class Replay
         options ??= new ReplayOptions { Normalize = recording.IsDeterministic ? null : ReplayNormalizers.Volatile };
         var report = await recording.ReplayAsync(options, configure);
         if (!report.Matches)
+        {
             throw new ReplayMismatchException(report, $"{Path.GetFileName(path)}: {report}\nIf the change is intended, run the test again with {RerecordVariable}=1 to update the recording.");
+        }
     }
 }

@@ -1,11 +1,20 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
 // What the connectors share (docs/connectors/README.md): one HTTP client with backoff and bounds for a web API, record
 // fields shown as front matter (a SharePoint list item), and names made safe for a file system.
+using System;
+using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Net.Http;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Topwater.Connectors;
 
@@ -42,7 +51,11 @@ internal static partial class ConnectorCommon
     /// <summary>A message template with its {names} filled in.</summary>
     public static string Fill(string template, params (string Name, object Value)[] values)
     {
-        foreach (var (n, v) in values) template = template.Replace("{" + n + "}", Convert.ToString(v, CultureInfo.InvariantCulture));
+        foreach (var (n, v) in values)
+        {
+            template = template.Replace("{" + n + "}", Convert.ToString(v, CultureInfo.InvariantCulture));
+        }
+
         return template;
     }
 
@@ -50,10 +63,10 @@ internal static partial class ConnectorCommon
 
     // ---------- JSON ----------
 
-    static readonly JsonSerializerOptions Relaxed = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+    private static readonly JsonSerializerOptions s_relaxed = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     /// <summary>A value as compact JSON, non-ASCII text kept as it is.</summary>
-    public static string Json(JsonNode? v) => v is null ? "null" : v.ToJsonString(Relaxed);
+    public static string Json(JsonNode? v) => v is null ? "null" : v.ToJsonString(s_relaxed);
 
     /// <summary>Parses JSON text; ok false when it isn't JSON (a JSON null is ok with a null value).</summary>
     public static bool TryParse(string text, out JsonNode? value)
@@ -74,7 +87,11 @@ internal static partial class ConnectorCommon
     public static bool Same(JsonNode? a, JsonNode? b)
     {
         var (ka, kb) = (Kind(a), Kind(b));
-        if (ka != kb) return false;
+        if (ka != kb)
+        {
+            return false;
+        }
+
         switch (ka)
         {
             case JsonValueKind.Null or JsonValueKind.True or JsonValueKind.False: return true;
@@ -107,7 +124,11 @@ internal static partial class ConnectorCommon
             var key = PlainKey().IsMatch(name) && !name.EndsWith(' ') ? name : Json(JsonValue.Create(name));
             sb.Append(key).Append(": ").Append(Json(values[name])).Append('\n');
         }
-        if (!string.IsNullOrEmpty(comment)) sb.Append("# ").Append(comment).Append('\n');
+        if (!string.IsNullOrEmpty(comment))
+        {
+            sb.Append("# ").Append(comment).Append('\n');
+        }
+
         return sb.Append("---\n").ToString();
     }
 
@@ -115,17 +136,33 @@ internal static partial class ConnectorCommon
     /// write instead (plain text, [a, b], true, ~); `#` lines are comments; `name:` followed by `- item` lines is a list.</summary>
     public static (Dictionary<string, JsonNode?>? Values, string Body) SplitFrontMatter(string path, string text)
     {
-        if (!text.StartsWith("---\n", StringComparison.Ordinal)) return (null, text);
+        if (!text.StartsWith("---\n", StringComparison.Ordinal))
+        {
+            return (null, text);
+        }
+
         int end = text.IndexOf("\n---", 3, StringComparison.Ordinal);
-        while (end != -1 && end + 4 < text.Length && text[end + 4] != '\n') end = text.IndexOf("\n---", end + 4, StringComparison.Ordinal);
-        if (end == -1) throw new MountSourceException(Msg("frontMatterOpen", ("path", path)));
+        while (end != -1 && end + 4 < text.Length && text[end + 4] != '\n')
+        {
+            end = text.IndexOf("\n---", end + 4, StringComparison.Ordinal);
+        }
+
+        if (end == -1)
+        {
+            throw new MountSourceException(Msg("frontMatterOpen", ("path", path)));
+        }
+
         var output = new Dictionary<string, JsonNode?>(StringComparer.Ordinal);
         var lines = (end >= 4 ? text[4..end] : "").Split('\n');
         int i = 0;
         while (i < lines.Length)
         {
             var ln = lines[i++];
-            if (ln.Trim().Length == 0 || ln.TrimStart().StartsWith('#')) continue;
+            if (ln.Trim().Length == 0 || ln.TrimStart().StartsWith('#'))
+            {
+                continue;
+            }
+
             string? key = null;
             string rest = "";
             if (ln.StartsWith('"'))
@@ -147,12 +184,19 @@ internal static partial class ConnectorCommon
                 int colon = ln.IndexOf(':');
                 (key, rest) = colon < 0 ? (ln, "") : (ln[..colon], ln[colon..]);
             }
-            if (key is null || !rest.StartsWith(':')) throw new MountSourceException(Msg("frontMatterLine", ("path", path)));
+            if (key is null || !rest.StartsWith(':'))
+            {
+                throw new MountSourceException(Msg("frontMatterLine", ("path", path)));
+            }
+
             var raw = rest[1..].Trim();
             if (raw.Length > 0) { output[key.Trim()] = Scalar(raw); continue; }
             var items = new JsonArray();
             while (i < lines.Length && lines[i].TrimStart().StartsWith("- ", StringComparison.Ordinal))
+            {
                 items.Add(Scalar(lines[i++].TrimStart()[2..].Trim()));
+            }
+
             output[key.Trim()] = items.Count > 0 ? items : null;
         }
         return (output, text[(end + 4)..].TrimStart('\n'));
@@ -160,7 +204,11 @@ internal static partial class ConnectorCommon
 
     public static JsonNode? Scalar(string raw)
     {
-        if (TryParse(raw, out var v)) return v;
+        if (TryParse(raw, out var v))
+        {
+            return v;
+        }
+
         switch (raw)
         {
             case "~" or "Null" or "NULL": return null;
@@ -168,8 +216,15 @@ internal static partial class ConnectorCommon
             case "False" or "FALSE" or "no" or "No": return JsonValue.Create(false);
         }
         if (raw.StartsWith('[') && raw.EndsWith(']'))
+        {
             return new JsonArray([.. raw[1..^1].Split(',').Where(x => x.Trim().Length > 0).Select(x => (JsonNode)JsonValue.Create(x.Trim().Trim('\'', '"'))!)]);
-        if (raw.Length >= 2 && raw[0] == '\'' && raw[^1] == '\'') return JsonValue.Create(raw[1..^1].Replace("''", "'"));
+        }
+
+        if (raw.Length >= 2 && raw[0] == '\'' && raw[^1] == '\'')
+        {
+            return JsonValue.Create(raw[1..^1].Replace("''", "'"));
+        }
+
         return JsonValue.Create(raw);
     }
 
@@ -180,12 +235,28 @@ internal static partial class ConnectorCommon
     public static string SafeName(string? title, string fallback)
     {
         var s = new string([.. (title ?? "").Select(c => c < ' ' || c == '\x7f' ? ' ' : c)]).Replace("/", Slash).Trim();
-        if (s.Length == 0) s = fallback;
-        if (s is "." or "..") s = $"({s})";
+        if (s.Length == 0)
+        {
+            s = fallback;
+        }
+
+        if (s is "." or "..")
+        {
+            s = $"({s})";
+        }
+
         var b = Encoding.UTF8.GetBytes(s);
-        if (b.Length <= NameBytes) return s;
+        if (b.Length <= NameBytes)
+        {
+            return s;
+        }
+
         int n = NameBytes;
-        while (n > 0 && (b[n] & 0xC0) == 0x80) n--; // never cut a character in two
+        while (n > 0 && (b[n] & 0xC0) == 0x80)
+        {
+            n--; // never cut a character in two
+        }
+
         return Encoding.UTF8.GetString(b, 0, n).TrimEnd();
     }
 
@@ -198,7 +269,11 @@ internal static partial class ConnectorCommon
         {
             var (stem, ext) = n.EndsWith(".md", StringComparison.Ordinal) ? (n[..^3], ".md") : (n, "");
             var cand = n;
-            for (int k = 2; seen.Contains(cand); k++) cand = $"{stem} ({k}){ext}";
+            for (int k = 2; seen.Contains(cand); k++)
+            {
+                cand = $"{stem} ({k}){ext}";
+            }
+
             seen.Add(cand);
             output.Add(cand);
         }
@@ -213,8 +288,14 @@ internal static partial class ConnectorCommon
         foreach (var b in Encoding.UTF8.GetBytes(s))
         {
             char c = (char)b;
-            if (b < 0x80 && (char.IsAsciiLetterOrDigit(c) || c is '_' or '.' or '-' or '~' || safe.Contains(c))) sb.Append(c);
-            else sb.Append('%').Append(b.ToString("X2", CultureInfo.InvariantCulture));
+            if (b < 0x80 && (char.IsAsciiLetterOrDigit(c) || c is '_' or '.' or '-' or '~' || safe.Contains(c)))
+            {
+                sb.Append(c);
+            }
+            else
+            {
+                sb.Append('%').Append(b.ToString("X2", CultureInfo.InvariantCulture));
+            }
         }
         return sb.ToString();
     }
@@ -228,14 +309,14 @@ internal static partial class ConnectorCommon
 /// </summary>
 internal sealed class ConnectorApi
 {
-    static readonly HttpMessageHandler Pinned = WebSession.PinnedHandler();
+    private static readonly HttpMessageHandler s_pinned = WebSession.PinnedHandler();
 
-    readonly string _service;
-    readonly Func<CancellationToken, ValueTask<string>> _token;
-    readonly HttpClient _client;
-    readonly TimeSpan _timeout, _interval;
-    readonly object _gate = new();
-    DateTime _next = DateTime.MinValue;
+    private readonly string _service;
+    private readonly Func<CancellationToken, ValueTask<string>> _token;
+    private readonly HttpClient _client;
+    private readonly TimeSpan _timeout, _interval;
+    private readonly object _gate = new();
+    private DateTime _next = DateTime.MinValue;
 
     /// <summary>How the client waits (between tries, for Retry-After, for the rate); tests replace it.</summary>
     internal Func<TimeSpan, CancellationToken, Task> Delay = Task.Delay;
@@ -245,20 +326,28 @@ internal sealed class ConnectorApi
     public ConnectorApi(string service, Func<CancellationToken, ValueTask<string>> token, HttpMessageHandler? handler, TimeSpan timeout, double? rate)
     {
         for (var h = handler; h != null; h = (h as DelegatingHandler)?.InnerHandler)
+        {
             if (h is HttpClientHandler { AllowAutoRedirect: true } or SocketsHttpHandler { AllowAutoRedirect: true })
+            {
                 throw new ArgumentException("the handler follows redirects, which could send the token to another host; set AllowAutoRedirect = false", nameof(handler));
-        _service = service;
-        _token = token ?? throw new ArgumentNullException(nameof(token));
-        _client = new HttpClient(handler ?? Pinned, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan };
-        _timeout = timeout > TimeSpan.Zero ? timeout : TimeSpan.FromSeconds(60);
-        _interval = rate is > 0 ? TimeSpan.FromSeconds(1 / rate.Value) : TimeSpan.Zero;
+            }
+        }
+
+        this._service = service;
+        this._token = token ?? throw new ArgumentNullException(nameof(token));
+        this._client = new HttpClient(handler ?? s_pinned, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan };
+        this._timeout = timeout > TimeSpan.Zero ? timeout : TimeSpan.FromSeconds(60);
+        this._interval = rate is > 0 ? TimeSpan.FromSeconds(1 / rate.Value) : TimeSpan.Zero;
     }
 
-    string M(string key, params (string, object)[] values) => ConnectorCommon.Msg(key, [("service", _service), .. values]);
+    private string M(string key, params (string, object)[] values) => ConnectorCommon.Msg(key, [("service", this._service), .. values]);
 
-    async Task Wait(TimeSpan t, CancellationToken ct)
+    private async Task WaitAsync(TimeSpan t, CancellationToken ct)
     {
-        if (t > TimeSpan.Zero) await Delay(t, ct);
+        if (t > TimeSpan.Zero)
+        {
+            await this.Delay(t, ct);
+        }
     }
 
     /// <summary>One request: (status, headers, body cut at <paramref name="limit"/> + 1 bytes). <paramref name="auth"/> false sends
@@ -269,14 +358,14 @@ internal sealed class ConnectorApi
         for (int attempt = 0; attempt <= ConnectorCommon.MaxRetries; attempt++)
         {
             TimeSpan wait;
-            lock (_gate)
+            lock (this._gate)
             {
-                var now = Now();
-                var start = _next > now ? _next : now;
-                _next = start + _interval;
+                var now = this.Now();
+                var start = this._next > now ? this._next : now;
+                this._next = start + this._interval;
                 wait = start - now;
             }
-            await Wait(wait, ct);
+            await this.WaitAsync(wait, ct);
             bool last = attempt == ConnectorCommon.MaxRetries;
             int status;
             List<KeyValuePair<string, string>> rh;
@@ -284,34 +373,62 @@ internal sealed class ConnectorApi
             try
             {
                 using var req = new HttpRequestMessage(new HttpMethod(method), url);
-                if (body != null) req.Content = new ByteArrayContent(body);
+                if (body != null)
+                {
+                    req.Content = new ByteArrayContent(body);
+                }
+
                 foreach (var (k, v) in headers ?? [])
-                    if (!req.Headers.TryAddWithoutValidation(k, v)) req.Content?.Headers.TryAddWithoutValidation(k, v);
-                if (auth) req.Headers.TryAddWithoutValidation("Authorization", "Bearer " + await _token(ct));
+                {
+                    if (!req.Headers.TryAddWithoutValidation(k, v))
+                    {
+                        req.Content?.Headers.TryAddWithoutValidation(k, v);
+                    }
+                }
+
+                if (auth)
+                {
+                    req.Headers.TryAddWithoutValidation("Authorization", "Bearer " + await this._token(ct));
+                }
+
                 using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                cts.CancelAfter(_timeout);
-                using var resp = await _client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+                cts.CancelAfter(this._timeout);
+                using var resp = await this._client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
                 status = (int)resp.StatusCode;
                 rh = [.. resp.Headers.Concat(resp.Content.Headers).SelectMany(h => h.Value.Select(v => KeyValuePair.Create(h.Key, v)))];
-                raw = await ReadBounded(await resp.Content.ReadAsStreamAsync(cts.Token), limit < long.MaxValue ? limit + 1 : limit, cts.Token);
+                raw = await ReadBoundedAsync(await resp.Content.ReadAsStreamAsync(cts.Token), limit < long.MaxValue ? limit + 1 : limit, cts.Token);
             }
             catch (Exception e) when (!ct.IsCancellationRequested && e is not MountSourceException)
             {
                 if (method == "GET" && !last)
                 {
-                    await Wait(TimeSpan.FromSeconds(Math.Pow(2, attempt)), ct);
+                    await this.WaitAsync(TimeSpan.FromSeconds(Math.Pow(2, attempt)), ct);
                     continue;
                 }
-                throw new MountSourceException(M(method == "GET" ? "noAnswer" : "noAnswerWrite"));
+                throw new MountSourceException(this.M(method == "GET" ? "noAnswer" : "noAnswerWrite"));
             }
             if (status == 429 || status == 503 || (status >= 500 && method == "GET"))
             {
-                if (last) throw new MountSourceException(M("busy", ("status", status), ("tries", ConnectorCommon.MaxRetries + 1)));
+                if (last)
+                {
+                    throw new MountSourceException(this.M("busy", ("status", status), ("tries", ConnectorCommon.MaxRetries + 1)));
+                }
+
                 var after = RetryAfter(rh);
-                if (after > ConnectorCommon.MaxRetryAfter) throw new MountSourceException(M("waitTooLong", ("seconds", (long)after.Value), ("status", status)));
+                if (after > ConnectorCommon.MaxRetryAfter)
+                {
+                    throw new MountSourceException(this.M("waitTooLong", ("seconds", (long)after.Value), ("status", status)));
+                }
+
                 var pause = TimeSpan.FromSeconds(after ?? Math.Pow(2, attempt));
-                lock (_gate) { var until = Now() + pause; if (until > _next) _next = until; } // every request waits, not only this one
-                await Wait(pause, ct);
+                lock (this._gate)
+                {
+                    var until = this.Now() + pause; if (until > this._next)
+                    {
+                        this._next = until;
+                    }
+                } // every request waits, not only this one
+                await this.WaitAsync(pause, ct);
                 continue;
             }
             return (status, rh, raw);
@@ -319,20 +436,29 @@ internal sealed class ConnectorApi
         throw new InvalidOperationException("not reached");
     }
 
-    static async Task<byte[]> ReadBounded(Stream s, long max, CancellationToken ct)
+    private static async Task<byte[]> ReadBoundedAsync(Stream s, long max, CancellationToken ct)
     {
         using var ms = new MemoryStream();
         var buf = new byte[81920];
         int n;
-        while (ms.Length < max && (n = await s.ReadAsync(buf.AsMemory(0, (int)Math.Min(buf.Length, max - ms.Length)), ct)) > 0) ms.Write(buf, 0, n);
+        while (ms.Length < max && (n = await s.ReadAsync(buf.AsMemory(0, (int)Math.Min(buf.Length, max - ms.Length)), ct)) > 0)
+        {
+            ms.Write(buf, 0, n);
+        }
+
         return ms.ToArray();
     }
 
     public static double? RetryAfter(IEnumerable<KeyValuePair<string, string>> headers)
     {
         foreach (var (k, v) in headers)
+        {
             if (k.Equals("Retry-After", StringComparison.OrdinalIgnoreCase))
+            {
                 return double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out var d) && !double.IsNaN(d) ? Math.Max(d, 0) : null;
+            }
+        }
+
         return null;
     }
 
@@ -353,16 +479,24 @@ internal sealed class ConnectorApi
     {
         var hs = new List<KeyValuePair<string, string>> { new("Accept", "application/json") };
         hs.AddRange(headers ?? []);
-        if (body != null) hs.Add(new("Content-Type", "application/json"));
+        if (body != null)
+        {
+            hs.Add(new("Content-Type", "application/json"));
+        }
+
         byte[]? data = body != null ? Encoding.UTF8.GetBytes(body.ToJsonString()) : method is "POST" or "PUT" or "PATCH" ? [] : null; // 411 without a length
-        var (status, _, raw) = await SendAsync(method, url, data, hs, ct);
-        return Answer(status, raw);
+        var (status, _, raw) = await this.SendAsync(method, url, data, hs, ct);
+        return this.Answer(status, raw);
     }
 
     /// <summary>A response body as a JSON object; an error status throws <see cref="ApiError"/>.</summary>
     public JsonObject Answer(int status, byte[] raw)
     {
-        if (raw.Length > ConnectorCommon.MaxResponse) throw new MountSourceException(M("responseTooLarge"));
+        if (raw.Length > ConnectorCommon.MaxResponse)
+        {
+            throw new MountSourceException(this.M("responseTooLarge"));
+        }
+
         JsonNode? answer = null;
         bool ok = raw.Length > 0 && ConnectorCommon.TryParse(Encoding.UTF8.GetString(raw), out answer);
         if (status >= 400)
@@ -370,7 +504,11 @@ internal sealed class ConnectorApi
             var (code, message) = ErrorFields(ok ? answer : null);
             throw new ApiError(status, code, message);
         }
-        if (status == 204 || raw.Length == 0) return [];
-        return answer as JsonObject ?? throw new MountSourceException(M("notJson", ("status", status)));
+        if (status == 204 || raw.Length == 0)
+        {
+            return [];
+        }
+
+        return answer as JsonObject ?? throw new MountSourceException(this.M("notJson", ("status", status)));
     }
 }

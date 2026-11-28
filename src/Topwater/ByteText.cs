@@ -1,3 +1,7 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
+using System;
+using System.Collections.Generic;
 using System.Text;
 
 namespace Topwater;
@@ -9,16 +13,23 @@ namespace Topwater;
 /// </summary>
 internal static class ByteText
 {
-    const char First = '\uDC80', Last = '\uDCFF';
+    private const char First = '\uDC80', Last = '\uDCFF';
 
     public static string Decode(byte[] data)
     {
-        if (System.Text.Unicode.Utf8.IsValid(data)) return Encoding.UTF8.GetString(data);
+        if (System.Text.Unicode.Utf8.IsValid(data))
+        {
+            return Encoding.UTF8.GetString(data);
+        }
+
         var sb = new StringBuilder(data.Length);
         var rest = data.AsSpan();
         while (rest.Length > 0)
         {
-            if (Rune.DecodeFromUtf8(rest, out var rune, out int used) == System.Buffers.OperationStatus.Done) sb.Append(rune.ToString());
+            if (Rune.DecodeFromUtf8(rest, out var rune, out int used) == System.Buffers.OperationStatus.Done)
+            {
+                sb.Append(rune.ToString());
+            }
             else { sb.Append((char)(First + rest[0] - 0x80)); used = 1; } // only bytes >= 0x80 can be invalid
             rest = rest[used..];
         }
@@ -30,16 +41,32 @@ internal static class ByteText
     /// <summary>The bytes <paramref name="text"/> stands for: UTF-8, with escaped bytes restored.</summary>
     public static byte[] Encode(string text)
     {
-        if (!HasEscapes(text)) return Encoding.UTF8.GetBytes(text);
+        if (!HasEscapes(text))
+        {
+            return Encoding.UTF8.GetBytes(text);
+        }
+
         var bytes = new List<byte>(text.Length);
         Span<byte> buf = stackalloc byte[4];
         var rest = text.AsSpan();
         while (rest.Length > 0)
         {
             if (Rune.DecodeFromUtf16(rest, out var rune, out int used) == System.Buffers.OperationStatus.Done)
-                foreach (var b in buf[..rune.EncodeToUtf8(buf)]) bytes.Add(b);
-            else if (rest[0] is >= First and <= Last) bytes.Add((byte)(rest[0] - First + 0x80));
-            else bytes.AddRange([0xEF, 0xBF, 0xBD]); // any other lone surrogate: U+FFFD, as UTF-8 encoding would
+            {
+                foreach (var b in buf[..rune.EncodeToUtf8(buf)])
+                {
+                    bytes.Add(b);
+                }
+            }
+            else if (rest[0] is >= First and <= Last)
+            {
+                bytes.Add((byte)(rest[0] - First + 0x80));
+            }
+            else
+            {
+                bytes.AddRange([0xEF, 0xBF, 0xBD]); // any other lone surrogate: U+FFFD, as UTF-8 encoding would
+            }
+
             rest = rest[used..];
         }
         return [.. bytes];
@@ -70,17 +97,33 @@ internal sealed class EscapedStringConverter : System.Text.Json.Serialization.Js
         for (int i = 0; i < value.Length; i++)
         {
             char c = value[i];
-            if (char.IsHighSurrogate(c) && i + 1 < value.Length && char.IsLowSurrogate(value[i + 1])) sb.Append(c).Append(value[++i]);
-            else if (char.IsSurrogate(c) || c < 0x20 || c == 0x7f) sb.Append($"\\u{(int)c:x4}");
-            else if (c is '"' or '\\') sb.Append('\\').Append(c);
-            else sb.Append(c);
+            if (char.IsHighSurrogate(c) && i + 1 < value.Length && char.IsLowSurrogate(value[i + 1]))
+            {
+                sb.Append(c).Append(value[++i]);
+            }
+            else if (char.IsSurrogate(c) || c < 0x20 || c == 0x7f)
+            {
+                sb.Append($"\\u{(int)c:x4}");
+            }
+            else if (c is '"' or '\\')
+            {
+                sb.Append('\\').Append(c);
+            }
+            else
+            {
+                sb.Append(c);
+            }
         }
         w.WriteRawValue(sb.Append('"').ToString(), skipInputValidation: true);
     }
 
-    static string ReadString(ref System.Text.Json.Utf8JsonReader r)
+    private static string ReadString(ref System.Text.Json.Utf8JsonReader r)
     {
-        if (r.TokenType is not (System.Text.Json.JsonTokenType.String or System.Text.Json.JsonTokenType.PropertyName)) throw new System.Text.Json.JsonException();
+        if (r.TokenType is not (System.Text.Json.JsonTokenType.String or System.Text.Json.JsonTokenType.PropertyName))
+        {
+            throw new System.Text.Json.JsonException();
+        }
+
         try { return r.GetString()!; }
         catch (InvalidOperationException)
         {
@@ -91,9 +134,17 @@ internal sealed class EscapedStringConverter : System.Text.Json.Serialization.Js
             while (i < raw.Length)
             {
                 int j = raw[i..].IndexOf((byte)'\\');
-                if (j < 0) j = raw.Length - i;
+                if (j < 0)
+                {
+                    j = raw.Length - i;
+                }
+
                 sb.Append(Encoding.UTF8.GetString(raw.Slice(i, j)));
-                if ((i += j) >= raw.Length) break;
+                if ((i += j) >= raw.Length)
+                {
+                    break;
+                }
+
                 char e = (char)raw[i + 1];
                 if (e == 'u') { sb.Append((char)Convert.ToInt32(Encoding.ASCII.GetString(raw.Slice(i + 2, 4)), 16)); i += 6; }
                 else { sb.Append(e switch { 'b' => '\b', 'f' => '\f', 'n' => '\n', 'r' => '\r', 't' => '\t', _ => e }); i += 2; }

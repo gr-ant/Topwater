@@ -1,3 +1,5 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
 // Mount a SharePoint site in the machine, staged, and let an agent (or your own bash script) restructure it. Nothing is
 // written to SharePoint until you have seen the change set and pass --apply.
 //
@@ -9,6 +11,10 @@
 // Settings: GRAPH_TENANT_ID, GRAPH_CLIENT_ID and GRAPH_SITE_URL in the environment or ~/.config/topwater/graph.env (one
 // NAME=value a line). The app registration needs "Allow public client flows" and the delegated permissions
 // Files.ReadWrite.All and Sites.ReadWrite.All (docs/connectors/graph.md). You sign in with a device code on each run.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Threading.Tasks;
 using Azure.Core;
 using Azure.Identity;
 using Topwater;
@@ -17,6 +23,7 @@ using Topwater.Connectors;
 string? prompt = null, scriptFile = null;
 bool apply = false;
 for (int i = 0; i < args.Length; i++)
+{
     switch (args[i])
     {
         case "--prompt" when i + 1 < args.Length: prompt = args[++i]; break;
@@ -24,6 +31,7 @@ for (int i = 0; i < args.Length; i++)
         case "--apply": apply = true; break;
         default: Console.Error.WriteLine("usage: GraphMount [--prompt TEXT | --script FILE] [--apply]"); return 2;
     }
+}
 
 var settings = Settings();
 string? Setting(string name) => Environment.GetEnvironmentVariable(name) is { Length: > 0 } v ? v : settings.GetValueOrDefault(name);
@@ -71,7 +79,10 @@ Console.WriteLine($"\n{changes.Count} changes:");
 foreach (var c in changes)
 {
     Console.WriteLine($"  {c.Kind.ToString().ToLowerInvariant(),-6} {c.Path}{(c.To != null ? " -> " + c.To : "")}");
-    if (c.Note is { } note) Console.WriteLine($"         note: {note}");
+    if (c.Note is { } note)
+    {
+        Console.WriteLine($"         note: {note}");
+    }
 }
 if (!apply)
 {
@@ -92,9 +103,18 @@ static Dictionary<string, string> Settings()
 {
     var file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config", "topwater", "graph.env");
     var output = new Dictionary<string, string>();
-    if (!File.Exists(file)) return output;
+    if (!File.Exists(file))
+    {
+        return output;
+    }
+
     foreach (var line in File.ReadAllLines(file))
+    {
         if (line.Split('=', 2) is [var k, var v] && !k.TrimStart().StartsWith('#'))
+        {
             output[k.Trim()] = v.Trim().Trim('"');
+        }
+    }
+
     return output;
 }

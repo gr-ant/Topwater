@@ -1,11 +1,15 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
+using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO.Pipelines;
 using System.Text.Json;
-using System.Text.Json.Nodes;
+using System.Threading;
+using System.Threading.Tasks;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
-using Topwater;
 using Topwater.Mcp;
 
 namespace Topwater.Tests;
@@ -13,7 +17,7 @@ namespace Topwater.Tests;
 /// <summary>Schema-described tools (and MCP servers) exposed as a program with subcommands.</summary>
 public class ToolCommandTests
 {
-    const string Schema = """
+    private const string Schema = """
         {"type":"object","required":["repo"],"properties":{
           "repo":{"type":"string","description":"owner/name"},
           "state":{"type":"string","enum":["open","closed"],"default":"open"},
@@ -24,7 +28,7 @@ public class ToolCommandTests
           "ratio":{"type":["number","null"]}}}
         """;
 
-    static (Shell shell, List<(string tool, string args)> calls) Make()
+    private static (Shell shell, List<(string tool, string args)> calls) Make()
     {
         var calls = new List<(string, string)>();
         var tools = new[]
@@ -42,7 +46,7 @@ public class ToolCommandTests
     }
 
     [Fact]
-    public async Task ListsToolsAndDocumentsEach()
+    public async Task ListsToolsAndDocumentsEachAsync()
     {
         var (sh, _) = Make();
         var help = await sh.RunAsync("gh --help");
@@ -65,7 +69,7 @@ public class ToolCommandTests
     }
 
     [Fact]
-    public async Task ParsesOptionsByType()
+    public async Task ParsesOptionsByTypeAsync()
     {
         var (sh, calls) = Make();
         var r = await sh.RunAsync("""gh list-issues --repo a/b --limit 5 --labels bug --labels "help wanted" --include-drafts --filter '{"x":1}' --ratio=0.5 | jq length""");
@@ -92,7 +96,7 @@ public class ToolCommandTests
     [InlineData("gh list-issues a/b", "unexpected argument 'a/b'")]
     [InlineData("gh list-issues --json '[1]'", "--json must be a JSON object")]
     [InlineData("gh whoami --x 1", "this tool takes no options")]
-    public async Task BadUsageExplainsItselfWithoutCallingTheTool(string command, string message)
+    public async Task BadUsageExplainsItselfWithoutCallingTheToolAsync(string command, string message)
     {
         var (sh, calls) = Make();
         var r = await sh.RunAsync(command);
@@ -102,7 +106,7 @@ public class ToolCommandTests
     }
 
     [Fact]
-    public async Task ToolErrorsGoToStderrWithExitOne()
+    public async Task ToolErrorsGoToStderrWithExitOneAsync()
     {
         var (sh, _) = Make();
         var r = await sh.RunAsync("gh fail || echo handled");
@@ -113,7 +117,7 @@ public class ToolCommandTests
     // ---------- a real MCP server, connected in process ----------
 
     [Fact]
-    public async Task MountsARealMcpServer()
+    public async Task MountsARealMcpServerAsync()
     {
         Pipe toServer = new(), toClient = new();
         var server = McpServer.Create(new StreamServerTransport(toServer.Reader.AsStream(), toClient.Writer.AsStream()), new McpServerOptions

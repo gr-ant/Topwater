@@ -1,4 +1,9 @@
-using Topwater;
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
+using System;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
 
 namespace Topwater.Tests;
 
@@ -6,7 +11,7 @@ namespace Topwater.Tests;
 /// access its target doesn't, and moving or copying through links can't cut a directory off the tree.</summary>
 public class SymlinkTests
 {
-    static async Task<Shell> Looped()
+    private static async Task<Shell> LoopedAsync()
     {
         var sh = new Shell(new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(20) });
         // a link back to its own directory, one to the root, one to itself and a two-link cycle
@@ -30,9 +35,9 @@ public class SymlinkTests
     [InlineData("cat d/a d/self")]
     [InlineData("realpath d/s/up/s/up/s/up/a")]
     [InlineData("cd d/self")]
-    public async Task LoopsEndQuickly(string cmd)
+    public async Task LoopsEndQuicklyAsync(string cmd)
     {
-        var sh = await Looped();
+        var sh = await LoopedAsync();
         var (r, took) = await TestHost.Timed(() => sh.RunAsync("cd /tmp/w; " + cmd));
         Assert.True(took < TimeSpan.FromSeconds(10), $"{cmd} took {took}");
         Assert.DoesNotContain("timed out", r.Stderr);
@@ -52,7 +57,7 @@ public class SymlinkTests
     [InlineData("zip -qr z.zip out")]
     [InlineData("chmod -R u+w out")]
     [InlineData("ls -RL out | wc -l")]
-    public async Task LinkFanOutStopsAtTheTimeLimit(string cmd)
+    public async Task LinkFanOutStopsAtTheTimeLimitAsync(string cmd)
     {
         var sh = new Shell(new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(2) });
         await sh.RunAsync("mkdir -p /tmp/w/out/d0 && cd /tmp/w && echo x > out/d0/f && for i in $(seq 1 30); do mkdir out/d$i; ln -s ../d$((i-1)) out/d$i/a; ln -s ../d$((i-1)) out/d$i/b; done");
@@ -65,7 +70,7 @@ public class SymlinkTests
     [Theory]
     [InlineData("mkdir -p w/a; cd w; ln -s /tmp/w/w a/abs; mkdir a/b")]
     [InlineData("mkdir -p w/a/b; cd w; ln -s /tmp/w/w a/abs")]
-    public async Task CopyingThroughLinksToAParentEnds(string setup)
+    public async Task CopyingThroughLinksToAParentEndsAsync(string setup)
     {
         var sh = new Shell(new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(5) });
         var r = await Task.Run(() => sh.RunAsync($"mkdir -p /tmp/w && cd /tmp/w && {setup}; echo x > a/b/f; ln -s .. a/b/up; ln -s . a/self; ln -s a l; ln -s l l2; cp -rL a zz; echo rc=$?; find zz | wc -l"))
@@ -75,7 +80,7 @@ public class SymlinkTests
     }
 
     [Fact]
-    public async Task ALinkGrantsNothingItsTargetDoesNot()
+    public async Task ALinkGrantsNothingItsTargetDoesNotAsync()
     {
         var sh = new Shell();
         sh.Fs.WriteAllText("/root/secret", "s\n");
@@ -83,13 +88,16 @@ public class SymlinkTests
         var r = await sh.RunAsync("cd /tmp; ln -s /root/secret s; cat s; ln -s /etc/app.conf c; echo x >> c; ln /etc/app.conf h; ln -s /etc e; touch e/new; cat c");
         Assert.Equal("conf\n", r.Stdout);
         foreach (var message in new[] { "cat: s: Permission denied", "c: Permission denied", "ln: failed to create hard link 'h' => '/etc/app.conf': Operation not permitted", "touch: cannot touch 'e/new': Permission denied" })
+        {
             Assert.Contains(message, r.Stderr);
+        }
+
         Assert.Equal("conf\n", sh.Fs.ReadAllText("/etc/app.conf"));
         Assert.False(sh.Fs.Exists("/etc/new"));
     }
 
     [Fact]
-    public async Task NoDirectoryMovesIntoItselfThroughALink()
+    public async Task NoDirectoryMovesIntoItselfThroughALinkAsync()
     {
         var sh = new Shell();
         var r = await sh.RunAsync("cd /tmp && mkdir -p d/sub && ln -s d/sub in && mv d in/; mv d in/x; cp -r d in/; ls -R d | head -5");
@@ -99,7 +107,7 @@ public class SymlinkTests
     }
 
     [Fact]
-    public async Task HardLinksShareOneFileAndItsBytes()
+    public async Task HardLinksShareOneFileAndItsBytesAsync()
     {
         var sh = new Shell(new ShellOptions { MaxFileSystemBytes = 64 << 20 });
         await sh.RunAsync("cd /tmp && printf '%10000s' '' > big");

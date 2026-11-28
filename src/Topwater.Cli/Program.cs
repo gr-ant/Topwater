@@ -1,25 +1,32 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
+using System;
+using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using ModelContextProtocol.Server;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Topwater.Cli;
 
 /// <summary>Where a subcommand reads and writes; <see cref="Terminal"/> is false when stdin is a pipe or file.</summary>
-sealed record Io(TextReader In, TextWriter Out, TextWriter Err, bool Terminal);
+internal sealed record Io(TextReader In, TextWriter Out, TextWriter Err, bool Terminal);
 
 /// <summary>A subcommand. <see cref="Run"/> is null for one that exists in other builds only.</summary>
-sealed record Command(string Usage, string Summary, Func<string[], Io, CancellationToken, Task<int>>? Run, string? Unavailable = null);
+internal sealed record Command(string Usage, string Summary, Func<string[], Io, CancellationToken, Task<int>>? Run, string? Unavailable = null);
 
-static class Program
+internal static class Program
 {
-    static Task<int> Main(string[] args) =>
+    private static Task<int> Main(string[] args) =>
         Cli.RunAsync(args, new Io(Console.In, Console.Out, Console.Error, !Console.IsInputRedirected && !Console.IsOutputRedirected), CancellationToken.None);
 }
 
-static class Cli
+internal static class Cli
 {
     /// <summary>
     /// Every subcommand. A build with more features adds its entries here; the ones with a null handler are listed in
@@ -27,16 +34,16 @@ static class Cli
     /// </summary>
     internal static readonly Dictionary<string, Command> Commands = new(StringComparer.Ordinal)
     {
-        ["shell"] = new("shell [options]", "an interactive shell on the simulated machine (the default)", (a, io, ct) => ShellCommand(a, io, ct)),
-        ["run"] = new("run [options] \"<command>\"", "run one command, print its output, exit with its exit code", RunCommand),
-        ["mcp"] = new("mcp [options]", "serve the machine over stdio as an MCP server with one `bash` tool", McpCommand),
-        ["snapshot"] = new("snapshot save|load|info FILE [options]", "write the machine to FILE, open a shell on FILE, or describe FILE", SnapshotCommand),
+        ["shell"] = new("shell [options]", "an interactive shell on the simulated machine (the default)", (a, io, ct) => ShellCommandAsync(a, io, ct)),
+        ["run"] = new("run [options] \"<command>\"", "run one command, print its output, exit with its exit code", RunCommandAsync),
+        ["mcp"] = new("mcp [options]", "serve the machine over stdio as an MCP server with one `bash` tool", McpCommandAsync),
+        ["snapshot"] = new("snapshot save|load|info FILE [options]", "write the machine to FILE, open a shell on FILE, or describe FILE", SnapshotCommandAsync),
         ["export"] = new("export FILE [options]", "write the machine (and its history, if it has one) to FILE as a .topwater file", ExportCommand),
-        ["import"] = new("import FILE --state STATE", "check FILE and make its machine the --state file", ImportCommand),
-        ["replay"] = new("replay FILE [options]", "re-run a recorded session and report every call that prints something else", ReplayCommand),
+        ["import"] = new("import FILE --state STATE", "check FILE and make its machine the --state file", ImportCommandAsync),
+        ["replay"] = new("replay FILE [options]", "re-run a recorded session and report every call that prints something else", ReplayCommandAsync),
     };
 
-    const string OptionsHelp = """
+    private const string OptionsHelp = """
         Options (every subcommand):
           --state FILE        load the machine from FILE if it exists; save it there after every command and on exit
           --from FILE         start from the snapshot FILE when there is no --state file yet (FILE is never written)
@@ -99,7 +106,11 @@ static class Cli
                 {
                     var v = Value();
                     var at = v.LastIndexOf(':');   // the host side may be C:\...; the machine path has no colon
-                    if (at <= 0 || at == v.Length - 1) throw new CliException($"--import {v}: expected HOST:PATH, e.g. ./proj:/home/agent/proj");
+                    if (at <= 0 || at == v.Length - 1)
+                    {
+                        throw new CliException($"--import {v}: expected HOST:PATH, e.g. ./proj:/home/agent/proj");
+                    }
+
                     o.Imports.Add((v[..at], v[(at + 1)..]));
                     break;
                 }
@@ -107,7 +118,11 @@ static class Cli
                 {
                     var v = Value();
                     var at = v.IndexOf(':');
-                    if (at <= 0 || at == v.Length - 1) throw new CliException($"--export {v}: expected PATH:HOST, e.g. /home/agent/proj:./out");
+                    if (at <= 0 || at == v.Length - 1)
+                    {
+                        throw new CliException($"--export {v}: expected PATH:HOST, e.g. /home/agent/proj:./out");
+                    }
+
                     o.Exports.Add((v[..at], v[(at + 1)..]));
                     break;
                 }
@@ -118,7 +133,11 @@ static class Cli
                     o.DiskMegabytes = long.TryParse(Value(), out var d) && d is > 0 and < 1L << 40 ? d : throw new CliException("--disk takes a number of megabytes");
                     break;
                 default:
-                    if (a.StartsWith('-') && a.Length > 1 && rest.Count == 0 || a.StartsWith("--")) throw new CliException($"unknown option {a} (see topwater --help)");
+                    if (a.StartsWith('-') && a.Length > 1 && rest.Count == 0 || a.StartsWith("--"))
+                    {
+                        throw new CliException($"unknown option {a} (see topwater --help)");
+                    }
+
                     rest.Add(a);
                     break;
             }
@@ -126,21 +145,29 @@ static class Cli
         return (o, rest, help);
     }
 
-    static string Prompt(Shell shell)
+    private static string Prompt(Shell shell)
     {
         var home = shell.Environment.GetValueOrDefault("HOME", "/home/" + shell.Options.User);
         var cwd = shell.Cwd;
-        if (cwd == home || cwd.StartsWith(home + "/")) cwd = "~" + cwd[home.Length..];
+        if (cwd == home || cwd.StartsWith(home + "/"))
+        {
+            cwd = "~" + cwd[home.Length..];
+        }
+
         return $"{shell.Options.User}@{shell.Options.Hostname}:{cwd}$ ";
     }
 
-    static readonly Regex ExitLine = new(@"^\s*exit(\s+(?<code>\d+))?\s*;?\s*$");
+    private static readonly Regex s_exitLine = new(@"^\s*exit(\s+(?<code>\d+))?\s*;?\s*$");
 
-    static async Task<int> ShellCommand(string[] args, Io io, CancellationToken ct, MachineOptions? preset = null)
+    private static async Task<int> ShellCommandAsync(string[] args, Io io, CancellationToken ct, MachineOptions? preset = null)
     {
         var (o, rest, help) = preset is null ? Parse(args) : (preset, [], false);
         if (help) { io.Out.Write(Usage()); return 0; }
-        if (rest.Count > 0) throw new CliException($"unknown command {rest[0]} (see topwater --help)");
+        if (rest.Count > 0)
+        {
+            throw new CliException($"unknown command {rest[0]} (see topwater --help)");
+        }
+
         var machine = Machine.Open(o, io.Err);
         var shell = machine.Shell;
 
@@ -148,7 +175,7 @@ static class Cli
         if (!io.Terminal)
         {
             var script = await io.In.ReadToEndAsync(ct);
-            return await RunAndPrint(machine, script, io, ct);
+            return await RunAndPrintAsync(machine, script, io, ct);
         }
 
         io.Err.WriteLine($"Topwater {McpServerCommand.Version}: a simulated machine; nothing you type reaches this computer. `help` lists the programs, `exit` or Ctrl+D quits.");
@@ -156,9 +183,12 @@ static class Cli
         var exitCode = 0;
         while (editor.ReadLine(Prompt(shell)) is { } line)
         {
-            if (line.Trim().Length == 0) continue;
+            if (line.Trim().Length == 0)
+            {
+                continue;
+            }
             // shortcut: only a bare `exit [n]` ends the session (inside a compound command it ends that command); detect ExitSignal if that matters
-            if (ExitLine.Match(line) is { Success: true } exit) { exitCode = exit.Groups["code"].Success ? int.Parse(exit.Groups["code"].Value) & 255 : 0; break; }
+            if (s_exitLine.Match(line) is { Success: true } exit) { exitCode = exit.Groups["code"].Success ? int.Parse(exit.Groups["code"].Value) & 255 : 0; break; }
 
             using var cancel = CancellationTokenSource.CreateLinkedTokenSource(ct);
             ConsoleCancelEventHandler onCtrlC = (_, e) => { e.Cancel = true; cancel.Cancel(); };
@@ -168,36 +198,60 @@ static class Cli
             try { output = await BashTool.ExecuteAsync(shell, line, cancel.Token); }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { output = "^C\n"; }
             finally { Console.CancelKeyPress -= onCtrlC; }
-            if (output != "(no output)") io.Out.Write(output.EndsWith('\n') ? output : output + "\n");
+            if (output != "(no output)")
+            {
+                io.Out.Write(output.EndsWith('\n') ? output : output + "\n");
+            }
+
             machine.Save();
         }
-        if (!machine.Close() && exitCode == 0) exitCode = 1; // a save or an export that failed
+        if (!machine.Close() && exitCode == 0)
+        {
+            exitCode = 1; // a save or an export that failed
+        }
+
         return exitCode;
     }
 
-    static async Task<int> RunAndPrint(Machine machine, string command, Io io, CancellationToken ct)
+    private static async Task<int> RunAndPrintAsync(Machine machine, string command, Io io, CancellationToken ct)
     {
         var result = await machine.Shell.RunAsync(command, ct);
         io.Out.Write(result.Stdout);
         io.Err.Write(result.Stderr);
-        if (result.Trailer != null) io.Err.WriteLine(result.Trailer);
-        if (!machine.Close() && result.ExitCode == 0) return 1; // a save or an export that failed
+        if (result.Trailer != null)
+        {
+            io.Err.WriteLine(result.Trailer);
+        }
+
+        if (!machine.Close() && result.ExitCode == 0)
+        {
+            return 1; // a save or an export that failed
+        }
+
         return result.ExitCode;
     }
 
-    static async Task<int> RunCommand(string[] args, Io io, CancellationToken ct)
+    private static async Task<int> RunCommandAsync(string[] args, Io io, CancellationToken ct)
     {
         var (o, rest, help) = Parse(args, stopAtCommand: true);
         if (help) { io.Out.Write(Usage()); return 0; }
-        if (rest.Count == 0) throw new CliException("run: missing the command, e.g. topwater run \"ls -la\"");
-        return await RunAndPrint(Machine.Open(o, io.Err), string.Join(' ', rest), io, ct);
+        if (rest.Count == 0)
+        {
+            throw new CliException("run: missing the command, e.g. topwater run \"ls -la\"");
+        }
+
+        return await RunAndPrintAsync(Machine.Open(o, io.Err), string.Join(' ', rest), io, ct);
     }
 
-    static async Task<int> McpCommand(string[] args, Io io, CancellationToken ct)
+    private static async Task<int> McpCommandAsync(string[] args, Io io, CancellationToken ct)
     {
         var (o, rest, help) = Parse(args);
         if (help) { io.Out.Write(Usage()); return 0; }
-        if (rest.Count > 0) throw new CliException($"mcp: unexpected argument {rest[0]}");
+        if (rest.Count > 0)
+        {
+            throw new CliException($"mcp: unexpected argument {rest[0]}");
+        }
+
         var machine = Machine.Open(o, io.Err);
         // stdout carries the protocol, so everything for people goes to stderr (MCP clients show it in their logs)
         io.Err.WriteLine($"topwater mcp {McpServerCommand.Version}: serving one simulated machine over stdio. " +
@@ -219,11 +273,15 @@ static class Cli
         return ok ? 0 : 1;   // a state file or an export that could not be written
     }
 
-    static async Task<int> SnapshotCommand(string[] args, Io io, CancellationToken ct)
+    private static async Task<int> SnapshotCommandAsync(string[] args, Io io, CancellationToken ct)
     {
         var (o, rest, help) = Parse(args);
         if (help) { io.Out.Write(Usage()); return 0; }
-        if (rest is not [var verb, var file]) throw new CliException("snapshot: expected save|load|info FILE");
+        if (rest is not [var verb, var file])
+        {
+            throw new CliException("snapshot: expected save|load|info FILE");
+        }
+
         switch (verb)
         {
             case "save":
@@ -234,10 +292,14 @@ static class Cli
                 return 0;
             }
             case "load":
-                if (!File.Exists(file)) throw new CliException($"snapshot load: {file}: no such file");
+                if (!File.Exists(file))
+                {
+                    throw new CliException($"snapshot load: {file}: no such file");
+                }
+
                 o.From = file;
                 o.State = null;   // a look at the file, never a change to it
-                return await ShellCommand([], io, ct, o);
+                return await ShellCommandAsync([], io, ct, o);
             case "info":
                 io.Out.Write(Describe(file, o.ToShellOptions()));
                 return 0;
@@ -247,7 +309,7 @@ static class Cli
     }
 
     /// <summary>Loads a .topwater file, a snapshot or an older JSON Lines recording as a recording, mapping load errors to <see cref="CliException"/>.</summary>
-    static Recording LoadRecording(string file, ShellOptions limits)
+    private static Recording LoadRecording(string file, ShellOptions limits)
     {
         try { return Recording.Load(file, limits); }
         catch (Exception e) when (e is InvalidDataException or NotSupportedException or IOException or UnauthorizedAccessException)
@@ -257,20 +319,32 @@ static class Cli
     }
 
     /// <summary>The machine a file holds: a .topwater file's manifest, or for an older JSON Lines recording the machine after its last call.</summary>
-    static async Task<ShellSnapshot> MachineOf(string file, ShellOptions limits, CancellationToken ct)
+    private static async Task<ShellSnapshot> MachineOfAsync(string file, ShellOptions limits, CancellationToken ct)
     {
         var recording = LoadRecording(file, limits);
-        if (recording.Calls.Count == 0) return recording.Start;
-        if (recording.Calls[^1].SnapshotAfter is { } end) return end;
+        if (recording.Calls.Count == 0)
+        {
+            return recording.Start;
+        }
+
+        if (recording.Calls[^1].SnapshotAfter is { } end)
+        {
+            return end;
+        }
+
         return (await recording.ShellAtAsync(recording.Calls.Count - 1, cancellationToken: ct)).Snapshot();
     }
 
-    static void Write(string path, Action<Stream> save)
+    private static void Write(string path, Action<Stream> save)
     {
         var temp = path + ".tmp";
         try
         {
-            using (var file = File.Create(temp)) save(file);
+            using (var file = File.Create(temp))
+            {
+                save(file);
+            }
+
             File.Move(temp, path, overwrite: true);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new CliException($"{path}: {e.Message}"); }
@@ -281,16 +355,23 @@ static class Cli
         }
     }
 
-    static Task<int> ExportCommand(string[] args, Io io, CancellationToken ct)
+    private static Task<int> ExportCommand(string[] args, Io io, CancellationToken ct)
     {
         var (o, rest, help) = Parse(args);
         if (help) { io.Out.Write(Usage()); return Task.FromResult(0); }
-        if (rest is not [var file]) throw new CliException("export: expected one FILE, e.g. topwater export --state machine.topwater copy.topwater");
+        if (rest is not [var file])
+        {
+            throw new CliException("export: expected one FILE, e.g. topwater export --state machine.topwater copy.topwater");
+        }
         // a source with history keeps it, which also turns an older .jsonl recording into a .topwater file
         var source = o.State is { } s && File.Exists(s) ? s : o.From;
         if (source != null && LoadRecording(source, o.ToShellOptions()) is { Calls.Count: > 0 } recording)
         {
-            if (o.Imports.Count + o.Exports.Count > 0) throw new CliException($"export: {source} has history, which is written as it is; --import and --export don't apply");
+            if (o.Imports.Count + o.Exports.Count > 0)
+            {
+                throw new CliException($"export: {source} has history, which is written as it is; --import and --export don't apply");
+            }
+
             Write(file, recording.Save);
             io.Out.WriteLine($"exported {file} ({recording.Calls.Count} calls)");
             return Task.FromResult(0);
@@ -301,28 +382,51 @@ static class Cli
         return Task.FromResult(0);
     }
 
-    static async Task<int> ImportCommand(string[] args, Io io, CancellationToken ct)
+    private static async Task<int> ImportCommandAsync(string[] args, Io io, CancellationToken ct)
     {
         var (o, rest, help) = Parse(args);
         if (help) { io.Out.Write(Usage()); return 0; }
-        if (rest is not [var file]) throw new CliException("import: expected one FILE, e.g. topwater import run.topwater --state machine.topwater");
-        if (o.State is not { } state) throw new CliException("import: --state STATE is required: the file to write the machine to");
-        if (o.From != null || o.Imports.Count + o.Exports.Count > 0) throw new CliException("import: only --state, --timeout and --disk apply");
+        if (rest is not [var file])
+        {
+            throw new CliException("import: expected one FILE, e.g. topwater import run.topwater --state machine.topwater");
+        }
+
+        if (o.State is not { } state)
+        {
+            throw new CliException("import: --state STATE is required: the file to write the machine to");
+        }
+
+        if (o.From != null || o.Imports.Count + o.Exports.Count > 0)
+        {
+            throw new CliException("import: only --state, --timeout and --disk apply");
+        }
+
         Machine.RefuseHistory(state, o.ToShellOptions());
-        var snapshot = await MachineOf(file, o.ToShellOptions(), ct);
+        var snapshot = await MachineOfAsync(file, o.ToShellOptions(), ct);
         Write(state, snapshot.Save);
         io.Out.WriteLine($"imported {file} into {state}");
         return 0;
     }
 
-    static async Task<int> ReplayCommand(string[] args, Io io, CancellationToken ct)
+    private static async Task<int> ReplayCommandAsync(string[] args, Io io, CancellationToken ct)
     {
         var (o, rest, help) = Parse(args);
         if (help) { io.Out.Write(Usage()); return 0; }
-        if (rest is not [var file]) throw new CliException("replay: expected one FILE, e.g. topwater replay run.topwater");
-        if (o.State != null || o.From != null || o.Imports.Count + o.Exports.Count > 0) throw new CliException("replay: only --timeout and --disk apply");
+        if (rest is not [var file])
+        {
+            throw new CliException("replay: expected one FILE, e.g. topwater replay run.topwater");
+        }
+
+        if (o.State != null || o.From != null || o.Imports.Count + o.Exports.Count > 0)
+        {
+            throw new CliException("replay: only --timeout and --disk apply");
+        }
+
         var recording = LoadRecording(file, o.ToShellOptions());
-        if (recording.Calls.Count == 0) throw new CliException($"replay: {file} holds a machine but no recorded calls");
+        if (recording.Calls.Count == 0)
+        {
+            throw new CliException($"replay: {file} holds a machine but no recorded calls");
+        }
         // a deterministic run must match exactly; another differs in times and random names, which are normalised away
         var report = await recording.ReplayAsync(new ReplayOptions { Normalize = recording.IsDeterministic ? null : ReplayNormalizers.Volatile }, cancellationToken: ct);
         io.Out.Write(report.ToString());

@@ -1,5 +1,11 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
+using System;
+using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 
 namespace Topwater;
 
@@ -7,141 +13,190 @@ namespace Topwater;
 internal sealed class Find
 {
     /// <param name="Follow">Whether tests see what a symbolic link leads to (-L, or -H for a starting point) rather than the link.</param>
-    sealed record Entry(string Abs, string Name, string Display, int Depth, string Start, bool Follow);
-    sealed class QuitSignal : Exception;
-    delegate Task<bool> Pred(Entry e);
+    private sealed record Entry(string Abs, string Name, string Display, int Depth, string Start, bool Follow);
+    private sealed class QuitSignal : Exception;
+    private delegate Task<bool> Pred(Entry e);
 
-    readonly CommandContext _ctx;
-    List<string> _args = [];
-    int _p, _maxDepth = int.MaxValue, _minDepth;
-    bool _hasAction, _prune;
-    readonly List<string> _deletes = [];
-    readonly List<(List<string> Cmd, List<string> Paths)> _batches = [];
+    private readonly CommandContext _ctx;
+    private List<string> _args = [];
+    private int _p, _maxDepth = int.MaxValue, _minDepth;
+    private bool _hasAction, _prune;
+    private readonly List<string> _deletes = [];
+    private readonly List<(List<string> Cmd, List<string> Paths)> _batches = [];
 
-    Find(CommandContext ctx) => _ctx = ctx;
+    private Find(CommandContext ctx) => this._ctx = ctx;
 
-    public static Task<int> RunAsync(CommandContext ctx) => new Find(ctx).Run();
+    public static Task<int> RunAsync(CommandContext ctx) => new Find(ctx).RunCoreAsync();
 
-    async Task<int> Run()
+    private async Task<int> RunCoreAsync()
     {
         // -version (or --version) anywhere in the expression: print the version, run nothing
-        if (_ctx.Args.Any(x => x is "-version" or "--version")) { _ctx.Stdout.WriteLine(CommandSpec.Of("find").Version); return 0; }
+        if (this._ctx.Args.Any(x => x is "-version" or "--version")) { this._ctx.Stdout.WriteLine(CommandSpec.Of("find").Version); return 0; }
         // -P (the default) never follows symbolic links, -H only those named as starting points, -L all of them
-        var options = _ctx.Args.TakeWhile(x => x is "-P" or "-H" or "-L").ToList();
+        var options = this._ctx.Args.TakeWhile(x => x is "-P" or "-H" or "-L").ToList();
         char mode = options.LastOrDefault("-P")[1];
-        var starts = _ctx.Args.Skip(options.Count).TakeWhile(x => !x.StartsWith('-') && x != "!" && x != "(").ToList();
-        _args = _ctx.Args.Skip(options.Count + starts.Count).ToList();
-        if (starts.Count == 0) starts.Add(".");
-        Pred expr = _args.Count == 0 ? _ => Task.FromResult(true) : ParseOr();
-        if (_p < _args.Count) throw new ShellException(CommandSpec.Message("find", "unexpected", ("token", _args[_p])));
+        var starts = this._ctx.Args.Skip(options.Count).TakeWhile(x => !x.StartsWith('-') && x != "!" && x != "(").ToList();
+        this._args = this._ctx.Args.Skip(options.Count + starts.Count).ToList();
+        if (starts.Count == 0)
+        {
+            starts.Add(".");
+        }
+
+        Pred expr = this._args.Count == 0 ? _ => Task.FromResult(true) : this.ParseOr();
+        if (this._p < this._args.Count)
+        {
+            throw new ShellException(CommandSpec.Message("find", "unexpected", ("token", this._args[this._p])));
+        }
 
         int code = 0;
-        var fs = _ctx.Fs;
+        var fs = this._ctx.Fs;
         var above = new List<(string Real, string Display)>(); // directories being walked, so -L stops at a link back up
         async Task Walk(string abs, string display, int depth, string start, bool follow)
         {
-            _ctx.CancellationToken.ThrowIfCancellationRequested(); // -L can make the walk far bigger than the tree: the call's time limit
-            _prune = false;
+            this._ctx.CancellationToken.ThrowIfCancellationRequested(); // -L can make the walk far bigger than the tree: the call's time limit
+            this._prune = false;
             bool dir = fs.IsDirectory(abs, follow);
             var real = dir && follow ? fs.RealPath(abs, out _) ?? abs : abs;
             if (dir && follow && above.FirstOrDefault(a => a.Real == real) is { Display: { } loop })
             {
-                _ctx.Stderr.WriteLine("find: " + CommandSpec.Message("find", "loop", ("dir", display), ("loop", loop)));
+                this._ctx.Stderr.WriteLine("find: " + CommandSpec.Message("find", "loop", ("dir", display), ("loop", loop)));
                 code = 1;
                 return;
             }
-            if (depth >= _minDepth && await expr(new Entry(abs, VirtualFileSystem.GetName(abs), display, depth, start, follow)) && !_hasAction)
-                _ctx.Stdout.WriteLine(display);
-            if (_prune || depth >= _maxDepth || !dir) return;
+            if (depth >= this._minDepth && await expr(new Entry(abs, VirtualFileSystem.GetName(abs), display, depth, start, follow)) && !this._hasAction)
+            {
+                this._ctx.Stdout.WriteLine(display);
+            }
+
+            if (this._prune || depth >= this._maxDepth || !dir)
+            {
+                return;
+            }
+
             IReadOnlyList<string> names;
             try { names = fs.List(abs); }
-            catch (ShellException) { _ctx.Stderr.WriteLine("find: " + CommandSpec.Message("find", "cannotRead", ("file", display), ("errno", "Permission denied"))); code = 1; return; }
+            catch (ShellException) { this._ctx.Stderr.WriteLine("find: " + CommandSpec.Message("find", "cannotRead", ("file", display), ("errno", "Permission denied"))); code = 1; return; }
             above.Add((real, display));
             foreach (var name in names)
+            {
                 await Walk(VirtualFileSystem.Normalize(abs, name), display.EndsWith('/') ? display + name : display + "/" + name, depth + 1, start, mode == 'L');
+            }
+
             above.RemoveAt(above.Count - 1);
         }
         try
         {
             foreach (var s in starts)
             {
-                var abs = _ctx.ResolvePath(s);
+                var abs = this._ctx.ResolvePath(s);
                 bool follow = mode != 'P' || s.EndsWith('/');
-                if (!fs.Exists(abs, follow) && !fs.Exists(abs, follow: false)) { _ctx.Stderr.WriteLine("find: " + CommandSpec.Message("find", "cannotRead", ("file", s), ("errno", fs.WhyMissing(abs, follow)))); code = 1; continue; }
+                if (!fs.Exists(abs, follow) && !fs.Exists(abs, follow: false)) { this._ctx.Stderr.WriteLine("find: " + CommandSpec.Message("find", "cannotRead", ("file", s), ("errno", fs.WhyMissing(abs, follow)))); code = 1; continue; }
                 await Walk(abs, s, 0, s, follow);
             }
         }
         catch (QuitSignal) { }
-        foreach (var (cmd, paths) in _batches)
-            if (paths.Count > 0 && await _ctx.InvokeAsync(cmd.SelectMany(x => x == "{}" ? paths : [x]).ToList()) != 0) code = 1;
-        foreach (var path in _deletes.OrderByDescending(p => p.Length))
-            if (_ctx.Fs.Exists(path, follow: false)) _ctx.Fs.Delete(path, recursive: true);
+        foreach (var (cmd, paths) in this._batches)
+        {
+            if (paths.Count > 0 && await this._ctx.InvokeAsync(cmd.SelectMany(x => x == "{}" ? paths : [x]).ToList()) != 0)
+            {
+                code = 1;
+            }
+        }
+
+        foreach (var path in this._deletes.OrderByDescending(p => p.Length))
+        {
+            if (this._ctx.Fs.Exists(path, follow: false))
+            {
+                this._ctx.Fs.Delete(path, recursive: true);
+            }
+        }
+
         return code;
     }
 
-    bool Is(string s) => _p < _args.Count && _args[_p] == s;
+    private bool Is(string s) => this._p < this._args.Count && this._args[this._p] == s;
 
     // a chain of -o or -a is one list, and !s are counted: nested closures, as deep as the chain is long, overflowed the stack
-    Pred ParseOr()
+    private Pred ParseOr()
     {
-        var parts = new List<Pred> { ParseAnd() };
-        while (Is("-o") || Is("-or"))
+        var parts = new List<Pred> { this.ParseAnd() };
+        while (this.Is("-o") || this.Is("-or"))
         {
-            if (++_p >= _args.Count) throw new ShellException(CommandSpec.Message("find", "expectedExpression", ("token", _args[_p - 1])));
-            parts.Add(ParseAnd());
+            if (++this._p >= this._args.Count)
+            {
+                throw new ShellException(CommandSpec.Message("find", "expectedExpression", ("token", this._args[this._p - 1])));
+            }
+
+            parts.Add(this.ParseAnd());
         }
-        if (parts.Count == 1) return parts[0];
-        return async e => { Shell.CheckStack(); foreach (var p in parts) if (await p(e)) return true; return false; };
+        if (parts.Count == 1)
+        {
+            return parts[0];
+        }
+
+        return async e => { Shell.CheckStack(); foreach (var p in parts) { if (await p(e)) { return true; } } return false; };
     }
 
-    Pred ParseAnd()
+    private Pred ParseAnd()
     {
-        var parts = new List<Pred> { ParseNot() };
-        while (_p < _args.Count && !Is("-o") && !Is("-or") && !Is(")"))
+        var parts = new List<Pred> { this.ParseNot() };
+        while (this._p < this._args.Count && !this.Is("-o") && !this.Is("-or") && !this.Is(")"))
         {
-            if ((Is("-a") || Is("-and")) && ++_p >= _args.Count) throw new ShellException(CommandSpec.Message("find", "expectedExpression", ("token", _args[_p - 1])));
-            parts.Add(ParseNot());
+            if ((this.Is("-a") || this.Is("-and")) && ++this._p >= this._args.Count)
+            {
+                throw new ShellException(CommandSpec.Message("find", "expectedExpression", ("token", this._args[this._p - 1])));
+            }
+
+            parts.Add(this.ParseNot());
         }
-        if (parts.Count == 1) return parts[0];
-        return async e => { Shell.CheckStack(); foreach (var p in parts) if (!await p(e)) return false; return true; };
+        if (parts.Count == 1)
+        {
+            return parts[0];
+        }
+
+        return async e => { Shell.CheckStack(); foreach (var p in parts) { if (!await p(e)) { return false; } } return true; };
     }
 
-    Pred ParseNot()
+    private Pred ParseNot()
     {
         Shell.CheckStack();
         bool negate = false;
-        while (Is("!") || Is("-not")) { _p++; negate = !negate; }
-        if (negate) { var inner = ParseNot(); return async e => !await inner(e); }
-        if (Is("("))
+        while (this.Is("!") || this.Is("-not")) { this._p++; negate = !negate; }
+        if (negate) { var inner = this.ParseNot(); return async e => !await inner(e); }
+        if (this.Is("("))
         {
-            _p++;
-            var inner = ParseOr();
-            if (!Is(")")) throw new ShellException(CommandSpec.Message("find", "expectedParen"));
-            _p++;
+            this._p++;
+            var inner = this.ParseOr();
+            if (!this.Is(")"))
+            {
+                throw new ShellException(CommandSpec.Message("find", "expectedParen"));
+            }
+
+            this._p++;
             return inner;
         }
-        return Primary();
+        return this.Primary();
     }
 
-    static Task<bool> T(bool b) => Task.FromResult(b);
+    private static Task<bool> T(bool b) => Task.FromResult(b);
 
-    static readonly Dictionary<char, string> TimeFormats = new()
+    private static readonly Dictionary<char, string> s_timeFormats = new()
     {
         ['Y'] = "yyyy", ['m'] = "MM", ['d'] = "dd", ['H'] = "HH", ['M'] = "mm", ['S'] = "ss'.0000000000'", ['T'] = "HH:mm:ss'.0000000000'",
         ['F'] = "yyyy-MM-dd", ['+'] = "yyyy-MM-dd'+'HH:mm:ss'.0000000000'", ['a'] = "ddd", ['b'] = "MMM", ['y'] = "yy", ['D'] = "MM/dd/yy", ['R'] = "HH:mm",
     };
 
     /// <summary>The entry's status: what a link leads to when following, unless it leads nowhere (then the link, as find -L does).</summary>
-    FileStat Stat(Entry e) => _ctx.Fs.Stat(e.Abs, e.Follow && _ctx.Fs.Exists(e.Abs));
+    private FileStat Stat(Entry e) => this._ctx.Fs.Stat(e.Abs, e.Follow && this._ctx.Fs.Exists(e.Abs));
 
-    static char Type(FileStat st) => st.IsSymlink ? 'l' : st.IsDirectory ? 'd' : 'f';
+    private static char Type(FileStat st) => st.IsSymlink ? 'l' : st.IsDirectory ? 'd' : 'f';
 
-    static readonly Regex PrintfSpec = new(@"\G%([-+ #0]*)(\d*)(?:\.(\d+))?");
+    private static readonly Regex s_printfSpec = new(@"\G%([-+ #0]*)(\d*)(?:\.(\d+))?");
 
     /// <summary>find -printf: %p %f %h %P %s %d %y %m %M %u %g %k %t %T@ %Tk ... with optional width, plus \n \t \0 escapes.</summary>
-    string Printf(string fmt, Entry e)
+    private string Printf(string fmt, Entry e)
     {
-        var st = Stat(e);
+        var st = this.Stat(e);
         var inv = CultureInfo.InvariantCulture;
         var sb = new System.Text.StringBuilder();
         int i = 0, n = fmt.Length;
@@ -155,7 +210,7 @@ internal sealed class Find
                 continue;
             }
             if (c != '%' || i + 1 >= n) { sb.Append(c); i++; continue; }
-            var m = PrintfSpec.Match(fmt, i);
+            var m = s_printfSpec.Match(fmt, i);
             int j = i + m.Length;
             if (j >= n) { sb.Append(fmt[i..]); break; }
             char d = fmt[j++];
@@ -166,9 +221,12 @@ internal sealed class Find
                 char k = j < n ? fmt[j] : '\0';
                 j++;
                 value = k == '@' ? (new DateTimeOffset(st.Modified).ToUnixTimeMilliseconds() / 1000.0).ToString("F10", inv)
-                    : TimeFormats.TryGetValue(k, out var tf) ? st.Modified.ToString(tf, inv) : "%" + d + k;
+                    : s_timeFormats.TryGetValue(k, out var tf) ? st.Modified.ToString(tf, inv) : "%" + d + k;
             }
-            else if (d == 't') value = st.Modified.ToString("ddd MMM dd HH:mm:ss'.0000000000' yyyy", inv);
+            else if (d == 't')
+            {
+                value = st.Modified.ToString("ddd MMM dd HH:mm:ss'.0000000000' yyyy", inv);
+            }
             else
             {
                 var trimmed = e.Display.TrimEnd('/');
@@ -183,7 +241,7 @@ internal sealed class Find
                     's' => st.Size.ToString(inv),
                     'd' => e.Depth.ToString(inv),
                     'y' => Type(st).ToString(),
-                    'Y' => Type(Stat(e with { Follow = true })).ToString(),
+                    'Y' => Type(this.Stat(e with { Follow = true })).ToString(),
                     'l' => st.LinkTarget ?? "",
                     'm' => Convert.ToString(st.Mode & 0xFFF, 8),
                     'M' => VirtualFileSystem.FormatMode(st),
@@ -201,21 +259,21 @@ internal sealed class Find
         return sb.ToString();
     }
 
-    Pred Primary()
+    private Pred Primary()
     {
-        var tok = _args[_p++];
-        string Arg() => _p < _args.Count ? _args[_p++] : throw new ShellException(CommandSpec.Message("find", "missingArgument", ("predicate", tok)));
-        var fs = _ctx.Fs;
+        var tok = this._args[this._p++];
+        string Arg() => this._p < this._args.Count ? this._args[this._p++] : throw new ShellException(CommandSpec.Message("find", "missingArgument", ("predicate", tok)));
+        var fs = this._ctx.Fs;
         switch (tok)
         {
             case "-name" or "-iname":
             {
-                var re = _ctx.Shell.Timed(Glob.ToRegex(Arg(), ignoreCase: tok == "-iname"));
+                var re = this._ctx.Shell.Timed(Glob.ToRegex(Arg(), ignoreCase: tok == "-iname"));
                 return e => T(re.IsMatch(e.Name));
             }
             case "-path" or "-ipath" or "-wholename":
             {
-                var re = _ctx.Shell.Timed(Glob.ToRegex(Arg(), ignoreCase: tok == "-ipath", slashes: true));
+                var re = this._ctx.Shell.Timed(Glob.ToRegex(Arg(), ignoreCase: tok == "-ipath", slashes: true));
                 return e => T(re.IsMatch(e.Display));
             }
             case "-regex":
@@ -226,88 +284,126 @@ internal sealed class Find
             case "-type" or "-xtype":
             {
                 var t = Arg();
-                if (t is not ("f" or "d" or "l")) throw new ShellException(CommandSpec.Message("find", "unknownType", ("predicate", tok), ("value", t)));
+                if (t is not ("f" or "d" or "l"))
+                {
+                    throw new ShellException(CommandSpec.Message("find", "unknownType", ("predicate", tok), ("value", t)));
+                }
                 // -xtype: the other view of a link (what it leads to under -P, the link itself under -L)
-                return e => T(Type(Stat(tok == "-type" ? e : e with { Follow = !e.Follow })) == t[0]);
+                return e => T(Type(this.Stat(tok == "-type" ? e : e with { Follow = !e.Follow })) == t[0]);
             }
-            case "-maxdepth": _maxDepth = int.Parse(Arg()); return _ => T(true);
-            case "-mindepth": _minDepth = int.Parse(Arg()); return _ => T(true);
+            case "-maxdepth": this._maxDepth = int.Parse(Arg()); return _ => T(true);
+            case "-mindepth": this._minDepth = int.Parse(Arg()); return _ => T(true);
             case "-mmin" or "-mtime":
             {
                 var spec = Arg();
                 if (!double.TryParse(spec.Length > 0 && spec[0] is '+' or '-' ? spec[1..] : spec, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var n))
+                {
                     throw new ShellException(CommandSpec.Message("find", "invalidArgument", ("value", spec), ("predicate", tok)));
+                }
+
                 double unit = tok == "-mmin" ? 1 : 1440;
                 return e =>
                 {
-                    var age = (fs.Clock() - Stat(e).Modified).TotalMinutes / unit;
+                    var age = (fs.Clock() - this.Stat(e).Modified).TotalMinutes / unit;
                     return T(spec[0] == '-' ? age < n : spec[0] == '+' ? age > n : Math.Floor(age) == n);
                 };
             }
             case "-newer":
             {
                 var reference = Arg();
-                var refAbs = _ctx.ResolvePath(reference);
-                if (!fs.Exists(refAbs)) throw new ShellException(CommandSpec.Message("find", "cannotRead", ("file", reference), ("errno", fs.WhyMissing(refAbs))));
+                var refAbs = this._ctx.ResolvePath(reference);
+                if (!fs.Exists(refAbs))
+                {
+                    throw new ShellException(CommandSpec.Message("find", "cannotRead", ("file", reference), ("errno", fs.WhyMissing(refAbs))));
+                }
+
                 var refTime = fs.Stat(refAbs).Modified;
-                return e => T(Stat(e).Modified > refTime);
+                return e => T(this.Stat(e).Modified > refTime);
             }
             case "-size":
             {
                 var spec = Arg();
                 var m = Regex.Match(spec, @"^([+-]?)(\d+)([cwbkMG]?)$");
-                if (Regex.Match(spec, @"^[+-]?\d+(\D)") is { Success: true } bad && !m.Success) throw new ShellException(CommandSpec.Message("find", "invalidSizeType", ("unit", bad.Groups[1].Value)));
-                if (!m.Success) throw new ShellException(CommandSpec.Message("find", "invalidArgument", ("value", spec), ("predicate", "-size")));
+                if (Regex.Match(spec, @"^[+-]?\d+(\D)") is { Success: true } bad && !m.Success)
+                {
+                    throw new ShellException(CommandSpec.Message("find", "invalidSizeType", ("unit", bad.Groups[1].Value)));
+                }
+
+                if (!m.Success)
+                {
+                    throw new ShellException(CommandSpec.Message("find", "invalidArgument", ("value", spec), ("predicate", "-size")));
+                }
+
                 long unit = m.Groups[3].Value switch { "c" => 1, "w" => 2, "k" => 1024, "M" => 1 << 20, "G" => 1 << 30, _ => 512 };
                 long n = long.Parse(m.Groups[2].Value);
                 return e =>
                 {
-                    if (Stat(e).IsDirectory) return T(false);
-                    long size = (Stat(e).Size + unit - 1) / unit;
+                    if (this.Stat(e).IsDirectory)
+                    {
+                        return T(false);
+                    }
+
+                    long size = (this.Stat(e).Size + unit - 1) / unit;
                     return T(m.Groups[1].Value == "+" ? size > n : m.Groups[1].Value == "-" ? size < n : size == n);
                 };
             }
             case "-links":
             {
                 var spec = Arg();
-                if (!Regex.IsMatch(spec, @"^[+-]?\d+$")) throw new ShellException(CommandSpec.Message("find", "invalidArgument", ("value", spec), ("predicate", "-links")));
+                if (!Regex.IsMatch(spec, @"^[+-]?\d+$"))
+                {
+                    throw new ShellException(CommandSpec.Message("find", "invalidArgument", ("value", spec), ("predicate", "-links")));
+                }
+
                 long n = long.Parse(spec.TrimStart('+', '-'), CultureInfo.InvariantCulture);
-                return e => T(Stat(e).Links is var l && (spec[0] == '+' ? l > n : spec[0] == '-' ? l < n : l == n));
+                return e => T(this.Stat(e).Links is var l && (spec[0] == '+' ? l > n : spec[0] == '-' ? l < n : l == n));
             }
-            case "-empty": return e => T(Stat(e) is var st && st.IsDirectory ? fs.List(e.Abs).Count == 0 : !st.IsSymlink && st.Size == 0);
+            case "-empty": return e => T(this.Stat(e) is var st && st.IsDirectory ? fs.List(e.Abs).Count == 0 : !st.IsSymlink && st.Size == 0);
             case "-true": return _ => T(true);
             case "-false": return _ => T(false);
             case "-print":
-                _hasAction = true;
-                return e => { _ctx.Stdout.WriteLine(e.Display); return T(true); };
+                this._hasAction = true;
+                return e => { this._ctx.Stdout.WriteLine(e.Display); return T(true); };
             case "-print0":
-                _hasAction = true;
-                return e => { _ctx.Stdout.Write(e.Display + "\0"); return T(true); };
+                this._hasAction = true;
+                return e => { this._ctx.Stdout.Write(e.Display + "\0"); return T(true); };
             case "-printf":
             {
-                _hasAction = true;
+                this._hasAction = true;
                 var fmt = Arg();
-                return e => { _ctx.Stdout.Write(Printf(fmt, e)); return T(true); };
+                return e => { this._ctx.Stdout.Write(this.Printf(fmt, e)); return T(true); };
             }
             case "-quit": return _ => throw new QuitSignal();
-            case "-prune": return _ => { _prune = true; return T(true); };
+            case "-prune": return _ => { this._prune = true; return T(true); };
             case "-delete":
-                _hasAction = true;
-                return e => { _deletes.Add(e.Abs); return T(true); };
+                this._hasAction = true;
+                return e => { this._deletes.Add(e.Abs); return T(true); };
             case "-exec" or "-execdir" or "-ok":
             {
-                _hasAction = true;
+                this._hasAction = true;
                 var cmd = new List<string>();
-                while (_p < _args.Count && _args[_p] != ";" && !(_args[_p] == "+" && cmd.Count > 0 && cmd[^1] == "{}")) cmd.Add(_args[_p++]);
-                if (_p >= _args.Count) throw new ShellException(CommandSpec.Message("find", "missingArgument", ("predicate", tok)));
-                if (cmd.Count == 0) throw new ShellException(CommandSpec.Message("find", "invalidArgument", ("value", _args[_p]), ("predicate", tok)));
-                if (_args[_p++] == "+")
+                while (this._p < this._args.Count && this._args[this._p] != ";" && !(this._args[this._p] == "+" && cmd.Count > 0 && cmd[^1] == "{}"))
+                {
+                    cmd.Add(this._args[this._p++]);
+                }
+
+                if (this._p >= this._args.Count)
+                {
+                    throw new ShellException(CommandSpec.Message("find", "missingArgument", ("predicate", tok)));
+                }
+
+                if (cmd.Count == 0)
+                {
+                    throw new ShellException(CommandSpec.Message("find", "invalidArgument", ("value", this._args[this._p]), ("predicate", tok)));
+                }
+
+                if (this._args[this._p++] == "+")
                 {
                     var batch = (cmd, new List<string>());
-                    _batches.Add(batch);
+                    this._batches.Add(batch);
                     return e => { batch.Item2.Add(e.Display); return T(true); };
                 }
-                return async e => await _ctx.InvokeAsync(cmd.Select(x => x.Replace("{}", e.Display)).ToList()) == 0;
+                return async e => await this._ctx.InvokeAsync(cmd.Select(x => x.Replace("{}", e.Display)).ToList()) == 0;
             }
             default:
                 throw new ShellException(CommandSpec.Message("find", "unknownPredicate", ("predicate", tok)));

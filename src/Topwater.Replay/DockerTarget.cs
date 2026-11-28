@@ -1,7 +1,15 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
+using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Formats.Tar;
+using System.IO;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Topwater.Replay;
 
@@ -34,14 +42,14 @@ public sealed class DockerTargetOptions
 /// </summary>
 public sealed class DockerTarget : IReplayTarget
 {
-    const string StateDir = "/run/topwater-replay";
-    readonly DockerTargetOptions _o;
-    readonly string _container, _user;
-    readonly List<string> _env;
+    private const string StateDir = "/run/topwater-replay";
+    private readonly DockerTargetOptions _o;
+    private readonly string _container, _user;
+    private readonly List<string> _env;
 
-    DockerTarget(DockerTargetOptions o, string container, string user, List<string> env, string image)
+    private DockerTarget(DockerTargetOptions o, string container, string user, List<string> env, string image)
     {
-        _o = o; _container = container; _user = user; _env = env; Name = "docker " + image;
+        this._o = o; this._container = container; this._user = user; this._env = env; this.Name = "docker " + image;
     }
 
     public string Name { get; }
@@ -50,7 +58,7 @@ public sealed class DockerTarget : IReplayTarget
     public static Task<DockerTarget> StartAsync(ShellSnapshot start, DockerTargetOptions? options = null, CancellationToken ct = default) =>
         OffContext.Run(() => StartCoreAsync(start, options, ct));
 
-    static async Task<DockerTarget> StartCoreAsync(ShellSnapshot start, DockerTargetOptions? options, CancellationToken ct)
+    private static async Task<DockerTarget> StartCoreAsync(ShellSnapshot start, DockerTargetOptions? options, CancellationToken ct)
     {
         var o = options ?? new DockerTargetOptions();
         var image = await EnsureImageAsync(o, ct);
@@ -58,7 +66,10 @@ public sealed class DockerTarget : IReplayTarget
         shell.Restore(start);
         var pristine = new Shell(new ShellOptions { User = start.User, Hostname = start.Hostname });
         var container = "topwater-replay-" + Guid.NewGuid().ToString("N")[..12];
-        if (!AccountName.IsMatch(start.User)) throw new ArgumentException($"snapshot user {start.User} is not an account name a container can hold");
+        if (!s_accountName.IsMatch(start.User))
+        {
+            throw new ArgumentException($"snapshot user {start.User} is not an account name a container can hold");
+        }
         // commands may come from untrusted recordings: bound memory, swap, CPU, processes and file size; no capabilities beyond
         // what the root setup step needs to write the files with their owners, and nothing can gain privileges (setuid)
         var run = new List<string>
@@ -67,7 +78,11 @@ public sealed class DockerTarget : IReplayTarget
             "--pids-limit", "512", "--ulimit", "fsize=1073741824", "--cap-drop", "ALL",
             "--cap-add", "CHOWN", "--cap-add", "DAC_OVERRIDE", "--cap-add", "FOWNER", "--security-opt", "no-new-privileges",
         };
-        if (!o.Network) run.AddRange(["--network", "none"]);
+        if (!o.Network)
+        {
+            run.AddRange(["--network", "none"]);
+        }
+
         run.AddRange([image, "sleep", "infinity"]);
         await RunDockerAsync(o, run, null, ct, check: true);
         // by number, not by name: the snapshot's files replace /etc/passwd, so a name could map to any uid. Only a root snapshot
@@ -80,18 +95,35 @@ public sealed class DockerTarget : IReplayTarget
             var setup = new StringBuilder("set -e\n");
             var user = Quote(start.User);
             if (start.User != "root")
+            {
                 setup.Append($"userdel -r ubuntu 2>/dev/null || true\nid -u {user} >/dev/null 2>&1 || useradd -m -u 1000 -s /bin/bash {user}\nchmod 750 /home/{user}\n");
+            }
             // an owner no account can be named keeps its number only
             foreach (var (name, uid) in owners)
-                if (name != "root" && name != start.User && AccountName.IsMatch(name)) setup.Append($"id -u {Quote(name)} >/dev/null 2>&1 || useradd -M -u {uid} {Quote(name)}\n");
+            {
+                if (name != "root" && name != start.User && s_accountName.IsMatch(name))
+                {
+                    setup.Append($"id -u {Quote(name)} >/dev/null 2>&1 || useradd -M -u {uid} {Quote(name)}\n");
+                }
+            }
+
             setup.Append($"mkdir -p {StateDir}\nchown {user} {StateDir}\n");
             await target.ExecAsync(["-u", "root"], ["bash", "-c", setup.ToString()], null, ct, check: true);
-            if (tar.Length > 0) await target.ExecAsync(["-i", "-u", "root"], ["tar", "-xpf", "-", "-C", "/", "--numeric-owner"], tar, ct, check: true);
+            if (tar.Length > 0)
+            {
+                await target.ExecAsync(["-i", "-u", "root"], ["tar", "-xpf", "-", "-C", "/", "--numeric-owner"], tar, ct, check: true);
+            }
 
             // the session: exported variables become the environment, the rest (and functions) the saved state
             var env = new StringBuilder();
             foreach (var (k, v) in shell.Environment)
-                if (k is not ("PWD" or "OLDPWD" or "SHLVL" or "_") && VariableName.IsMatch(k)) env.Append($"export {k}={Quote(v)}\n");
+            {
+                if (k is not ("PWD" or "OLDPWD" or "SHLVL" or "_") && s_variableName.IsMatch(k))
+                {
+                    env.Append($"export {k}={Quote(v)}\n");
+                }
+            }
+
             var state = Encoding.UTF8.GetBytes(env.ToString());
             await target.ExecAsync(["-i", "-u", id], ["bash", "-c", $"cat > {StateDir}/env && printf %s {Quote(shell.Cwd)} > {StateDir}/cwd"], state, ct, check: true);
             target._env.AddRange(new[] { "HOME", "USER", "LOGNAME", "SHELL", "PATH", "LANG", "TERM" }.Where(shell.Environment.ContainsKey).Select(k => $"{k}={shell.Environment[k]}"));
@@ -108,14 +140,14 @@ public sealed class DockerTarget : IReplayTarget
     public static Task<bool> IsAvailableAsync(string docker = "docker") =>
         OffContext.Run(() => IsAvailableCoreAsync(docker));
 
-    static async Task<bool> IsAvailableCoreAsync(string docker)
+    private static async Task<bool> IsAvailableCoreAsync(string docker)
     {
         try { return (await RunDockerAsync(new DockerTargetOptions { Docker = docker }, ["version", "--format", "{{.Server.Version}}"], null, default)).Code == 0; }
         catch (System.ComponentModel.Win32Exception) { return false; }
     }
 
     // restore state, run the command, save state on the way out (also after `exit N`)
-    const string Wrapper = $$"""
+    private const string Wrapper = $$"""
         __tw_s={{StateDir}}
         [ -r $__tw_s/env ] && . $__tw_s/env 2>/dev/null
         cd "$(cat $__tw_s/cwd 2>/dev/null)" 2>/dev/null || cd
@@ -139,29 +171,37 @@ public sealed class DockerTarget : IReplayTarget
         """;
 
     public Task<ShellResult> RunAsync(string command, CancellationToken cancellationToken = default) =>
-        OffContext.Run(() => RunCoreAsync(command, cancellationToken));
+        OffContext.Run(() => this.RunCoreAsync(command, cancellationToken));
 
-    async Task<ShellResult> RunCoreAsync(string command, CancellationToken cancellationToken)
+    private async Task<ShellResult> RunCoreAsync(string command, CancellationToken cancellationToken)
     {
-        var flags = new List<string> { "-u", _user, "-w", "/" };
-        foreach (var e in _env) flags.AddRange(["-e", e]);
-        var seconds = Math.Max(1, (int)_o.CallTimeout.TotalSeconds).ToString(System.Globalization.CultureInfo.InvariantCulture);
-        var (code, stdout, stderr) = await ExecAsync(flags, ["timeout", "-k", "5", seconds, "bash", "-c", Wrapper, "bash", command], null, cancellationToken);
+        var flags = new List<string> { "-u", this._user, "-w", "/" };
+        foreach (var e in this._env)
+        {
+            flags.AddRange(["-e", e]);
+        }
+
+        var seconds = Math.Max(1, (int)this._o.CallTimeout.TotalSeconds).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var (code, stdout, stderr) = await this.ExecAsync(flags, ["timeout", "-k", "5", seconds, "bash", "-c", Wrapper, "bash", command], null, cancellationToken);
         return new ShellResult(stdout, stderr, code);
     }
 
     public async ValueTask DisposeAsync()
     {
-        try { await RunDockerAsync(_o, ["rm", "-f", _container], null, default); } catch (Exception) { /* best effort */ }
+        try { await RunDockerAsync(this._o, ["rm", "-f", this._container], null, default); } catch (Exception) { /* best effort */ }
     }
 
-    Task<(int Code, string Stdout, string Stderr)> ExecAsync(List<string> flags, IEnumerable<string> argv, byte[]? stdin, CancellationToken ct, bool check = false) =>
-        RunDockerAsync(_o, ["exec", .. flags, _container, .. argv], stdin, ct, check);
+    private Task<(int Code, string Stdout, string Stderr)> ExecAsync(List<string> flags, IEnumerable<string> argv, byte[]? stdin, CancellationToken ct, bool check = false) =>
+        RunDockerAsync(this._o, ["exec", .. flags, this._container, .. argv], stdin, ct, check);
 
-    static async Task<(int Code, string Stdout, string Stderr)> RunDockerAsync(DockerTargetOptions o, IEnumerable<string> args, byte[]? stdin, CancellationToken ct, bool check = false)
+    private static async Task<(int Code, string Stdout, string Stderr)> RunDockerAsync(DockerTargetOptions o, IEnumerable<string> args, byte[]? stdin, CancellationToken ct, bool check = false)
     {
         var psi = new ProcessStartInfo(o.Docker) { RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = stdin != null, UseShellExecute = false };
-        foreach (var a in args) psi.ArgumentList.Add(a);
+        foreach (var a in args)
+        {
+            psi.ArgumentList.Add(a);
+        }
+
         using var p = Process.Start(psi)!;
         async Task<string> Read(Stream s)
         {
@@ -177,29 +217,45 @@ public sealed class DockerTarget : IReplayTarget
         }
         await p.WaitForExitAsync(ct);
         var result = (p.ExitCode, await outTask, await errTask);
-        if (check && result.ExitCode != 0) throw new InvalidOperationException($"docker {string.Join(' ', args.Take(3))} failed ({result.ExitCode}): {result.Item3.Trim()}");
+        if (check && result.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"docker {string.Join(' ', args.Take(3))} failed ({result.ExitCode}): {result.Item3.Trim()}");
+        }
+
         return result;
     }
 
-    static async Task<string> ReadCappedAsync(Stream s, long max, IEnumerable<string> what, CancellationToken ct)
+    private static async Task<string> ReadCappedAsync(Stream s, long max, IEnumerable<string> what, CancellationToken ct)
     {
         var ms = new MemoryStream();
         var buffer = new byte[81920];
         int n;
         while ((n = await s.ReadAsync(buffer, ct)) > 0)
         {
-            if (ms.Length + n > max) throw new InvalidOperationException($"docker {string.Join(' ', what)}: the output is more than {max} bytes (DockerTargetOptions.MaxOutputBytes); stopped reading");
+            if (ms.Length + n > max)
+            {
+                throw new InvalidOperationException($"docker {string.Join(' ', what)}: the output is more than {max} bytes (DockerTargetOptions.MaxOutputBytes); stopped reading");
+            }
+
             ms.Write(buffer, 0, n);
         }
         return Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
     }
 
-    static async Task<string> EnsureImageAsync(DockerTargetOptions o, CancellationToken ct)
+    private static async Task<string> EnsureImageAsync(DockerTargetOptions o, CancellationToken ct)
     {
-        if (o.Packages.Count == 0) return o.Image;
+        if (o.Packages.Count == 0)
+        {
+            return o.Image;
+        }
+
         var dockerfile = $"FROM {o.Image}\nRUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends {string.Join(' ', o.Packages)} && rm -rf /var/lib/apt/lists/*\n";
         var tag = "topwater-replay:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(dockerfile)))[..12].ToLowerInvariant();
-        if ((await RunDockerAsync(o, ["image", "inspect", tag], null, ct)).Code == 0) return tag;
+        if ((await RunDockerAsync(o, ["image", "inspect", tag], null, ct)).Code == 0)
+        {
+            return tag;
+        }
+
         await RunDockerAsync(o, ["build", "-t", tag, "-"], Encoding.UTF8.GetBytes(dockerfile), ct, check: true);
         return tag;
     }
@@ -208,7 +264,7 @@ public sealed class DockerTarget : IReplayTarget
     /// A tar of what the snapshot adds to a fresh machine: files and directories a new shell doesn't have or has differently.
     /// What the simulation invents (/proc, /sys, /dev, the program stubs in /usr/bin and /bin) stays out; the image provides the real ones.
     /// </summary>
-    static (byte[] Tar, Dictionary<string, int> Owners) FilesTar(Shell shell, Shell pristine)
+    private static (byte[] Tar, Dictionary<string, int> Owners) FilesTar(Shell shell, Shell pristine)
     {
         var owners = new Dictionary<string, int>(StringComparer.Ordinal) { ["root"] = 0, [shell.Options.User] = shell.Options.User == "root" ? 0 : 1000 };
         int Uid(string owner) => owners.TryGetValue(owner, out var id) ? id : owners[owner] = 1001 + owners.Count;
@@ -221,24 +277,43 @@ public sealed class DockerTarget : IReplayTarget
                 foreach (var name in shell.Fs.List(dir))
                 {
                     var path = dir == "/" ? "/" + name : dir + "/" + name;
-                    if (path is "/proc" or "/sys" or "/dev") continue;
+                    if (path is "/proc" or "/sys" or "/dev")
+                    {
+                        continue;
+                    }
                     // never followed: a link goes in as the link it is, so a loop or a fan-out of links costs one entry each
                     var st = shell.Fs.Stat(path, follow: false);
                     bool known = pristine.Fs.Exists(path, follow: false);
                     if (st.IsSymlink)
                     {
-                        if (!known || pristine.Fs.Stat(path, follow: false).LinkTarget != st.LinkTarget) Add(path, st, null);
+                        if (!known || pristine.Fs.Stat(path, follow: false).LinkTarget != st.LinkTarget)
+                        {
+                            Add(path, st, null);
+                        }
+
                         continue;
                     }
                     if (st.IsDirectory)
                     {
-                        if (!known || pristine.Fs.Stat(path, follow: false) is var p && (p.Mode != st.Mode || p.Owner != st.Owner)) Add(path, st, null);
+                        if (!known || pristine.Fs.Stat(path, follow: false) is var p && (p.Mode != st.Mode || p.Owner != st.Owner))
+                        {
+                            Add(path, st, null);
+                        }
+
                         Walk(path);
                         continue;
                     }
                     var bytes = shell.Fs.ReadAllBytes(path);
-                    if (bytes.AsSpan().SequenceEqual(stub)) continue;
-                    if (known && pristine.Fs.Stat(path, follow: false) is var q && q.Mode == st.Mode && q.Owner == st.Owner && pristine.Fs.ReadAllBytes(path).AsSpan().SequenceEqual(bytes)) continue;
+                    if (bytes.AsSpan().SequenceEqual(stub))
+                    {
+                        continue;
+                    }
+
+                    if (known && pristine.Fs.Stat(path, follow: false) is var q && q.Mode == st.Mode && q.Owner == st.Owner && pristine.Fs.ReadAllBytes(path).AsSpan().SequenceEqual(bytes))
+                    {
+                        continue;
+                    }
+
                     Add(path, st, bytes);
                 }
             }
@@ -250,8 +325,15 @@ public sealed class DockerTarget : IReplayTarget
                     Mode = (UnixFileMode)(st.Mode & 0xFFF), Uid = Uid(st.Owner), Gid = Uid(st.Owner), UserName = st.Owner, GroupName = st.Owner,
                     ModificationTime = new DateTimeOffset(DateTime.SpecifyKind(st.Modified.ToUniversalTime(), DateTimeKind.Utc)),
                 };
-                if (st.IsSymlink) entry.LinkName = st.LinkTarget!;
-                else if (bytes != null) entry.DataStream = new MemoryStream(bytes);
+                if (st.IsSymlink)
+                {
+                    entry.LinkName = st.LinkTarget!;
+                }
+                else if (bytes != null)
+                {
+                    entry.DataStream = new MemoryStream(bytes);
+                }
+
                 tar.WriteEntry(entry);
             }
             Walk("/");
@@ -259,7 +341,7 @@ public sealed class DockerTarget : IReplayTarget
         return (ms.ToArray(), owners);
     }
 
-    static readonly System.Text.RegularExpressions.Regex AccountName = new(@"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}\z"), VariableName = new(@"^[A-Za-z_][A-Za-z0-9_]*\z");
+    private static readonly System.Text.RegularExpressions.Regex s_accountName = new(@"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}\z"), s_variableName = new(@"^[A-Za-z_][A-Za-z0-9_]*\z");
 
-    static string Quote(string s) => "'" + s.Replace("'", "'\\''") + "'";
+    private static string Quote(string s) => "'" + s.Replace("'", "'\\''") + "'";
 }

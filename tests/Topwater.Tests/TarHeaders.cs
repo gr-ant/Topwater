@@ -1,9 +1,14 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
+using System;
+using System.IO;
+using System.Linq;
 using System.Text;
 
 namespace Topwater.Tests;
 
 /// <summary>Hand-made tar pieces for hostile header tests: a raw header block, and a stream that makes a huge entry's data as it is read.</summary>
-static class TarHeaders
+internal static class TarHeaders
 {
     /// <summary>One 512-byte header block with <paramref name="type"/> and <paramref name="size"/>; GNU magic for 'L' and 'K', ustar otherwise.</summary>
     public static byte[] Header(string name, char type, long size)
@@ -26,14 +31,17 @@ static class TarHeaders
     /// <summary>A forward-only stream: <paramref name="head"/>, then <paramref name="fill"/> bytes of 'a', then <paramref name="tail"/>. Counts what was read.</summary>
     public sealed class Generated(byte[] head, long fill, byte[] tail) : Stream
     {
-        long _pos;
-        public long BytesRead => _pos;
+        private long _pos;
+        public long BytesRead => this._pos;
         public override int Read(byte[] buffer, int offset, int count)
         {
             long total = head.Length + fill + tail.Length;
-            int n = (int)Math.Min(count, total - _pos);
-            for (int i = 0; i < n; i++, _pos++)
-                buffer[offset + i] = _pos < head.Length ? head[_pos] : _pos < head.Length + fill ? (byte)'a' : tail[_pos - head.Length - fill];
+            int n = (int)Math.Min(count, total - this._pos);
+            for (int i = 0; i < n; i++, this._pos++)
+            {
+                buffer[offset + i] = this._pos < head.Length ? head[this._pos] : this._pos < head.Length + fill ? (byte)'a' : tail[this._pos - head.Length - fill];
+            }
+
             return n;
         }
         public override bool CanRead => true;

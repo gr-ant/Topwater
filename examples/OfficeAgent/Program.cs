@@ -1,3 +1,5 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
 // End-to-end check: a real model writes a Word document with the real OfficeCLI
 // (https://github.com/iOfficeAI/OfficeCLI), exposed inside the simulated machine through the host bridge.
 //
@@ -5,6 +7,9 @@
 //   GEMINI_API_KEY=... OFFICECLI=/path/to/officecli dotnet run --project examples/OfficeAgent
 //
 // OfficeCLI is a real program: it runs on your machine, in a private copy of the agent's home directory.
+using System;
+using System.IO;
+using System.Linq;
 using Topwater;
 
 var key = Environment.GetEnvironmentVariable("GEMINI_API_KEY");
@@ -43,7 +48,10 @@ const string Doc = "/home/agent/q3-review.docx";
 string markdown = "";
 bool exists = shell.Fs.IsFile(Doc);
 if (exists)
+{
     try { markdown = MarkdownConverter.ToMarkdown(shell.Fs.ReadAllBytes(Doc), "q3-review.docx"); } catch (Exception e) { markdown = $"(unreadable: {e.Message})"; }
+}
+
 bool Has(params string[] words) => words.All(w => markdown.Contains(w, StringComparison.OrdinalIgnoreCase));
 var checks = new (string label, bool ok)[]
 {
@@ -54,8 +62,16 @@ var checks = new (string label, bool ok)[]
     ("it has Launched and Slipped sections with their items", Has("Launched", "SSO", "audit log", "Slipped", "offline")),
 };
 Console.WriteLine($"\n=== Office document: {run.Commands.Count} commands, {run.Commands.Count(c => c.ExitCode != 0)} non-zero exits\n{run.Answer}\n");
-foreach (var (label, ok) in checks) Console.WriteLine($"  {(ok ? "PASS" : "FAIL")}  {label}");
+foreach (var (label, ok) in checks)
+{
+    Console.WriteLine($"  {(ok ? "PASS" : "FAIL")}  {label}");
+}
+
 Console.WriteLine($"\n{(checks.All(c => c.ok) ? "PASSED" : "FAILED")} ({checks.Count(c => c.ok)}/{checks.Length})\ntranscript: {logPath}");
-if (exists && Environment.GetEnvironmentVariable("SAVE_DOCX") is { Length: > 0 } save) File.WriteAllBytes(save, shell.Fs.ReadAllBytes(Doc));
+if (exists && Environment.GetEnvironmentVariable("SAVE_DOCX") is { Length: > 0 } save)
+{
+    File.WriteAllBytes(save, shell.Fs.ReadAllBytes(Doc));
+}
+
 Console.WriteLine("\n--- the document, as Markdown ---\n" + markdown);
 return checks.All(c => c.ok) ? 0 : 1;

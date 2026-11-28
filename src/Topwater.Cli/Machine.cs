@@ -1,9 +1,15 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using System.Text;
 
 namespace Topwater.Cli;
 
 /// <summary>What every subcommand accepts: limits, a state file, and copies in from and out to the host.</summary>
-sealed class MachineOptions
+internal sealed class MachineOptions
 {
     public string? State { get; set; }
     public string? From { get; set; }
@@ -17,8 +23,8 @@ sealed class MachineOptions
         var o = new ShellOptions();
         return new ShellOptions
         {
-            MaxCallDuration = TimeoutSeconds is { } t ? TimeSpan.FromSeconds(t) : o.MaxCallDuration,
-            MaxFileSystemBytes = DiskMegabytes is { } d ? d << 20 : o.MaxFileSystemBytes,
+            MaxCallDuration = this.TimeoutSeconds is { } t ? TimeSpan.FromSeconds(t) : o.MaxCallDuration,
+            MaxFileSystemBytes = this.DiskMegabytes is { } d ? d << 20 : o.MaxFileSystemBytes,
         };
     }
 }
@@ -29,13 +35,13 @@ sealed class MachineOptions
 /// with the <c>--import</c> copies applied, saved back after each call, and copied out by <c>--export</c> on <see cref="Close"/>.
 /// The host is only touched at those points, and only at the paths the user named.
 /// </summary>
-sealed class Machine
+internal sealed class Machine
 {
-    readonly MachineOptions _options;
-    readonly TextWriter _log;
+    private readonly MachineOptions _options;
+    private readonly TextWriter _log;
     public Shell Shell { get; }
 
-    Machine(MachineOptions options, Shell shell, TextWriter log) { _options = options; Shell = shell; _log = log; }
+    private Machine(MachineOptions options, Shell shell, TextWriter log) { this._options = options; this.Shell = shell; this._log = log; }
 
     /// <summary>
     /// Opens the machine. Throws <see cref="CliException"/> for a bad state file or import, or, unless the caller only
@@ -58,8 +64,16 @@ sealed class Machine
                 throw new CliException($"{state}: {e.Message}");
             }
         }
-        if (saves && options.State is { } path) CheckWritable(path);
-        foreach (var (host, vfs) in options.Imports) Import(shell, host, vfs);
+        if (saves && options.State is { } path)
+        {
+            CheckWritable(path);
+        }
+
+        foreach (var (host, vfs) in options.Imports)
+        {
+            Import(shell, host, vfs);
+        }
+
         return new Machine(options, shell, log);
     }
 
@@ -69,7 +83,11 @@ sealed class Machine
     /// </summary>
     public static void RefuseHistory(string? state, ShellOptions limits)
     {
-        if (state == null || !File.Exists(state)) return;
+        if (state == null || !File.Exists(state))
+        {
+            return;
+        }
+
         bool history;
         try
         {
@@ -81,15 +99,17 @@ sealed class Machine
             throw new CliException($"{state}: {e.Message}");
         }
         if (history)
+        {
             throw new CliException($"{state} is a recording; --state would overwrite it with the machine alone and lose its history. " +
                 $"Start from it with --from {state} (never written), or copy its machine into a new state file with: topwater import {state} --state NEW");
+        }
     }
 
     /// <summary>
     /// Fails at start, not at the first save, when the state file cannot be written: in a container or under an MCP client
     /// a failed save is easy to miss, and the machine would be gone at the next start.
     /// </summary>
-    static void CheckWritable(string state)
+    private static void CheckWritable(string state)
     {
         var temp = state + ".tmp";   // the file SaveTo writes first
         try
@@ -106,19 +126,23 @@ sealed class Machine
     /// <summary>Writes the state file, if there is one; false if that failed. Called after every command so a killed process loses at most one.</summary>
     public bool Save()
     {
-        if (_options.State is not { } state) return true;
-        try { SaveTo(Shell, state); return true; }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _log.WriteLine($"topwater: could not save {state}: {e.Message}"); return false; }
+        if (this._options.State is not { } state)
+        {
+            return true;
+        }
+
+        try { SaveTo(this.Shell, state); return true; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { this._log.WriteLine($"topwater: could not save {state}: {e.Message}"); return false; }
     }
 
     /// <summary>Saves the state, then copies each <c>--export</c> path out to the host; false if the save or an export failed.</summary>
     public bool Close()
     {
-        bool ok = Save();
-        foreach (var (vfs, host) in _options.Exports)
+        bool ok = this.Save();
+        foreach (var (vfs, host) in this._options.Exports)
         {
-            try { Export(Shell, vfs, host, _log); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ShellException) { _log.WriteLine($"topwater: export {vfs} -> {host}: {e.Message}"); ok = false; }
+            try { Export(this.Shell, vfs, host, this._log); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ShellException) { this._log.WriteLine($"topwater: export {vfs} -> {host}: {e.Message}"); ok = false; }
         }
         return ok;
     }
@@ -127,7 +151,11 @@ sealed class Machine
     public static void SaveTo(Shell shell, string path)
     {
         var temp = path + ".tmp";
-        using (var file = File.Create(temp)) shell.Save(file);
+        using (var file = File.Create(temp))
+        {
+            shell.Save(file);
+        }
+
         File.Move(temp, path, overwrite: true);
     }
 
@@ -138,7 +166,10 @@ sealed class Machine
         vfs = shell.ResolvePath(vfs);
         var files = new List<(string Host, string Vfs)>();
         var dirs = new List<string>();
-        if (File.Exists(host) && new FileInfo(host).LinkTarget == null) files.Add((host, vfs));
+        if (File.Exists(host) && new FileInfo(host).LinkTarget == null)
+        {
+            files.Add((host, vfs));
+        }
         else if (Directory.Exists(host) && new DirectoryInfo(host).LinkTarget == null)
         {
             void Walk(string dir, string target)
@@ -146,28 +177,58 @@ sealed class Machine
                 dirs.Add(target);
                 foreach (var entry in new DirectoryInfo(dir).EnumerateFileSystemInfos())
                 {
-                    if (entry.LinkTarget != null) continue;
+                    if (entry.LinkTarget != null)
+                    {
+                        continue;
+                    }
+
                     var child = target == "/" ? "/" + entry.Name : target + "/" + entry.Name;
-                    if (entry is DirectoryInfo) Walk(entry.FullName, child);
-                    else if (entry is FileInfo) files.Add((entry.FullName, child));
+                    if (entry is DirectoryInfo)
+                    {
+                        Walk(entry.FullName, child);
+                    }
+                    else if (entry is FileInfo)
+                    {
+                        files.Add((entry.FullName, child));
+                    }
                 }
             }
             Walk(host, vfs);
         }
-        else throw new CliException($"--import: {host}: no such file or directory");
+        else
+        {
+            throw new CliException($"--import: {host}: no such file or directory");
+        }
 
         long total = files.Sum(f => new FileInfo(f.Host).Length);
         if (fs.UsedBytes + total > fs.Capacity)
+        {
             throw new CliException($"--import: {host} holds {total} bytes, more than the {fs.Capacity - fs.UsedBytes} free on the simulated disk (raise --disk)");
+        }
+
         try
         {
-            foreach (var d in dirs) if (!fs.IsDirectory(d)) fs.CreateDirectory(d, parents: true);
+            foreach (var d in dirs)
+            {
+                if (!fs.IsDirectory(d))
+                {
+                    fs.CreateDirectory(d, parents: true);
+                }
+            }
+
             foreach (var (h, v) in files)
             {
                 var parent = VirtualFileSystem.GetParent(v);
-                if (!fs.IsDirectory(parent)) fs.CreateDirectory(parent, parents: true);
+                if (!fs.IsDirectory(parent))
+                {
+                    fs.CreateDirectory(parent, parents: true);
+                }
+
                 WriteFile(fs, v, File.ReadAllBytes(h));
-                if (!OperatingSystem.IsWindows() && (File.GetUnixFileMode(h) & UnixFileMode.UserExecute) != 0) fs.Chmod(v, fs.Stat(v).Mode | 0b001_001_001);
+                if (!OperatingSystem.IsWindows() && (File.GetUnixFileMode(h) & UnixFileMode.UserExecute) != 0)
+                {
+                    fs.Chmod(v, fs.Stat(v).Mode | 0b001_001_001);
+                }
             }
             // the agent can edit what it was given
             fs.SetOwner(vfs, shell.Options.User, recursive: true);
@@ -175,17 +236,17 @@ sealed class Machine
         catch (ShellException e) { throw new CliException($"--import: {e.Message}"); }
     }
 
-    static readonly UTF8Encoding StrictUtf8 = new(false, throwOnInvalidBytes: true);
+    private static readonly UTF8Encoding s_strictUtf8 = new(false, throwOnInvalidBytes: true);
 
     /// <summary>Text when it is valid UTF-8, exact bytes otherwise, the same as the host-program mirror does.</summary>
-    static void WriteFile(VirtualFileSystem fs, string path, byte[] data)
+    private static void WriteFile(VirtualFileSystem fs, string path, byte[] data)
     {
-        try { fs.WriteAllText(path, StrictUtf8.GetString(data)); }
+        try { fs.WriteAllText(path, s_strictUtf8.GetString(data)); }
         catch (DecoderFallbackException) { fs.WriteAllBytes(path, data); }
     }
 
     // Windows and macOS file systems ignore case by default, so C:\Out and c:\out are the same folder there
-    static readonly StringComparison HostPathComparison =
+    private static readonly StringComparison s_hostPathComparison =
         OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
     /// <summary>
@@ -196,13 +257,17 @@ sealed class Machine
     {
         var fs = shell.Fs;
         vfs = shell.ResolvePath(vfs);
-        if (!fs.Exists(vfs)) throw new CliException($"--export: {vfs}: no such file or directory in the machine");
+        if (!fs.Exists(vfs))
+        {
+            throw new CliException($"--export: {vfs}: no such file or directory in the machine");
+        }
+
         var root = Path.GetFullPath(host);
         bool IsLink(string p) => (File.Exists(p) || Directory.Exists(p)) && new FileInfo(p).LinkTarget != null;
         var top = fs.RealPath(vfs, out _) ?? vfs;
         void Copy(string v, string h)
         {
-            if (h != root && (!Path.GetFullPath(h).StartsWith(root + Path.DirectorySeparatorChar, HostPathComparison) || IsLink(h))) { log.WriteLine($"topwater: export: skipped {v} (would write outside {root} or through a link)"); return; }
+            if (h != root && (!Path.GetFullPath(h).StartsWith(root + Path.DirectorySeparatorChar, s_hostPathComparison) || IsLink(h))) { log.WriteLine($"topwater: export: skipped {v} (would write outside {root} or through a link)"); return; }
             // a virtual link is never followed into a directory (it could loop, fan out or reach the whole machine), and
             // goes out as a copy of its file only when that file is inside what is exported; no host link is made
             if (v != vfs && fs.IsSymlink(v) && !(fs.IsFile(v) && fs.RealPath(v, out _) is { } real && real.StartsWith(top + "/", StringComparison.Ordinal)))
@@ -213,13 +278,19 @@ sealed class Machine
             if (fs.IsDirectory(v))
             {
                 Directory.CreateDirectory(h);
-                foreach (var name in fs.List(v)) Copy(v == "/" ? "/" + name : v + "/" + name, Path.Combine(h, name));
+                foreach (var name in fs.List(v))
+                {
+                    Copy(v == "/" ? "/" + name : v + "/" + name, Path.Combine(h, name));
+                }
             }
-            else File.WriteAllBytes(h, fs.ReadAllBytes(v));
+            else
+            {
+                File.WriteAllBytes(h, fs.ReadAllBytes(v));
+            }
         }
         Copy(vfs, root);
     }
 }
 
 /// <summary>A user error: printed without a stack trace, exit code 2.</summary>
-sealed class CliException(string message) : Exception(message);
+internal sealed class CliException(string message) : Exception(message);

@@ -1,3 +1,9 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+
 namespace Topwater;
 
 /// <summary>
@@ -7,7 +13,7 @@ namespace Topwater;
 /// </summary>
 internal static class OffContext
 {
-    static bool OnContext => SynchronizationContext.Current is not null || TaskScheduler.Current != TaskScheduler.Default;
+    private static bool OnContext => SynchronizationContext.Current is not null || TaskScheduler.Current != TaskScheduler.Default;
 
     public static Task<T> Run<T>(Func<Task<T>> body) => OnContext ? Task.Run(body) : body();
     public static Task Run(Func<Task> body) => OnContext ? Task.Run(body) : body();

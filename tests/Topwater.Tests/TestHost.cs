@@ -1,8 +1,13 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
+using System;
 using System.Runtime.CompilerServices;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Topwater.Tests;
 
-static class TestHost
+internal static class TestHost
 {
     // Many tests block a pool thread on a synchronous Run() while xunit runs classes in parallel. On a 2-core runner the
     // pool then grows by about one thread every half second, which would delay the pool work Timed measures. Start with

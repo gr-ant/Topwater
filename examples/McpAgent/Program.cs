@@ -1,10 +1,16 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
 // End-to-end check: a real model triages an issue tracker that it can only reach through an MCP server mounted
 // as the `tracker` command. The model is given one tool (bash) and no tool definitions for the tracker.
 //
 //   GEMINI_API_KEY=... dotnet run --project examples/McpAgent
+using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO.Pipelines;
+using System.Linq;
 using System.Text.Json;
+using System.Threading;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
@@ -44,8 +50,7 @@ var server = McpServer.Create(new StreamServerTransport(toServer.Reader.AsStream
         McpServerTool.Create(([Description("Issue id")] int id, [Description("Username to assign")] string? assignee = null, [Description("open or closed")] string? state = null) =>
             {
                 var issue = Find(id);
-                if (state is not null and not ("open" or "closed")) throw new ArgumentException("state must be open or closed");
-                issues[issues.IndexOf(issue)] = issue = issue with { Assignee = assignee ?? issue.Assignee, State = state ?? issue.State };
+                if (state is not null and not ("open" or "closed")) { throw new ArgumentException("state must be open or closed"); } issues[issues.IndexOf(issue)] = issue = issue with { Assignee = assignee ?? issue.Assignee, State = state ?? issue.State };
                 return JsonSerializer.Serialize(issue, json);
             },
             new() { Name = "update_issue", Description = "Change an issue's assignee or state" }),
@@ -59,6 +64,7 @@ var server = McpServer.Create(new StreamServerTransport(toServer.Reader.AsStream
     ],
 });
 using var stop = new CancellationTokenSource();
+
 _ = server.RunAsync(stop.Token);
 await using var client = await McpClient.CreateAsync(new StreamClientTransport(toServer.Writer.AsStream(), toClient.Reader.AsStream()));
 
@@ -93,8 +99,12 @@ var checks = new (string label, bool ok)[]
     ("answer says 2 open issues are unassigned", System.Text.RegularExpressions.Regex.IsMatch(answer, @"\b(2|two)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase)),
 };
 Console.WriteLine($"\n=== MCP triage: {commands} commands, {failed} non-zero exits\n{answer}\n");
-foreach (var (label, ok) in checks) Console.WriteLine($"  {(ok ? "PASS" : "FAIL")}  {label}");
+foreach (var (label, ok) in checks)
+{
+    Console.WriteLine($"  {(ok ? "PASS" : "FAIL")}  {label}");
+}
+
 Console.WriteLine($"\n{(checks.All(c => c.ok) ? "PASSED" : "FAILED")} ({checks.Count(c => c.ok)}/{checks.Length})\ntranscript: {logPath}");
 return checks.All(c => c.ok) ? 0 : 1;
 
-record Issue(int Id, string Title, string State, string[] Labels, string? Assignee);
+internal record Issue(int Id, string Title, string State, string[] Labels, string? Assignee);

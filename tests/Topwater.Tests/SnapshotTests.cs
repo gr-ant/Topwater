@@ -1,7 +1,14 @@
+// Copyright (c) Grant Miller. Licensed under the MIT License.
+
+using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Threading.Tasks;
 using Xunit.Abstractions;
 
 namespace Topwater.Tests;
@@ -9,13 +16,13 @@ namespace Topwater.Tests;
 /// <summary>Snapshot, Restore, Fork, Save and Load: every kind of machine state survives, and copies share nothing mutable.</summary>
 public class SnapshotTests(ITestOutputHelper output)
 {
-    static readonly byte[] BinaryBytes = [0, 1, 2, 0x7f, 0x80, 0xfe, 0xff, (byte)'\n', 0xc3];
+    private static readonly byte[] s_binaryBytes = [0, 1, 2, 0x7f, 0x80, 0xfe, 0xff, (byte)'\n', 0xc3];
 
     /// <summary>A shell holding one of everything a snapshot captures.</summary>
-    static async Task<Shell> Setup()
+    private static async Task<Shell> SetupAsync()
     {
         var sh = new Shell();
-        sh.Fs.WriteAllBytes("/home/agent/blob.bin", BinaryBytes);
+        sh.Fs.WriteAllBytes("/home/agent/blob.bin", s_binaryBytes);
         sh.Fs.CreateDirectory("/data", parents: true);
         sh.Fs.WriteAllText("/data/report.txt", "héllo wörld\nline 2\n");
         sh.Fs.SetOwner("/data", "bob", recursive: true);
@@ -45,7 +52,7 @@ public class SnapshotTests(ITestOutputHelper output)
     }
 
     /// <summary>What the agent can observe about the session (run last: it adds to the history).</summary>
-    static async Task<string> Probe(Shell sh) => (await sh.RunAsync("""
+    private static async Task<string> ProbeAsync(Shell sh) => (await sh.RunAsync("""
         echo "status=$? args=$# [$1] [$2] [$3] pwd=$PWD"
         declare -p n R EXP low up ref target plain arr map roarr
         n+=2; echo "n=$n ref=$ref"; up=xyz; echo "up=$up"
@@ -58,7 +65,7 @@ public class SnapshotTests(ITestOutputHelper output)
         """)).ToToolOutput();
 
     /// <summary>Every path's metadata and exact bytes, as the host sees them.</summary>
-    static List<string> Files(Shell sh)
+    private static List<string> Files(Shell sh)
     {
         var list = new List<string>();
         void Walk(string path)
@@ -67,14 +74,20 @@ public class SnapshotTests(ITestOutputHelper output)
             var t = st.Modified.Kind == DateTimeKind.Local ? st.Modified.ToUniversalTime() : st.Modified;
             list.Add($"{path} {st.IsDirectory} {st.Size} {Convert.ToString(st.Mode, 8)} {st.Owner} {t.Ticks}"
                 + (st.IsDirectory ? "" : " " + Convert.ToHexString(sh.Fs.ReadAllBytes(path))));
-            if (st.IsDirectory) foreach (var name in sh.Fs.List(path)) Walk(path == "/" ? "/" + name : path + "/" + name);
+            if (st.IsDirectory)
+            {
+                foreach (var name in sh.Fs.List(path))
+                {
+                    Walk(path == "/" ? "/" + name : path + "/" + name);
+                }
+            }
         }
         Walk("/");
         return list;
     }
 
     /// <summary>Changes every kind of state, so a restore has something to undo.</summary>
-    static async Task Mess(Shell sh)
+    private static async Task MessAsync(Shell sh)
     {
         sh.Fs.WriteAllBytes("/home/agent/blob.bin", [9, 9]);
         sh.Fs.Chmod("/data/report.txt", 0);
@@ -85,7 +98,7 @@ public class SnapshotTests(ITestOutputHelper output)
             """);
     }
 
-    static byte[] Save(Shell sh)
+    private static byte[] Save(Shell sh)
     {
         var ms = new MemoryStream();
         sh.Save(ms);
@@ -105,10 +118,10 @@ public class SnapshotTests(ITestOutputHelper output)
     [InlineData("save and load")]
     [InlineData("load from a forward-only stream")]
     [InlineData("load into a configured shell")]
-    public async Task EveryKindOfStateSurvives(string how)
+    public async Task EveryKindOfStateSurvivesAsync(string how)
     {
-        var expected = await Probe(await Setup()); // a twin, so probing doesn't touch the shell under test
-        var sh = await Setup();
+        var expected = await ProbeAsync(await SetupAsync()); // a twin, so probing doesn't touch the shell under test
+        var sh = await SetupAsync();
         var files = Files(sh);
         var history = sh.History.ToList();
         var env = new Dictionary<string, string>(sh.Environment);
@@ -117,20 +130,20 @@ public class SnapshotTests(ITestOutputHelper output)
         {
             case "restore":
                 var snap = sh.Snapshot();
-                await Mess(sh);
+                await MessAsync(sh);
                 sh.Restore(snap);
                 copy = sh;
                 break;
             case "restore twice":
                 var once = sh.Snapshot();
                 sh.Restore(once);
-                await Mess(sh);
+                await MessAsync(sh);
                 sh.Restore(once);
                 copy = sh;
                 break;
             case "fork":
                 copy = sh.Fork();
-                await Mess(sh);
+                await MessAsync(sh);
                 break;
             case "save and load":
                 copy = Shell.Load(new MemoryStream(Save(sh)));
@@ -148,21 +161,24 @@ public class SnapshotTests(ITestOutputHelper output)
         Assert.Equal(env, copy.Environment);
         Assert.Equal(1, copy.LastExitCode);
         Assert.Equal("/home/agent/proj", copy.Cwd);
-        var probe = await Probe(copy);
+        var probe = await ProbeAsync(copy);
         Assert.Equal(expected, probe);
         // and the probe saw real values, not two matching blanks
         foreach (var part in new[] { "status=1 args=3 [p1] [p 2] [p3] pwd=/home/agent/proj", "declare -i n=\"5\"", "declare -r R=\"fixed\"", "declare -x EXP=\"exported\"",
             "declare -l low=\"abc\"", "declare -n ref=\"target\"", "declare -a arr=([0]=\"one\" [2]=\"three\" [3]=\"four\")", "n=7 ref=val", "up=XYZ", ": R: readonly variable",
             "hi bob from /home/agent/proj", "0,1,2,", "child sees EXP=exported", "hi child from", "alias gs='git status'", "alias ll='ls -l'", "~/proj /tmp",
             "nullglob       \ton", "globstar       \ton", "dotglob        \toff", "trap -- ':' ERR", "trap -- 'echo int' INT", "key two", "v2", "0 2 3 4", "-rw-------", "-rwxr-xr-x", "one\ntwo\n" })
+        {
             Assert.Contains(part, probe);
-        Assert.Equal(BinaryBytes, copy.Fs.ReadAllBytes("/home/agent/blob.bin"));
+        }
+
+        Assert.Equal(s_binaryBytes, copy.Fs.ReadAllBytes("/home/agent/blob.bin"));
         Assert.Equal("bob", copy.Fs.Stat("/data/report.txt").Owner);
         Assert.Contains("odd\nname", copy.Fs.List("/home/agent/proj"));
     }
 
     [Fact]
-    public async Task ASnapshotNeverSeesLaterChanges()
+    public async Task ASnapshotNeverSeesLaterChangesAsync()
     {
         var sh = new Shell();
         await sh.RunAsync("a=(1 2 3); declare -A m=([k]=v); s=before; echo one >> f.txt; printf 'bin\\x00\\x01' > b.bin");
@@ -185,7 +201,7 @@ public class SnapshotTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public async Task AForkAndItsParentShareNothingMutable()
+    public async Task AForkAndItsParentShareNothingMutableAsync()
     {
         var parent = new Shell();
         await parent.RunAsync("a=(1 2); declare -A m=([k]=v); x=1; f() { echo f1; }; alias q=echo; echo base > file; set -- p; pushd /tmp >/dev/null");
@@ -204,7 +220,7 @@ public class SnapshotTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public async Task ForkSharesRegisteredHandlers()
+    public async Task ForkSharesRegisteredHandlersAsync()
     {
         int calls = 0;
         var parent = new Shell().Register("tick", _ => ++calls);
@@ -217,7 +233,7 @@ public class SnapshotTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public async Task RestoreKeepsThisShellsRegistrations()
+    public async Task RestoreKeepsThisShellsRegistrationsAsync()
     {
         var other = new Shell().Register("theirs", ctx => { ctx.Stdout.WriteLine("theirs"); return 0; });
         await other.RunAsync("echo data > d.txt");
@@ -231,7 +247,7 @@ public class SnapshotTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public async Task LoadGivesAShellWithoutHostRegistrationsToRegisterAgain()
+    public async Task LoadGivesAShellWithoutHostRegistrationsToRegisterAgainAsync()
     {
         var sh = new Shell().Register("orders", ctx => { ctx.Stdout.WriteLine("3 orders"); return 0; });
         var bytes = Save(sh);
@@ -247,7 +263,7 @@ public class SnapshotTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public async Task LoadUsesTheSnapshotsUserAndHostname()
+    public async Task LoadUsesTheSnapshotsUserAndHostnameAsync()
     {
         var sh = new Shell(new ShellOptions { User = "dev", Hostname = "box" });
         await sh.RunAsync("echo hi > note");
@@ -263,7 +279,11 @@ public class SnapshotTests(ITestOutputHelper output)
         var sh = new Shell();
         sh.Fs.WriteAllText("/home/agent/a", "same");
         sh.Fs.WriteAllText("/home/agent/b", "same");
-        foreach (var link in new[] { "/etc/os-release", "/var/run", "/var/lock", "/proc/self", "/usr/local/man" }) sh.Fs.Delete(link); // the default machine's links
+        foreach (var link in new[] { "/etc/os-release", "/var/run", "/var/lock", "/proc/self", "/usr/local/man" })
+        {
+            sh.Fs.Delete(link); // the default machine's links
+        }
+
         using var zip = new ZipArchive(new MemoryStream(Save(sh)));
         var manifest = JsonNode.Parse(zip.GetEntry("manifest.json")!.Open())!;
         Assert.Equal("topwater-snapshot", (string?)manifest["format"]);
@@ -285,7 +305,7 @@ public class SnapshotTests(ITestOutputHelper output)
     [Theory]
     [InlineData("from-python.zip")]
     [InlineData("from-csharp.zip")]
-    public async Task ASnapshotSavedByAnotherPortLoads(string file)
+    public async Task ASnapshotSavedByAnotherPortLoadsAsync(string file)
     {
         // setup: mkdir -p proj/src && cd proj; printf 'hello\n' > a.txt; chmod 600 a.txt; echo AAH+/wo= | base64 -d > bin.dat;
         // echo 'héllo wörld' > u.txt; declare -i n=5; export EXP='exp "q" $x'; plain=$'multi\nline'; arr=(one 'two words' three);
@@ -302,7 +322,7 @@ public class SnapshotTests(ITestOutputHelper output)
     // ---------- untrusted input ----------
 
     /// <summary>A saved snapshot with its manifest (and optionally its zip) edited.</summary>
-    static byte[] Tamper(Shell sh, Action<JsonNode> edit, Action<ZipArchive>? zipEdit = null)
+    private static byte[] Tamper(Shell sh, Action<JsonNode> edit, Action<ZipArchive>? zipEdit = null)
     {
         var ms = new MemoryStream();
         ms.Write(Save(sh));
@@ -310,18 +330,26 @@ public class SnapshotTests(ITestOutputHelper output)
         {
             var entry = zip.GetEntry("manifest.json")!;
             JsonNode manifest;
-            using (var s = entry.Open()) manifest = JsonNode.Parse(s)!;
+            using (var s = entry.Open())
+            {
+                manifest = JsonNode.Parse(s)!;
+            }
+
             edit(manifest);
             entry.Delete();
-            using (var w = new StreamWriter(zip.CreateEntry("manifest.json").Open())) w.Write(manifest.ToJsonString());
+            using (var w = new StreamWriter(zip.CreateEntry("manifest.json").Open()))
+            {
+                w.Write(manifest.ToJsonString());
+            }
+
             zipEdit?.Invoke(zip);
         }
         return ms.ToArray();
     }
 
-    static JsonNode FileEntry(JsonNode manifest, string path) => manifest["files"]!.AsArray().Single(f => (string?)f!["path"] == path)!;
+    private static JsonNode FileEntry(JsonNode manifest, string path) => manifest["files"]!.AsArray().Single(f => (string?)f!["path"] == path)!;
 
-    static string Rejected(byte[] bytes, ShellOptions? options = null) =>
+    private static string Rejected(byte[] bytes, ShellOptions? options = null) =>
         Assert.Throws<InvalidDataException>(() => ShellSnapshot.Load(new MemoryStream(bytes), options)).Message;
 
     [Fact]
@@ -383,7 +411,7 @@ public class SnapshotTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public async Task LinksSurviveSaveLoadForkAndRestore()
+    public async Task LinksSurviveSaveLoadForkAndRestoreAsync()
     {
         var sh = new Shell();
         await sh.RunAsync("mkdir -p d/s; echo hi > d/f; ln -s f d/l; ln -s /etc d/etc; ln -s nowhere d/dang; ln -s . d/s/self; ln -s loop2 loop1; ln -s loop1 loop2; ln d/f d/h; ln -s f d/sl; ln d/sl d/sl2");
@@ -396,21 +424,24 @@ public class SnapshotTests(ITestOutputHelper output)
             Assert.Equal("f", (string?)FileEntry(manifest, "/home/agent/d/l")["target"]);
             Assert.Equal("/home/agent/d/f", (string?)FileEntry(manifest, "/home/agent/d/h")["link"]);
         }
-        const string probe = "readlink d/l d/etc d/dang loop1; cat d/l d/s/self/self/../f; stat -c '%h %F' d/f d/h d/sl2; echo more >> d/h; cat d/f; cat loop1 2>&1";
-        const string want = "f\n/etc\nnowhere\nloop2\nhi\nhi\n2 regular file\n2 regular file\n2 symbolic link\nhi\nmore\ncat: loop1: Too many levels of symbolic links\n";
+        const string ProbeScript = "readlink d/l d/etc d/dang loop1; cat d/l d/s/self/self/../f; stat -c '%h %F' d/f d/h d/sl2; echo more >> d/h; cat d/f; cat loop1 2>&1";
+        const string Want = "f\n/etc\nnowhere\nloop2\nhi\nhi\n2 regular file\n2 regular file\n2 symbolic link\nhi\nmore\ncat: loop1: Too many levels of symbolic links\n";
         foreach (var copy in new[] { Shell.Load(new MemoryStream(bytes)), sh.Fork() })
-            Assert.Equal(want, (await copy.RunAsync(probe)).Stdout);
+        {
+            Assert.Equal(Want, (await copy.RunAsync(ProbeScript)).Stdout);
+        }
+
         var snap = sh.Snapshot();
         await sh.RunAsync("rm -r d loop1");
         sh.Restore(snap);
-        Assert.Equal(want, (await sh.RunAsync(probe)).Stdout);
+        Assert.Equal(Want, (await sh.RunAsync(ProbeScript)).Stdout);
     }
 
     /// <summary>snapshots/links-from-csharp.zip (format version 2), which the Python and TypeScript tests load too. Made with:
     /// mkdir -p d/s; echo hi > d/f; ln -s f d/l; ln -s /etc d/etc; ln -s nowhere d/dang; ln -s . d/s/self; ln -s loop2 loop1;
     /// ln -s loop1 loop2; ln d/f d/h; ln -s f d/sl; ln d/sl d/sl2; cd d</summary>
     [Fact]
-    public async Task ASnapshotWithLinksLoads()
+    public async Task ASnapshotWithLinksLoadsAsync()
     {
         using var stream = File.OpenRead(Path.Combine(AppContext.BaseDirectory, "../../../snapshots/links-from-csharp.zip"));
         var sh = Shell.Load(stream);
@@ -469,7 +500,7 @@ public class SnapshotTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public async Task SnapshotsOverTheLimitsAreRefused()
+    public async Task SnapshotsOverTheLimitsAreRefusedAsync()
     {
         var sh = new Shell();
         sh.Fs.WriteAllText("/home/agent/big", new string('x', 100_000));
@@ -489,7 +520,7 @@ public class SnapshotTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public async Task SnapshotCost()
+    public async Task SnapshotCostAsync()
     {
         // a realistic session: ~3,000 files and ~6 MB of data, a few hundred variables, a big array, some history
         var sh = new Shell();
@@ -497,26 +528,45 @@ public class SnapshotTests(ITestOutputHelper output)
         for (int d = 0; d < 30; d++)
         {
             sh.Fs.CreateDirectory($"/home/agent/repo/dir{d}", parents: true);
-            for (int f = 0; f < 100; f++) sh.Fs.WriteAllText($"/home/agent/repo/dir{d}/file{f}.txt", string.Concat(Enumerable.Repeat(line, 30 + f % 7)));
+            for (int f = 0; f < 100; f++)
+            {
+                sh.Fs.WriteAllText($"/home/agent/repo/dir{d}/file{f}.txt", string.Concat(Enumerable.Repeat(line, 30 + f % 7)));
+            }
         }
         sh.Fs.WriteAllBytes("/home/agent/data.bin", new byte[512 * 1024]);
         await sh.RunAsync("for i in {1..300}; do declare v$i=value$i; done; a=({1..20000}); declare -A m; for i in {1..2000}; do m[k$i]=$i; done");
-        for (int i = 0; i < 200; i++) await sh.RunAsync($"echo turn {i} > /dev/null");
+        for (int i = 0; i < 200; i++)
+        {
+            await sh.RunAsync($"echo turn {i} > /dev/null");
+        }
+
         sh.Snapshot(); // warm up
 
-        const int rounds = 20;
+        const int Rounds = 20;
         long before = GC.GetAllocatedBytesForCurrentThread();
         var clock = Stopwatch.StartNew();
         ShellSnapshot snap = null!;
-        for (int i = 0; i < rounds; i++) snap = sh.Snapshot();
-        var perSnapshot = clock.Elapsed / rounds;
-        long allocated = (GC.GetAllocatedBytesForCurrentThread() - before) / rounds;
+        for (int i = 0; i < Rounds; i++)
+        {
+            snap = sh.Snapshot();
+        }
+
+        var perSnapshot = clock.Elapsed / Rounds;
+        long allocated = (GC.GetAllocatedBytesForCurrentThread() - before) / Rounds;
         clock.Restart();
-        for (int i = 0; i < rounds; i++) sh.Restore(snap);
-        var perRestore = clock.Elapsed / rounds;
+        for (int i = 0; i < Rounds; i++)
+        {
+            sh.Restore(snap);
+        }
+
+        var perRestore = clock.Elapsed / Rounds;
         clock.Restart();
-        for (int i = 0; i < rounds; i++) sh.Fork();
-        var perFork = clock.Elapsed / rounds;
+        for (int i = 0; i < Rounds; i++)
+        {
+            sh.Fork();
+        }
+
+        var perFork = clock.Elapsed / Rounds;
         var ms = new MemoryStream();
         clock.Restart();
         snap.Save(ms);
@@ -533,24 +583,34 @@ public class SnapshotTests(ITestOutputHelper output)
 
     // escaped bytes (no UTF-8) in a variable, an alias, a file name and $_, and valid UTF-8 made from escapes; snapshots/bytes-from-*.zip
     // are this setup saved by each port (TOPWATER_WRITE_FIXTURES=1 writes this port's again)
-    const string BytesSetup = @"x=$(printf 'a\xffb'); OK=$'\xe2\x9c\x93'; alias raw=$'echo \xfe'; touch $'f\xfd.txt' $'caf\xc3\xa9.txt'; echo $'last\xfc'";
-    const string BytesCheck = @"printf %s ""$_"" | od -An -tx1; printf %s ""$x"" | od -An -tx1; echo ""$OK""; ls *.txt | od -An -tx1; alias raw | od -An -tx1";
+    private const string BytesSetup = @"x=$(printf 'a\xffb'); OK=$'\xe2\x9c\x93'; alias raw=$'echo \xfe'; touch $'f\xfd.txt' $'caf\xc3\xa9.txt'; echo $'last\xfc'";
+    private const string BytesCheck = @"printf %s ""$_"" | od -An -tx1; printf %s ""$x"" | od -An -tx1; echo ""$OK""; ls *.txt | od -An -tx1; alias raw | od -An -tx1";
 
     [Theory]
     [InlineData("bytes-from-csharp.zip")]
     [InlineData("bytes-from-python.zip")]
     [InlineData("bytes-from-typescript.zip")]
-    public async Task RawBytesInTheSessionSurviveEveryPortsSnapshot(string file)
+    public async Task RawBytesInTheSessionSurviveEveryPortsSnapshotAsync(string file)
     {
         var path = Path.Combine(AppContext.BaseDirectory, "../../../snapshots", file);
         var fresh = new Shell();
         await fresh.RunAsync(BytesSetup);
         if (file == "bytes-from-csharp.zip" && Environment.GetEnvironmentVariable("TOPWATER_WRITE_FIXTURES") != null)
-            using (var f = File.Create(path)) fresh.Save(f);
+        {
+            using (var f = File.Create(path))
+            {
+                fresh.Save(f);
+            }
+        }
+
         var ms = new MemoryStream();
         fresh.Save(ms);
         var want = (await fresh.RunAsync(BytesCheck)).Stdout;
-        foreach (var part in new[] { " 6c 61 73 74 fc\n", " 61 ff 62\n", "✓\n", " fd ", " c3 a9 ", " fe " }) Assert.Contains(part, want);
+        foreach (var part in new[] { " 6c 61 73 74 fc\n", " 61 ff 62\n", "✓\n", " fd ", " c3 a9 ", " fe " })
+        {
+            Assert.Contains(part, want);
+        }
+
         ms.Position = 0;
         Assert.Equal(want, (await Shell.Load(ms).RunAsync(BytesCheck)).Stdout);
         using var stream = File.OpenRead(path);
@@ -558,7 +618,7 @@ public class SnapshotTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public async Task TextMadeFromEscapesSurvivesACheckpoint()
+    public async Task TextMadeFromEscapesSurvivesACheckpointAsync()
     {
         var sh = new Shell(new ShellOptions { StartTime = new DateTime(2026, 1, 2, 0, 0, 0, DateTimeKind.Utc), RandomSeed = 1 });
         using var rec = sh.StartRecording(new RecordingOptions { SnapshotEvery = 1 });

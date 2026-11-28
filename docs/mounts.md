@@ -224,46 +224,58 @@ The same in C#:
 using System.Security.Cryptography;
 using Topwater;
 
-sealed class WikiSource(string space, Dictionary<string, string> pages) : IMountSource
+internal sealed class WikiSource(string space, Dictionary<string, string> pages) : IMountSource
 {
-    readonly Dictionary<string, byte[]> _pages = pages.ToDictionary(p => p.Key, p => System.Text.Encoding.UTF8.GetBytes(p.Value));
+    private readonly Dictionary<string, byte[]> _pages = pages.ToDictionary(p => p.Key, p => System.Text.Encoding.UTF8.GetBytes(p.Value));
     public string Type => "wiki";
     public string Id => space;                       // saved in snapshots: never the token
     public MountCapabilities Capabilities => MountCapabilities.Write | MountCapabilities.Delete;
 
-    static string ETag(byte[] data) => Convert.ToHexString(SHA1.HashData(data))[..12].ToLowerInvariant();
+    private static string ETag(byte[] data) => Convert.ToHexString(SHA1.HashData(data))[..12].ToLowerInvariant();
 
-    byte[] Page(string path) => path.Count(c => c == '/') == 1 && _pages.TryGetValue(path[1..], out var d)
+    private byte[] Page(string path) => path.Count(c => c == '/') == 1 && this._pages.TryGetValue(path[1..], out var d)
         ? d : throw new MountSourceException($"{path}: no such page");
 
     public Task<IReadOnlyList<MountEntry>> ListAsync(string path, int maxEntries, CancellationToken cancellationToken) =>
         path == "/" ? Task.FromResult<IReadOnlyList<MountEntry>>(
-                [.. _pages.OrderBy(p => p.Key, StringComparer.Ordinal).Take(maxEntries).Select(p => new MountEntry(p.Key, false, p.Value.Length, null, ETag(p.Value)))])
+                [.. this._pages.OrderBy(p => p.Key, StringComparer.Ordinal).Take(maxEntries).Select(p => new MountEntry(p.Key, false, p.Value.Length, null, ETag(p.Value)))])
             : throw new MountSourceException($"{path}: pages have no folders");
 
     public Task<MountEntry?> StatAsync(string path, CancellationToken cancellationToken) =>
         Task.FromResult(path == "/" ? new MountEntry("", true)
-            : _pages.TryGetValue(path[1..], out var d) ? new MountEntry(path[1..], false, d.Length, null, ETag(d)) : null);
+            : this._pages.TryGetValue(path[1..], out var d) ? new MountEntry(path[1..], false, d.Length, null, ETag(d)) : null);
 
     public Task<byte[]> ReadAsync(string path, long maxBytes, CancellationToken cancellationToken)
     {
-        var data = Page(path);
+        var data = this.Page(path);
         return data.Length > maxBytes ? throw new MountSourceException($"{path}: too large") : Task.FromResult(data);
     }
 
     public Task<string> WriteAsync(string path, byte[] data, string? expectedVersion, CancellationToken cancellationToken)
     {
-        var now = path.Length > 1 && _pages.TryGetValue(path[1..], out var d) ? ETag(d) : null;
-        if (now != expectedVersion) throw new MountConflictException($"{path}: edited by someone else");
-        if (path.Count(c => c == '/') != 1 || !path.EndsWith(".md")) throw new MountSourceException($"{path}: a page is a .md file at the top");
-        _pages[path[1..]] = data;
+        var now = path.Length > 1 && this._pages.TryGetValue(path[1..], out var d) ? ETag(d) : null;
+        if (now != expectedVersion)
+        {
+            throw new MountConflictException($"{path}: edited by someone else");
+        }
+
+        if (path.Count(c => c == '/') != 1 || !path.EndsWith(".md"))
+        {
+            throw new MountSourceException($"{path}: a page is a .md file at the top");
+        }
+
+        this._pages[path[1..]] = data;
         return Task.FromResult(ETag(data));
     }
 
     public Task DeleteAsync(string path, string? expectedVersion, CancellationToken cancellationToken)
     {
-        if (ETag(Page(path)) != expectedVersion) throw new MountConflictException($"{path}: edited by someone else");
-        _pages.Remove(path[1..]);
+        if (ETag(this.Page(path)) != expectedVersion)
+        {
+            throw new MountConflictException($"{path}: edited by someone else");
+        }
+
+        this._pages.Remove(path[1..]);
         return Task.CompletedTask;
     }
 }
