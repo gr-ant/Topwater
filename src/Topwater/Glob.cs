@@ -19,6 +19,8 @@ namespace Topwater;
 internal static class Brace
 {
     private const int MaxItems = 10_000;
+    // Each level of {a,{a,...}} copies the whole word, so nesting alone would be quadratic in memory and time.
+    private const long MaxChars = 1L << 24;
     private const char Placeholder = '';
 
     public static IEnumerable<Word> Expand(Word w)
@@ -44,7 +46,8 @@ internal static class Brace
             return [w];
         }
 
-        var results = ExpandText(text.ToString());
+        long chars = 0;
+        var results = ExpandText(text.ToString(), ref chars);
         return results.Count == 1 && results[0] == text.ToString() ? [w] : results.Select(t => Rebuild(t, opaque));
     }
 
@@ -66,7 +69,7 @@ internal static class Brace
         return new Word(parts);
     }
 
-    private static List<string> ExpandText(string text)
+    private static List<string> ExpandText(string text, ref long chars)
     {
         for (int open = text.IndexOf('{'); open >= 0; open = text.IndexOf('{', open + 1))
         {
@@ -85,7 +88,12 @@ internal static class Brace
             var results = new List<string>();
             foreach (var alt in alts)
             {
-                results.AddRange(ExpandText(text[..open] + alt + text[(close + 1)..]));
+                if ((chars += text.Length) > MaxChars)
+                {
+                    throw new ShellException(CommandSpec.Diagnostics.BraceTooMany);
+                }
+
+                results.AddRange(ExpandText(text[..open] + alt + text[(close + 1)..], ref chars));
                 if (results.Count > MaxItems)
                 {
                     throw new ShellException(CommandSpec.Diagnostics.BraceTooMany);
@@ -238,15 +246,21 @@ internal static class Glob
     {
         var sb = new StringBuilder();
         int i = 0;
-        Body(pattern, ref i, sb, slashes, inGroup: false);
+        Body(pattern, ref i, sb, slashes, inGroup: false, depth: 0);
         return sb.ToString();
     }
 
     /// <summary>
     /// Translates the pattern starting at <paramref name="i"/>, stopping at an unescaped | or ) when inside an extglob group.
     /// </summary>
-    private static void Body(string p, ref int i, StringBuilder sb, bool slashes, bool inGroup)
+    private static void Body(string p, ref int i, StringBuilder sb, bool slashes, bool inGroup, int depth)
     {
+        // One call per level of @(@(...)): deep nesting would overflow the stack, which ends the process.
+        if (depth > 100 || !System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        {
+            throw new LimitExceeded("pattern is nested too deeply", "nesting");
+        }
+
         string any = slashes ? "." : "[^/]";
         for (; i < p.Length; i++)
         {
@@ -264,7 +278,7 @@ internal static class Glob
                 while (true)
                 {
                     var alt = new StringBuilder();
-                    Body(p, ref i, alt, slashes, inGroup: true);
+                    Body(p, ref i, alt, slashes, inGroup: true, depth + 1);
                     alternatives.Add(alt.ToString());
                     if (i >= p.Length || p[i] == ')')
                     {

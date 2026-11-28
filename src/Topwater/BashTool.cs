@@ -28,6 +28,13 @@ public static class BashTool
         "Other programs on this machine are live interfaces to this application's systems, so their actions are real: " +
         "run `help` to list them and `<program> --help` for usage.";
 
+    /// <summary>
+    /// Gets <see cref="Description"/> without its last sentence, which is about the app's own programs, for a server whose
+    /// machines have none (<c>topwater mcp</c> and Topwater.Mcp.Server without host setup).
+    /// </summary>
+    internal static string NoProgramsDescription { get; } =
+        Description[..Description.IndexOf("Other programs", StringComparison.Ordinal)] + "Run `help` to list the commands and `<command> --help` for usage.";
+
     private const string NoNetwork = "Python, network access and package installation are not. ";
 
     /// <summary>

@@ -152,8 +152,7 @@ internal static class McpServerCommand
     /// Gets <see cref="BashTool.Description"/> without its last sentence, which is about the app's own programs; this
     /// server has none.
     /// </summary>
-    public static string Description { get; } =
-        BashTool.Description[..BashTool.Description.IndexOf("Other programs", StringComparison.Ordinal)] + "Run `help` to list the commands and `<command> --help` for usage.";
+    public static string Description => BashTool.NoProgramsDescription;
 
     /// <summary>
     /// Gets the version the server reports: the assembly's informational version without its build metadata.

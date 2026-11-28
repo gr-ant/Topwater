@@ -464,6 +464,39 @@ public class HeapTests
     }
 
     /// <summary>
+    /// Verifies that braces and parameter words nested as deep as a 1 MB command allows end quickly at a limit.
+    /// </summary>
+    /// <remarks>
+    /// Each level copied or relexed the whole word: 60,000 levels of <c>${x:-</c> ran for over three minutes past
+    /// MaxCallDuration, and 60,000 of <c>{a,</c> ran out of memory (an MCP server without a heap limit grew to 26 GB).
+    /// </remarks>
+    [Theory]
+    [InlineData("${x:-", "}", "")]
+    [InlineData("${x:-", "}", "\"")]
+    [InlineData("${x#", "}", "\"")]
+    [InlineData("${x/a/", "}", "")]
+    [InlineData("{a,", "b}", "")]
+    [InlineData("@(a|", "b)", "")]   // overflowed the stack, which no catch survives
+    public async Task DeepBracesAndParameterWordsStopQuicklyAsync(string open, string close, string quote)
+    {
+        var sh = new Shell(new ShellOptions { MaxStringBytes = 8L << 20, MaxCallDuration = TimeSpan.FromSeconds(60) });
+        string word = string.Concat(Enumerable.Repeat(open, 60_000)) + string.Concat(Enumerable.Repeat(close, 60_000));
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var r = await sh.RunAsync($"echo {quote}{word}{quote} | wc -c");
+
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"took {watch.Elapsed}");
+        Assert.Matches("nested too deeply|too many items", r.Stderr);
+        if (open[0] == '@')
+        {
+            Assert.Contains("nested too deeply", (await sh.RunAsync($"[[ a == {word} ]]")).Stderr);
+            Assert.Contains("nested too deeply", (await sh.RunAsync($"case a in {word}) ;; esac")).Stderr);
+        }
+
+        Assert.Equal("hi\n", (await sh.RunAsync("echo hi")).Stdout);
+    }
+
+    /// <summary>
     /// Verifies that a function that calls itself without end stops quickly at the nesting limit.
     /// </summary>
     [Fact]
