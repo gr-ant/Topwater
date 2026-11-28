@@ -37,7 +37,7 @@ public sealed partial class Shell
         catch (ParseException e) { io.Err.WriteLine($"bash: {e.Message}"); return 2; }
         if (++this._scriptDepth > 100)
         {
-            throw new LimitExceeded("maximum script nesting level exceeded (100)");
+            throw new LimitExceeded("maximum script nesting level exceeded (100)", "nesting");
         }
 
         var savedArg0 = this._arg0;
@@ -402,7 +402,7 @@ public sealed partial class Shell
         // a stack overflow can't be caught in .NET and would take the host process down
         if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
         {
-            throw new LimitExceeded("maximum nesting level exceeded");
+            throw new LimitExceeded("maximum nesting level exceeded", "nesting");
         }
 
         if (cmd is SimpleCommand { Assignments.Count: 0, Words: [var only] } && only.Is("exec"))
@@ -449,7 +449,7 @@ public sealed partial class Shell
             rio.Err.WriteLine($"{this.ErrPrefix}{e.Message}");
             code = cmd is CondCommand ? 2 : e.ExitCode;
         }
-        catch (RegexMatchTimeoutException) { throw new LimitExceeded("pattern matching took too long"); }
+        catch (RegexMatchTimeoutException) { throw new LimitExceeded("pattern matching took too long", "regex_timeout"); }
         finally
         {
             foreach (var sink in sinks)
@@ -525,12 +525,12 @@ public sealed partial class Shell
         const string Instead = "process the whole input with one command (awk, sed, xargs) instead of a shell loop";
         if (++n > this.Options.MaxLoopIterations)
         {
-            throw new LimitExceeded($"loop aborted after {this.Options.MaxLoopIterations} iterations (the limit for one loop); {Instead}");
+            throw new LimitExceeded($"loop aborted after {this.Options.MaxLoopIterations} iterations (the limit for one loop); {Instead}", "loop_iterations");
         }
 
         if (++this._totalIterations > this.Options.MaxLoopIterations * 10L)
         {
-            throw new LimitExceeded($"loop aborted after {this.Options.MaxLoopIterations * 10L} iterations in this call (the limit for all loops in one call); {Instead}");
+            throw new LimitExceeded($"loop aborted after {this.Options.MaxLoopIterations * 10L} iterations in this call (the limit for all loops in one call); {Instead}", "loop_iterations");
         }
     }
 
@@ -725,7 +725,7 @@ internal sealed class CondEvaluator(Shell shell, List<Word> items, Shell.Io io, 
             // a stack overflow can't be caught; a fixed depth stops long before it, and unwinds quickly
             if (++this._depth > MaxDepth)
             {
-                throw new LimitExceeded("maximum nesting level exceeded");
+                throw new LimitExceeded("maximum nesting level exceeded", "nesting");
             }
 
             this._p++;

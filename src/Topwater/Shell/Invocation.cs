@@ -255,7 +255,7 @@ public sealed partial class Shell
         {
             throw new OperationCanceledException();  // the match ran into the call's time limit
         }
-        catch (RegexMatchTimeoutException) { throw new LimitExceeded("pattern matching took too long"); }
+        catch (RegexMatchTimeoutException) { throw new LimitExceeded("pattern matching took too long", "regex_timeout"); }
         catch (Exception e) when (e is FormatException or OverflowException)
         {
             io.Err.WriteLine($"{name}: invalid number{(s_badNumber.Match(e.Message) is { Success: true } m ? $": '{m.Groups[1].Value}'" : "")}");
@@ -263,6 +263,7 @@ public sealed partial class Shell
         }
         catch (Exception e)
         {
+            this.ReportHostError(e);
             io.Err.WriteLine($"{name}: {e.Message}");
             return 1;
         }
@@ -297,12 +298,12 @@ public sealed partial class Shell
                 // runs between levels, so ExecCommandAsync's stack check would never see this recursion
                 if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
                 {
-                    throw new LimitExceeded("maximum nesting level exceeded");
+                    throw new LimitExceeded("maximum nesting level exceeded", "nesting");
                 }
 
                 if (++this._scriptDepth > 100)
                 {
-                    throw new LimitExceeded("maximum script nesting level exceeded (100)");
+                    throw new LimitExceeded("maximum script nesting level exceeded (100)", "nesting");
                 }
 
                 try { return await this.RunInterpreterAsync(name, line, argv, io, ct).ConfigureAwait(false); }
@@ -497,7 +498,7 @@ public sealed partial class Shell
     {
         if (this._locals.Count >= 200)
         {
-            throw new LimitExceeded($"{argv[0]}: maximum function nesting level exceeded (200)");
+            throw new LimitExceeded($"{argv[0]}: maximum function nesting level exceeded (200)", "nesting");
         }
 
         var savedPos = this.Positional;

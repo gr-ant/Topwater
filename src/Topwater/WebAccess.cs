@@ -74,6 +74,8 @@ internal sealed class WebFailure(WebError kind, string host = "", int port = 0, 
     /// <summary>Set when the policy refused it: what an explaining message says.</summary>
     public string? Blocked { get; init; } = blocked;
     public string Detail { get; init; } = "";
+    /// <summary>What the host's own code threw, for <see cref="ShellOptions.OnHostError"/> only: it may describe the secret.</summary>
+    public Exception? HostError { get; init; }
 }
 
 /// <summary>A URL as Topwater reads it, the same in every port: http or https, a host (IPv4 in any inet_aton form is
@@ -590,7 +592,7 @@ internal sealed class WebSession
                 || k.Equals("If-Range", StringComparison.OrdinalIgnoreCase)));
             string credential;
             try { credential = auth() ?? ""; }
-            catch (Exception) { throw new WebFailure(WebError.Policy, blocked: Reason("reasonNoCredential", ("host", url.Host))); } // the message may describe the secret
+            catch (Exception e) { throw new WebFailure(WebError.Policy, blocked: Reason("reasonNoCredential", ("host", url.Host))) { HostError = e }; } // the message may describe the secret
             if (credential.Any(char.IsControl))
             {
                 throw new WebFailure(WebError.Policy, blocked: Reason("reasonBadCredential", ("host", url.Host)));

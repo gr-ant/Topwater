@@ -470,7 +470,7 @@ internal static partial class Builtins
                             buffer.Write(data);
                         }
 
-                        if (last.Truncated) { code = 63; message = CommandSpec.Message("curl", "tooLarge"); }
+                        if (last.Truncated) { code = 63; message = CommandSpec.Message("curl", "tooLarge"); ctx.Shell.NoteTruncated("curl"); }
                         else if (last.Error != null)
                         {
                             (code, message) = CutShort(last);
@@ -485,6 +485,11 @@ internal static partial class Builtins
                 }
                 catch (WebFailure f)
                 {
+                    if (f.HostError is { } hostError)
+                    {
+                        ctx.Shell.ReportHostError(hostError);
+                    }
+
                     (code, message) = CurlError(f, web.Policy.ExplainBlocked);
                     retriable = f.Blocked == null && f.Kind != WebError.Replay; // the web policy's answer would not change
                 }
@@ -950,11 +955,16 @@ internal static partial class Builtins
                         Note(M("nvSaved", ("time", Now()), ("url", r.Url.ToString()), ("size", size), ("file", file)));
                     }
 
-                    if (r.Truncated) { ctx.Stderr.WriteLine(M("tooLarge", ("limit", web.Policy.MaxResponseBytes.ToString(CultureInfo.InvariantCulture)))); code = 1; }
+                    if (r.Truncated) { ctx.Stderr.WriteLine(M("tooLarge", ("limit", web.Policy.MaxResponseBytes.ToString(CultureInfo.InvariantCulture)))); code = 1; ctx.Shell.NoteTruncated("wget"); }
                 }
             }
             catch (WebFailure f)
             {
+                if (f.HostError is { } hostError)
+                {
+                    ctx.Shell.ReportHostError(hostError);
+                }
+
                 (code, var message) = WgetError(f, web.Policy.ExplainBlocked);
                 if (message.Length > 0 && (!quiet || f.Blocked != null && web.Policy.ExplainBlocked || f.Kind is WebError.Policy or WebError.Replay or WebError.BadHeader))
                 {

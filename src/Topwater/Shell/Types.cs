@@ -40,6 +40,14 @@ public sealed class ShellOptions
     /// <summary>Seeds every random choice the machine makes ($RANDOM, mktemp names), so a run repeats exactly.
     /// Null (the default): unpredictable. Assigning RANDOM=n in the shell reseeds it either way, as in bash.</summary>
     public int? RandomSeed { get; init; }
+    /// <summary>Puts the command text and the tool output on the telemetry span (<c>gen_ai.tool.call.arguments</c> and
+    /// <c>gen_ai.tool.call.result</c>). Off by default: both may hold whatever the agent read or wrote. Credentials given
+    /// to <c>RegisterApi</c> or the web policy are scrubbed from the output before it gets there either way.</summary>
+    public bool EnableSensitiveTelemetryData { get; init; }
+    /// <summary>Receives the details of errors the model is only told about in general terms: an exception from your
+    /// credential callback or a mount's source, a failed API request, a command handler that threw, an interpreter bug.
+    /// Called on the thread running the call; an exception it throws is ignored. Null (the default): they are dropped.</summary>
+    public Action<Exception>? OnHostError { get; init; }
 }
 
 /// <summary>What one command line returned.</summary>
@@ -51,8 +59,10 @@ public sealed record ShellResult(string Stdout, string Stderr, int ExitCode)
     /// <summary>Set when a safety limit ended the call: a bracketed note that <see cref="ToToolOutput"/> always shows last, never cut.</summary>
     public string? Trailer { get; init; }
 
+    internal const int DefaultMaxChars = 30_000;
+
     /// <summary>Formats the result as the text returned to the model from the bash tool.</summary>
-    public string ToToolOutput(int maxChars = 30_000)
+    public string ToToolOutput(int maxChars = DefaultMaxChars)
     {
         // each stream is cut on its own, so a long stdout can't push the error message and exit code out of view
         static string Clip(string s, int max) => s.Length <= max ? s : s[..max] + $"\n... [output truncated, {s.Length - max} more characters]\n";
@@ -207,7 +217,12 @@ internal sealed class LineAbort : ControlFlow;
 /// <summary>An expansion error that ends a non-interactive bash (an arithmetic error in a subscript, a bad substitution).</summary>
 internal class FatalError(string message, int code) : ShellException(message, code);
 /// <summary>A safety limit was hit; ends the whole tool call so an outer loop or caller can't carry on.</summary>
-internal sealed class LimitExceeded(string message) : ControlFlow { public override string Message { get; } = message; }
+/// <param name="kind">Which limit: the value of the topwater.shell.limit telemetry attribute (docs/telemetry.md).</param>
+internal sealed class LimitExceeded(string message, string kind) : ControlFlow
+{
+    public override string Message { get; } = message;
+    public string Kind { get; } = kind;
+}
 
 public sealed partial class Shell
 {

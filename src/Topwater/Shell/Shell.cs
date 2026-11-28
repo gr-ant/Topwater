@@ -3,8 +3,11 @@
 // The Shell class: state, constructor, clock, registration, Run and limits. See docs/architecture.md.
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using System.Globalization;
 using System.Linq;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -564,7 +567,123 @@ public sealed partial class Shell
 
     /// <summary>Runs one command line, as the bash tool does. Files, variables and the working directory carry over to the next call.</summary>
     public Task<ShellResult> RunAsync(string commandLine, CancellationToken cancellationToken = default) =>
-        OffContext.Run(() => this.RunRecordedAsync(commandLine, cancellationToken));
+        OffContext.Run(() => TelemetryEnabled ? this.RunObservedAsync(commandLine, cancellationToken) : this.RunRecordedAsync(commandLine, cancellationToken));
+
+    /// <summary>All a call costs telemetry when nobody listens.</summary>
+    internal static bool TelemetryEnabled => s_activitySource.HasListeners() || s_callDuration.Enabled || s_limitHits.Enabled;
+
+    // Telemetry: the span and metric names follow the OpenTelemetry GenAI conventions for executing a tool; the rest is
+    // under topwater.shell. Nothing here runs unless a listener is attached (docs/telemetry.md).
+    private const string TelemetryName = "Topwater";
+    private static readonly string? s_version = typeof(Shell).Assembly.GetName().Version?.ToString();
+    private static readonly ActivitySource s_activitySource = new(TelemetryName, s_version);
+    private static readonly Meter s_meter = new(TelemetryName, s_version);
+    private static readonly Histogram<double> s_callDuration = s_meter.CreateHistogram<double>(
+        "gen_ai.execute_tool.duration", "s", "How long one Shell.RunAsync call took."
+#if NET9_0_OR_GREATER
+        , advice: new InstrumentAdvice<double> { HistogramBucketBoundaries = [0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60] }
+#endif
+        );
+    private static readonly Counter<long> s_limitHits = s_meter.CreateCounter<long>(
+        "topwater.shell.limit_hits", "{hit}", "Calls a safety limit stopped, by topwater.shell.limit.");
+    private static readonly KeyValuePair<string, object?>[] s_spanTags =
+        [new("gen_ai.operation.name", "execute_tool"), new("gen_ai.tool.name", BashTool.Name), new("gen_ai.tool.type", "function")];
+
+    /// <summary>The running call's span, while a listener wants it.</summary>
+    private Activity? _callActivity;
+    /// <summary>Which limit stopped the running call.</summary>
+    private string? _callLimit;
+    /// <summary>The type of the interpreter bug that ended the running call.</summary>
+    private string? _callFault;
+
+    private async Task<ShellResult> RunObservedAsync(string commandLine, CancellationToken cancellationToken)
+    {
+        long started = Stopwatch.GetTimestamp();
+        using var activity = s_activitySource.StartActivity(ActivityKind.Internal, tags: s_spanTags, name: "execute_tool " + BashTool.Name);
+        this._callActivity = activity;
+        this._callLimit = this._callFault = null;
+        string? errorType = null;
+        try
+        {
+            var result = await this.RunRecordedAsync(commandLine, cancellationToken).ConfigureAwait(false);
+            errorType = this._callLimit ?? this._callFault;
+            if (activity is { IsAllDataRequested: true })
+            {
+                activity.SetTag("process.exit.code", result.ExitCode);
+                activity.SetTag("topwater.shell.command.size", Encoding.UTF8.GetByteCount(commandLine));
+                activity.SetTag("topwater.shell.stdout.size", Encoding.UTF8.GetByteCount(result.Stdout));
+                activity.SetTag("topwater.shell.stderr.size", Encoding.UTF8.GetByteCount(result.Stderr));
+                if (this._callLimit is { } limit)
+                {
+                    activity.SetTag("topwater.shell.limit", limit);
+                    activity.AddEvent(new("topwater.shell.limit", tags: new() { ["topwater.shell.limit"] = limit }));
+                }
+
+                if (result.Stdout.Length > ShellResult.DefaultMaxChars || result.Stderr.Length > ShellResult.DefaultMaxChars / 6)
+                {
+                    this.NoteTruncated("tool_output");
+                }
+
+                if (this.Options.EnableSensitiveTelemetryData)
+                {
+                    activity.SetTag("gen_ai.tool.call.arguments", commandLine);
+                    activity.SetTag("gen_ai.tool.call.result", result.ToToolOutput());
+                }
+            }
+
+            return result;
+        }
+        catch (Exception e)
+        {
+            errorType = e.GetType().FullName;
+            throw;
+        }
+        finally
+        {
+            this._callActivity = null;
+            if (errorType is not null)
+            {
+                activity?.SetTag("error.type", errorType);
+                activity?.SetStatus(ActivityStatusCode.Error);
+            }
+
+            if (s_callDuration.Enabled)
+            {
+                var tool = new KeyValuePair<string, object?>("gen_ai.tool.name", BashTool.Name);
+                double seconds = Stopwatch.GetElapsedTime(started).TotalSeconds;
+                if (errorType is null)
+                {
+                    s_callDuration.Record(seconds, tool);
+                }
+                else
+                {
+                    s_callDuration.Record(seconds, tool, new("error.type", errorType));
+                }
+            }
+
+            if (this._callLimit is { } hit)
+            {
+                s_limitHits.Add(1, new KeyValuePair<string, object?>("topwater.shell.limit", hit));
+            }
+        }
+    }
+
+    /// <summary>Adds a topwater.shell.truncated event to the running call's span: <paramref name="by"/> cut something short.</summary>
+    internal void NoteTruncated(string by) =>
+        this._callActivity?.AddEvent(new("topwater.shell.truncated", tags: new() { ["topwater.shell.truncated.by"] = by }));
+
+    /// <summary>Hands the host what the model was only told in general terms (<see cref="ShellOptions.OnHostError"/>).</summary>
+    internal void ReportHostError(Exception e)
+    {
+        try
+        {
+            this.Options.OnHostError?.Invoke(e);
+        }
+        catch (Exception)
+        {
+            // the host's handler must not change what the agent sees
+        }
+    }
 
     private async Task<ShellResult> RunRecordedAsync(string commandLine, CancellationToken cancellationToken)
     {
@@ -621,9 +740,10 @@ public sealed partial class Shell
         catch (ExitSignal e) { code = e.Code; }
         catch (ReturnSignal e) { code = e.Code; }
         catch (LoopControl) { code = 0; }
-        catch (LimitExceeded e) { stderr.GetStringBuilder().AppendLine($"bash: {e.Message}"); code = 1; trailer = Stopped(e.Message); }
+        catch (LimitExceeded e) { stderr.GetStringBuilder().AppendLine($"bash: {e.Message}"); code = 1; trailer = Stopped(e.Message); this._callLimit = e.Kind; }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
+            this._callLimit = "call_duration";
             code = 124; // what `timeout` exits with
             trailer = Stopped($"this call exceeded the {Seconds(this.Options.MaxCallDuration)} time limit; split the work into shorter calls");
         }
@@ -632,6 +752,8 @@ public sealed partial class Shell
         {
             stderr.GetStringBuilder().AppendLine($"bash: internal error: {e.GetType().Name}: {e.Message}");
             code = 1;
+            this._callFault = e.GetType().FullName;
+            this.ReportHostError(e);
         }
         finally
         {
@@ -662,7 +784,7 @@ public sealed partial class Shell
     /// <summary>"32 MB", "512 KB" or "1000 bytes": a limit as messages print it.</summary>
     internal static string Size(long bytes) => bytes % (1 << 20) == 0 ? $"{bytes >> 20} MB" : bytes % 1024 == 0 ? $"{bytes >> 10} KB" : $"{bytes} bytes";
 
-    internal static LimitExceeded TooLarge(string what, long limit, string instead) => new($"{what} too large (limit {Size(limit)}); {instead}");
+    internal static LimitExceeded TooLarge(string what, long limit, string instead) => new($"{what} too large (limit {Size(limit)}); {instead}", "string_size");
     internal LimitExceeded TooLarge(string what, string instead) => TooLarge(what, this.Options.MaxStringBytes, instead);
 
     /// <summary>Called before a variable or element takes a value of <paramref name="adding"/> characters in place of <paramref name="replacing"/>.</summary>
@@ -716,7 +838,7 @@ public sealed partial class Shell
     {
         if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
         {
-            throw new LimitExceeded("maximum nesting level exceeded");
+            throw new LimitExceeded("maximum nesting level exceeded", "nesting");
         }
     }
 

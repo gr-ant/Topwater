@@ -15,6 +15,20 @@ Topwater is in preview: APIs and file formats may change between previews. The p
   the decision is final. A function's exception is a failed command (exit 1) whose details are not shown, except an
   `ArgumentException`'s message. See [docs/programs.md](docs/programs.md#microsoftextensionsai-functions-net).
 
+### Telemetry (.NET)
+
+- **Spans and metrics** from core `Topwater`, through the runtime's `System.Diagnostics` only: an `ActivitySource` and
+  a `Meter` named `Topwater`. Each `Shell.RunAsync` call is one `execute_tool bash` span (OpenTelemetry GenAI
+  conventions) with the exit code, the input and output sizes, `error.type` and `topwater.shell.limit` when a limit
+  stopped it, and `topwater.shell.limit` and `topwater.shell.truncated` events. Metrics: the
+  `gen_ai.execute_tool.duration` histogram and the `topwater.shell.limit_hits` counter. Without a listener a call
+  does no telemetry work. Wire it up with `AddSource("Topwater")` and `AddMeter("Topwater")`.
+- **`ShellOptions.EnableSensitiveTelemetryData`** (off by default) adds the command line and the tool output to the
+  span. A `RegisterApi` or web policy credential stays off every span and metric either way.
+- **`ShellOptions.OnHostError`** receives the exceptions the model only gets a short message for: a credential
+  callback, a mounted source or a registered command that threw, a failed `api` request, an interpreter bug.
+  See [docs/telemetry.md](docs/telemetry.md).
+
 ### Agent Framework's own tools in the sandbox (.NET)
 
 - **`Topwater.Agents`**, a new package for Microsoft Agent Framework, marked `[Experimental("TW003")]` and pinned to
