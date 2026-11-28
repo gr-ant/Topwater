@@ -33,6 +33,8 @@ jobs:
       - run: dotnet format Topwater.sln --verify-no-changes --no-restore
       # the browser tests drive a real Chromium (docs/browser.md): Playwright installs it with the system libraries it needs
       - run: pwsh tests/Topwater.Browser.Tests/bin/Release/net10.0/playwright.ps1 install --with-deps chromium
+      # BrowserSource.LaunchAsync runs Chromium's sandbox, which needs unprivileged user namespaces (Ubuntu restricts them)
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       # the libraries and the tests target net8.0 and net10.0; one run tests both
       - run: dotnet test --configuration Release --no-build
 

@@ -977,10 +977,12 @@ internal sealed class WebSession
     /// <summary>
     /// Sends <paramref name="method"/> to <paramref name="url"/>, following redirects when <paramref name="follow"/> is set (up to
     /// <paramref name="maxRedirects"/>, never more than the policy allows), and checks each hop again. <paramref name="onHop"/>
-    /// sees every response, the final one included. Throws <see cref="WebFailure"/>.
+    /// sees every response, the final one included. With <paramref name="credentialToOriginOnly"/> the policy's credential goes
+    /// only to hops on the first URL's origin (a page's script must not reach another site's credential through a redirect).
+    /// Throws <see cref="WebFailure"/>.
     /// </summary>
     public async Task<(WebResponse Response, int Redirects)> FetchAsync(WebUrl url, string method, string? forcedMethod, List<KeyValuePair<string, string>> headers, byte[]? body,
-        bool follow, int maxRedirects, TimeSpan timeout, Action<WebResponse>? onHop, CancellationToken ct, bool credential = true)
+        bool follow, int maxRedirects, TimeSpan timeout, Action<WebResponse>? onHop, CancellationToken ct, bool credential = true, bool credentialToOriginOnly = false)
     {
         int limit = maxRedirects < 0 ? this.Policy.MaxRedirects : Math.Min(maxRedirects, this.Policy.MaxRedirects);
         var origin = (url.Scheme, url.Host, url.Port);
@@ -989,7 +991,8 @@ internal sealed class WebSession
             // The agent's own Authorization and Cookie headers stay with the origin it gave them for, as curl does.
             var hopHeaders = (url.Scheme, url.Host, url.Port) == origin ? headers
                 : headers.Where(h => !h.Key.Equals("Authorization", StringComparison.OrdinalIgnoreCase) && !h.Key.Equals("Cookie", StringComparison.OrdinalIgnoreCase)).ToList();
-            var response = await this.SendAsync(url, forcedMethod ?? method, hopHeaders, body, timeout, ct, credential).ConfigureAwait(false);
+            bool hopCredential = credential && (!credentialToOriginOnly || (url.Scheme, url.Host, url.Port) == origin);
+            var response = await this.SendAsync(url, forcedMethod ?? method, hopHeaders, body, timeout, ct, hopCredential).ConfigureAwait(false);
             onHop?.Invoke(response);
             if (!follow || response.Error != null || response.Status is not (301 or 302 or 303 or 307 or 308) || response.Header("Location") is not { Length: > 0 } location)
             {

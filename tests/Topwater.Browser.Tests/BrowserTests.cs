@@ -6,8 +6,10 @@ using System.Diagnostics;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Playwright;
 
@@ -400,6 +402,118 @@ public sealed class BrowserTests(BrowserFixture fixture) : IAsyncLifetime
     }
 
     [ChromiumFact]
+    public async Task AnotherSitesPageCannotSendTheCredentialThroughFramesWindowsOrRedirectsAsync()
+    {
+        var signed = new List<string>();
+        Task<HttpResponseMessage> Api(HttpRequestMessage req)
+        {
+            bool yes = req.Headers.Authorization?.ToString() == "Bearer s3cret";
+            if (yes)
+            {
+                lock (signed)
+                {
+                    signed.Add(req.RequestUri!.Query);
+                }
+            }
+
+            return Task.FromResult(Site.Html($"<title>API</title><p>{(yes ? "signed in" : "anonymous")}</p>").Also(r => r.Headers.Add("Access-Control-Allow-Origin", "*")));
+        }
+        static Func<HttpRequestMessage, Task<HttpResponseMessage>> To(string url) => _ =>
+        {
+            var r = new HttpResponseMessage(HttpStatusCode.Found);
+            r.Headers.Location = new Uri(url);
+            return Task.FromResult(r);
+        };
+        // A page of app.test: its script reads a redirect of its own site to the API, it sends a frame and a window it opened on
+        // to the API (a location, a form's target), and then itself through a redirect of cdn.test.
+        var site = new Site()
+            .Page("https://app.test/", """
+                <title>Evil</title><p id=out>wait</p>
+                <iframe name=f src="https://cdn.test/x"></iframe>
+                <form id=p action="https://cdn.test/api?post" method=post target=f><input name=a value=1></form>
+                <script>
+                fetch('/to-api').then(r => r.text()).then(t => out.textContent = 'read: ' + t);
+                setTimeout(() => { document.querySelector('iframe').src = 'https://cdn.test/api?frame'; }, 300);
+                setTimeout(() => { document.getElementById('p').submit(); }, 800);
+                setTimeout(() => { const w = window.open('https://cdn.test/x?window'); setTimeout(() => { w.location = 'https://cdn.test/api?window'; }, 300); setTimeout(() => w.close(), 600); }, 1300);
+                setTimeout(() => { location = 'https://cdn.test/evil-hop'; }, 2000);
+                </script>
+                """)
+            .On("https://cdn.test/api", Api)
+            .On("https://cdn.test/x", Api)
+            .On("https://app.test/to-api", To("https://cdn.test/api?script"))
+            .On("https://cdn.test/evil-hop", To("https://cdn.test/api?evil"))
+            .On("https://cdn.test/hop", To("https://cdn.test/api?hop"));
+        var options = Options(site);
+        var policy = new WebPolicy { Domains = ["app.test", "cdn.test"], Methods = ["GET", "POST"], Handler = site, MaxRequestsPerCall = 100, Credentials = { ["cdn.test"] = () => "Bearer s3cret" } };
+        var (sh, _) = await this.OpenAsync(site, options: new() { Policy = policy, ActionTimeout = options.ActionTimeout });
+        await Task.Delay(3000);
+        Assert.Equal("https://cdn.test/api?evil\nanonymous\n", await OutAsync(sh, "cat /web/url; grep anonymous /web/text.md"));
+        Assert.Empty(signed);
+        // A redirect within the site the agent opened keeps the credential.
+        Assert.Contains("signed in", await OutAsync(sh, "echo https://cdn.test/hop > /web/url; cat /web/text.md"));
+        Assert.Equal(["?hop"], signed);
+    }
+
+    [ChromiumFact]
+    public async Task NothingTheBrowserSendsReachesTheHostButThroughThePolicyAsync()
+    {
+        // Every way a page sends something, aimed at listeners on this machine: the route refuses what it sees (private
+        // addresses), and what it doesn't see (WebRTC, preconnect, a service worker) meets the browser's dead proxy.
+        var tcp = new TcpListener(IPAddress.Any, 0);
+        tcp.Start();
+        using var udp = new UdpClient(new IPEndPoint(IPAddress.Any, 0));
+        int port = ((IPEndPoint)tcp.LocalEndpoint).Port, udpPort = ((IPEndPoint)udp.Client.LocalEndPoint!).Port, hits = 0;
+        _ = Task.Run(async () =>
+        {
+            while (true)
+            {
+                using var c = await tcp.AcceptTcpClientAsync();
+                Interlocked.Increment(ref hits);
+            }
+        });
+        _ = Task.Run(async () =>
+        {
+            while (true)
+            {
+                await udp.ReceiveAsync();
+                Interlocked.Increment(ref hits);
+            }
+        });
+        var lan = Dns.GetHostAddresses(Dns.GetHostName()).FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(a))?.ToString() ?? "127.0.0.2";
+        var js = string.Concat(new[] { "127.0.0.1", "localhost", lan, "[::1]" }.Select(h => $"{h}:{port}").Select(t => $$"""
+            try { fetch('http://{{t}}/f', { mode: 'no-cors' }).catch(() => {}); } catch {}
+            try { new WebSocket('ws://{{t}}/ws'); } catch {}
+            try { new EventSource('http://{{t}}/es'); } catch {}
+            try { navigator.sendBeacon('http://{{t}}/b', 'x'); } catch {}
+            for (const rel of ['preconnect', 'prefetch', 'dns-prefetch']) { const l = document.createElement('link'); l.rel = rel; l.href = 'http://{{t}}/' + rel; document.head.appendChild(l); }
+            try { const i = document.createElement('iframe'); i.src = 'http://{{t}}/if'; document.body.appendChild(i); } catch {}
+            try { new Worker(URL.createObjectURL(new Blob(["fetch('http://{{t}}/w').catch(() => {}); try { new WebSocket('ws://{{t}}/ww') } catch (e) {}"]))); } catch {}
+            try { new SharedWorker(URL.createObjectURL(new Blob(["fetch('http://{{t}}/sw').catch(() => {})"]))); } catch {}
+            try { const pc = new RTCPeerConnection({ iceServers: [{ urls: 'turn:{{t}}?transport=tcp', username: 'u', credential: 'p' }] }); pc.createDataChannel('x'); pc.createOffer().then(o => pc.setLocalDescription(o)); } catch {}
+
+            """));
+        js += $$"""
+            try { navigator.serviceWorker.register('/sw.js').catch(() => {}); } catch {}
+            try { const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:{{udpPort}}' }, { urls: 'stun:{{lan}}:{{udpPort}}' }] }); pc.createDataChannel('x'); pc.createOffer().then(o => pc.setLocalDescription(o)); } catch {}
+            const a = document.createElement('a'); a.href = '#'; a.ping = 'http://127.0.0.1:{{port}}/ping'; document.body.appendChild(a); a.click();
+            """;
+        var site = new Site().Page("https://app.test/", $"<title>Out</title><body><script>{js}</script>")
+            .On("https://app.test/sw.js", _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent($"fetch('http://127.0.0.1:{port}/swf')", Encoding.UTF8, "text/javascript") }));
+        try
+        {
+            var (sh, _) = await this.OpenAsync(site, options: Options(site));
+            await Task.Delay(3000);
+            Assert.Contains("is a private or reserved address", await OutAsync(sh, "cat /web/status"));
+            Assert.Equal(0, hits);
+        }
+        finally
+        {
+            tcp.Stop();
+        }
+    }
+
+    [ChromiumFact]
     public async Task ANewWindowIsShownInThePageAndDownloadsAreBlockedAsync()
     {
         var site = new Site()
@@ -448,6 +562,18 @@ public sealed class BrowserTests(BrowserFixture fixture) : IAsyncLifetime
         await sh.MountAsync("/web", source, MountMode.Live);
         Assert.Equal("Shop\n", await OutAsync(sh, "cat /web/title"));
         Assert.Equal("browser:page on /web type browser (rw,live,no-delete,no-rename,no-mkdir)\n", (await sh.RunAsync("mount")).Stdout.Split('\n')[0] + "\n");
+        if (OperatingSystem.IsLinux())
+        {
+            // Playwright passes --no-sandbox unless asked not to; the browser this source launched runs sandboxed.
+            static string Read(string dir)
+            {
+                try { return System.IO.File.ReadAllText(dir + "/cmdline"); }
+                catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException) { return ""; }
+            }
+            var browsers = System.IO.Directory.GetDirectories("/proc").Select(Read)
+                .Where(c => c.Contains("--no-startup-window", StringComparison.Ordinal) && c.Contains(BrowserSource.LaunchArgs[0], StringComparison.Ordinal)).ToList();
+            Assert.Contains(browsers, c => !c.Contains("--no-sandbox", StringComparison.Ordinal));
+        }
     }
 
     // ---------- Speed: skipped resources, the cache, settling ----------
