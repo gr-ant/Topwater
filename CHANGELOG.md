@@ -3,7 +3,12 @@
 Topwater is in preview: APIs and file formats may change between previews. The packages are on NuGet, PyPI and npm
 (from 0.1.0-preview.4 for PyPI and npm).
 
-## Unreleased
+## 0.1.0-preview.7 (2026-11-28)
+
+Everything since `0.1.0-preview.6`. New on NuGet: `Topwater.Agents`, for Microsoft Agent Framework (experimental,
+`TW003`). The HTTP MCP server (`Topwater.Mcp.Server`) and the browser source (`Topwater.Browser`) are in the repository
+but not in the release packages yet. This release also fixes inputs that could stop the whole host process or run past
+the call's time limit, in all three ports (see Security).
 
 ### HTTP MCP server (.NET, experimental)
 
