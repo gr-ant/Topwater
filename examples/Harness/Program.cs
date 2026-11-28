@@ -8,13 +8,24 @@
 // Every run is saved to runs/harness-<time>.json as it goes (LOG=file.json to choose the path), and each one also as a
 // replayable recording in runs/harness-<time>/ (see docs/snapshots-and-recordings.md).
 //   EXPORT_START=start.zip dotnet run --project examples/Harness   (save the starting machine and exit)
+//
+// TOOL=bash or TOOL=run_shell (OpenRouter only) runs each task as a Microsoft Agent Framework agent instead of the plain loop:
+// bash is Topwater.AI's shell.AsAIFunction(), run_shell is the framework's own shell tool over Topwater.Agents' executor.
+using System.ClientModel;
 using System.Text.RegularExpressions;
+using Microsoft.Agents.AI;
+using Microsoft.Extensions.AI;
+using OpenAI;
 using Topwater;
+using Topwater.Agents;
+using Topwater.AI;
 
 var openRouterKey = Environment.GetEnvironmentVariable("OPENROUTER_API_KEY");
 var key = string.IsNullOrEmpty(openRouterKey) ? Environment.GetEnvironmentVariable("GEMINI_API_KEY") : openRouterKey;
 if (string.IsNullOrEmpty(key) && Environment.GetEnvironmentVariable("EXPORT_START") is not { Length: > 0 }) { Console.Error.WriteLine("set GEMINI_API_KEY or OPENROUTER_API_KEY"); return 2; }
 var model = string.IsNullOrEmpty(openRouterKey) ? Environment.GetEnvironmentVariable("MODEL") ?? "gemini-flash-latest" : OpenRouterAgent.Model;
+var tool = Environment.GetEnvironmentVariable("TOOL");
+if (tool is { Length: > 0 } && (tool is not ("bash" or "run_shell") || string.IsNullOrEmpty(openRouterKey))) { Console.Error.WriteLine("TOOL is bash or run_shell, and needs OPENROUTER_API_KEY"); return 2; }
 
 var descriptions = new Dictionary<string, string>
 {
@@ -100,7 +111,7 @@ int repeat = int.Parse(Environment.GetEnvironmentVariable("REPEAT") ?? "1");
 var taskIds = (Environment.GetEnvironmentVariable("TASK_IDS") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries).Select(int.Parse).DefaultIfEmpty().ToList();
 if (taskIds is [0]) taskIds = Enumerable.Range(1, tasks.Length).ToList();
 var jobs = (from r in Enumerable.Range(1, repeat) from t in taskIds from v in variants select (variant: v, task: t, rep: r)).ToList();
-Console.WriteLine($"model={model} variants={string.Join(",", variants)} tasks={string.Join(",", taskIds)} repeat={repeat} -> {jobs.Count} runs");
+Console.WriteLine($"model={model}{(tool is { Length: > 0 } ? $" tool={tool} (Agent Framework)" : "")} variants={string.Join(",", variants)} tasks={string.Join(",", taskIds)} repeat={repeat} -> {jobs.Count} runs");
 
 var results = new List<Result>();
 var logPath = RunLog.NewPath("harness");
@@ -114,13 +125,15 @@ await Task.WhenAll(jobs.Select(async job =>
         var shell = MakeShell();
         var recorder = shell.StartRecording(new RecordingOptions
         {
-            Metadata = { ["harness"] = "examples/Harness", ["model"] = model, ["variant"] = job.variant, ["task"] = prompt, ["taskId"] = job.task.ToString(), ["rep"] = job.rep.ToString() },
+            Metadata = { ["harness"] = "examples/Harness", ["model"] = model, ["tool"] = tool ?? "", ["variant"] = job.variant, ["task"] = prompt, ["taskId"] = job.task.ToString(), ["rep"] = job.rep.ToString() },
             SnapshotEvery = 5,
         });
         AgentRun run;
         try
         {
-            run = string.IsNullOrEmpty(openRouterKey)
+            run = tool is { Length: > 0 }
+                ? await RunFrameworkAgentAsync(shell, recorder, tool, prompt, key!, model, descriptions[job.variant], SystemPrompt)
+                : string.IsNullOrEmpty(openRouterKey)
                 ? await GeminiAgent.RunAsync(shell, prompt, key!, descriptions[job.variant], SystemPrompt, maxTurns: 25)
                 : await OpenRouterAgent.RunAsync(shell, prompt, key!, descriptions[job.variant], SystemPrompt, maxTurns: 25);
         }
@@ -133,7 +146,7 @@ await Task.WhenAll(jobs.Select(async job =>
         {
             results.Add(result);
             // saved after every run, so an interrupted session still leaves its transcripts behind
-            RunLog.Save(logPath, new { model, systemPrompt = SystemPrompt, results = results.OrderBy(r => r.Variant).ThenBy(r => r.Task).ThenBy(r => r.Rep) });
+            RunLog.Save(logPath, new { model, tool, systemPrompt = SystemPrompt, results = results.OrderBy(r => r.Variant).ThenBy(r => r.Task).ThenBy(r => r.Rep) });
         }
         Console.WriteLine($"  [{job.variant,10}] task {job.task} rep {job.rep}: {(result.Solved ? "PASS" : "FAIL")}  commands={run.Commands.Count,2}  probes={result.Probes}");
     }
@@ -151,6 +164,22 @@ foreach (var t in taskIds)
     Console.WriteLine($"  task {t}: " + string.Join("  ", variants.Select(v => $"{v}={results.Count(r => r.Variant == v && r.Task == t && r.Solved)}/{results.Count(r => r.Variant == v && r.Task == t)}")));
 Console.WriteLine($"\ntranscripts: {logPath}");
 return 0;
+
+// The same task through an Agent Framework agent on OpenRouter, with up to 25 tool rounds as the plain loop allows.
+static async Task<AgentRun> RunFrameworkAgentAsync(Shell shell, ShellRecorder recorder, string tool, string prompt, string key, string model, string description, string system)
+{
+    IChatClient chat = new OpenAIClient(new ApiKeyCredential(key), new OpenAIClientOptions { Endpoint = new Uri("https://openrouter.ai/api/v1") })
+        .GetChatClient(model).AsIChatClient()
+        .AsBuilder().UseFunctionInvocation(configure: f => f.MaximumIterationsPerRequest = 25).Build();
+#pragma warning disable TW003 // Topwater.Agents is experimental
+    AIFunction function = tool == "run_shell"
+        ? new TopwaterShellExecutor(shell).AsAIFunction(description: description, requireApproval: false)
+        : shell.AsAIFunction(description);
+#pragma warning restore TW003
+    AIAgent agent = chat.AsAIAgent(instructions: system, tools: [function]);
+    var response = await agent.RunAsync(prompt);
+    return new AgentRun(response.Text.Trim(), [.. recorder.Recording.Calls.Select(c => new AgentCommand(c.Command, c.ExitCode, c.Stdout, c.Stderr))]);
+}
 
 record Result(string Variant, int Task, int Rep, bool Solved, string Answer, List<AgentCommand> Commands, int Probes);
 record Order(int Id, string Customer, string Status, double Total);

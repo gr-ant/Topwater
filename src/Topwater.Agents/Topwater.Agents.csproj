@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+
+    <PackageId>Topwater.Agents</PackageId>
+    <Description>Run Microsoft Agent Framework's shell tool and file tools in a Topwater shell: a ShellExecutor and an AgentFileStore over the in-process sandbox, so no command reaches the host.</Description>
+    <PackageTags>agents;llm;tool-use;bash;shell;sandbox;microsoft-agent-framework</PackageTags>
+    <!-- new in this release: there is no earlier package to compare with -->
+    <DisablePackageBaselineValidation>true</DisablePackageBaselineValidation>
+    <!-- AgentFileStore is experimental in the framework (MAAI001); this package is experimental as a whole (TW003) -->
+    <NoWarn>$(NoWarn);MAAI001</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- exact versions: the shell tool is a framework preview whose contract may change (decision 047) -->
+    <PackageReference Include="Microsoft.Agents.AI" Version="[1.28.0]" />
+    <PackageReference Include="Microsoft.Agents.AI.Tools.Shell" Version="[1.28.0-preview.261106.1]" />
+    <!-- the version Topwater.AI uses; the framework is built on 10.11 and runs on it -->
+    <PackageReference Include="Microsoft.Extensions.AI" Version="11.0.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Topwater\Topwater.csproj" />
+  </ItemGroup>
+
+</Project>

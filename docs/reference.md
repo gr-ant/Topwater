@@ -13,7 +13,8 @@ keep working. Its sections moved as follows:
 | Real host programs | [Your programs](programs.md#real-host-programs) |
 | <a id="web-access"></a>Web access | [Web access](web.md) |
 | The tool description | [Connect to a model](integrations.md#the-tool-description) |
-| Microsoft.Extensions.AI, Semantic Kernel, Microsoft Agent Framework, OpenAI and Anthropic SDKs, MCP clients | [Connect to a model](integrations.md#microsoftextensionsai) |
+| Microsoft Agent Framework (`Topwater.Agents`) | [Connect to a model](integrations.md#microsoft-agent-framework) |
+| Microsoft.Extensions.AI, Semantic Kernel, OpenAI and Anthropic SDKs, MCP clients | [Connect to a model](integrations.md#microsoftextensionsai) |
 | Command line and MCP server | [Command line and MCP server](cli.md) |
 | Snapshots, Deterministic runs, Recordings | [Snapshots and recordings](snapshots-and-recordings.md) |
 | The file format, Loading untrusted snapshots | [Snapshots and recordings](snapshots-and-recordings.md#the-file-format) |

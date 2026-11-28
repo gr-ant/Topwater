@@ -228,7 +228,8 @@ Adapters do this wiring for common agent frameworks:
 
 | | Frameworks | How |
 |---|---|---|
-| **.NET** | Microsoft.Extensions.AI, Semantic Kernel, Microsoft Agent Framework, the OpenAI and Anthropic SDKs | `shell.AsAIFunction()` from the `Topwater.AI` package. [Details](docs/integrations.md#microsoftextensionsai) |
+| **.NET** | Microsoft Agent Framework | The framework's own shell tool and file tools over `TopwaterShellExecutor` and `TopwaterFileStore` from the `Topwater.Agents` package (experimental), or `shell.AsAIFunction()` below. [Details](docs/integrations.md#microsoft-agent-framework) |
+| **.NET** | Microsoft.Extensions.AI, Semantic Kernel, the OpenAI and Anthropic SDKs | `shell.AsAIFunction()` from the `Topwater.AI` package. [Details](docs/integrations.md#microsoftextensionsai) |
 | **Python** | LangChain and LangGraph, LlamaIndex, OpenAI Agents SDK, Claude Agent SDK, Pydantic AI, CrewAI, smolagents, Google ADK | `bash_tool(shell)` from `topwater.integrations.<framework>`. [Details](python/README.md#agent-frameworks) |
 | **TypeScript** | Vercel AI SDK, OpenAI Agents, LangChain.js and LangGraph.js, Mastra, Claude Agent SDK | `bashTool(shell)` from `topwater/<framework>`. [Details](typescript/README.md#agent-frameworks) |
 | **Any MCP client** | Claude Desktop, Claude Code, Cursor, VS Code | [`topwater mcp`](docs/cli.md#mcp-server), no code |

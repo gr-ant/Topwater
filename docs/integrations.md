@@ -17,7 +17,7 @@ If your framework is listed below, an adapter does this wiring for you.
 
 | | Frameworks |
 |---|---|
-| .NET | [Microsoft.Extensions.AI](#microsoftextensionsai), [Semantic Kernel](#semantic-kernel), [Microsoft Agent Framework](#microsoft-agent-framework), the [OpenAI and Anthropic SDKs](#openai-and-anthropic-sdks) |
+| .NET | [Microsoft Agent Framework](#microsoft-agent-framework), [Microsoft.Extensions.AI](#microsoftextensionsai), [Semantic Kernel](#semantic-kernel), the [OpenAI and Anthropic SDKs](#openai-and-anthropic-sdks) |
 | Python | LangChain and LangGraph, LlamaIndex, OpenAI Agents SDK, Claude Agent SDK, Pydantic AI, CrewAI, smolagents, Google ADK: [python/README.md](../python/README.md#agent-frameworks) |
 | TypeScript | Vercel AI SDK, OpenAI Agents, LangChain.js and LangGraph.js, Mastra, Claude Agent SDK: [typescript/README.md](../typescript/README.md#agent-frameworks) |
 | Any MCP client | [`topwater mcp`](#mcp-clients), no code |
@@ -30,6 +30,67 @@ Python, the network and package installation are not available, and your program
 instead. In testing this beat
 both pretending to be an ordinary machine and announcing "this is a simulation". Every adapter lets you pass your
 own description; the wording matters, so measure before you change it.
+
+## Microsoft Agent Framework
+
+Agent Framework (`Microsoft.Agents.AI`, the successor to Semantic Kernel agents and AutoGen) has a shell tool of its
+own, `Microsoft.Agents.AI.Tools.Shell`, whose commands run through a `ShellExecutor`. The framework's executors run
+them on the host or in a Docker container. `Topwater.Agents` adds one that runs them in a Topwater shell, so the
+framework's tool, its approvals and its file tools work unchanged and nothing reaches the host:
+
+```csharp
+using Microsoft.Agents.AI;
+using Topwater;
+using Topwater.Agents;
+
+var shell = new Shell();
+shell.Fs.WriteAllText("/home/agent/notes.txt", "one\ntwo\n");
+await using var executor = new TopwaterShellExecutor(shell);
+
+AIAgent agent = chatClient.AsAIAgent(
+    instructions: "You are a helpful assistant.",
+    tools: [executor.AsAIFunction(requireApproval: false)]);
+AgentSession session = await agent.CreateSessionAsync();
+AgentResponse response = await agent.RunAsync("How many lines are in notes.txt?", session);
+Console.WriteLine(response.Text);
+```
+
+- The tool is the framework's: named `run_shell`, one string parameter `command`, and the result in the framework's
+  format (stdout, `stderr: ...`, `exit_code: N`). The description is Topwater's (`BashTool.DescriptionFor`).
+- The shell is persistent, like the framework's `ShellMode.Persistent`: the directory, variables and files carry over.
+- A [limit](limits.md) ends a command with a result, never an exception: a timeout is exit code 124 with `TimedOut`,
+  and the note naming the limit ends `Stderr`. Output past 30,000 characters (stderr: 5,000) is cut and `Truncated`
+  is set; pass `maxOutputLength` to change it.
+- `requireApproval` defaults to `true`, as in the framework, and then works with `UseToolApproval()`. Approval is the
+  framework's safety boundary for its host executor; here the sandbox is, so turn it off unless you want a person to
+  see each command anyway.
+- `TopwaterFileStore` is an `AgentFileStore` over a directory of the shell (by default the user's home), for
+  `FileAccessProvider` and `FileMemoryProvider`. The file tools and the shell see the same files. It runs as the
+  shell's user within its disk limit, and refuses a path that leaves its root (symbolic links included) or enters a
+  [mount](mounts.md).
+- Calls through every executor and file store over the same shell run one at a time.
+- If you add `ShellEnvironmentProvider`, set `OverrideFamily = ShellFamily.Posix` and your own
+  `InstructionsFormatter`: its default text describes the host's operating system, not the shell.
+
+`Topwater.Agents` is experimental (`TW003`) and pinned to exact versions (`Microsoft.Agents.AI.Tools.Shell`
+1.28.0-preview.261106.1, `Microsoft.Agents.AI` 1.28.0), because the shell tool is a framework preview.
+
+**Or Topwater's own `bash` tool.** `shell.AsAIFunction()` from `Topwater.AI` (see [below](#microsoftextensionsai))
+goes into the same `tools:` list, depends only on Microsoft.Extensions.AI and is not experimental. The agent invokes
+it itself; there is no `UseFunctionInvocation` to add. `examples/AgentFrameworkAgent` is a complete agent on OpenAI
+with it.
+
+The two did equally well. The seven tasks of `examples/Harness` (`TOOL=bash` or `TOOL=run_shell`), one run each,
+through an Agent Framework agent on OpenRouter (2026-11-28):
+
+| Model | `bash` (`AsAIFunction()`) | `run_shell` (`TopwaterShellExecutor`) |
+|---|---|---|
+| `anthropic/claude-haiku-5.5` | 7/7, 2.3 commands a task | 7/7, 3.6 commands a task |
+| `openai/gpt-5.6-luna` | 6/7, 4.1 commands a task | 6/7, 3.4 commands a task |
+
+GPT failed the same task (7, the incident review) with both tools. The number of commands moved both ways; one run
+each is too few to say more. Use `run_shell` if you want the framework's tool, approvals
+or file tools; `bash` if you want a stable package.
 
 ## Claude Agent SDK
 
@@ -89,30 +150,7 @@ var answer = await kernel.InvokePromptAsync("How many lines are in notes.txt?", 
 
 The model sees it as `shell-bash` (Semantic Kernel prefixes the plugin name), with the same description and schema.
 
-Tested with Semantic Kernel 1.82. For new agents Microsoft points to Agent Framework, below.
-
-### Microsoft Agent Framework
-
-Agent Framework (`Microsoft.Agents.AI`, the successor to Semantic Kernel agents and AutoGen) builds agents on
-`IChatClient` and takes `AITool`s, so the shell's function goes straight in:
-
-```csharp
-using Microsoft.Agents.AI;
-using Microsoft.Extensions.AI;
-using Topwater;
-using Topwater.AI;
-
-var shell = new Shell();
-shell.Fs.WriteAllText("/home/agent/notes.txt", "one\ntwo\n");
-
-AIAgent agent = chatClient.AsAIAgent(instructions: "You are a helpful assistant.", tools: [shell.AsAIFunction()]);
-AgentSession session = await agent.CreateSessionAsync();
-AgentResponse response = await agent.RunAsync("How many lines are in notes.txt?", session);
-Console.WriteLine(response.Text);
-```
-
-The agent invokes the tool itself; there is no `UseFunctionInvocation` to add. Tested with `Microsoft.Agents.AI` 1.28.
-`examples/AgentFrameworkAgent` is a complete agent on OpenAI.
+Tested with Semantic Kernel 1.82. For new agents Microsoft points to [Agent Framework](#microsoft-agent-framework).
 
 ### OpenAI and Anthropic SDKs
 

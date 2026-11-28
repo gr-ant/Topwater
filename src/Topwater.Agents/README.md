@@ -1,0 +1,41 @@
+# Topwater.Agents
+
+Run Microsoft Agent Framework's shell tool and file tools in a [Topwater](https://github.com/gr-ant/Topwater) shell:
+an interpreter in your process with its own file system, so no command the model writes starts a process or
+touches a file on the host. Experimental (`TW003`) and pinned to exact framework versions
+(`Microsoft.Agents.AI.Tools.Shell` 1.28.0-preview.261106.1, `Microsoft.Agents.AI` 1.28.0).
+
+```bash
+dotnet add package Topwater.Agents --prerelease
+```
+
+```csharp
+using Microsoft.Agents.AI;
+using Topwater;
+using Topwater.Agents;
+
+var shell = new Shell();
+await using var executor = new TopwaterShellExecutor(shell);
+
+// the framework's shell tool: named run_shell, result in the framework's format (stdout, "stderr: ...", "exit_code: N")
+AIAgent agent = chatClient.AsAIAgent(
+    instructions: "You are a helpful assistant.",
+    tools: [executor.AsAIFunction(requireApproval: false)]);
+Console.WriteLine(await agent.RunAsync("How many lines are in notes.txt?"));
+```
+
+- `TopwaterShellExecutor` is a `ShellExecutor`. The shell is persistent (directory, variables and files carry over).
+  A command that hits one of the shell's limits comes back as a result: a timeout is exit code 124 with `TimedOut`
+  set, and the note naming the limit ends `Stderr`. Output past 30,000 characters is cut and `Truncated` is set.
+- `requireApproval` defaults to `true`, as in the framework. Nothing a command does reaches the host, so you can turn
+  it off; leave it on if you want a person to see each command anyway (it works with `UseToolApproval()`).
+- `TopwaterFileStore` is an `AgentFileStore` over one directory of the shell (by default the user's home), for
+  `FileAccessProvider` and `FileMemoryProvider`. It runs as the shell's user, within the shell's disk limit, and
+  refuses paths that leave its root or enter a mounted folder.
+- Calls through every executor and file store over the same shell run one at a time.
+
+If you use `ShellEnvironmentProvider`, set `OverrideFamily = ShellFamily.Posix` and your own `InstructionsFormatter`:
+its default text names the host's operating system, not the shell's.
+
+For a plain `bash` tool with Topwater's own result format, `shell.AsAIFunction()` from `Topwater.AI` works in Agent
+Framework too. See [docs/integrations.md](https://github.com/gr-ant/Topwater/blob/main/docs/integrations.md#microsoft-agent-framework).
