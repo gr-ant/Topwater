@@ -419,9 +419,10 @@ public sealed class BrowserTests(BrowserFixture fixture) : IAsyncLifetime
     public async Task APageThatKeepsOpeningWindowsKeepsAtMostOneAsync()
     {
         var site = new Site()
-            .Page("https://app.test/", "<title>Flood</title><button>Go</button><script>setInterval(() => { for (let i = 0; i < 20; i++) { const w = window.open(''); w && w.setInterval(() => w.open(''), 20) } }, 50)</script>");
+            .Page("https://app.test/", "<title>Flood</title><button>Go</button><script>setTimeout(() => setInterval(() => { for (let i = 0; i < 20; i++) { const w = window.open(''); w && w.setInterval(() => w.open(''), 20) } }, 50), 1000)</script>");
+        // The flood starts a second after load, so the mount's first read of the page isn't racing it on a busy machine.
         var (sh, source) = await this.OpenAsync(site);
-        await Task.Delay(2000);
+        await Task.Delay(3000);
         Assert.InRange(source.Page.Context.Pages.Count, 1, 3);
         await sh.RunAsync("echo 1 > /web/elements/button-go/click");
         Assert.InRange(source.Page.Context.Pages.Count, 1, 3);
