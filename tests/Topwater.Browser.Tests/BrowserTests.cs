@@ -51,6 +51,7 @@ public sealed class BrowserTests(BrowserFixture fixture) : IAsyncLifetime
         <!doctype html><meta charset="utf-8"><title>Shop</title>
         <h1>Welcome to the shop</h1>
         <p>Fresh fish every day.</p>
+        <img alt="A salmon" src="data:image/png;base64,iVBORw0KGgo=">
         <a href="/next">Next page</a>
         <form aria-label="Login" action="/login" method="post">
           <label>Email <input name="email" required></label>
@@ -92,7 +93,10 @@ public sealed class BrowserTests(BrowserFixture fixture) : IAsyncLifetime
         var tree = await Out(sh, "cat /web/tree.txt");
         Assert.Contains("heading \"Welcome to the shop\" [level=1]\n", tree);
         Assert.Contains("button \"Sign in\"  -> elements/button-sign-in\n", tree);
-        Assert.Contains("Fresh fish every day.", await Out(sh, "cat /web/text.md"));
+        var md = await Out(sh, "cat /web/text.md");
+        Assert.Contains("Fresh fish every day.", md);
+        Assert.Contains("A salmon", md);
+        Assert.DoesNotContain("base64", md);
         Assert.Contains("http: 200\nstate: complete\nlast: ok\n", await Out(sh, "cat /web/status"));
         Assert.Contains("PNG image data", await Out(sh, "file /web/screenshot.png"));
     }

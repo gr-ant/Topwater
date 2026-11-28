@@ -532,7 +532,8 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
     }
 
     // the page as HTML for text.md with only what the converter reads: no script, style, svg, head or nav (it skips those), and
-    // of the attributes only href, src, alt and start. A big page's HTML is mostly what this leaves out.
+    // of the attributes only href, src, alt and start, minus inline data (base64 images) and script links. A big page's HTML
+    // is mostly what this leaves out.
     const string PageHtmlJs = """
         max => {
           const skip = new Set(['script', 'style', 'noscript', 'template', 'head', 'nav', 'svg', 'iframe']), keep = ['href', 'src', 'alt', 'start'];
@@ -546,7 +547,7 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
             if (node.nodeType === 3) { put(node.data.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')); continue; }
             if (node.nodeType !== 1 || skip.has(node.localName)) continue;
             let tag = '<' + node.localName;
-            for (const a of keep) { const v = node.getAttribute(a); if (v !== null) tag += ' ' + a + '="' + v.replace(/&/g, '&amp;').replace(/"/g, '&quot;') + '"'; }
+            for (const a of keep) { const v = node.getAttribute(a); if (v !== null && !/^\s*(data|blob|javascript):/i.test(v)) tag += ' ' + a + '="' + v.replace(/&/g, '&amp;').replace(/"/g, '&quot;') + '"'; }
             put(tag + '>');
             if (empty.has(node.localName)) continue;
             stack.push([node, true]);

@@ -97,7 +97,8 @@ The values of password fields are never shown: `value`, `fields.json` and `tree.
 
 Writing a file is an action. The mount applies the write right after the command that made it, then waits for the
 page to settle (its requests stop, and a page it started loading loads, within the time limits) and reads the page
-again, so the next command already sees the result:
+again, so the next command already sees the result. No `sleep` is needed; if the page was still loading when
+the time ran out, `status` has a `note:` line saying so:
 
 ```bash
 cd /web/elements
