@@ -1,6 +1,6 @@
 // Copyright (c) Grant Miller. Licensed under the MIT License.
 
-// End-to-end check: a real model writes a Word document with the real OfficeCLI
+// An end-to-end check: a real model writes a Word document with the real OfficeCLI.
 // (https://github.com/iOfficeAI/OfficeCLI), exposed inside the simulated machine through the host bridge.
 //
 //   GEMINI_API_KEY=... dotnet run --project examples/OfficeAgent              (officecli on PATH)
@@ -19,7 +19,7 @@ var shell = new Shell();
 using var office = shell.RegisterHostCommand("officecli", Environment.GetEnvironmentVariable("OFFICECLI"), new HostCommandOptions
 {
     Description = "Create and edit Word, Excel and PowerPoint files",
-    // no background process: each call writes the file before it returns, so the copy the agent sees is current
+    // No background process: each call writes the file before it returns, so the copy the agent sees is current.
     Environment = { ["OFFICECLI_NO_AUTO_RESIDENT"] = "1", ["OFFICECLI_SKIP_UPDATE"] = "1" },
 });
 shell.Fs.WriteAllText("/home/agent/notes.txt", """
@@ -43,7 +43,7 @@ var run = await GeminiAgent.RunAsync(shell, Prompt, key, maxTurns: 60, verbose: 
 var logPath = RunLog.NewPath("office-agent");
 RunLog.Save(logPath, run);
 
-// ---------- checks: read the file back with Topwater's own converter ----------
+// ---------- Checks: read the file back with Topwater's own converter ----------
 const string Doc = "/home/agent/q3-review.docx";
 string markdown = "";
 bool exists = shell.Fs.IsFile(Doc);

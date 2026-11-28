@@ -8,8 +8,8 @@
 //   dotnet run --project examples/GraphMount -- --script restructure.sh         # a bash script instead of a model
 //   ... --apply                                                                 # then apply the change set
 //
-// Settings: GRAPH_TENANT_ID, GRAPH_CLIENT_ID and GRAPH_SITE_URL in the environment or ~/.config/topwater/graph.env (one
-// NAME=value a line). The app registration needs "Allow public client flows" and the delegated permissions
+// Settings: GRAPH_TENANT_ID, GRAPH_CLIENT_ID and GRAPH_SITE_URL, in the environment or in ~/.config/topwater/graph.env (one
+// NAME=value per line). The app registration needs "Allow public client flows" and the delegated permissions
 // Files.ReadWrite.All and Sites.ReadWrite.All (docs/connectors/graph.md). You sign in with a device code on each run.
 using System;
 using System.Collections.Generic;
@@ -42,7 +42,7 @@ if (tenant is null || client is null || site is null)
     return 2;
 }
 
-// the credential keeps the access token and refreshes it; GraphSource asks for it before every request
+// The credential keeps the access token and refreshes it; GraphSource asks for it before every request.
 var credential = new DeviceCodeCredential(new DeviceCodeCredentialOptions
 {
     TenantId = tenant,
@@ -53,7 +53,7 @@ var scopes = new TokenRequestContext(["https://graph.microsoft.com/.default"]);
 var source = new GraphSource(async ct => (await credential.GetTokenAsync(scopes, ct)).Token, new GraphOptions { Site = site });
 
 var shell = new Shell(new ShellOptions { MaxCallDuration = TimeSpan.FromMinutes(5) });
-await shell.MountAsync("/mnt/sp", source, MountMode.Staged);   // signs in, then lists the site: a bad setting fails here
+await shell.MountAsync("/mnt/sp", source, MountMode.Staged);   // Signs in, then lists the site, so a bad setting fails here.
 
 if (scriptFile != null)
 {

@@ -36,7 +36,7 @@ if (bench)
     return await Bench();
 }
 
-// quotes.toscrape.com is a sandbox made for scraping practice; its login accepts any name and password
+// quotes.toscrape.com is a sandbox made for scraping practice; its login accepts any name and password.
 var policy = new WebPolicy { Domains = ["quotes.toscrape.com"], AllowHttp = true, Methods = ["GET", "POST"], MaxRequestsPerCall = 100 };
 await using var page = await BrowserSource.LaunchAsync(new BrowserSourceOptions { Policy = policy }, "https://quotes.toscrape.com/");
 var shell = new Shell(new ShellOptions { MaxCallDuration = TimeSpan.FromMinutes(2) });
@@ -70,7 +70,7 @@ if (scriptFile != null)
     return r.ExitCode;
 }
 
-foreach (var line in Demo.Split('\n', StringSplitOptions.RemoveEmptyEntries)) // one call a line, to show each
+foreach (var line in Demo.Split('\n', StringSplitOptions.RemoveEmptyEntries)) // One call per line, to show each.
 {
     Console.WriteLine($"$ {line}");
     var r = await shell.RunAsync(line);
@@ -94,6 +94,6 @@ static async Task<int> Bench()
         Console.WriteLine($"{p,-16} {watch.Elapsed.TotalSeconds,6:F2} s  {r.Stdout.Split('\n')[0]}{r.Stderr}");
     }
     Console.WriteLine($"{"total",-16} {total.Elapsed.TotalSeconds,6:F2} s");
-    Console.Write((await shell.RunAsync("grep refused /web/status | cut -c1-150")).Stdout); // the last page's refusals
+    Console.Write((await shell.RunAsync("grep refused /web/status | cut -c1-150")).Stdout); // The last page's refusals.
     return 0;
 }

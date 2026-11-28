@@ -26,14 +26,14 @@ string[] first = ["Ada", "Ben", "Chloe", "Dev", "Ema", "Finn", "Grace", "Hugo", 
 string[] last = ["Smith", "Okafor", "Nguyen", "Garcia", "Muller", "Rossi", "Kowalski", "Haddad", "Tanaka", "Silva"];
 var customers = Enumerable.Range(1, 120).Select(i =>
 {
-    // some customers are companies whose names contain commas, so the CSV has quoted fields
+    // Some customers are companies whose names contain commas, so the CSV has quoted fields.
     var name = i % 9 == 0 ? $"{last[rnd.Next(last.Length)]}, {last[rnd.Next(last.Length)]} & Co" : $"{first[rnd.Next(first.Length)]} {last[rnd.Next(last.Length)]}";
     return (Id: $"C{i:000}", Name: name, Region: regions[rnd.Next(regions.Length)], Signup: new DateOnly(2022, 1, 1).AddDays(rnd.Next(900)));
 }).ToList();
 string[] categories = ["Hardware", "Software", "Services", "Accessories"];
 var products = Enumerable.Range(1, 30).Select(i =>
     (Sku: $"P{i:00}", Name: $"{categories[(i - 1) % 4]} item {i}", Category: categories[(i - 1) % 4], Price: Math.Round(5m + rnd.Next(1, 40000) / 100m, 2))).ToList();
-// a fifth of the customers never order
+// A fifth of the customers never order.
 var buyers = customers.Where(_ => rnd.Next(5) != 0).ToList();
 var orders = Enumerable.Range(1, 600).Select(i =>
     (Id: 10000 + i, Customer: buyers[rnd.Next(buyers.Count)].Id, Sku: products[rnd.Next(products.Count)].Sku, Qty: rnd.Next(1, 6),
@@ -55,7 +55,7 @@ var byRegion = orders.Where(o => o.Date.Year == 2024).GroupBy(o => region[o.Cust
 var q2 = orders.Where(o => o.Date >= new DateOnly(2024, 4, 1) && o.Date <= new DateOnly(2024, 6, 30))
     .GroupBy(o => category[o.Sku]).Select(g => (Key: g.Key, Value: (decimal)g.Select(o => o.Customer).Distinct().Count())).OrderByDescending(x => x.Value).ToList();
 var bySpend = orders.GroupBy(o => o.Customer).Select(g => (Key: g.Key, Value: g.Sum(o => o.Qty * price[o.Sku]))).OrderByDescending(x => x.Value).ToList();
-// each question must have one right answer
+// Each question must have exactly one right answer.
 foreach (var ranking in new[] { byRegion, q2, bySpend })
 {
     if (ranking[0].Value == ranking[1].Value)
@@ -95,7 +95,7 @@ try
     duck = shell.RegisterHostCommand("duckdb", Environment.GetEnvironmentVariable("DUCKDB"), new HostCommandOptions
     {
         Description = "DuckDB SQL engine: duckdb -c \"SQL\" (or -csv / -json). Refer to files by relative path or ~/file in SQL",
-        // DuckDB keeps extensions in ~/.duckdb; keep them in the mirror, out of the agent's view
+        // DuckDB keeps extensions in ~/.duckdb; keep them in the mirror, out of the agent's view.
         Exclude = { ".duckdb", ".duckdbrc", ".duckdb_history" },
         Launcher = Sandbox(),
     });
@@ -110,7 +110,7 @@ using var _ = duck;
 var key = Environment.GetEnvironmentVariable("GEMINI_API_KEY");
 if (string.IsNullOrEmpty(key)) { Console.Error.WriteLine("set GEMINI_API_KEY"); return 2; }
 
-// CSV reading is built in; never try to download an extension mid-run (the sandbox has no network anyway)
+// CSV reading is built in, so never try to download an extension mid-run (the sandbox has no network anyway).
 Directory.CreateDirectory(Path.Combine(duck.Root, "home", "agent"));
 File.WriteAllText(Path.Combine(duck.Root, "home", "agent", ".duckdbrc"), "SET autoinstall_known_extensions = false;\n");
 foreach (var (name, text) in csv)
@@ -168,7 +168,7 @@ foreach (var (label, ok) in checks)
 Console.WriteLine($"\n{(checks.All(c => c.ok) ? "PASSED" : "FAILED")} ({checks.Count(c => c.ok)}/{checks.Count})\ntranscript: {logPath}");
 return checks.All(c => c.ok) ? 0 : 1;
 
-// bubblewrap with no network where it is available; otherwise DuckDB runs unsandboxed, like any host command
+// Use bubblewrap with no network where it is available; otherwise DuckDB runs unsandboxed, like any host command.
 static Func<IReadOnlyList<string>, string, IReadOnlyList<string>>? Sandbox()
 {
     if (!OperatingSystem.IsLinux())

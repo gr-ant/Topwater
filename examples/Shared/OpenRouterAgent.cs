@@ -28,7 +28,7 @@ public static class OpenRouterAgent
         {
             var request = new JsonObject { ["model"] = Model, ["messages"] = messages.DeepClone(), ["tools"] = tools.DeepClone() };
             var message = (await CallAsync(request, key))?["choices"]?[0]?["message"]?.DeepClone() ?? new JsonObject { ["role"] = "assistant", ["content"] = "" };
-            messages.Add(message);   // echoed back verbatim, reasoning fields included
+            messages.Add(message);   // Echoed back verbatim, reasoning fields included.
             var calls = message["tool_calls"]?.AsArray() ?? [];
             if (calls.Count == 0)
             {
@@ -39,7 +39,7 @@ public static class OpenRouterAgent
             {
                 string command;
                 try { command = JsonNode.Parse(call!["function"]!["arguments"]!.GetValue<string>())?["command"]?.GetValue<string>() ?? ""; }
-                catch (Exception e) when (e is JsonException or ArgumentException or InvalidOperationException) { command = ""; }   // malformed arguments (bad JSON, a duplicated key): run nothing, the model sees an empty result
+                catch (Exception e) when (e is JsonException or ArgumentException or InvalidOperationException) { command = ""; }   // For malformed arguments (bad JSON, a duplicated key) run nothing; the model sees an empty result.
                 var result = await shell.RunAsync(command);
                 commands.Add(new AgentCommand(command, result.ExitCode, result.Stdout, result.Stderr));
                 if (verbose)
@@ -61,7 +61,7 @@ public static class OpenRouterAgent
             message.Headers.Add("Authorization", $"Bearer {key}");
             using var response = await s_http.SendAsync(message);
             var body = await response.Content.ReadAsStringAsync();
-            // OpenRouter can return 200 with an error object when the upstream provider fails
+            // OpenRouter can return 200 with an error object when the upstream provider fails.
             if (response.IsSuccessStatusCode && JsonNode.Parse(body) is { } json && json["error"] is null)
             {
                 return json;

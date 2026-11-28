@@ -23,7 +23,7 @@ using Topwater;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Logging.SetMinimumLevel(LogLevel.Warning);
-// IPv4 only by default: on many networks the IPv6 addresses are reachable from the internet
+// IPv4 only by default, because on many networks the IPv6 addresses are reachable from the internet.
 builder.WebHost.UseUrls(Environment.GetEnvironmentVariable("URL") ?? "http://0.0.0.0:8765");
 var app = builder.Build();
 
@@ -42,7 +42,7 @@ app.MapPost("/run", async (RunRequest request, CancellationToken aborted) =>
 
     if (!sessions.TryGetValue(id, out var session))
     {
-        // shortcut: when full, the session idle longest is dropped; use real expiry if this ever runs unattended
+        // shortcut: when the table is full, the session idle the longest is dropped; use real expiry if this ever runs unattended.
         if (sessions.Count >= MaxSessions && sessions.MinBy(s => s.Value.LastUsed) is { Key: { } oldest })
         {
             sessions.TryRemove(oldest, out _);
@@ -50,7 +50,7 @@ app.MapPost("/run", async (RunRequest request, CancellationToken aborted) =>
 
         session = sessions.GetOrAdd(id, _ => new Session());
     }
-    await session.Gate.WaitAsync(aborted);   // a Shell runs one command at a time
+    await session.Gate.WaitAsync(aborted);   // A Shell runs one command at a time.
     try
     {
         session.LastUsed = DateTime.UtcNow;

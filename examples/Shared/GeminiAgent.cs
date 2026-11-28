@@ -1,6 +1,6 @@
 // Copyright (c) Grant Miller. Licensed under the MIT License.
 
-// A minimal agent loop on the Gemini API, shared by the examples: the model gets one tool (bash) and a Topwater shell.
+// A minimal agent loop on the Gemini API, shared by the examples. The model gets one tool (bash) backed by a Topwater shell.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -36,7 +36,7 @@ public static class GeminiAgent
                 ["contents"] = contents.DeepClone(), ["tools"] = tools.DeepClone(),
             };
             var content = (await CallAsync(request, key))?["candidates"]?[0]?["content"]?.DeepClone() ?? JsonNode.Parse("""{"role":"model","parts":[]}""")!;
-            contents.Add(content);   // echoed back verbatim, which keeps the model's thought signatures
+            contents.Add(content);   // Echoed back verbatim, which keeps the model's thought signatures.
             var parts = content["parts"]?.AsArray() ?? [];
             var calls = parts.Where(p => p?["functionCall"] is not null).ToList();
             if (calls.Count == 0)
@@ -74,7 +74,7 @@ public static class GeminiAgent
             {
                 return JsonNode.Parse(body);
             }
-            // rate limits and server errors back off and retry
+            // Rate limits and server errors back off and retry.
             if ((int)response.StatusCode is not (429 or 500 or 503) || attempt == 6)
             {
                 throw new InvalidOperationException($"model call failed: {(int)response.StatusCode} {body[..Math.Min(300, body.Length)]}");
@@ -85,12 +85,16 @@ public static class GeminiAgent
     }
 }
 
-/// <summary>Every example run is saved as JSON under ./runs (git-ignored), so a transcript is there when you need it.</summary>
+/// <summary>
+/// Saves every example run as JSON under ./runs (which git ignores), so a transcript is there when you need it.
+/// </summary>
 public static class RunLog
 {
     private static readonly JsonSerializerOptions s_indented = new() { WriteIndented = true };
 
-    /// <summary>A new path such as runs/harness-20261124-091500.json; set LOG to choose the file yourself.</summary>
+    /// <summary>
+    /// Gets a new path such as runs/harness-20261124-091500.json. Set LOG to choose the file yourself.
+    /// </summary>
     public static string NewPath(string name)
     {
         if (Environment.GetEnvironmentVariable("LOG") is { Length: > 0 } chosen)
