@@ -3,6 +3,21 @@
 Topwater is in preview: APIs and file formats may change between previews. The packages are on NuGet, PyPI and npm
 (from 0.1.0-preview.4 for PyPI and npm).
 
+## Unreleased
+
+### Security (.NET)
+
+- **Browser: another site's page can't send the policy's credential.** A credential went with any request whose frame
+  showed its site, so a page elsewhere could navigate a frame or window it opened there (a location, a form posted to
+  that frame) and send it with its own request, and a script could read the API through a redirect of its own site,
+  which the source followed with the credential. Who asks is now read from the `Referer`, a redirect followed for a
+  page's script keeps the credential only on the first URL's origin, and a navigation's redirect only within its
+  origin.
+- **Browser: `LaunchAsync` runs Chromium with its sandbox.** Playwright turns the sandbox off unless asked, so a
+  renderer bug a page exploited ran as the host's user. Where the sandbox can't start, the launch fails (see
+  [docs/browser.md](docs/browser.md#mounting-a-page)).
+- **Browser: a window the page opened and closed again** no longer replaces the page at the agent's next action.
+
 ## 0.1.0-preview.7 (2026-11-28)
 
 Everything since `0.1.0-preview.6`. New on NuGet: `Topwater.Agents`, for Microsoft Agent Framework (experimental,

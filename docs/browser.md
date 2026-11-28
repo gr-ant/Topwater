@@ -36,9 +36,13 @@ await shell.MountAsync("/web", page, MountMode.Live);
 var r = await shell.RunAsync("cat /web/title; ls /web/elements | head");
 ```
 
-`LaunchAsync` starts headless Chromium with `BrowserSource.LaunchArgs`, a context with downloads off and service
-workers blocked, and a page; the source closes that browser when disposed. To use a browser you launched yourself,
-pass a page: `new BrowserSource(page, options)`. Give it a context of its own, launched with `LaunchArgs`, with
+`LaunchAsync` starts headless Chromium with `BrowserSource.LaunchArgs` and Chromium's sandbox on, a context with
+downloads off and service workers blocked, and a page; the source closes that browser when disposed. The sandbox needs
+user namespaces: as root, in a container without them, or on Ubuntu 23.10 and later with
+`kernel.apparmor_restrict_unprivileged_userns=1` and no AppArmor profile for Playwright's Chromium, the launch fails
+with "No usable sandbox". Fix the host rather than turn the sandbox off. To use a browser you launched yourself,
+pass a page: `new BrowserSource(page, options)`. Give it a context of its own, launched with `LaunchArgs` and
+`ChromiumSandbox = true` (Playwright turns the sandbox off unless asked), with
 `AcceptDownloads = false` and `ServiceWorkers = ServiceWorkerPolicy.Block`, and create the source before the page
 loads anything: from then on every request of that context goes through the policy. `OpenAsync(url)` loads a page
 from your code, under the same policy; `Page` gives you the Playwright page (the agent never sees it).
@@ -165,8 +169,11 @@ What the source enforces, whatever the agent writes and whatever the page does:
   private, loopback, link-local (169.254.169.254, the metadata service) or otherwise internal address, the connection
   made to the address that was checked (so DNS rebinding can't swap it), bodies and request counts capped, your
   `Credentials` added for their host only and scrubbed from what comes back. A credential goes with a page the agent
-  opens on its host (`url`, `back`, `forward`, `reload`) and with what a page of that same origin asks for, never with
-  a request another site's page makes, so a script elsewhere can't read what it signs in to. A refused request is aborted and listed
+  opens on its host (`url`, `back`, `forward`, `reload`), with a redirect of such a request to the same origin, and
+  with what a page of that same origin asks for (its `Referer`, which a page can drop but not point at another site),
+  never with a request another site's page makes: not its script's, not a frame's or window's it navigates (a
+  location, a form's target), not through a redirect. So a page elsewhere can't read, or act on, what the
+  credential signs in to. A refused request is aborted and listed
   in `status`. See [what the policy guarantees](web.md#what-it-guarantees).
 - **A cache that keeps nothing personal.** A GET of a script, a style sheet, an image or a font may be answered from
   the source's own cache, and only after the policy allowed its URL: a refused URL is refused every time. The cache
@@ -203,6 +210,9 @@ What the source enforces, whatever the agent writes and whatever the page does:
 
 ## What it can't enforce
 
+- **A browser launched without its sandbox** (`ChromiumSandbox = false`, Playwright's default, or `--no-sandbox`)
+  runs the page's renderer with your user's rights: a Chromium bug a page exploits reaches your files and processes.
+  `LaunchAsync` keeps the sandbox on.
 - **A browser launched without `LaunchArgs`** resolves names and connects by itself for what isn't routed (service
   workers unless blocked, WebRTC, prefetching): those requests skip the policy, and DNS rebinding applies to them.
   Use `LaunchAsync`, or launch with `LaunchArgs`, `ServiceWorkers = Block` and `AcceptDownloads = false`.
@@ -222,8 +232,9 @@ What the source enforces, whatever the agent writes and whatever the page does:
   code signed in, the agent acts as that user.
 - **Read, then send.** As with `curl`, the agent can carry what it read on one allowed site to another that accepts
   the methods you allow. Keep `Methods` to what the task needs.
-- **Shortcuts:** a 307 or 308 redirect of a POST arrives as a GET; cookies set by a script's or an image's
-  intermediate redirect are dropped; a response compressed other than with gzip or deflate is refused (the source
+- **Shortcuts:** a page of the credential's own site that sends no `Referer` (`Referrer-Policy: no-referrer`) goes
+  without the credential, and so does a window the page opened when it is shown in the page; a 307 or 308 redirect
+  of a POST arrives as a GET; cookies set by a script's or an image's intermediate redirect are dropped; a response compressed other than with gzip or deflate is refused (the source
   asks for only those two); an element is found again by its role, exact name and place among elements of that name, so a page
   that reorders same-named elements between two looks can swap them; elements inside frames are not listed (the
   frame's requests still go through the policy); a change inside a frame, or one the page's own script hides from

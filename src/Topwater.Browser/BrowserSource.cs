@@ -118,6 +118,7 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
     private const int MaxFieldsJson = 1_000_000;
     private const int MaxKept = 20; // The most refused requests and notes kept for status.
     private const int MaxInputs = 50; // The most file and password fields looked at.
+    private const int MaxGrants = 100; // The most redirects waiting to be followed with the credential.
     private static readonly TimeSpan s_quiet = TimeSpan.FromMilliseconds(300);
 
     private static readonly string[] s_rootFiles = ["url", "title", "status", "text.md", "tree.txt", "screenshot.png", "dialog", "back", "forward", "reload"];
@@ -193,6 +194,7 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
     private string? _lastError, _navRefused, _dialog, _answer;
     private int? _status;
     private IPage? _popup;
+    private readonly HashSet<string> _grants = new(StringComparer.Ordinal); // The next hops of same-site redirects that carried the credential.
     private int _agentNav; // 1 while the agent's own navigation (url, back, forward, reload) has not been asked for yet.
     private int _inflight, _epoch; // Requests in flight that the current action started, or that the page fetched since.
     private long _activity = DateTime.UtcNow.Ticks;
@@ -204,8 +206,8 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
     /// browser you launched.
     /// </summary>
     /// <remarks>
-    /// Launch the browser with <see cref="LaunchArgs"/>, and create the page's context with downloads off and service workers
-    /// blocked. From now on every request of the page's browser context goes through <see cref="BrowserSourceOptions.Policy"/>,
+    /// Launch the browser with <see cref="LaunchArgs"/> and <c>ChromiumSandbox = true</c>, and create the page's context with
+    /// downloads off and service workers blocked. From now on every request of the page's browser context goes through <see cref="BrowserSourceOptions.Policy"/>,
     /// so create the source before the page loads anything.
     /// </remarks>
     /// <param name="page">The page to show.</param>
@@ -260,11 +262,12 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
     }
 
     /// <summary>
-    /// Launches headless Chromium with <see cref="LaunchArgs"/> (downloads off, service workers blocked), opens a page and, when
-    /// <paramref name="url"/> is given, loads it.
+    /// Launches headless Chromium with <see cref="LaunchArgs"/> and its sandbox on (downloads off, service workers blocked), opens
+    /// a page and, when <paramref name="url"/> is given, loads it.
     /// </summary>
     /// <remarks>
-    /// The source owns that browser and closes it when disposed.
+    /// The source owns that browser and closes it when disposed. Where Chromium's sandbox can't start (as root, or without user
+    /// namespaces), the launch fails; see docs/browser.md.
     /// </remarks>
     /// <param name="options">The options, including the web policy.</param>
     /// <param name="url">The page to load first, or <see langword="null"/> to start blank.</param>
@@ -276,7 +279,8 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
         var playwright = await Playwright.CreateAsync().ConfigureAwait(false);
         try
         {
-            var browser = await playwright.Chromium.LaunchAsync(new() { Args = [.. LaunchArgs] }).ConfigureAwait(false);
+            // Playwright turns Chromium's sandbox off unless asked; without it a bug in the page's renderer runs as the host's user.
+            var browser = await playwright.Chromium.LaunchAsync(new() { Args = [.. LaunchArgs], ChromiumSandbox = true }).ConfigureAwait(false);
             var context = await browser.NewContextAsync(new()
             {
                 AcceptDownloads = false, ServiceWorkers = ServiceWorkerPolicy.Block, ViewportSize = new() { Width = 1280, Height = 800 },
@@ -916,7 +920,7 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
     {
         IPage? popup;
         lock (this._lock) { popup = this._popup; this._popup = null; }
-        if (popup == null)
+        if (popup == null || popup.IsClosed) // A window that closed itself is not shown.
         {
             return;
         }
@@ -1213,10 +1217,11 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
                 catch (WebFailure f) { await this.RefuseAsync(route, req.Url, Why(f), main, Code(f)).ConfigureAwait(false); return; }
                 if (this._cache.Get(cacheKey) is { } hit) { await route.FulfillAsync(new() { Status = hit.Status, Headers = hit.Headers, BodyBytes = hit.Body }).ConfigureAwait(false); return; }
             }
-            // The policy's credential goes only with a page the agent opened and with what a page of that same site asks for, so a
-            // script of another allowed site can't read the API it signs in to.
-            // shortcut: a frame's first page is asked for from about:blank and goes without it; look at the parent frame if a host needs it.
-            bool credential = main && Interlocked.Exchange(ref this._agentNav, 0) == 1 || SameOrigin(url, FrameUrl(req));
+            // The policy's credential goes only with a page the agent opened, the same-site redirects of a request that had it,
+            // and what a page of that same site asks for. Who asks is read from the Referer, which the browser sets and a page
+            // can only drop, not point at another site; a frame's URL is not enough, since another site's page can navigate a
+            // frame or window it opened (a form's target, a location) and so send the credential with its own request.
+            bool credential = main && Interlocked.Exchange(ref this._agentNav, 0) == 1 || nav && this.TakeGrant(url) || SameOrigin(url, Header(headers, "referer"));
             WebResponse r;
             // While the page's own document is loading, Playwright can't look into the page at all, so a navigation gets the
             // action's time and is then aborted, whoever started it.
@@ -1235,7 +1240,7 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
             {
                 // A navigation's redirect goes back to the page (below); a subresource's is followed here, with each hop checked.
                 r = nav ? await this._web.SendAsync(url, req.Method, headers, req.PostDataBuffer, this._options.Policy.Timeout, stop.Token, credential).WaitAsync(stop.Token).ConfigureAwait(false)
-                    : (await this._web.FetchAsync(url, req.Method, null, headers, req.PostDataBuffer, true, -1, this._options.Policy.Timeout, null, stop.Token, credential).ConfigureAwait(false)).Response;
+                    : (await this._web.FetchAsync(url, req.Method, null, headers, req.PostDataBuffer, true, -1, this._options.Policy.Timeout, null, stop.Token, credential, credentialToOriginOnly: true).ConfigureAwait(false)).Response;
             }
             catch (WebFailure f) { await this.RefuseAsync(route, req.Url, Why(f), main, Code(f)).ConfigureAwait(false); return; }
             if (r.Truncated || r.Error != null) { await this.RefuseAsync(route, req.Url, Msg(r.Truncated ? "responseTooLarge" : "responseCut"), main, "failed").ConfigureAwait(false); return; }
@@ -1268,8 +1273,16 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
                 // The browser follows a fulfilled redirect without routing it again, so the page is sent on to it instead. The
                 // new request is routed (and checked) like any other, and cookies the redirect set are kept.
                 // shortcut: a 307/308 POST arrives as a GET.
+                // That page is of the redirecting site, so its request carries no Referer (which would pass for that site's own),
+                // and the credential goes on only when this request had it and the next is on the same origin.
+                if (credential && (next.Scheme, next.Host, next.Port) == (url.Scheme, url.Host, url.Port))
+                {
+                    this.Grant(next);
+                }
+
                 fulfil.Remove("location");
                 fulfil["content-type"] = "text/html; charset=utf-8";
+                fulfil["referrer-policy"] = "no-referrer";
                 await route.FulfillAsync(new() { Status = 200, Headers = fulfil, Body = $"<!doctype html><meta http-equiv=\"refresh\" content=\"0; url={WebUtility.HtmlEncode(next.ToString())}\">" }).ConfigureAwait(false);
                 return;
             }
@@ -1305,10 +1318,28 @@ public sealed partial class BrowserSource : IMountSource, IAsyncDisposable
         _ => "failed",
     };
 
-    private static string? FrameUrl(IRequest req)
+    private static string? Header(List<KeyValuePair<string, string>> headers, string name) =>
+        headers.FirstOrDefault(h => h.Key.Equals(name, StringComparison.OrdinalIgnoreCase)).Value;
+
+    private void Grant(WebUrl next)
     {
-        try { return req.Frame.Url; }
-        catch (PlaywrightException) { return null; } // A worker's request.
+        lock (this._lock)
+        {
+            if (this._grants.Count >= MaxGrants)
+            {
+                this._grants.Clear(); // Losing a grant only sends a request without the credential.
+            }
+
+            this._grants.Add(next.ToString());
+        }
+    }
+
+    private bool TakeGrant(WebUrl url)
+    {
+        lock (this._lock)
+        {
+            return this._grants.Remove(url.ToString());
+        }
     }
 
     private static bool SameOrigin(WebUrl url, string? other)
