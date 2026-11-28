@@ -1547,6 +1547,12 @@ internal static class Jq
     /// </summary>
     private static object? SetPath(object? v, List<object?> p, int at, object? value)
     {
+        // A fixed cap, as for parsed input, so a long path fails the same way whatever stack the host gives the call.
+        if (at > 10_000)
+        {
+            throw new LimitExceeded("maximum nesting level exceeded", "nesting");
+        }
+
         Shell.CheckStack();
         Work(1);
         if (at == p.Count)
