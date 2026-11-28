@@ -361,6 +361,7 @@ public sealed partial class Shell
 
     private int _arithDepth;
     private int _paramDepth;
+    private long _paramChars;
 
     private readonly Dictionary<(string, bool), Word> _paramWords = [];
 

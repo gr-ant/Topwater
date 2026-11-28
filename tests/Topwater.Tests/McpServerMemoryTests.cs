@@ -42,7 +42,16 @@ public class McpServerMemoryTests(ITestOutputHelper output)
         "cp -r ~ /tmp/copy1; cp -r ~ /tmp/copy2",
         "cat ~/fill | wc -c; x=$(cat ~/fill); echo ${#x}",
         $"rm -rf ~/fill /tmp/copy*; {TenMegabytes} > /tmp/f; tar cf /tmp/a.tar /tmp/f; for i in 1 2 3 4; do mkdir -p /tmp/t$i; tar xf /tmp/a.tar -C /tmp/t$i; done",
+        Nested("${x:-", "}", ""),
+        Nested("${x:-", "}", "\""),
+        Nested("${x#", "}", "\""),
+        Nested("${x/a/", "}", ""),
+        Nested("{a,", "b}", ""),
+        Nested("@(a|", "b)", ""),
     ];
+
+    private static string Nested(string open, string close, string quote) =>
+        $"echo {quote}{string.Concat(Enumerable.Repeat(open, 60_000))}{string.Concat(Enumerable.Repeat(close, 60_000))}{quote} | wc -c";
 
     /// <summary>
     /// Runs the gate under a 1 GB heap limit, and under the 768 MB heap limit .NET sets itself in a 1 GB container, where the
@@ -135,7 +144,7 @@ public class McpServerMemoryTests(ITestOutputHelper output)
                 long peakBefore = PeakBytes(server.Id);
                 await McpServerTests.RunAsync(client, Recipes[r]);
                 long peak = PeakBytes(server.Id);
-                output.WriteLine($"{(peak > peakBefore ? (peak - rest) >> 20 : 0),5} MB above rest ({rest >> 20} MB)  {Recipes[r]}");
+                output.WriteLine($"{(peak > peakBefore ? (peak - rest) >> 20 : 0),5} MB above rest ({rest >> 20} MB)  {Recipes[r][..Math.Min(Recipes[r].Length, 120)]}");
             }
             finally
             {

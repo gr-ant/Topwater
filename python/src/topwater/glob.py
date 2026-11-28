@@ -20,6 +20,8 @@ if TYPE_CHECKING:
 # ---------- brace expansion ----------
 
 _MAX_BRACE = 10_000
+# each level of {a,{a,...}} copies the whole word, so nesting alone would be quadratic in memory and time
+_MAX_BRACE_CHARS = 1 << 24
 _PLACEHOLDER = 0xE000
 
 
@@ -39,7 +41,7 @@ def brace_expand(w: Word) -> list[Word]:
     if len(opaque) > 0x1000:
         return [w]
     joined = "".join(text)
-    results = _brace_text(joined)
+    results = _brace_text(joined, [0])
     if len(results) == 1 and results[0] == joined:
         return [w]
     return [_rebuild(t, opaque) for t in results]
@@ -62,7 +64,7 @@ def _rebuild(text: str, opaque: list) -> Word:
     return Word(parts)
 
 
-def _brace_text(text: str) -> list[str]:
+def _brace_text(text: str, chars: list[int]) -> list[str]:
     open_ = text.find("{")
     while open_ >= 0:
         close = _brace_close(text, open_)
@@ -70,7 +72,10 @@ def _brace_text(text: str) -> list[str]:
         if alts is not None:
             results: list[str] = []
             for alt in alts:
-                results.extend(_brace_text(text[:open_] + alt + text[close + 1:]))
+                chars[0] += len(text)
+                if chars[0] > _MAX_BRACE_CHARS:
+                    raise ShellError(DIAGNOSTICS["braceTooMany"])
+                results.extend(_brace_text(text[:open_] + alt + text[close + 1:], chars))
                 if len(results) > _MAX_BRACE:
                     raise ShellError(DIAGNOSTICS["braceTooMany"])
             return results
@@ -221,12 +226,16 @@ def _cached(pattern: str, flags: int) -> re.Pattern:
 
 def glob_to_regex_body(pattern: str, slashes: bool = False) -> str:
     out: list[str] = []
-    _glob_body(pattern, 0, out, slashes, False)
+    _glob_body(pattern, 0, out, slashes, False, 0)
     return "".join(out)
 
 
-def _glob_body(p: str, i: int, out: list, slashes: bool, in_group: bool) -> int:
+def _glob_body(p: str, i: int, out: list, slashes: bool, in_group: bool, depth: int) -> int:
     """Translates pattern from i, stopping at an unescaped | or ) when inside an extglob group. Returns the stop index."""
+    # one call per level of @(@(...)), each scanning the rest of the pattern: deep nesting would be quadratic
+    if depth > 100:
+        from .shell.types import LimitExceeded  # here, as importing the shell package at the top would be circular
+        raise LimitExceeded(DIAGNOSTICS["patternNested"])
     any_ = "." if slashes else "[^/]"
     while i < len(p):
         c = p[i]
@@ -238,7 +247,7 @@ def _glob_body(p: str, i: int, out: list, slashes: bool, in_group: bool) -> int:
             alternatives = []
             while True:
                 alt: list[str] = []
-                i = _glob_body(p, i, alt, slashes, True)
+                i = _glob_body(p, i, alt, slashes, True, depth + 1)
                 alternatives.append("".join(alt))
                 if i >= len(p) or p[i] == ")":
                     break
@@ -265,19 +274,19 @@ def _glob_body(p: str, i: int, out: list, slashes: bool, in_group: bool) -> int:
     return i
 
 
+_GROUP_CHARS = re.compile(r"\\.|[()]", re.S)
+
+
 def _group_end(p: str, i: int) -> int:
     depth = 0
-    while i < len(p):
-        if p[i] == "\\":
-            i += 2
-            continue
-        if p[i] == "(":
+    for m in _GROUP_CHARS.finditer(p, i):  # skips plain text in C, as this runs once per level of nesting
+        c = m.group()
+        if c == "(":
             depth += 1
-        elif p[i] == ")":
+        elif c == ")":
             depth -= 1
             if depth == 0:
-                return i
-        i += 1
+                return m.start()
     return -1
 
 

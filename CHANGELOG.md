@@ -14,17 +14,23 @@ Topwater is in preview: APIs and file formats may change between previews. The p
   the bound addresses and on every request, with the `Host` and `Origin` checks), `key:NAME` with API keys (SHA-256
   hashes, constant-time compare, header only), or `entra:TENANT:OBJECT` with the host's own authentication.
   Caps on machines and queued calls, idle eviction, a memory budget that admits machines at their limits and sets how
-  many calls run at once (its per-call reserve, 192 MB, measured), a brake on the GC's heap size, 1 MB requests and a
+  many calls run at once (its per-call reserve, 224 MB, measured), a brake on the GC's heap size, 1 MB requests and a
   per-caller rate limit. Refusals are tool results. `ConfigureMachine` sets each machine up (commands, mounts, web);
   `FileShellStore` saves machines at most every 30 s, on eviction and at shutdown, owner-only, kept 24 hours; staged
   mount changes come back pending and are never applied by the server. See [docs/mcp-server.md](docs/mcp-server.md).
 - **`examples/McpServer`**: the standalone server, configured from `appsettings.json` or `Topwater__` variables.
 
-### Security (.NET)
+### Security
 
-- **Compound commands nest at most 1000 deep** in one script (`command is nested too deeply`). A script nested a few
-  thousand deep used to parse, then take from 20 seconds to several minutes to unwind from the run-time nesting limit,
-  well past the call's time limit.
+- **Compound commands nest at most 1000 deep** in one script (.NET; `command is nested too deeply`). A script nested a
+  few thousand deep used to parse, then take from 20 seconds to several minutes to unwind from the run-time nesting
+  limit, well past the call's time limit.
+- **Deep braces, patterns and parameter expansions stop at a limit** (`pattern is nested too deeply`, `parameter
+  expansion is nested too deeply`, `brace expansion: too many items`), in all three ports. A 1 MB word of nested
+  `@(a|...)` overflowed the stack and ended the .NET process; nested `{a,...}` ran out of memory; nested `${x:-...}`,
+  `${x#...}` and `${x/a/...}` ran minutes past the call's time limit in .NET, Python and TypeScript. Parameter
+  expansions nest at most 100 deep and their levels together hold at most `MaxStringBytes` characters (100 levels of a
+  long word held 270 MB in the MCP server), and long `${x op word}` words are no longer cached between calls.
 
 ### Fixed (.NET)
 

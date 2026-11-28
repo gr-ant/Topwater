@@ -6,7 +6,7 @@ import { parse, parseQuoted, parseParamWord, isName, ParseError, type Script, ty
 import { evalArith, ArithError } from '../arith.js';
 import { escapeGlob, hasWildcard, globRegex, globBody, cachedRegex, expandGlob, braceExpand } from '../glob.js';
 import { quoteValue, unescape } from '../format.js';
-import { diagnostic } from '../spec.generated.js';
+import { diagnostic, DIAGNOSTICS } from '../spec.generated.js';
 import { attributeFlags } from '../commands/variables.js';
 import { type Io, BadSubstitution, LineAbort, ExitSignal } from './types.js';
 import { BufferWriter } from './redirection.js';
@@ -83,7 +83,7 @@ export class ExpansionPart {
       if (e instanceof ParseError) throw new ShellError(e.message);
       throw e;
     }
-    this.paramWords.set(key, w);
+    if (text.length <= 4096) this.paramWords.set(key, w); // only short words: the cache outlives the call, and long ones would hold uncounted memory
     return w;
   }
   /** @internal */ paramWordValue(this: Shell, text: string, quoted: boolean, io: Io) { return this.expandSingle(this.paramWord(text, quoted), io); }
@@ -104,6 +104,15 @@ export class ExpansionPart {
 
   /** @internal ${name}, ${#name}, ${name:-x}, ${name%pat}, ${name/a/b}, ${name:1:2}, ${name^^}, ${name@Q}, ${!name} ... */
   async expandParameter(this: Shell, expr: string, io: Io, quoted = false): Promise<string> {
+    // each level of ${x:-${x#${x/a/...}}} relexes and holds what is inside it, so unbounded nesting would be quadratic
+    // work, and 100 levels of a 1 MB word would hold hundreds of megabytes: the levels and their characters are capped
+    this.paramChars = this.paramDepth === 0 ? expr.length : this.paramChars + expr.length;
+    if (++this.paramDepth > 100 || this.paramChars > this.options.maxStringBytes) { this.paramDepth = 0; throw new LimitExceeded(DIAGNOSTICS.parameterNested); }
+    try { return await this.expandParameterCore(expr, io, quoted); } finally { if (this.paramDepth > 0) this.paramDepth--; }
+  }
+
+  /** @internal */
+  async expandParameterCore(this: Shell, expr: string, io: Io, quoted: boolean): Promise<string> {
     if (expr.length > 1 && expr[0] === '!') {
       const pm = PREFIX_RE.exec(expr);
       if (pm) return [...new Set([...this.environment.keys(), ...this.arrays.keys()])].filter(k => k.startsWith(pm[1]) && k !== SCRATCH).sort(ordinal).join(' ');
@@ -378,6 +387,7 @@ export class ExpansionPart {
   async expandWords(this: Shell, words: Word[], io: Io): Promise<string[]> {
     const result: string[] = [];
     let total = 0; // all the words together, so {1..10000}$big can't multiply a big value
+    let relexed = 0; // each level of ${x:-${x:-...}} is lexed again, so deep nesting would be quadratic
     const max = this.options.maxStringBytes;
     for (const word of words.flatMap(braceExpand)) {
       // fast path: one unquoted literal without wildcards or tilde
@@ -434,6 +444,7 @@ export class ExpansionPart {
           if (!part.q && /[-+]/.test(name)) {
             const alternative = await this.alternativeWord(name, io);
             if (alternative) {
+              if ((relexed += name.length) > max) throw new LimitExceeded(DIAGNOSTICS.parameterNested);
               parts = [...parts.slice(0, i), ...alternative, ...parts.slice(i + 1)];
               i--;
               continue;

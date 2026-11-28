@@ -156,6 +156,22 @@ describe('runaway constructs', () => {
       else expect(r.stderr).not.toBe('');
     }, 60_000);
   }
+  // each level copied or relexed the whole word: 60,000 levels of ${x:- ran past the call limit
+  for (const [open, close, quote] of [['${x:-', '}', ''], ['${x:-', '}', '"'], ['${x#', '}', '"'], ['${x/a/', '}', ''], ['{a,', 'b}', ''], ['@(a|', 'b)', '']]) {
+    it(`deep ${quote}${open} stops quickly`, async () => {
+      const sh = new Shell({ maxStringBytes: 8 << 20, maxCallDurationMs: 60_000 });
+      const word = open.repeat(60_000) + close.repeat(60_000);
+      const start = Date.now();
+      const r = await sh.run(`echo ${quote}${word}${quote} | wc -c`);
+      expect(Date.now() - start).toBeLessThan(10_000);
+      expect(r.stderr).toMatch(/nested too deeply|too many items/);
+      if (open[0] === '@') {
+        expect((await sh.run(`[[ a == ${word} ]]`)).stderr).toContain('nested too deeply');
+        expect((await sh.run(`case a in ${word}) ;; esac`)).stderr).toContain('nested too deeply');
+      }
+      expect((await sh.run('echo hi')).stdout).toBe('hi\n');
+    }, 60_000);
+  }
   it('long output keeps the error and exit code', async () => {
     const text = (await new Shell().run('seq 1 20000; nosuchcmd')).toToolOutput();
     expect(text).toContain('command not found');

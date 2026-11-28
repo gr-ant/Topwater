@@ -156,20 +156,22 @@ and `DOTNET_GCHeapHardLimit`) is spent like this:
   plus the new one, plus one call's reserve, fits in the budget; otherwise idle machines are dropped, least recently
   used first, and if it still does not fit the call is refused with `server at capacity: no room for a new machine
   right now; try again later`.
-- **Concurrency.** Calls run at once as long as each has `CallReserveBytes` (192 MB) of the budget left over; at least
+- **Concurrency.** Calls run at once as long as each has `CallReserveBytes` (224 MB) of the budget left over; at least
   one always runs. A call that waits longer than `CallSlotWait` (10 s) is refused with `server busy: too many commands
   are running; try again in a few seconds`. A machine may have `MaxQueuedCallsPerMachine` (4) calls waiting or
   running; past that the call is refused at once.
 - **Brake.** Every 15 seconds the server reads the garbage collector's heap size. Above 90% of the budget it drops idle
   machines and runs one call at a time until the heap is under 80%.
 
-The 192 MB reserve is the worst rise in memory measured for one call at the server's limits (151 MB, extracting
-archives on a nearly full disk) plus 25%. The memory test runs the standalone server under a 1 GB heap limit with 16
-users each running the [exhaustion recipes](limits.md) at once: 6 machines are admitted and the rest refused as at
-capacity, no call runs out of memory, and the process peaks at about 1.1 GB resident. Under the 768 MB heap limit
-.NET sets for itself in a 1 GB container, 4 machines fit and the process peaks at about 860 MB. At the server's
-limits a server holds about (0.7 × heap − 192 MB) / 80 MB machines; give the container a memory limit, so that if all
-of this is wrong the process gets an out-of-memory error instead of the kernel killing a neighbour.
+The 224 MB reserve is the worst rise in memory measured for one call at the server's limits (148 MB, extracting
+archives on a nearly full disk) plus 50%; with 25% a call under the 768 MB heap limit once ran out of memory. The
+memory test runs the standalone server under a 1 GB heap limit with 16 users each running the
+[exhaustion recipes](limits.md) and deeply nested braces, patterns and parameter expansions at once: 6 machines are
+admitted and the rest refused as at capacity, no call runs out of memory, and the process peaks at about 1.1 GB
+resident. Under the 768 MB heap limit .NET sets for itself in a 1 GB container, 2 or 3 machines fit and the process
+peaks at about 750 MB. At the server's limits a server holds about (0.7 × heap − 224 MB) / 80 MB machines; give the
+container a memory limit, so that if all of this is wrong the process gets an out-of-memory error instead of the
+kernel killing a neighbour.
 
 Refusals are tool results with `isError: true`, so the model reads them and can retry.
 
@@ -239,7 +241,7 @@ The server logs no commands, outputs, API keys, tokens or principals. Exceptions
 | `MaxQueuedCallsPerMachine` | 4 |
 | `IdleTimeout` | 30 minutes |
 | `MemoryBudgetBytes` | 70% of the memory available to the process |
-| `CallReserveBytes` | 192 MB |
+| `CallReserveBytes` | 224 MB |
 | `CallSlotWait` | 10 s |
 | `SaveInterval` | 30 s |
 | `Store` | none; `FileShellStore` keeps files 24 hours, at most 10 GB |

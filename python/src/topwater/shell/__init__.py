@@ -104,10 +104,11 @@ class Shell(SessionPart, ExecutionPart, RedirectionPart, InvocationPart, Variabl
         self._seconds_base = time.time()
         self._unexported: set[str] = set()
         self._variable_chars = 0
-        self._total_iterations = self._script_depth = self._arith_depth = 0
+        self._total_iterations = self._script_depth = self._arith_depth = self._param_depth = 0
         self._in_err_trap = self._in_debug_trap = False
         self._deadline = float("inf")
         self._param_words: dict = {}
+        self._param_chars = 0
         self._recorder = None
         self._web = None  # allow_web(): the web access curl and wget get; None: no network
         from ..mounts import Mounts
@@ -392,7 +393,7 @@ class Shell(SessionPart, ExecutionPart, RedirectionPart, InvocationPart, Variabl
         trailer = None
         previous_user, self.fs.run_as = self.fs.run_as, self.user  # the agent's commands run as a regular user
         self.fs.umask = self.umask
-        self._total_iterations = self._script_depth = self._arith_depth = 0
+        self._total_iterations = self._script_depth = self._arith_depth = self._param_depth = 0
         self._lineno = self._line_base = 0  # each call is a new bash -c: its lines count from 1
         self._deadline = time.monotonic() + self.max_call_duration
         if self._web is not None:

@@ -92,10 +92,10 @@ public sealed class TopwaterServerOptions
 
     /// <summary>
     /// Gets or sets the memory set aside for each running call beyond what the machine keeps afterwards, in bytes. It sets
-    /// how many calls run at once. The default, 192 MB, is the worst rise measured at the server's per-machine limits
-    /// (151 MB, extracting archives on a nearly full disk) plus 25%.
+    /// how many calls run at once. The default, 224 MB, is the worst rise measured at the server's per-machine limits
+    /// (148 MB, extracting archives on a nearly full disk) plus 50%: with 25% a call still ran out of memory once.
     /// </summary>
-    public long CallReserveBytes { get; set; } = 192L << 20;
+    public long CallReserveBytes { get; set; } = 224L << 20;
 
     /// <summary>
     /// Gets or sets how long a call waits for its turn when the memory budget allows no more calls at once. The default is

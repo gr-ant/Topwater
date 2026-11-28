@@ -131,7 +131,8 @@ class ExpansionPart:
             w = Word(Lexer(text).lex_param_word(quoted))
         except ParseError as e:
             raise ShellError(str(e)) from None
-        self._param_words[key] = w
+        if len(text) <= 4096:  # only short words: the cache outlives the call, and long ones would hold uncounted memory
+            self._param_words[key] = w
         return w
 
     async def _param_word_expand(self, text: str, quoted: bool, io_: _Io) -> str:
@@ -159,6 +160,20 @@ class ExpansionPart:
 
     async def _expand_parameter(self, expr: str, io_: _Io, quoted: bool = False) -> str:
         """${name}, ${#name}, ${name:-x}, ${name%pat}, ${name/a/b}, ${name:1:2}, ${name^^}, ${name@Q}, ${!name} ..."""
+        # each level of ${x:-${x#${x/a/...}}} relexes and holds what is inside it, so unbounded nesting would be quadratic
+        # work, and 100 levels of a 1 MB word would hold hundreds of megabytes: the levels and their characters are capped
+        self._param_chars = len(expr) if self._param_depth == 0 else self._param_chars + len(expr)
+        self._param_depth += 1
+        if self._param_depth > 100 or self._param_chars > self.max_string_bytes:
+            self._param_depth = 0
+            raise LimitExceeded(DIAGNOSTICS["parameterNested"])
+        try:
+            return await self._expand_parameter_core(expr, io_, quoted)
+        finally:
+            if self._param_depth > 0:
+                self._param_depth -= 1
+
+    async def _expand_parameter_core(self, expr: str, io_: _Io, quoted: bool) -> str:
         if len(expr) > 1 and expr[0] == "!":
             pm = _PREFIX.match(expr)
             if pm:
@@ -486,6 +501,7 @@ class ExpansionPart:
     async def _expand_words(self, words, io_: _Io) -> list[str]:
         result: list[str] = []
         total = 0  # all the words together, so {1..10000}$big can't multiply a big value
+        relexed = 0  # each level of ${x:-${x:-...}} is lexed again, so deep nesting would be quadratic
         for word in [w for word in words for w in brace_expand(word)]:
             fields: list[_Field] = []
             cur = _Field()
@@ -569,6 +585,9 @@ class ExpansionPart:
                     if not part.quoted and ("-" in name or "+" in name):
                         alternative = await self._alternative_word(name, io_)
                         if alternative is not None:
+                            relexed += len(name)
+                            if relexed > self.max_string_bytes:
+                                raise LimitExceeded(DIAGNOSTICS["parameterNested"])
                             parts[i:i + 1] = alternative
                             continue
                     if name != part.name:

@@ -15,7 +15,7 @@ the body below, the build wins:
 - Admission counts every machine at its limits (2 × (`MaxFileSystemBytes` + `MaxStringBytes`)), not at what it holds
   now. With the body's rule the 1 GB memory test admitted all 16 hostile users, and once they filled their machines
   calls failed with `OutOfMemoryException`; with this rule 6 fit and none does. Concurrency uses the same count.
-- `CallReserveBytes` is 192 MB, measured (worst rise 151 MB, plus 25%).
+- `CallReserveBytes` is 224 MB, measured (worst rise 148 MB, plus 50%; 25% ran out of memory once).
 - Retention is 24 hours. `StoreRetention` and `StoreMaxBytes` are `FileShellStore.Retention` and `MaxBytes`.
 - R7: there is no `OnError`; host and store failures go to the machine's `ShellOptions.OnHostError`, or to the log.
 - R8: no async snapshot API in core; the server buffers and runs the synchronous `Save` and `Load` on the thread pool.

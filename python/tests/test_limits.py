@@ -314,3 +314,19 @@ def test_zip_entry_count_is_checked_before_the_directory_is_read():
     for cmd, code, message in (("unzip -l billion.zip", 1, f"unzip: {limit}"), ("echo x > new; zip -q many.zip new", 4, f"zip: {limit}")):
         r = sh.run(cmd)
         assert (r.exit_code, r.stderr) == (code, message)
+
+
+@pytest.mark.parametrize("open_, close, quote", [
+    ("${x:-", "}", ""), ("${x:-", "}", '"'), ("${x#", "}", '"'), ("${x/a/", "}", ""), ("{a,", "b}", ""), ("@(a|", "b)", "")])
+def test_deep_braces_and_parameter_words_stop_quickly(open_, close, quote):
+    # each level copied or relexed the whole word: 60,000 levels of ${x:- ran past the call limit, {a, never ended
+    sh = Shell(max_string_bytes=8 << 20, max_call_duration=60)
+    word = open_ * 60_000 + close * 60_000
+    start = time.monotonic()
+    r = sh.run(f"echo {quote}{word}{quote} | wc -c")
+    assert time.monotonic() - start < 30
+    assert re.search("nested too deeply|too many items", r.stderr), r.stderr
+    if open_[0] == "@":
+        assert "nested too deeply" in sh.run(f"[[ a == {word} ]]").stderr
+        assert "nested too deeply" in sh.run(f"case a in {word}) ;; esac").stderr
+    assert sh.run("echo hi").stdout == "hi\n"
