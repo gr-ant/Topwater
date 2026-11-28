@@ -30,6 +30,16 @@ Topwater is in preview: APIs and file formats may change between previews. The p
   the decision is final. A function's exception is a failed command (exit 1) whose details are not shown, except an
   `ArgumentException`'s message. See [docs/programs.md](docs/programs.md#microsoftextensionsai-functions-net).
 
+### Approving a mount's changes in Agent Framework (.NET)
+
+- **`Topwater.Agents`: `TopwaterMountChanges`.** `AsAIFunction()` gives the model `apply_mount_changes(mount)`, an
+  `ApprovalRequiredAIFunction`, so a staged mount's pending changes reach the user as an Agent Framework approval
+  request (`UseToolApproval`). `ReviewAsync(request)` returns the changes and a summary to show: at most 50 lines,
+  names on one line with control and formatting characters escaped and cut at 200 characters. Approval applies
+  exactly the reviewed changes, checked against a SHA-256 digest under the shell's call lock; if they changed after
+  the review, or the request was never reviewed, nothing is applied and the model is told to ask again. Rejection
+  leaves them pending. Experimental (`TW003`).
+
 ### Telemetry (.NET)
 
 - **Spans and metrics** from core `Topwater`, through the runtime's `System.Diagnostics` only: an `ActivitySource` and

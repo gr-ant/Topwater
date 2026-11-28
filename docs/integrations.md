@@ -93,6 +93,53 @@ GPT failed the same task (7, the incident review) with both tools. The number of
 each is too few to say more. Use `run_shell` if you want the framework's tool, approvals
 or file tools; `bash` if you want a stable package.
 
+### Approving a mount's changes
+
+A [staged mount](mounts.md#modes) keeps the agent's edits in the machine until you apply them. `TopwaterMountChanges`
+puts that step in the agent's run as an ordinary Agent Framework approval: the model calls `apply_mount_changes`
+when its edits are done, the run ends with a `ToolApprovalRequestContent`, and your user approves or rejects it as
+any other approval.
+
+```csharp
+var changes = new TopwaterMountChanges(shell);
+AIAgent agent = chatClient.AsAIAgent(
+    tools: [executor.AsAIFunction(requireApproval: false), changes.AsAIFunction()])
+    .AsBuilder().UseToolApproval().Build();
+
+AgentResponse response = await agent.RunAsync("Mark the plan in /mnt/wiki as final and publish it.", session);
+List<AIContent> answers = [];
+foreach (ToolApprovalRequestContent request in response.Messages.SelectMany(m => m.Contents).OfType<ToolApprovalRequestContent>())
+{
+    MountChangeReview? review = await changes.ReviewAsync(request);   // null: another tool's request
+    bool yes = AskYourUser(review?.Text ?? $"Allow {request.ToolCall}?");
+    answers.Add(request.CreateResponse(yes, yes ? null : "The user rejected these changes."));
+}
+response = await agent.RunAsync(new ChatMessage(ChatRole.User, answers), session);
+```
+
+- `ReviewAsync` returns the changes approval would apply (`Changes`, contents and the source's notes included) and
+  `Text`, a summary to show: the source, the number of changes and bytes, and a line for each of the first 50.
+  Names in it stay on one line (new lines, bidirectional overrides and other control characters are escaped) and
+  are cut at 200 characters, so a hostile file name can't fake or hide a line.
+- **Approval applies exactly what `ReviewAsync` returned.** It records a SHA-256 digest of every change (kind, path,
+  target, version and content). On approval the function takes the shell's call lock, compares the pending changes
+  with that digest, and only if they match applies them with `ApplyChangesAsync`, still holding the lock, so no
+  command can change them in between. If anything changed after the review (the agent, another agent on the same
+  shell, a refresh), nothing is applied, the changes stay pending, and the model is told to ask again.
+- An approval for a request that was never reviewed applies nothing: call `ReviewAsync` before asking. The digests
+  live in memory, in the `TopwaterMountChanges` object (the latest 100), so an approval answered in another process,
+  or by a "don't ask again" rule of `UseToolApproval`, also applies nothing.
+- A rejection leaves the changes pending. The model gets the framework's rejection with your reason, and the
+  function's description tells it not to ask again unless the user says so. `mount --discard` or
+  `shell.DiscardChanges` drops them.
+- A failure while applying (a conflict with the source, a source error) stops there; the model is told which change
+  and the kind of failure, never the source's error text, and the rest stay pending.
+
+One model check, `anthropic/claude-haiku-5.5` through OpenRouter (2026-11-28), one run each way: asked to edit a
+wiki page in a staged mount and publish it, it edited with `run_shell` and called `apply_mount_changes` once. Approved,
+the change reached the source. Rejected, it said the edit was still staged and that it would not publish again unless
+told to, and did not ask again. Two runs show the flow works, not how often it does.
+
 ## Claude Agent SDK
 
 The Claude Agent SDK comes with Claude Code's own tools, and its `Bash` runs on the host. Adding a Topwater tool

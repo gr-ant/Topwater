@@ -32,8 +32,12 @@ Console.WriteLine(await agent.RunAsync("How many lines are in notes.txt?"));
 - `TopwaterFileStore` is an `AgentFileStore` over one directory of the shell (by default the user's home), for
   `FileAccessProvider` and `FileMemoryProvider`. It runs as the shell's user, within the shell's disk limit, and
   refuses paths that leave its root or enter a mounted folder.
-- Calls through every executor and file store over the same shell run one at a time, together with the shell's
-  `AsAIFunction()` and `BashTool.ExecuteAsync`.
+- `TopwaterMountChanges` lets the model ask for a [staged mount](https://github.com/gr-ant/Topwater/blob/main/docs/mounts.md)'s
+  changes to be applied, through the framework's tool approval: `changes.AsAIFunction()` is `apply_mount_changes`,
+  and `await changes.ReviewAsync(request)` gives you the changes and a bounded summary to show your user. Approval
+  applies exactly the reviewed changes, or nothing if they changed since; rejection leaves them pending.
+- Calls through every executor, file store and `TopwaterMountChanges` over the same shell run one at a time, together
+  with the shell's `AsAIFunction()` and `BashTool.ExecuteAsync`.
 
 If you use `ShellEnvironmentProvider`, set `OverrideFamily = ShellFamily.Posix` and your own `InstructionsFormatter`:
 its default text names the host's operating system, not the shell's.
