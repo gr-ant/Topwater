@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+
+    <PackageId>Topwater.Mcp.Server</PackageId>
+    <Description>Serve Topwater machines to MCP clients over Streamable HTTP from an ASP.NET Core app: one private sandboxed bash machine per signed-in user, with caps, idle eviction, a memory budget and an optional state store.</Description>
+    <PackageTags>agents;llm;mcp;model-context-protocol;tool-use;bash;shell;aspnetcore</PackageTags>
+    <!-- new: there is no earlier package to compare with. Left out of the release job until the NuGet ID is approved (decision 049) -->
+    <DisablePackageBaselineValidation>true</DisablePackageBaselineValidation>
+    <!-- the package is experimental as a whole (TW004); its own code uses its types -->
+    <NoWarn>$(NoWarn);TW004</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <!-- exact: the SDK version Topwater.Mcp uses (ModelContextProtocol.Core 2.4.0) -->
+    <PackageReference Include="ModelContextProtocol.AspNetCore" Version="[2.4.0]" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- the tests drive the registry's loop and read its counts -->
+    <InternalsVisibleTo Include="Topwater.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Topwater\Topwater.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -11,7 +11,7 @@
 
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
-    <NoWarn>$(NoWarn);TW001;TW003;MAAI001</NoWarn>
+    <NoWarn>$(NoWarn);TW001;TW003;TW004;MAAI001</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
@@ -48,12 +48,18 @@
     <ProjectReference Include="..\..\src\Topwater.Replay\Topwater.Replay.csproj" />
   </ItemGroup>
 
-  <!-- the CLI is net10.0 only, so its tests run on net10.0 -->
+  <!-- the CLI is net10.0 only, so its tests run on net10.0. So do the HTTP server's: on net8.0 they would need the
+       ASP.NET Core 8 runtime beside the .NET 8 one, and the server's code is the same for both -->
   <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
+    <ProjectReference Include="..\..\src\Topwater.Mcp.Server\Topwater.Mcp.Server.csproj" />
     <ProjectReference Include="..\..\src\Topwater.Cli\Topwater.Cli.csproj" />
+    <!-- the memory test runs the standalone server in its own process, under a 1 GB heap limit -->
+    <ProjectReference Include="..\..\examples\McpServer\McpServer.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
   <ItemGroup Condition="'$(TargetFramework)' != 'net10.0'">
     <Compile Remove="CliTests.cs" />
+    <Compile Remove="McpServerTests.cs" />
+    <Compile Remove="McpServerMemoryTests.cs" />
   </ItemGroup>
 
 </Project>

@@ -107,7 +107,19 @@ public sealed class ShellOptions
     /// The callback is called on the thread running the call, and an exception it throws is ignored. When this is
     /// <see langword="null"/> (the default), the details are dropped.
     /// </remarks>
-    public Action<Exception>? OnHostError { get; init; }
+    public Action<Exception>? OnHostError { get => this._onHostError; init => this._onHostError = value; }
+
+    private Action<Exception>? _onHostError;
+
+    /// <summary>
+    /// Copies these options with <paramref name="onHostError"/> as the <see cref="OnHostError"/> callback.
+    /// </summary>
+    internal ShellOptions WithHostError(Action<Exception> onHostError)
+    {
+        var copy = (ShellOptions)this.MemberwiseClone();
+        copy._onHostError = onHostError;
+        return copy;
+    }
 }
 
 /// <summary>

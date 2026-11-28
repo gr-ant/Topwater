@@ -14,6 +14,7 @@ and say where each implementation differs.
 | [A web page as files](browser.md) | A live page in a real browser, mounted like a device under `/sys` (.NET): the tree, actions, safety |
 | [Connect to a model](integrations.md) | The tool definition, and the adapters for agent frameworks |
 | [Command line and MCP server](cli.md) | The `topwater` command: install, commands, options, MCP clients |
+| [HTTP MCP server](mcp-server.md) | `Topwater.Mcp.Server`: one machine per caller over HTTP, for Copilot Studio and hosted agents |
 | [Snapshots and recordings](snapshots-and-recordings.md) | Undo, fork, save and load; deterministic runs; record and replay; the `.topwater` file |
 | [Containers](containers.md) | A machine as a Docker image, and a container as a machine |
 | [Limits and safety](limits.md) | What is simulated, what is real, and every limit |

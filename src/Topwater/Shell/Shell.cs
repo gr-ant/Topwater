@@ -336,6 +336,14 @@ public sealed partial class Shell
     private long _variableChars;
     private long _historyChars;
 
+    /// <summary>
+    /// Gets an estimate of the memory the machine holds between calls: its files and variables, at two bytes per character.
+    /// </summary>
+    /// <remarks>
+    /// The variable count is an upper bound, so this may overstate. Topwater.Mcp.Server admits machines by it.
+    /// </remarks>
+    internal long AccountedBytes => 2 * (this.Fs.UsedBytes + this._variableChars);
+
     private bool _inErrTrap, _inDebugTrap;
 
     /// <summary>

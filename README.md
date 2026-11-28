@@ -233,6 +233,7 @@ Adapters do this wiring for common agent frameworks:
 | **Python** | LangChain and LangGraph, LlamaIndex, OpenAI Agents SDK, Claude Agent SDK, Pydantic AI, CrewAI, smolagents, Google ADK | `bash_tool(shell)` from `topwater.integrations.<framework>`. [Details](python/README.md#agent-frameworks) |
 | **TypeScript** | Vercel AI SDK, OpenAI Agents, LangChain.js and LangGraph.js, Mastra, Claude Agent SDK | `bashTool(shell)` from `topwater/<framework>`. [Details](typescript/README.md#agent-frameworks) |
 | **Any MCP client** | Claude Desktop, Claude Code, Cursor, VS Code | [`topwater mcp`](docs/cli.md#mcp-server), no code |
+| **MCP over HTTP** | Copilot Studio, hosted agents, a team's shared endpoint | `AddTopwaterMcpServer()` from `Topwater.Mcp.Server` (experimental, not yet on NuGet): one machine per caller. [Details](docs/mcp-server.md) |
 
 The Claude Agent SDK ships Claude Code's own tools, and its `Bash` runs on your computer. Use `bash_options(shell)`
 (Python) or `bashOptions(shell)` (TypeScript): they return options whose only tool is the Topwater shell, with the
@@ -381,7 +382,8 @@ The `bc` calculator is in .NET only, and the tables above show what Python and T
 - [docs/](docs/README.md): [the machine](docs/machine.md), [your programs](docs/programs.md),
   [web access](docs/web.md), [mounted sources](docs/mounts.md), [a web page as files](docs/browser.md),
   [connecting to a model](docs/integrations.md),
-  [command line and MCP server](docs/cli.md), [snapshots and recordings](docs/snapshots-and-recordings.md),
+  [command line and MCP server](docs/cli.md), [HTTP MCP server](docs/mcp-server.md),
+  [snapshots and recordings](docs/snapshots-and-recordings.md),
   [containers](docs/containers.md) and [limits and safety](docs/limits.md). Samples use the .NET API.
 - [Python](python/README.md) and [TypeScript](typescript/README.md): each package's API, its framework adapters and
   where it differs.

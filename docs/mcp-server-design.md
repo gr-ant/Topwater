@@ -2,11 +2,27 @@
 
 `Topwater.Mcp.Server` serves Topwater machines to MCP clients over Streamable HTTP, so a client that cannot start a
 local process (Copilot Studio, a hosted agent, a team's shared endpoint) can still give its model a sandboxed `bash`
-tool. This note is the design for batch 3A of decision 047 (row 2D). Nothing here is built yet. It reuses what the
+tool. This note is the design for batch 3A of decision 047 (row 2D). It reuses what the
 stdio server in the CLI already does (`src/Topwater.Cli/McpServerCommand.cs`, `Machine.cs`) and changes what HTTP and
 many users in one process make necessary. The [Review](#review) at the end attacks the design and records what changed
 because of it; the [open questions](#open-questions-for-the-board) carry the board's answers and the changes it
 asked for.
+
+**Status: built in 3A** (see [mcp-server.md](mcp-server.md) for the package as it is). Where the build differs from
+the body below, the build wins:
+
+- Handles (`ConversationMachines`, the `machine` argument, `MaxMachinesPerPrincipal`) are cut, as the board decided.
+- Admission counts every machine at its limits (2 × (`MaxFileSystemBytes` + `MaxStringBytes`)), not at what it holds
+  now. With the body's rule the 1 GB memory test admitted all 16 hostile users, and once they filled their machines
+  calls failed with `OutOfMemoryException`; with this rule 6 fit and none does. Concurrency uses the same count.
+- `CallReserveBytes` is 192 MB, measured (worst rise 151 MB, plus 25%).
+- Retention is 24 hours. `StoreRetention` and `StoreMaxBytes` are `FileShellStore.Retention` and `MaxBytes`.
+- R7: there is no `OnError`; host and store failures go to the machine's `ShellOptions.OnHostError`, or to the log.
+- R8: no async snapshot API in core; the server buffers and runs the synchronous `Save` and `Load` on the thread pool.
+  At most two saved machines are read at once.
+- R9: with `ConfigureMachine` the tool description also drops "no network access", since setup may allow some.
+- `CreateOptions` may not set `ShellOptions.FileSystem` (machines would share it).
+- The tests run on .NET 10 only (on .NET 8 they would need the ASP.NET Core 8 runtime); the package builds for both.
 
 - [What changed under us: MCP 2026-07-28 has no sessions](#what-changed-under-us-mcp-2026-07-28-has-no-sessions)
 - [Shape of the package](#shape-of-the-package)

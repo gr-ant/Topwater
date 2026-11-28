@@ -5,6 +5,21 @@ Topwater is in preview: APIs and file formats may change between previews. The p
 
 ## Unreleased
 
+### HTTP MCP server (.NET, experimental)
+
+- **New package `Topwater.Mcp.Server`** (`TW004`, net8.0 and net10.0; not in the release packages until its NuGet ID
+  is approved): `services.AddTopwaterMcpServer(...)` and `app.MapTopwaterMcp()` serve the `bash` tool over Streamable
+  HTTP with the MCP SDK in stateless mode, so clients of the 2026-07-28 protocol and older `initialize` clients reach
+  the same machine. One machine per caller: `local` without authentication (loopback only, checked at startup against
+  the bound addresses and on every request, with the `Host` and `Origin` checks), `key:NAME` with API keys (SHA-256
+  hashes, constant-time compare, header only), or `entra:TENANT:OBJECT` with the host's own authentication.
+  Caps on machines and queued calls, idle eviction, a memory budget that admits machines at their limits and sets how
+  many calls run at once (its per-call reserve, 192 MB, measured), a brake on the GC's heap size, 1 MB requests and a
+  per-caller rate limit. Refusals are tool results. `ConfigureMachine` sets each machine up (commands, mounts, web);
+  `FileShellStore` saves machines at most every 30 s, on eviction and at shutdown, owner-only, kept 24 hours; staged
+  mount changes come back pending and are never applied by the server. See [docs/mcp-server.md](docs/mcp-server.md).
+- **`examples/McpServer`**: the standalone server, configured from `appsettings.json` or `Topwater__` variables.
+
 ### Security (.NET)
 
 - **Compound commands nest at most 1000 deep** in one script (`command is nested too deeply`). A script nested a few
