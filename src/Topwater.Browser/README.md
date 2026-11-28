@@ -5,7 +5,7 @@ Mount a live web page in a [Topwater](https://github.com/gr-ant/Topwater) shell,
 the page makes goes through Topwater's web policy, and the browser itself reaches nothing.
 
 ```bash
-dotnet add package Topwater.Browser --prerelease
+# Not on NuGet yet: dotnet add reference path/to/Topwater/src/Topwater.Browser
 pwsh bin/Debug/net10.0/playwright.ps1 install chromium   # or Microsoft.Playwright.Program.Main(["install", "chromium"])
 ```
 

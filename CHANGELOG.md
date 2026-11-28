@@ -88,7 +88,7 @@ Topwater is in preview: APIs and file formats may change between previews. The p
 
 ### A web page as files (.NET)
 
-- **`Topwater.Browser`**, a new package. `BrowserSource` mounts a live web page, driven by Microsoft Playwright in a
+- **`Topwater.Browser`**, a new project, built from source for now (not in the release packages). `BrowserSource` mounts a live web page, driven by Microsoft Playwright in a
   Chromium the host launches (`BrowserSource.LaunchAsync`, or a page of your own), as a sysfs-like tree: `url`,
   `title`, `status`, `text.md`, `tree.txt`, `screenshot.png`, `dialog`, `back`/`forward`/`reload`, a directory per
   interactive element under `elements/` (`click`, `value`, `checked`, `options`, `press`, `href`, and `upload/` for

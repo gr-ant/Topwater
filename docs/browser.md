@@ -18,9 +18,7 @@ suppress TW002 to use them.
 
 ## Mounting a page
 
-```bash
-dotnet add package Topwater.Browser --prerelease
-```
+It isn't on NuGet yet: reference the project from source (`dotnet add reference path/to/Topwater/src/Topwater.Browser`).
 
 Playwright needs its Chromium once per machine (into `~/.cache/ms-playwright`): call
 `Microsoft.Playwright.Program.Main(["install", "chromium"])`, or run `pwsh bin/Debug/net10.0/playwright.ps1 install
