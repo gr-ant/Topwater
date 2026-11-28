@@ -154,39 +154,6 @@ public class AgentsTests
         Assert.False((await executor.RunAsync("exit 124")).TimedOut);
     }
 
-    [Theory]
-    [InlineData("(", ")")]
-    [InlineData("$(", ")")]
-    [InlineData("{ ", "; }")]
-    public async Task DeeplyNestedCommandsEndTheCallNotTheHostAsync(string open, string close)
-    {
-        var shell = new Shell(new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(10) });
-        await using var executor = new TopwaterShellExecutor(shell);
-        string command = string.Concat(Enumerable.Repeat(open, 50_000)) + "echo hi" + string.Concat(Enumerable.Repeat(close, 50_000));
-
-        var (r, took) = await TestHost.Timed(() => executor.RunAsync(command));
-
-        Assert.True(took < TimeSpan.FromSeconds(15), $"took {took}");
-        Assert.NotEqual(0, r.ExitCode);
-        Assert.Matches("nested too deeply|nesting level exceeded", r.Stderr);
-        Assert.Equal("ok\n", (await executor.RunAsync("echo ok")).Stdout);
-    }
-
-    [Fact]
-    public async Task DeeplyNestedInputFromTheFileStoreEndsTheCallAsync()
-    {
-        var shell = new Shell();
-        var store = new TopwaterFileStore(shell);
-        await using var executor = new TopwaterShellExecutor(shell);
-        await store.WriteAsync("deep.json", new string('[', 50_000));
-
-        var (r, took) = await TestHost.Timed(() => executor.RunAsync("jq . deep.json"));
-
-        Assert.True(took < TimeSpan.FromSeconds(15), $"took {took}");
-        Assert.Equal(1, r.ExitCode);
-        Assert.Contains("maximum nesting level exceeded", r.Stderr);
-    }
-
     [Fact]
     public async Task ExecutorValidatesItsArgumentsAsync()
     {
@@ -284,6 +251,44 @@ public class AgentsTests
         await Assert.ThrowsAsync<ArgumentException>(() => store.WriteAsync("docs/b.md", "x"));
         await Assert.ThrowsAsync<ArgumentException>(() => store.ReadAsync("docs/a.md"));
         Assert.Empty(shell.PendingChanges("/mnt/docs"));
+    }
+}
+
+/// <summary>Deep nesting ends the call; alone, since under a loaded machine it can reach the time limit before the depth limit.</summary>
+[Collection("Alone")]
+public class AgentsDeepInputTests
+{
+    [Theory]
+    [InlineData("(", ")")]
+    [InlineData("$(", ")")]
+    [InlineData("{ ", "; }")]
+    public async Task DeeplyNestedCommandsEndTheCallNotTheHostAsync(string open, string close)
+    {
+        var shell = new Shell(new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(10) });
+        await using var executor = new TopwaterShellExecutor(shell);
+        string command = string.Concat(Enumerable.Repeat(open, 50_000)) + "echo hi" + string.Concat(Enumerable.Repeat(close, 50_000));
+
+        var (r, took) = await TestHost.Timed(() => executor.RunAsync(command));
+
+        Assert.True(took < TimeSpan.FromSeconds(15), $"took {took}");
+        Assert.NotEqual(0, r.ExitCode);
+        Assert.Matches("nested too deeply|nesting level exceeded", r.Stderr);
+        Assert.Equal("ok\n", (await executor.RunAsync("echo ok")).Stdout);
+    }
+
+    [Fact]
+    public async Task DeeplyNestedInputFromTheFileStoreEndsTheCallAsync()
+    {
+        var shell = new Shell();
+        var store = new TopwaterFileStore(shell);
+        await using var executor = new TopwaterShellExecutor(shell);
+        await store.WriteAsync("deep.json", new string('[', 50_000));
+
+        var (r, took) = await TestHost.Timed(() => executor.RunAsync("jq . deep.json"));
+
+        Assert.True(took < TimeSpan.FromSeconds(15), $"took {took}");
+        Assert.Equal(1, r.ExitCode);
+        Assert.Contains("maximum nesting level exceeded", r.Stderr);
     }
 }
 
