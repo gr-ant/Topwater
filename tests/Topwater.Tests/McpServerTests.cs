@@ -318,9 +318,12 @@ public class McpServerTests
     {
         await using var server = await Server.StartAsync(Keys(o => o.MaxQueuedCallsPerMachine = 2));
         await using var client = await server.ClientAsync(AliceKey);
-        var first = RunAsync(client, "sleep 2");
-        var second = RunAsync(client, "sleep 1");
-        await Task.Delay(500);
+
+        // Build the machine first, so on a slow runner both calls below are running or queued before the third.
+        await RunAsync(client, "true");
+        var first = RunAsync(client, "sleep 3");
+        var second = RunAsync(client, "sleep 2");
+        await Task.Delay(1000);
         var third = await RunAsync(client, "echo late");
         Assert.True(third.IsError);
         Assert.Equal("this machine is already running 2 commands; wait for them to finish", Text(third));
