@@ -129,7 +129,7 @@ public class ToolCommandTests
             [
                 McpServerTool.Create(([Description("City name")] string city, [Description("Days ahead")] int days = 1) =>
                         city == "Atlantis" ? throw new InvalidOperationException("no such city") : $$"""{"city":"{{city}}","days":{{days}},"high":21}""",
-                    new McpServerToolCreateOptions { Name = "get_forecast", Description = "Weather forecast for a city" }),
+                    new McpServerToolCreateOptions { Name = "get_forecast", Description = "Weather forecast for a city", ReadOnly = true }),
                 McpServerTool.Create(() => "secret", new McpServerToolCreateOptions { Name = "admin_reset", Description = "Dangerous" }),
             ],
         });

@@ -35,8 +35,9 @@ public sealed class McpMountOptions
     /// <see cref="ShellOptions.EffectApprover"/> (<see cref="ToolSpec.RequiresApproval"/>).
     /// </summary>
     /// <remarks>
-    /// When this is <see langword="null"/> (the default), a tool needs approval when the server marks it
-    /// <c>destructiveHint: true</c>. Mounting such a tool in a shell without an approver fails, so return
+    /// When this is <see langword="null"/> (the default), a tool needs approval unless the server marks it
+    /// <c>readOnlyHint: true</c> or <c>destructiveHint: false</c>. That follows the MCP specification, where a tool without
+    /// annotations may be destructive. Mounting such a tool in a shell without an approver fails, so return
     /// <see langword="false"/> here to mount it without approvals.
     /// </remarks>
     [Experimental("TW005")]
@@ -132,7 +133,9 @@ public static class McpExtensions
             .Where(t => options?.Include?.Invoke(t.Name) ?? true)
             .Select(t => new ToolSpec(t.Name, t.Description, t.JsonSchema)
             {
-                RequiresApproval = options?.RequiresApproval?.Invoke(t.Name) ?? t.ProtocolTool.Annotations?.DestructiveHint == true,
+                // MCP: readOnlyHint defaults to false and destructiveHint to true, so an unannotated tool may be destructive.
+                RequiresApproval = options?.RequiresApproval?.Invoke(t.Name)
+                    ?? (t.ProtocolTool.Annotations?.ReadOnlyHint != true && t.ProtocolTool.Annotations?.DestructiveHint != false),
             }).ToList();
         var description = options?.Description ?? client.ServerInfo?.Description ?? client.ServerInfo?.Title ?? $"{client.ServerInfo?.Name ?? program} tools";
 

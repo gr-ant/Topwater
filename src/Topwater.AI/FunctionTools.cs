@@ -87,7 +87,8 @@ public static partial class AIExtensions
     /// <remarks>
     /// Each effect becomes a <see cref="ToolApprovalRequestContent"/> whose <see cref="FunctionCallContent"/> is named after the
     /// tool (for a tool call) or the program (for a web or API request), with the arguments <c>kind</c>, <c>program</c>,
-    /// <c>method</c>, <c>target</c>, <c>bodyPreview</c>, <c>bodyDigest</c> and <c>commandLine</c>. The response's
+    /// <c>method</c>, <c>target</c>, <c>headers</c>, <c>bodyPreview</c>, <c>bodyLength</c>, <c>bodyTruncated</c>,
+    /// <c>bodyDigest</c>, <c>commandLine</c> and <c>labelReason</c> (why labels ask, or <see langword="null"/>). The response's
     /// <c>Approved</c> and <c>Reason</c> become the decision. The approver is awaited inside the running bash call, so it must
     /// answer without ending the chat turn.
     /// </remarks>
@@ -102,7 +103,8 @@ public static partial class AIExtensions
             var arguments = new Dictionary<string, object?>
             {
                 ["kind"] = request.Kind.ToString(), ["program"] = request.Program, ["method"] = request.Method, ["target"] = request.Target,
-                ["bodyPreview"] = request.BodyPreview, ["bodyDigest"] = request.BodyDigest, ["commandLine"] = request.CommandLine,
+                ["headers"] = request.Headers, ["bodyPreview"] = request.BodyPreview, ["bodyLength"] = request.BodyLength, ["bodyTruncated"] = request.BodyTruncated,
+                ["bodyDigest"] = request.BodyDigest, ["commandLine"] = request.CommandLine, ["labelReason"] = request.LabelReason,
             };
             var call = new FunctionCallContent("call_" + Guid.NewGuid().ToString("N"), request.Kind == EffectKind.Tool ? request.Target : request.Program, arguments);
             var response = await approver(new ToolApprovalRequestContent(Guid.NewGuid().ToString("N"), call), cancellationToken).ConfigureAwait(false);

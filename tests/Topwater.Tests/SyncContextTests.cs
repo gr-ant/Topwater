@@ -162,7 +162,7 @@ public class SyncContextTests
         var server = McpServer.Create(new StreamServerTransport(toServer.Reader.AsStream(), toClient.Writer.AsStream()), new McpServerOptions
         {
             ServerInfo = new Implementation { Name = "echo", Version = "1.0" },
-            ToolCollection = [McpServerTool.Create(async (string text) => { await Task.Delay(20); return text; }, new McpServerToolCreateOptions { Name = "say" })],
+            ToolCollection = [McpServerTool.Create(async (string text) => { await Task.Delay(20); return text; }, new McpServerToolCreateOptions { Name = "say", ReadOnly = true })],
         });
         using var stop = new CancellationTokenSource();
         var running = server.RunAsync(stop.Token);

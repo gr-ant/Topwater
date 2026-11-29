@@ -1,8 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <!-- effect approvals are experimental (TW005); the package's own code uses them -->
-    <NoWarn>$(NoWarn);TW005</NoWarn>
+    <!-- effect approvals (TW005) and labels (TW006) are experimental; the adapter passes them on -->
+    <NoWarn>$(NoWarn);TW005;TW006</NoWarn>
     <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
     <ImplicitUsings>disable</ImplicitUsings>
     <Nullable>enable</Nullable>

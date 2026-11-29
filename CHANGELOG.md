@@ -16,11 +16,33 @@ Topwater is in preview: APIs and file formats may change between previews. The p
   tells the model the decision is final, and the same request is refused for the rest of the call without asking. A
   redirect to another URL asks again. Recordings store refusals (`error: "refused"`), and a replay never asks. See
   [docs/web.md](docs/web.md#approving-writes).
-- **MCP mounts ask before destructive tools.** A tool marked `destructiveHint: true` now requires approval, so
+- **MCP mounts ask before destructive tools.** A tool that may be destructive (see the review fixes below) requires approval, so
   mounting one in a shell without an approver throws `ArgumentException`; set `McpMountOptions.RequiresApproval` (for
   example `_ => false`) to decide per tool instead.
 - `Topwater.AI`: `ToolApprover.AsEffectApprover()` answers effect approvals with a Microsoft.Extensions.AI approver
   that replies in process. The bridge to Agent Framework's request/response approvals and MCP elicitation is not built.
+
+### Effect approvals: review fixes (.NET, experimental)
+
+- **Breaking: MCP tools without annotations need approval.** Following the MCP specification (`readOnlyHint` defaults
+  to false, `destructiveHint` to true), a mounted tool requires approval unless the server marks it `readOnlyHint: true`
+  or `destructiveHint: false`. Mounting a server that annotates nothing in a shell without an approver now throws
+  `ArgumentException`; `McpMountOptions.RequiresApproval` (for example `_ => false`) is the opt-out. The McpShell and
+  McpAgent examples opt out.
+- **The approver sees the headers.** `EffectRequest.Headers` lists every header that goes out (never the host's
+  credential), for curl, wget and `RegisterApi`, and headers are part of the request a yes or a no is about, so
+  `X-HTTP-Method-Override: DELETE` padded out of the command line can't ride on a yes for a plain POST.
+- **The target is the URL sent.** `EffectRequest.Target` has dot segments resolved as the request goes out, so
+  `/public/%2e%2e/admin` shows as `/admin`.
+- **Padding can't hide the body.** Runs of more than 8 spaces show as `\u{20}*N`; non-ASCII spaces, combining marks,
+  C1 controls and bidirectional characters are escaped in the preview, the headers and the command line; and the new
+  `EffectRequest.BodyLength` and `BodyTruncated` say how much the preview shows.
+- **A late approver loses.** An approver that ignores its token is cut off at `MaxApprovalWait`, and its late yes no
+  longer sends the request.
+- **One yes, one request.** A redirect hop asks again even back to the same URL; a yes is reused only by `--retry`.
+- **An approver may re-enter the shell.** A call it runs no longer resets the waiting call's time limit, request count
+  or refusals.
+- `AsEffectApprover()` passes `headers`, `bodyLength`, `bodyTruncated` and `labelReason` as well.
 
 ### Information-flow labels, step 1 (.NET, experimental)
 

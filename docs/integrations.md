@@ -189,7 +189,8 @@ as commands it discovers with `crm --help`, with approval for an `ApprovalRequir
 The same approver can answer the shell's effect approvals (experimental, `TW005`): `curl` writes under
 `WebPolicy.ApprovalMethods`, `RegisterApi` endpoints with `ApprovalMethods`, and destructive MCP tools.
 `approver.AsEffectApprover()` turns each into a `ToolApprovalRequestContent` named after the program (or the tool) whose
-arguments are `kind`, `program`, `method`, `target`, `bodyPreview`, `bodyDigest` and `commandLine`:
+arguments are `kind`, `program`, `method`, `target`, `headers`, `bodyPreview`, `bodyLength`, `bodyTruncated`,
+`bodyDigest`, `commandLine` and `labelReason`:
 
 ```csharp
 var shell = new Shell(new ShellOptions { EffectApprover = approver.AsEffectApprover() });

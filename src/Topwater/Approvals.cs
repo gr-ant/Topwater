@@ -46,13 +46,15 @@ public enum EffectKind
 /// <param name="Kind">What kind of effect this is.</param>
 /// <param name="Program">The command that makes it: <c>curl</c>, <c>wget</c>, or the name of the API or tool program.</param>
 /// <param name="Method">The HTTP method, or <c>call</c> for a tool.</param>
-/// <param name="Target">The full URL, or the tool's name.</param>
+/// <param name="Target">The full URL exactly as it will be sent (dot segments resolved), or the tool's name.</param>
 /// <param name="BodyPreview">
-/// The start of the request body (a tool's arguments as JSON), as UTF-8 with control and formatting characters escaped, at
-/// most 4096 characters; empty when there is no body.
+/// The start of the request body (a tool's arguments as JSON), as UTF-8 made safe to show, at most 4096 characters; empty
+/// when there is no body. Control, formatting, bidirectional, non-ASCII space and combining characters become
+/// <c>\u{hex}</c>, and a run of more than 8 spaces becomes <c>\u{20}*N</c>. <see cref="BodyTruncated"/> says when it does
+/// not show the whole body.
 /// </param>
 /// <param name="BodyDigest">The SHA-256 of the whole body in lowercase hex, which covers what the preview leaves out.</param>
-/// <param name="CommandLine">The command that asked, shell-quoted, at most 4096 characters.</param>
+/// <param name="CommandLine">The command that asked, shell-quoted and made safe to show as the preview is, at most 4096 characters.</param>
 [Experimental("TW005")]
 public sealed record EffectRequest(EffectKind Kind, string Program, string Method, string Target, string BodyPreview, string BodyDigest, string CommandLine)
 {
@@ -63,6 +65,32 @@ public sealed record EffectRequest(EffectKind Kind, string Program, string Metho
     /// </summary>
     [Experimental("TW006")]
     public string? LabelReason { get; init; }
+
+    /// <summary>
+    /// Gets the request headers that will be sent, one <c>Name: value</c> per line, each made safe to show as the body
+    /// preview is; empty when there are none (always for a tool). A credential the host adds is never among them.
+    /// </summary>
+    /// <remarks>
+    /// Headers can change what a request does (<c>X-HTTP-Method-Override</c>, <c>Content-Type</c>), so read them with the
+    /// method. Every header counts: two requests that differ only in a header are different requests.
+    /// </remarks>
+    public string Headers { get; init; } = "";
+
+    /// <summary>
+    /// Gets the length of the whole request body in bytes.
+    /// </summary>
+    public long BodyLength { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether <see cref="BodyPreview"/> leaves part of the body out; <see cref="BodyDigest"/> and
+    /// <see cref="BodyLength"/> still cover all of it.
+    /// </summary>
+    public bool BodyTruncated { get; init; }
+
+    /// <summary>
+    /// Gets the SHA-256 of every header as sent, which the approval key uses whatever <see cref="Headers"/> shows.
+    /// </summary>
+    internal string HeadersDigest { get; init; } = "";
 }
 
 /// <summary>
@@ -120,7 +148,30 @@ internal sealed class EffectGate(Shell shell)
         }
     }
 
-    public static string Key(EffectRequest r) => string.Join('\n', r.Kind, r.Program, r.Method, r.Target, r.BodyDigest);
+    /// <summary>
+    /// Saves the running call's refusals for a call run inside it, which <see cref="RestoreCall"/> puts back.
+    /// </summary>
+    public Dictionary<string, string?> SaveCall()
+    {
+        lock (this._refused)
+        {
+            return new(this._refused, StringComparer.Ordinal);
+        }
+    }
+
+    public void RestoreCall(Dictionary<string, string?> saved)
+    {
+        lock (this._refused)
+        {
+            this._refused.Clear();
+            foreach (var (key, reason) in saved)
+            {
+                this._refused[key] = reason;
+            }
+        }
+    }
+
+    public static string Key(EffectRequest r) => string.Join('\n', r.Kind, r.Program, r.Method, r.Target, r.BodyDigest, r.HeadersDigest);
 
     /// <summary>
     /// Returns whether this exact effect was refused earlier in the call, and why.
@@ -165,7 +216,8 @@ internal sealed class EffectGate(Shell shell)
                     wait.CancelAfter(shell.Options.MaxApprovalWait);
                 }
 
-                decision = await approver(request, wait.Token).ConfigureAwait(false);
+                // WaitAsync: an approver that ignores its token still loses at the limit, and its late yes counts for nothing.
+                decision = await approver(request, wait.Token).AsTask().WaitAsync(wait.Token).ConfigureAwait(false);
             }
             catch (Exception)
             {
@@ -189,11 +241,34 @@ internal sealed class EffectGate(Shell shell)
     }
 
     /// <summary>
-    /// Builds a request: the preview and digest of <paramref name="body"/> and the quoted command line.
+    /// Builds a request: the preview and digest of <paramref name="body"/>, the <paramref name="headers"/> as they will be
+    /// sent, and the quoted command line, all made safe to show.
     /// </summary>
-    public static EffectRequest Request(EffectKind kind, string program, string method, string target, byte[]? body, CommandContext? ctx) =>
-        new(kind, program, method, target, Preview(body), Convert.ToHexString(SHA256.HashData(body ?? [])).ToLowerInvariant(),
-            ctx is null ? program : Cut(string.Join(' ', ctx.Args.Prepend(ctx.Name).Select(Printf.ShellQuote))));
+    public static EffectRequest Request(EffectKind kind, string program, string method, string target, byte[]? body, CommandContext? ctx,
+        IEnumerable<KeyValuePair<string, string>>? headers = null)
+    {
+        body ??= [];
+        var lines = (headers ?? []).Select(h => $"{h.Key}: {h.Value}").ToList();
+        string preview = "";
+        bool cut = false;
+        if (body.Length > 0)
+        {
+            int take = Math.Min(body.Length, MaxPreviewChars * 4);
+            preview = Show(Encoding.UTF8.GetString(body, 0, take), MaxPreviewChars, out cut);
+            cut |= take < body.Length;
+        }
+
+        return new(kind, program, method, target, preview, Hex(body),
+            ctx is null ? program : Show(string.Join(' ', ctx.Args.Prepend(ctx.Name).Select(Printf.ShellQuote)), MaxPreviewChars))
+        {
+            Headers = string.Join('\n', lines.Select(l => Show(l, MaxPreviewChars))),
+            HeadersDigest = Hex(Encoding.UTF8.GetBytes(string.Join('\n', lines))),
+            BodyLength = body.Length,
+            BodyTruncated = cut,
+        };
+    }
+
+    private static string Hex(byte[] data) => Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
 
     /// <summary>
     /// Returns " (reason)" for a refusal message, or "" when no reason was given.
@@ -207,28 +282,51 @@ internal sealed class EffectGate(Shell shell)
 
     private static string? Clean(string? reason) => string.IsNullOrWhiteSpace(reason) ? null : Show(reason.Trim(), MaxReasonChars);
 
-    private static string Preview(byte[]? body) => body is null or { Length: 0 } ? "" : Show(Encoding.UTF8.GetString(body, 0, Math.Min(body.Length, MaxPreviewChars * 4)), MaxPreviewChars);
-
-    private static string Cut(string s) => s.Length <= MaxPreviewChars ? s : s[..MaxPreviewChars];
-
     /// <summary>
-    /// Makes text safe to show: control and formatting characters (new lines, bidirectional overrides) become escapes, and
-    /// the result is cut at <paramref name="max"/> characters.
+    /// Makes text safe to show: control characters (C0 and C1), formatting characters (bidirectional overrides and
+    /// isolates), line and paragraph separators, non-ASCII spaces and combining marks become escapes, a run of more than
+    /// <see cref="MaxSpaceRun"/> spaces becomes <c>\u{20}*N</c>, and the result is cut at <paramref name="max"/> characters.
     /// </summary>
-    internal static string Show(string text, int max)
+    internal static string Show(string text, int max) => Show(text, max, out _);
+
+    private const int MaxSpaceRun = 8;
+
+    internal static string Show(string text, int max, out bool cut)
     {
         var shown = new StringBuilder();
-        foreach (var rune in text.EnumerateRunes())
+        cut = false;
+        for (int i = 0; i < text.Length;)
         {
-            var category = Rune.GetUnicodeCategory(rune);
-            var piece = category is UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator
-                ? $"\\u{{{rune.Value:x}}}" : rune.ToString();
+            string piece;
+            int used;
+            int run = 0;
+            while (i + run < text.Length && text[i + run] == ' ')
+            {
+                run++;
+            }
+
+            if (run > MaxSpaceRun)
+            {
+                (piece, used) = ($"\\u{{20}}*{run}", run);
+            }
+            else
+            {
+                Rune.DecodeFromUtf16(text.AsSpan(i), out var rune, out used); // A lone surrogate reads as U+FFFD.
+                var category = Rune.GetUnicodeCategory(rune);
+                bool escape = category is UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator
+                    or UnicodeCategory.NonSpacingMark or UnicodeCategory.EnclosingMark or UnicodeCategory.SpacingCombiningMark
+                    || category == UnicodeCategory.SpaceSeparator && rune.Value != ' ';
+                piece = escape ? $"\\u{{{rune.Value:x}}}" : rune.ToString();
+            }
+
             if (shown.Length + piece.Length > max)
             {
+                cut = true;
                 break;
             }
 
             shown.Append(piece);
+            i += used;
         }
 
         return shown.ToString();

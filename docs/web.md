@@ -116,22 +116,29 @@ var shell = new Shell(new ShellOptions
 shell.AllowWeb(new WebPolicy { Domains = ["api.example.com"], ApprovalMethods = ["POST", "PATCH"] });
 ```
 
-- **What you see is what is sent.** The `EffectRequest` holds the program (`curl` or `wget`), the method, the full URL,
-  the start of the body (UTF-8, control and formatting characters escaped, at most 4096 characters), the SHA-256 of the
-  whole body and the command line. It never holds the policy's credential, which is added after the yes.
+- **What you see is what is sent.** The `EffectRequest` holds the program (`curl` or `wget`), the method, the URL as it
+  is sent (`%2e%2e` and other dot segments already resolved), every header that goes out (`Headers`, one per line), the
+  start of the body (`BodyPreview`, at most 4096 characters) with its full length (`BodyLength`), whether the preview
+  leaves part out (`BodyTruncated`), the SHA-256 of the whole body, and the command line. Everything shown is made safe
+  to show: control characters (C0 and C1), bidirectional overrides and isolates, line separators, non-ASCII spaces and
+  combining marks become `\u{hex}`, and a run of more than 8 spaces becomes `\u{20}*N`, so padding cannot push a
+  payload out of sight. It never holds the policy's credential, which is added after the yes. Headers matter: an
+  `X-HTTP-Method-Override` or a `Content-Type` can change what a POST does, so read them with the method.
 - **Fails closed.** A policy with `ApprovalMethods` and no `EffectApprover` is refused by `AllowWeb`. An approver that
-  throws, returns `null` or runs past `ShellOptions.MaxApprovalWait` (5 minutes) refuses. If your cancellation token
-  ends the wait, the call is cancelled.
+  throws, returns `null` or runs past `ShellOptions.MaxApprovalWait` (5 minutes) refuses, even one that ignores its
+  token: the call goes on with a no, and a late yes counts for nothing. If your cancellation token ends the wait, the
+  call is cancelled.
 - **A no is a policy refusal and final for the call:** `curl: (1) Blocked by the web policy: POST https://... was
   refused (the user said no). The decision is final: do not retry it or work around it`, the exit code of a method the
-  policy does not allow. The same request (method, URL and body) is refused again for the rest of the call without
+  policy does not allow. The same request (method, URL, headers and body) is refused again for the rest of the call without
   asking, so a loop cannot flood the user; a new call asks again.
-- **Redirects ask again.** Each hop is a request: a 307 or 308 to another URL asks for that URL. A 303 that turns the
-  request into a GET asks only if GET is on the list. One yes covers `curl --retry` of the same request within one
-  command.
+- **Redirects ask again.** Each hop is a request and asks on its own, a 307 or 308 back to the same URL included. A
+  303 that turns the request into a GET asks only if GET is on the list. One yes covers only `curl --retry` of the same
+  request within one command.
 - **The call's time limit stops during the wait.** `MaxCallDuration` is paused while the approver runs and goes on
   afterwards with the time that was left. The shell stays busy (other calls on it wait), and a `timeout` command around
-  `curl` still counts the wait.
+  `curl` still counts the wait. An approver may run its own call on the shell (to look at a file, say); that call leaves
+  the waiting call's time limit, request count and refusals as they were.
 - **Recordings keep the decisions.** A refused request is recorded with its reason and replays as the same refusal; an
   approved one replays its response. A replay never calls the approver.
 

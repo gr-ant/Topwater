@@ -1015,17 +1015,38 @@ public sealed partial class Shell
 
     private async Task<ShellResult> RunRecordedAsync(string commandLine, CancellationToken cancellationToken)
     {
-        if (this.Recorder is not { } recorder)
+        // A call run inside a running one (an approver or command handler re-entering the shell) must leave the outer
+        // call's time limit, request count and refusals as they were.
+        var outer = this._callBudget is null ? null : new OuterCall(this._callBudget, this._callDeadline, this.Web?.SaveCall(), this.Effects.SaveCall());
+        try
         {
-            return await this.RunCallAsync(commandLine, cancellationToken).ConfigureAwait(false);
-        }
+            if (this.Recorder is not { } recorder)
+            {
+                return await this.RunCallAsync(commandLine, cancellationToken).ConfigureAwait(false);
+            }
 
-        var started = this.NowUtc;
-        var watch = System.Diagnostics.Stopwatch.StartNew();
-        var result = await this.RunCallAsync(commandLine, cancellationToken).ConfigureAwait(false);
-        recorder.Add(commandLine, result, watch.Elapsed, started, this.Web?.TakeLog(), this._mounts.TakeLog());
-        return result;
+            var started = this.NowUtc;
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var result = await this.RunCallAsync(commandLine, cancellationToken).ConfigureAwait(false);
+            recorder.Add(commandLine, result, watch.Elapsed, started, this.Web?.TakeLog(), this._mounts.TakeLog());
+            return result;
+        }
+        finally
+        {
+            if (outer is not null)
+            {
+                (this._callBudget, this._callDeadline) = (outer.Budget, outer.Deadline);
+                if (outer.Web is { } web)
+                {
+                    this.Web?.RestoreCall(web);
+                }
+
+                this.Effects.RestoreCall(outer.Refused);
+            }
+        }
     }
+
+    private sealed record OuterCall(CancellationTokenSource Budget, DateTime Deadline, (int, List<WebExchange>)? Web, Dictionary<string, string?> Refused);
 
     private async Task<ShellResult> RunCallAsync(string commandLine, CancellationToken cancellationToken)
     {
