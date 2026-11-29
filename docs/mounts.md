@@ -10,6 +10,7 @@ folders that you write a source for) as a directory in the machine. The agent us
 - [Change sets](#change-sets)
 - [Writing a source](#writing-a-source)
 - [How it works](#how-it-works)
+- [Describing the machine: VFS.md and SKILL.md](#agentvfs)
 - [Safety and limits](#safety-and-limits)
 - [Snapshots and recordings](#snapshots-and-recordings)
 
@@ -382,6 +383,39 @@ With [information-flow labels](labels.md) on (C#, experimental), `MountAsync(pat
 Label = DataLabel.Private })` labels everything the source lists and holds, and `MountOptions.Accepts` caps what the
 agent may write there (by default, nothing less trusted or more private than the mount's label). A write over the cap
 fails like any other.
+
+<a id="agentvfs"></a>
+
+## Describing the machine: VFS.md and SKILL.md
+
+C# only, experimental (`TW008`). Topwater can describe a shell as an implementation of the
+[AgentVFS](https://agentvfs.org) specification, an open format for telling an agent which paths hold what and which
+commands act on them. AgentVFS is published by Strukto AI; Topwater follows the format and is not affiliated with or
+endorsed by them.
+
+- `shell.VfsMarkdown(options)` returns a `VFS.md`: front matter with `name` and `description`, a `# Virtual Filesystem`
+  heading and a `| Path | Description |` table with a row for `/`, one for each mount (its source and what the agent's
+  changes do) and one for each entry in `AgentVfsOptions.PathDescriptions`. An entry for a mount's path replaces the
+  description made from the mount.
+- `shell.SkillMarkdown(options)` returns a `SKILL.md`: front matter, then a table of the programs you registered (tools,
+  APIs, MCP servers) and one of the built-in commands, each with its one-line summary. The built-in summaries come from
+  the command specification in `spec/`, the same text `help` prints.
+
+Both are only returned. To let the agent read them, write them into the machine yourself:
+
+```csharp
+var options = new AgentVfsOptions { VfsName = "support-desk" };
+options.PathDescriptions["/mnt/tickets"] = "Open tickets, one Markdown file each; read-only.";
+shell.Fs.WriteAllText("/VFS.md", shell.VfsMarkdown(options));
+shell.Fs.WriteAllText("/SKILL.md", shell.SkillMarkdown(options));
+```
+
+They are ordinary files in the machine's memory, so the agent can change its own copy but reaches nothing on the host;
+write them again after you mount or register something. Descriptions from sources, MCP servers and you are untrusted
+text: control, zero-width and bidirectional characters are removed, line breaks become spaces, `|` and `\` are escaped,
+each cell keeps at most 300 characters and each table at most 1000 rows or 128 KiB, with a closing line counting the
+rest. The mount's error text never appears, only that it is unavailable. Per-format sections (`.<kind>.json`), nested
+`VFS.md` files and the policy part of the specification aren't generated.
 
 ## Safety and limits
 

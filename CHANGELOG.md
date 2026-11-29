@@ -3,6 +3,17 @@
 Topwater is in preview: APIs and file formats may change between previews. The packages are on NuGet, PyPI and npm
 (from 0.1.0-preview.4 for PyPI and npm).
 
+## Unreleased
+
+### Added (.NET)
+
+- **AgentVFS descriptions** (`TW008`, experimental). `shell.VfsMarkdown()` and `shell.SkillMarkdown()` describe a shell
+  as an implementation of the [AgentVFS](https://agentvfs.org) specification: a `VFS.md` with a row for the root, each
+  mount and each path in `AgentVfsOptions.PathDescriptions`, and a `SKILL.md` listing the host's programs and the
+  built-in commands with their summaries from `spec/`. Untrusted descriptions are cleaned and escaped, and every table is
+  capped. The host decides whether the agent sees them (for example `shell.Fs.WriteAllText("/VFS.md", ...)`). See
+  [docs/mounts.md](docs/mounts.md#agentvfs).
+
 ## 0.1.0-preview.8 (2026-11-28)
 
 ### Effect approvals (.NET, experimental)
