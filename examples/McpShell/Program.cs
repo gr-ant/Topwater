@@ -8,6 +8,7 @@
 // Then type what an agent would: `help`, `NAME --help`, `NAME some-tool --arg value | jq .`.
 using System;
 using System.Linq;
+using System.Threading.Tasks;
 using Topwater;
 using Topwater.Mcp;
 
@@ -17,7 +18,24 @@ if (args.Length == 1)
     return 2;
 }
 
-var shell = new Shell();
+// A server's destructive tools (destructiveHint: true) only mount with an approver: here, you answer on the terminal.
+// With input from a pipe or file there is nobody to ask, so those calls are refused.
+#pragma warning disable TW005 // Effect approvals are experimental.
+var shell = new Shell(new ShellOptions
+{
+    EffectApprover = (request, ct) =>
+    {
+        if (Console.IsInputRedirected)
+        {
+            return ValueTask.FromResult(new EffectDecision(false, "no one at the terminal to approve it"));
+        }
+
+        Console.Error.Write($"{request.Program} wants to {request.Method} {request.Target} {request.BodyPreview}\nAllow? [y/N] ");
+        var yes = Console.ReadLine()?.Trim() is "y" or "Y" or "yes";
+        return ValueTask.FromResult(yes ? new EffectDecision(true) : new EffectDecision(false, "the user said no"));
+    },
+});
+#pragma warning restore TW005
 McpMount? mount = null;
 if (args.Length >= 2)
 {

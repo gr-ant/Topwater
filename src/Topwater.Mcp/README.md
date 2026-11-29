@@ -25,7 +25,9 @@ files read-file --path /data/a.txt    # calls the tool; the result goes to stdou
 ```
 
 Numbers, required options and unknown options are checked before the call. Calls are real, so expose only what you
-would let the agent do. See [MCP servers](https://github.com/gr-ant/Topwater/blob/main/docs/programs.md#mcp-servers).
+would let the agent do. A tool the server marks `destructiveHint: true` (this server's `write_file`, `edit_file` and
+`move_file`) waits for `ShellOptions.EffectApprover` on every call, and mounting it in a shell without an approver
+throws; `McpMountOptions.RequiresApproval` or `Include` decide per tool instead. See [MCP servers](https://github.com/gr-ant/Topwater/blob/main/docs/programs.md#mcp-servers).
 
 To go the other way, giving an MCP client (Claude Desktop, VS Code, Cursor, ...) a Topwater shell as its `bash` tool,
 run `topwater mcp` from the [Topwater.Cli](https://www.nuget.org/packages/Topwater.Cli) package.
