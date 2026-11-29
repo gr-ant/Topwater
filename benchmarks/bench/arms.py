@@ -6,14 +6,18 @@ read(path) and run(command) on the episode's machine. All of them start from the
   C  docker     one `bash` tool on real bash in an Ubuntu container; `shop` and `to-markdown` call back to the host
   Cp docker+py  arm C on an image that also has python3 (round 2)
   Bc classic+code  arm B plus a `run_python` tool; files, git and Python live in an arm-Cp container (round 2)
+  Au/Auh undo   arm A plus the harness commands `checkpoint` and `rollback` (E-1); Auh also gets a one-line hint in the task
+  Af faults     arm A under one fixed fault plan: a 256 KB disk, shop functions failing on their 2nd call, one timing out (E-2)
 
 A task may bring its own files and a setup script (round 2); every arm loads them after the shared fixtures.
 """
 import base64
+import collections
 import io
 import json
 import os
 import queue
+import re
 import secrets
 import shlex
 import socketserver
@@ -501,6 +505,125 @@ else:
 """
 
 
+# ---------- E-1 and E-2 (decision 052; README, "Round 3"): harness code over existing APIs, nothing in the packages ----------
+UNDO_RING = 8
+UNDO_DESC = (" Two more commands: `checkpoint [NAME]` saves the machine's files and shell state, and `rollback [NAME]` puts back "
+             "the latest checkpoint (or the one named NAME). Each must be the whole command of its call. The last 8 checkpoints "
+             "are kept. Changes made through `shop` are not undone.")
+UNDO_HINT = "\n\nTip: run `checkpoint` before a risky change, and `rollback` if it goes wrong."
+_UNDO_ALONE = re.compile(r"\s*(checkpoint|rollback)(?:\s+([A-Za-z0-9][A-Za-z0-9._-]{0,31}))?\s*;?\s*")
+
+
+class UndoArm(TopwaterArm):
+    """`checkpoint` and `rollback` are only ever the whole command of a call: the harness takes or restores the snapshot
+    between calls, never under a running command (Shell.snapshot's rule). Inside a larger call they refuse."""
+    name = "Au"
+
+    def __init__(self, shop: Shop, task=None, hint=False):
+        super().__init__(shop, task)
+        self.tools = [tool("bash", DESC_A + UNDO_DESC, BASH_SCHEMA)]
+        self.prompt_suffix = UNDO_HINT if hint else ""
+        self.checkpoints = {}  # name -> snapshot, oldest first
+        self.pre_rollback = []  # the machine just before each rollback, to score wrong rollbacks after the episode
+        self.undo_log = []  # [command, name, files restored, files removed] or ["refused", command]
+        self._auto = 0
+        for n in ("checkpoint", "rollback"):
+            self.sh.register_command(n, self._inside, "harness command; run it on its own", f"{n} [NAME]")
+
+    def _inside(self, ctx):
+        self.undo_log.append(["refused", ctx.name])
+        ctx.error(f"{ctx.name}: run {ctx.name} on its own, as the whole command of a call")
+        return 2
+
+    def call(self, name, args):
+        m = _UNDO_ALONE.fullmatch(args.get("command", "")) if name == "bash" and isinstance(args.get("command"), str) else None
+        if m is None:
+            return super().call(name, args)
+        out, err, code = self.checkpoint(m.group(2)) if m.group(1) == "checkpoint" else self.rollback(m.group(2))
+        return ShellResult(out, err, code).to_tool_output()
+
+    def checkpoint(self, label):
+        if label is None:
+            self._auto += 1
+            label = str(self._auto)
+        self.checkpoints.pop(label, None)
+        self.checkpoints[label] = self.sh.snapshot()
+        if len(self.checkpoints) > UNDO_RING:
+            del self.checkpoints[next(iter(self.checkpoints))]
+        self.undo_log.append(["checkpoint", label, 0, 0])
+        return f"checkpoint {label} saved; `rollback {label}` returns the machine to this point\n", "", 0
+
+    def rollback(self, label):
+        if not self.checkpoints:
+            return "", "rollback: no checkpoint yet; run `checkpoint` first\n", 1
+        label = label or next(reversed(self.checkpoints))
+        if label not in self.checkpoints:
+            return "", f"rollback: no checkpoint named {label} (have: {', '.join(self.checkpoints)})\n", 1
+        now = self.sh.snapshot()
+        before = {e[0]: e for e in now.entries if not e[1]}
+        after = {e[0]: e for e in self.checkpoints[label].entries if not e[1]}
+        restored = sorted(p for p, e in after.items() if before.get(p) != e)
+        removed = sorted(p for p in before if p not in after)
+        self.pre_rollback.append(now)
+        self.sh.restore(self.checkpoints[label])
+        self.undo_log.append(["rollback", label, len(restored), len(removed)])
+
+        def names(paths):
+            return (", ".join(paths[:20]) + (f" and {len(paths) - 20} more" if len(paths) > 20 else "")) if paths else "none"
+        return (f"rolled back to checkpoint {label}: {len(restored)} files restored ({names(restored)}), {len(removed)} removed "
+                f"({names(removed)}). The working directory and variables are back as they were too. Changes made through `shop` "
+                "(refunds, purchase orders) are not undone.\n"), "", 0
+
+    def rollback_audit(self, judge):
+        """judge() -> passed, for the machine as it was just before each rollback: a rollback that undid passing work was wrong."""
+        out = []
+        for snap in self.pre_rollback:
+            self.sh.restore(snap)
+            out.append(bool(judge()))
+        return out
+
+
+FAULT_DISK_BYTES = 256 << 10
+FAULT_503_CALL = 2  # every shop function fails on its 2nd call in an episode
+FAULT_TIMEOUT_FUNCTION = "get_inventory"  # and this one also times out on its 1st call
+FAULT_503 = "503 Service Unavailable: the {} backend is overloaded, try again"
+FAULT_TIMEOUT = "504 Gateway Timeout: the {} backend did not answer within 30 s"
+
+
+class FaultArm(TopwaterArm):
+    """Arm A under E-2's fixed fault plan. The faults are deterministic, so every model meets the same ones in the same place."""
+    name = "Af"
+
+    def __init__(self, shop: Shop, task=None):
+        self.faults = collections.Counter()  # injected: 503, timeout; seen in tool output: disk
+        calls, real = collections.Counter(), shop.invoke
+
+        def invoke(fn, args):
+            calls[fn] += 1
+            backend = fn.split("_", 1)[-1]
+            if fn == FAULT_TIMEOUT_FUNCTION and calls[fn] == 1:
+                self.faults["timeout"] += 1
+                shop.calls.append(fn)
+                return FAULT_TIMEOUT.format(backend), True
+            if calls[fn] == FAULT_503_CALL:
+                self.faults["503"] += 1
+                shop.calls.append(fn)
+                return FAULT_503.format(backend), True
+            return real(fn, args)
+        shop.invoke = invoke
+        super().__init__(shop, task)
+        if self.sh.fs.used_bytes > FAULT_DISK_BYTES:
+            raise RuntimeError(f"the fixtures alone hold {self.sh.fs.used_bytes} bytes, over the fault plan's disk")
+        self.sh.max_file_system_bytes = self.sh.fs.capacity = FAULT_DISK_BYTES  # the setup's writes above went in uncapped
+
+    def call(self, name, args):
+        out = super().call(name, args)
+        if "No space left on device" in out:
+            self.faults["disk"] += 1
+        return out
+
+
 def make_arm(arm: str, shop: Shop, tag: str, task=None):
     return {"A": lambda: TopwaterArm(shop, task), "B": lambda: ClassicArm(shop, task), "C": lambda: DockerArm(shop, tag, task),
-            "Cp": lambda: DockerArm(shop, tag, task, IMAGE_PY), "Bc": lambda: CodeArm(shop, tag, task)}[arm]()
+            "Cp": lambda: DockerArm(shop, tag, task, IMAGE_PY), "Bc": lambda: CodeArm(shop, tag, task),
+            "Au": lambda: UndoArm(shop, task), "Auh": lambda: UndoArm(shop, task, hint=True), "Af": lambda: FaultArm(shop, task)}[arm]()
