@@ -855,8 +855,8 @@ public class MountTests
         await sh.MountAsync("/mnt/vault", new MemorySource(id: "v"));
         await sh.MountAsync("/mnt/notes", new MemorySource(id: "n"), MountMode.Staged);
         var d = BashTool.DescriptionFor(sh);
-        Assert.Contains("`/mnt/vault` is a folder from outside, read-only.", d);
-        Assert.Contains("`/mnt/notes` is a folder from outside; your changes", d);
+        Assert.Contains("`/mnt/vault` is a folder from outside (memory), read-only.", d);
+        Assert.Contains("`/mnt/notes` is a folder from outside (memory); your changes", d);
     }
 
     [Fact]

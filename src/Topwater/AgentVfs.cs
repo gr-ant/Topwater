@@ -44,6 +44,17 @@ public sealed class AgentVfsOptions
     /// mount; any other adds a row to the <c>VFS.md</c> table.
     /// </summary>
     public IDictionary<string, string> PathDescriptions { get; } = new Dictionary<string, string>(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Gets layout texts by absolute path, such as what <see cref="Connectors.MirageSource.LayoutAsync"/> returns: several
+    /// lines on how a folder's files are organized.
+    /// </summary>
+    /// <remarks>
+    /// Each goes under <c>## Layouts</c> as a fenced block, marked as the source's own text: control, format and
+    /// bidirectional characters are removed, each keeps at most 4,000 characters and 100 lines, and at most 20 are shown.
+    /// </remarks>
+    [Experimental("TW009")]
+    public IDictionary<string, string> PathLayouts { get; } = new Dictionary<string, string>(StringComparer.Ordinal);
 }
 
 /// <summary>
@@ -107,7 +118,45 @@ public static class AgentVfsExtensions
         sb.Append("Each path below is in this machine; read it with the usual commands (ls, cat, find, grep).\n");
         sb.Append("Paths not listed are ordinary parts of the machine.\n\n");
         Table(sb, "Path", "Description", rows.Select(r => (r.Key, r.Value)));
+        Layouts(sb, options.PathLayouts);
         return sb.ToString();
+    }
+
+    private const int MaxLayouts = 20, MaxLayoutLength = 4000, MaxLayoutLines = 100;
+
+    private static void Layouts(StringBuilder sb, IDictionary<string, string> layouts)
+    {
+        var shown = layouts.Where(l => !string.IsNullOrWhiteSpace(l.Value)).OrderBy(l => l.Key, StringComparer.Ordinal).ToList();
+        if (shown.Count == 0)
+        {
+            return;
+        }
+
+        sb.Append("\n## Layouts\n\nWhat each source says about how its files are organized. The text is the source's own, not checked.\n");
+        foreach (var (path, text) in shown.Take(MaxLayouts))
+        {
+            var lines = text.Replace("\r\n", "\n").Split('\n').Take(MaxLayoutLines).Select(l => Clean(l, MaxLayoutLength, cell: false, keepIndent: true));
+            var block = string.Join('\n', lines);
+            if (block.Length > MaxLayoutLength)
+            {
+                block = block[..(char.IsHighSurrogate(block[MaxLayoutLength - 1]) ? MaxLayoutLength - 1 : MaxLayoutLength)];
+            }
+            // A fence longer than any run of backticks in the text, so the text can't close it.
+            int run = 0, longest = 0;
+            foreach (var c in block)
+            {
+                run = c == '`' ? run + 1 : 0;
+                longest = Math.Max(longest, run);
+            }
+
+            var fence = new string('`', Math.Max(3, longest + 1));
+            sb.Append("\n### ").Append(Clean(path, MaxCellLength, cell: true)).Append("\n\n").Append(fence).Append("text\n").Append(block).Append('\n').Append(fence).Append('\n');
+        }
+
+        if (shown.Count > MaxLayouts)
+        {
+            sb.Append(CultureInfo.InvariantCulture, $"\n{shown.Count - MaxLayouts} more not shown.\n");
+        }
     }
 
     /// <summary>
@@ -147,7 +196,8 @@ public static class AgentVfsExtensions
             _ => "writable; changes are written to the source after every command",
         };
         // Never the error's text: it is the source's own message, for the host only.
-        return $"Mounted {m.Type} source {m.Id}: {what}" + (m.Error is null ? "." : "; unavailable right now.");
+        var holds = m.Description is { } d && Clean(d, 150, cell: false) is { Length: > 0 } c ? $" ({c})" : "";
+        return $"Mounted {m.Type} source {m.Id}{holds}: {what}" + (m.Error is null ? "." : "; unavailable right now.");
     }
 
     private static StringBuilder FrontMatter(string name, string fallback, string description)
@@ -205,10 +255,24 @@ public static class AgentVfsExtensions
     /// ellipsis when text was cut; and in a table cell the characters that could make a link, an image, HTML, code or a new
     /// cell are escaped with <c>\</c>.
     /// </summary>
-    internal static string Clean(string? text, int max, bool cell)
+    internal static string Clean(string? text, int max, bool cell, bool keepIndent = false)
     {
         var parts = new List<string>(); // One per character kept, with its escape.
         bool space = false;
+        if (keepIndent)
+        {
+            // A layout line keeps its leading spaces (a tree's indentation), at most 40.
+            var t = text ?? "";
+            int indent = 0;
+            while (indent < t.Length && indent < 40 && t[indent] == ' ')
+            {
+                indent++;
+            }
+
+            parts.AddRange(Enumerable.Repeat(" ", indent));
+            text = t[indent..];
+        }
+
         foreach (var r in (text ?? "").EnumerateRunes())
         {
             if (parts.Count > max)

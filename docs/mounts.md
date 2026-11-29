@@ -11,6 +11,7 @@ folders that you write a source for) as a directory in the machine. The agent us
 - [Writing a source](#writing-a-source)
 - [How it works](#how-it-works)
 - [Describing the machine: VFS.md and SKILL.md](#agentvfs)
+- [What the model is told](#what-the-model-is-told)
 - [Safety and limits](#safety-and-limits)
 - [Snapshots and recordings](#snapshots-and-recordings)
 
@@ -410,6 +411,11 @@ shell.Fs.WriteAllText("/VFS.md", shell.VfsMarkdown(options));
 shell.Fs.WriteAllText("/SKILL.md", shell.SkillMarkdown(options));
 ```
 
+`AgentVfsOptions.PathLayouts` (experimental, `TW009`) adds a `## Layouts` section: for each path, several lines on how
+its files are organized, such as what [`MirageSource.LayoutAsync`](connectors/mirage.md#describing-the-folder) returns.
+Each is shown in a fenced block marked as the source's own text, cleaned of control and bidirectional characters and
+cut at 4,000 characters and 100 lines; at most 20 are shown.
+
 They are ordinary files in the machine's memory, so the agent can change its own copy but reaches nothing on the host;
 write them again after you mount or register something. Descriptions from sources, MCP servers and you are untrusted
 text: control, zero-width and bidirectional characters are removed, line breaks become spaces, the characters that could
@@ -417,6 +423,20 @@ start a new cell, a link, an image, HTML or code (`|`, `\`, `<`, `>`, `[`, `]`, 
 backslash, the front matter values are quoted where YAML could misread them, each cell keeps at most 300 characters and
 each table at most 1000 rows or 128K characters, with a closing line counting the rest. The mount's error text never appears, only that it is unavailable. Per-format sections (`.<kind>.json`), nested
 `VFS.md` files and the policy part of the specification aren't generated.
+
+## What the model is told
+
+`BashTool.DescriptionFor(shell)`, which `ShellFunction` and `TopwaterShellExecutor` use by default, adds to the tool
+description one sentence naming the programs you registered (the first 20), one per mount saying what it is (the
+source's kind, and a description: `MountOptions.Description`, experimental `TW009`, or the source's own, such as
+`MirageSource.Description`) and what the agent's changes do, and, when `/VFS.md` or `/SKILL.md` exists, one telling the
+model to read it. Descriptions are cleaned like `VFS.md` text and cut to 150 characters, and all of this is capped at
+1,500 characters, with the rest counted ("12 more folders from outside; run `mount` to list them").
+
+The description is built once, when the tool is created: mount, register programs and write `/VFS.md` first. A mount
+added later is still in `mount`, `ls` and a rewritten `/VFS.md`. Rules for the task itself (what to do, what not to
+touch) belong in your system prompt, not here. `/VFS.md` and `/SKILL.md` are ordinary files the agent can change: write
+them again after you restore a snapshot.
 
 ## Safety and limits
 

@@ -5,6 +5,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -957,7 +958,15 @@ public sealed record MountApplyResult(IReadOnlyList<MountChange> Applied, MountC
 /// <param name="Held">
 /// How many changes from a loaded snapshot wait for <see cref="Shell.AcceptSnapshotChangesAsync"/>.
 /// </param>
-public sealed record MountInfo(string Path, MountMode Mode, string Type, string Id, string? Error, IReadOnlyList<string> Warnings, int Held = 0);
+public sealed record MountInfo(string Path, MountMode Mode, string Type, string Id, string? Error, IReadOnlyList<string> Warnings, int Held = 0)
+{
+    /// <summary>
+    /// Gets what the mount holds: the host's <see cref="MountOptions.Description"/>, else the source's own (as
+    /// <see cref="Connectors.MirageSource.Description"/>), else <see langword="null"/>. Untrusted text, not yet cleaned.
+    /// </summary>
+    [Experimental("TW009")]
+    public string? Description { get; init; }
+}
 
 /// <summary>
 /// Represents one question to a source that a recording kept, and its answer.
@@ -1033,12 +1042,16 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
     public byte Label; // The label of what the source lists and holds (Labels.cs).
     public byte Accepts; // The most the agent may write into the mount; Label always covers it, so nothing written comes back lower.
     public string? LastSafe; // What the agent may see of the last apply's error.
+    public string? Description; // The host's line about what the mount holds; the source's own when null.
 
     private VirtualFileSystem Fs => this.Mounts.Shell.Fs;
 
     public bool Available => this.Error == null && !this.Stale && this.Source != null;
 
-    public MountInfo Info() => new(this.Path, this.Mode, this.Type, this.Id, this.Error, [.. this.Warnings], this.Held.Count);
+    public MountInfo Info() => new(this.Path, this.Mode, this.Type, this.Id, this.Error, [.. this.Warnings], this.Held.Count)
+    {
+        Description = this.Description ?? (this.Source as Connectors.IDescribedSource)?.Description,
+    };
 
     public string Machine(string p) => p == "/" ? this.Path : this.Path + p;
 
@@ -2037,7 +2050,7 @@ internal sealed class MountManager(Shell shell)
         return m;
     }
 
-    public async Task MountAsync(string path, IMountSource source, MountMode mode, CancellationToken cancellationToken = default, (byte Label, byte Accepts)? labels = null)
+    public async Task MountAsync(string path, IMountSource source, MountMode mode, CancellationToken cancellationToken = default, (byte Label, byte Accepts)? labels = null, string? description = null)
     {
         this._hostToken.Value = cancellationToken; // Set in this async method, so its callees see it and its caller doesn't.
         if (!Enum.IsDefined(mode))
@@ -2087,6 +2100,7 @@ internal sealed class MountManager(Shell shell)
         var hadLabels = this.LabelsBySource.TryGetValue(labelKey, out var oldLabels);
         this.LabelsBySource[labelKey] = labels ?? (0, 0);
         var mount = this.NewMount(path, source, mode, labelKey);
+        mount.Description = description;
         if (old != null)
         {
             mount.Held = old.Held; // Still the host's to accept.

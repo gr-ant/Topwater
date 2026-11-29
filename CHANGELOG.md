@@ -7,6 +7,19 @@ Topwater is in preview: APIs and file formats may change between previews. The p
 
 ### Added (.NET)
 
+- **Mirage mount** (`TW009`, experimental). `MirageSource` mounts a folder of a Mirage server you run (Notion, Slack,
+  Gmail, S3, Postgres and its other integrations) as an ordinary folder, read-only, staged or live, with approvals,
+  labels and the audit trail applying as for any mount. It is tested with `mirage-ai` 0.1.0 (API version `0.1`) and
+  refuses another API version unless `AllowUntestedVersion` is set. `LayoutAsync` returns Mirage's layout text for the
+  folder, which `AgentVfsOptions.PathLayouts` adds to `VFS.md` fenced and cleaned. Not affiliated with Mirage's
+  publisher. See [docs/connectors/mirage.md](docs/connectors/mirage.md).
+- **A fuller bash tool description** (`TW009` for the new members). `BashTool.DescriptionFor` now names the host's
+  programs (the first 20, then "and N more"), says what each mount is (its source's kind and description, from the new
+  `MountOptions.Description` or the source, as `MountInfo.Description`), and tells the model to read `/VFS.md` and
+  `/SKILL.md` when they exist. Everything added is cleaned like `VFS.md` text and capped at 1,500 characters; a shell
+  with no programs, mounts or those files gets the same text as before. Mount sentences now name the source's kind,
+  for example `` `/mnt/notes` is a folder from outside (memory), read-only. ``
+
 - **AgentVFS descriptions** (`TW008`, experimental). `shell.VfsMarkdown()` and `shell.SkillMarkdown()` describe a shell
   as an implementation of the [AgentVFS](https://agentvfs.org) specification: a `VFS.md` with a row for the root, each
   mount and each path in `AgentVfsOptions.PathDescriptions`, and a `SKILL.md` listing the host's programs and the
