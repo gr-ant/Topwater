@@ -64,8 +64,20 @@ public sealed partial class Shell
             this.Labels = new LabelFlow(this, labels);
         }
 
-        this.Fs.Flow = this.Labels;
+        if (this.Fs.Owner is Shell other && other != this && (other.Labels != null || this.Labels != null))
+        {
+            // The labels live in the tree, and the other shell's agent would read and write it without them.
+            throw new ArgumentException("ShellOptions.FileSystem already belongs to another shell; a shell that tracks labels can't share one", nameof(options));
+        }
+
+        this.Fs.Owner ??= this;
+        if (this.Fs.Owner == this)
+        {
+            this.Fs.Flow = this.Labels;
+        }
+
         this._mounts = new MountManager(this);
+        this.Fs.MountOf ??= p => this._mounts.Find(p)?.Path;
         this.Fs.Capacity = this.Options.MaxFileSystemBytes;
         this._virtualNow = this.Options.StartTime?.UtcDateTime;
         if (this.Options.RandomSeed is { } seed)
@@ -699,8 +711,9 @@ public sealed partial class Shell
     /// <paramref name="options"/> (docs/mounts.md, docs/labels.md).
     /// </summary>
     /// <remarks>
-    /// Everything the source lists and holds gets <see cref="MountOptions.Label"/>, and a mount restored at the same path
-    /// gets it too. The agent's writes into the mount are checked against <see cref="MountOptions.Accepts"/> as they happen.
+    /// Everything the source lists and holds gets <see cref="MountOptions.Label"/>, and so does a mount of the same source
+    /// (type and id) restored from a snapshot, at whatever path. The agent's writes into the mount are checked against
+    /// <see cref="MountOptions.Accepts"/> as they happen.
     /// </remarks>
     /// <param name="path">The mount point.</param>
     /// <param name="source">The outside source to show.</param>

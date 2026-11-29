@@ -1244,6 +1244,7 @@ internal static partial class CommandSpec
         internal const string EBADF = "Bad file descriptor";
         internal const string ELOOP = "Too many levels of symbolic links";
         internal const string ENAMETOOLONG = "File name too long";
+        internal const string EXDEV = "Invalid cross-device link";
     }
     internal static class Diagnostics
     {

@@ -53,13 +53,16 @@ your own data and the agent's command text start there. `DataLabel.Private` and 
   `grep x private | jq . > out; echo done` makes `out` private and `done` public.
 - **Directory listings.** A directory's list of names has a label too. Listing a private mount gives private names, and
   adding or removing a name while a command holds private data marks the directory's listing. A redirect's target is
-  command text, so `> out` adds a public name.
+  command text, so `> out` adds a public name. A symbolic link's target is labeled like a file's content: reading it
+  (`readlink`, `ls -l`, `stat`, following it) takes on its label.
 - **The call floor.** When data enters the shell's own state or decides what runs next, the label is no longer tied to
   one command. So each call keeps a floor, which rises with `$(...)`, `read`, `mapfile`, `select`, `source`, a glob,
   `$?` and `PIPESTATUS`, and the exit status that `if`, `while`, `until`, `&&`, `||`, `set -e` or `wait` tests. Every
   command after that point in the call has at least the floor's label. This closes the one-bit leak
   (`if grep -q key private; then curl ...; fi`), and it is coarse on purpose: after a branch on private data, nothing
-  else in that call may reach a public sink. Variables are covered by the floor, not labeled one by one.
+  else in that call may reach a public sink. Variables are covered by the floor, not labeled one by one, so a shell
+  builtin or function run with data as its arguments (through `xargs` or `find -exec`) raises the floor too, as do the
+  traps, which hand back the status they found with its label.
 - **The session label.** At the end of each call, the session label rises by the label of what reached the tool output
   (stdout, stderr, the exit status and the floor). The next call's command text carries the session label, because the
   model may retype what it saw: after `cat private`, `curl -d 'the secret'` is refused even though no file is read.
@@ -74,7 +77,12 @@ public.
 |---|---|---|
 | `curl` and `wget` requests (URL, headers and body) | public data of any integrity | `WebPolicy.Accepts` |
 | `RegisterApi` requests | public data of any integrity | `ApiEndpoint.Accepts` |
-| The agent's writes into a mount | no more than the mount's label | `MountOptions.Accepts` (raising it raises the mount's label too, since what is written there comes back) |
+| The agent's changes to a mount: writes, new and removed names, renames, links | no more than the mount's label | `MountOptions.Accepts` (raising it raises the mount's label too, since what is written there comes back) |
+
+A hard link can't join a mount to anything outside it (`Invalid cross-device link`, as between devices on Linux), so a
+write elsewhere can't change a mount's file. A shell that tracks labels can't share its `ShellOptions.FileSystem` with
+another shell, since the other one would read and write it without labels. A mount's labels belong to its source (type
+and id), so a restored mount of the same source gets them wherever the snapshot puts it.
 
 The check uses the label of the command that makes the request or the write: everything it read, its stdin, the floor
 and the session label. Under `LabelMode.Enforce`, a request that would carry more than the sink accepts is refused as a

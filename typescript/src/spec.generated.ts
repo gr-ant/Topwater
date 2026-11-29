@@ -262,6 +262,7 @@ export const ERRNO = {
   EBADF: "Bad file descriptor",
   ELOOP: "Too many levels of symbolic links",
   ENAMETOOLONG: "File name too long",
+  EXDEV: "Invalid cross-device link",
 } as const;
 export const DIAGNOSTICS = {
   eofSingleQuote: "unexpected EOF while looking for matching `''",

@@ -66,7 +66,7 @@ public sealed partial class Shell
         var state = this.CaptureState();
         fork._mounts.Sources = this._mounts.Sources.ToDictionary(kv => kv.Key, kv => (kv.Value.Source, kv.Value.Mode, new HashSet<string>(kv.Value.Paths))); // The fork's mounts use the same sources (for a replay, its recorded answers).
         fork._mounts.ReplayAnswers = this._mounts.ReplayAnswers;
-        fork._mounts.LabelsByPath = new(this._mounts.LabelsByPath, StringComparer.Ordinal);
+        fork._mounts.LabelsBySource = new(this._mounts.LabelsBySource);
         fork._mounts.Restore(state.Mounts);
         fork.ApplyState(state);
         fork.SyncProgramFiles();

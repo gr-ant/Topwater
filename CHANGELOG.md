@@ -40,7 +40,11 @@ Topwater is in preview: APIs and file formats may change between previews. The p
   without labels restore with `LabelOptions.DefaultLabel` (private). Forks and recordings keep labels. A shell with
   labels off writes the same versions as before. See [docs/labels.md](docs/labels.md), which also lists what labels
   can't see (the model channel, timing, length and metadata). Labels have not been evaluated against prompt injection.
-- `spec/`: curl's `reasonLabel` and mount's `labelBlocked` messages (C# only; the frozen ports carry unused entries).
+- Every change to a mount is checked (new, removed and renamed names, links), a symbolic link's target carries its
+  label, a hard link across a mount boundary fails with `Invalid cross-device link`, and a labeled shell's file system
+  can't be shared with another shell.
+- `spec/`: curl's `reasonLabel` and mount's `labelBlocked` messages, and the `EXDEV` errno (C# only; the frozen ports
+  carry unused entries).
 
 ### Security (.NET)
 

