@@ -412,6 +412,7 @@ internal sealed class LabelFlow(Shell shell, LabelOptions options)
         var source = (over & PrivateBit) != 0 ? data.PrivateFrom : data.UntrustedFrom;
         var text = message(source ?? "an earlier command", Words(over), (over & UntrustedBit) != 0 && (over & PrivateBit) != 0 ? "trusted, public" : (over & PrivateBit) != 0 ? "public" : "trusted");
         var action = !this.Enforce ? "logged" : asking ? "asked" : "refused";
+        shell.AuditTrail?.NoteLabel(sink, Words(over), action);
         if (shell.CallActivity is { } activity)
         {
             var tags = new ActivityTagsCollection { ["topwater.label.sink"] = sink, ["topwater.label.data"] = Words(over), ["topwater.label.action"] = action };

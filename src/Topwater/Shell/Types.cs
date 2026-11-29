@@ -145,6 +145,16 @@ public sealed class ShellOptions
     [Experimental("TW006")]
     public LabelOptions Labels { get; init; } = new();
 
+    /// <summary>
+    /// Gets the audit trail settings: when set, every call writes one tamper-evident record to <see cref="AuditOptions.Sink"/>.
+    /// The default is <see langword="null"/> (no records).
+    /// </summary>
+    /// <remarks>
+    /// See docs/audit.md for what a record holds and how <see cref="AuditLog.Verify"/> checks a log.
+    /// </remarks>
+    [Experimental("TW007")]
+    public AuditOptions? Audit { get; init; }
+
     private Action<Exception>? _onHostError;
 
     /// <summary>

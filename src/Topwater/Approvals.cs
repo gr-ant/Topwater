@@ -184,6 +184,11 @@ internal sealed class EffectGate(Shell shell)
         }
     }
 
+    /// <summary>
+    /// Notes in the audit trail that the agent tried an effect refused earlier in the call, which is refused again unasked.
+    /// </summary>
+    public void NoteRepeat(EffectRequest request, string? reason) => shell.AuditTrail?.NoteEffect(request, new(false, reason), repeat: true);
+
     public void Refuse(string key, string? reason)
     {
         lock (this._refused)
@@ -201,6 +206,7 @@ internal sealed class EffectGate(Shell shell)
         var key = Key(request);
         if (this.WasRefused(key, out var earlier))
         {
+            this.NoteRepeat(request, earlier);
             return new(false, earlier);
         }
 
@@ -237,6 +243,7 @@ internal sealed class EffectGate(Shell shell)
             this.Refuse(key, decision.Reason);
         }
 
+        shell.AuditTrail?.NoteEffect(request, decision, repeat: false);
         return decision;
     }
 

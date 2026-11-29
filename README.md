@@ -66,6 +66,9 @@ What else is in the box:
 - **[Snapshots, recordings and replay](docs/snapshots-and-recordings.md).** Undo, fork, save and load the machine;
   record a session, replay it as a regression test, or step through it in the
   [replay viewer](https://gr-ant.github.io/Topwater/replay.html).
+- **[An audit trail](docs/audit.md)** (.NET, experimental). One hash-chained record per call, for your security
+  team: who the agent acted for, every request it sent, every approval and refusal, and a digest of what the model saw.
+  `AuditLog.Verify` finds any record that was changed or removed.
 - **No-code use.** The `topwater` CLI and MCP server, as a .NET tool, standalone binaries or a Docker image.
 - **Framework adapters** for Microsoft.Extensions.AI, Semantic Kernel, LangChain, LlamaIndex, the OpenAI Agents SDK,
   the Claude Agent SDK, the Vercel AI SDK, Mastra and more.
@@ -384,7 +387,7 @@ The `bc` calculator is in .NET only, and the tables above show what Python and T
   [connecting to a model](docs/integrations.md),
   [command line and MCP server](docs/cli.md), [HTTP MCP server](docs/mcp-server.md),
   [snapshots and recordings](docs/snapshots-and-recordings.md),
-  [containers](docs/containers.md) and [limits and safety](docs/limits.md). Samples use the .NET API.
+  [containers](docs/containers.md), [audit trail](docs/audit.md) and [limits and safety](docs/limits.md). Samples use the .NET API.
 - [Python](python/README.md) and [TypeScript](typescript/README.md): each package's API, its framework adapters and
   where it differs.
 - [Command spec](spec/README.md) and [shared test corpus](tests/corpus/README.md): the one list of commands,

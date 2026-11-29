@@ -773,6 +773,7 @@ internal sealed class WebSession
             key = EffectGate.Key(effect);
             if (this.Effects is { } gate && gate.WasRefused(key, out var earlier))
             {
+                gate.NoteRepeat(effect, earlier); // Only the audit trail sees the attempt.
                 throw Refusal(method, url, earlier); // Not asked, not counted and not recorded: the same answer as before.
             }
         }
