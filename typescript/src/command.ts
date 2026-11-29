@@ -42,7 +42,8 @@ export class StdinBuffer {
   private pos = 0;
   /** False when the last readLine hit end of input before the delimiter. */
   lastTerminated = true;
-  constructor(private text: string) {}
+  /** path: the file a `<` read, so a later `>` to it in the same command empties it. */
+  constructor(private text: string, readonly path?: string) {}
   reset(text: string) { this.text = text; this.pos = 0; }
   readAll(): string { const r = this.pos === 0 ? this.text : this.text.slice(this.pos); this.pos = this.text.length; return r; }
   readLine(delimiter = '\n'): string | null {

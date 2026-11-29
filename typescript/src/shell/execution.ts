@@ -238,6 +238,7 @@ export class ExecutionPart {
     let code = 0, failed = 0;
     const n = p.commands.length;
     const statuses: number[] = [];
+    this.truncateAhead(p.commands);
     for (let k = 0; k < n; k++) {
       const last = k === n - 1;
       // shortcut: pipeline stages run one after another with buffered text; stream if huge outputs or infinite producers matter.

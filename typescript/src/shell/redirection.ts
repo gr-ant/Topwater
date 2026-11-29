@@ -2,7 +2,7 @@
 import type { Shell } from '../shell.js';
 import { VirtualFileSystem, ShellError } from '../vfs.js';
 import { StdinBuffer, tooLarge, nullWriter, type Writer } from '../command.js';
-import type { Redirect } from '../parser.js';
+import type { Command, Redirect } from '../parser.js';
 import { DIAGNOSTICS, ERRNO, diagnostic } from '../spec.generated.js';
 import type { Io } from './types.js';
 
@@ -59,10 +59,12 @@ export class SwitchWriter implements Writer {
 
 export class RedirectionPart {
   /** @internal */ async applyRedirects(this: Shell, redirects: Redirect[], io: Io, sinks: FileSink[]): Promise<Io | null> {
+    const read: StdinBuffer[] = []; // files `<` opened here: bash reads them only after every redirect has been set up
     for (const r of redirects) {
       try {
         if (r.op === '<<' || r.op === '<<<' || r.op === '<') {
           const input = await this.openInput(r, io);
+          read.push(input);
           io = r.fd >= 3 ? { ...io, fds: new Map(io.fds ?? []).set(r.fd, input) } : r.fd === 0 ? { ...io, stdin: input } : io;
         } else if (r.op === '>&' || r.op === '<&') {
           const target = await this.expandSingle(r.target!, io);
@@ -80,7 +82,11 @@ export class RedirectionPart {
           }
           io = withFd(io, r.fd, dup);
         } else {
-          const w = await this.openOutput(r, io, path => { const s = new FileSink(this.agentFs, path); sinks.push(s); return s; });
+          const w = await this.openOutput(r, io, path => {
+            // truncated, so `cat < f > f` reads nothing, as in bash
+            if (!r.op.endsWith('>>')) for (const b of read) if (b.path === path) b.reset('');
+            const s = new FileSink(this.agentFs, path); sinks.push(s); return s;
+          });
           io = r.op.startsWith('&') ? { ...io, out: w, err: w } : withFd(io, r.fd, w);
         }
       } catch (e) {
@@ -92,6 +98,24 @@ export class RedirectionPart {
     return io;
   }
 
+  /** @internal Bash starts every pipeline stage at once, so a later stage's `>` empties its file before an earlier stage
+   * reads it (`sort < f | uniq > f` leaves f empty). Stages run in turn here, so those files are emptied first.
+   * shortcut: only targets written out literally, and not with mounts; expand others ahead if they matter. */
+  truncateAhead(this: Shell, commands: Command[]): void {
+    if (this.mountTable.items.size) return;
+    for (const cmd of commands.slice(1)) {
+      for (const r of cmd.redirects) {
+        if (!['>', '>|', '&>'].includes(r.op) || r.fdVar !== undefined
+          || !r.target!.parts.every(p => p.k === 'lit' && (p.q || !/[~*?[{]/.test(p.text)))) continue;
+        const path = this.resolvePath(r.target!.parts.map(p => (p as { text: string }).text).join(''));
+        if (path.startsWith('/dev/') || !this.agentFs.isFile(path) || (this.noclobber && r.op !== '>|')) continue;
+        try { this.agentFs.writeText(path, ''); } catch (e) {
+          if (!(e instanceof ShellError)) throw e; // the stage reports it when it opens the file itself
+        }
+      }
+    }
+  }
+
   /** @internal */ async openInput(this: Shell, r: Redirect, io: Io): Promise<StdinBuffer> {
     if (r.op === '<<') return new StdinBuffer(await this.expandSingle(r.here!.body, io));
     if (r.op === '<<<') return new StdinBuffer((await this.expandSingle(r.target!, io)) + '\n');
@@ -99,7 +123,7 @@ export class RedirectionPart {
     if (this.mountTable.items.size) await this.mountTable.before('<', [], io.err, target);
     const path = this.resolvePath(target);
     if (path === '/dev/stdin') return io.stdin;
-    try { return new StdinBuffer(this.agentFs.readPipeText(path)); } catch (e) {
+    try { return new StdinBuffer(this.agentFs.readPipeText(path), path); } catch (e) {
       if (e instanceof ShellError) throw new ShellError(`${target}: ${e.message.slice(e.message.lastIndexOf(': ') + 2)}`);
       throw e;
     }

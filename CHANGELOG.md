@@ -86,6 +86,20 @@ Topwater is in preview: APIs and file formats may change between previews. The p
   [docs/browser.md](docs/browser.md#mounting-a-page)).
 - **Browser: a window the page opened and closed again** no longer replaces the page at the agent's next action.
 
+### Fixed (all ports)
+
+- **A `>` to the file a command reads empties it first, as in bash.** `cat < f > f`, `sort < "$f" > "$f"` and
+  `while read l; ...; done < f > f` read the file's old contents and wrote them back; now f ends up empty. Bash starts a
+  pipeline's stages together, so `tr a-z A-Z < f | sort -u > f` empties f too (for a target written out literally).
+
+### Examples and docs
+
+- `examples/McpShell` asks on the terminal before a destructive MCP tool runs (and refuses when its input is a pipe),
+  so servers such as `@modelcontextprotocol/server-filesystem` mount again. The `Topwater.Mcp` README says which tools
+  need an approver.
+- Benchmarks: `h_pickaxe`, `h_join_payroll` and `h_bisect` now pass on Topwater (git `log -S`, `join`, `git bisect`);
+  the round-2 episodes, recorded before, are unchanged.
+
 ## 0.1.0-preview.7 (2026-11-28)
 
 Everything since `0.1.0-preview.6`. New on NuGet: `Topwater.Agents`, for Microsoft Agent Framework (experimental,

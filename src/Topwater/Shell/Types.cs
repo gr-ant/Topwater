@@ -230,6 +230,10 @@ internal sealed class StdinBuffer(string text)
     /// </summary>
     public Taint Label;
     /// <summary>
+    /// The file a <c>&lt;</c> read, so that a later <c>&gt;</c> to it in the same command empties it.
+    /// </summary>
+    public string? Path;
+    /// <summary>
     /// Implements <c>exec &lt;file</c>: the shell's stdin becomes the file's contents.
     /// </summary>
     public void Reset(string newText, Taint label = default) { text = newText; this._pos = 0; this.Label = label; }

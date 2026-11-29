@@ -55,8 +55,9 @@ class _Null(io.StringIO):
 class StdinBuffer:
     """A command's stdin. Shared by every command in a loop body so `while read` consumes it line by line."""
 
-    def __init__(self, text: str = ""):
+    def __init__(self, text: str = "", path: str | None = None):
         self.text = text
+        self.path = path  # the file a `<` read, so a later `>` to it in the same command empties it
         self.pos = 0
         self.last_terminated = True  # False when read_line hit end of input before the delimiter
 
