@@ -51,6 +51,7 @@ public sealed partial class Shell
     private Shell(ShellOptions options, VirtualFileSystem? forked)
     {
         this.Options = options;
+        this.Effects = new EffectGate(this);
         this.Fs = forked ?? this.Options.FileSystem ?? new VirtualFileSystem();
         this._mounts = new MountManager(this);
         this.Fs.Capacity = this.Options.MaxFileSystemBytes;
@@ -355,6 +356,12 @@ public sealed partial class Shell
     private int _scriptDepth;
 
     private DateTime _callDeadline = DateTime.MaxValue;
+    private CancellationTokenSource? _callBudget;
+
+    /// <summary>
+    /// Gets the shell's effect approvals (<see cref="ShellOptions.EffectApprover"/>).
+    /// </summary>
+    internal EffectGate Effects { get; }
 
     // The variables the shell itself created. Anything else in Environment came from the host and is exported.
     private readonly HashSet<string> _unexported = new(StringComparer.Ordinal);
@@ -609,13 +616,27 @@ public sealed partial class Shell
     /// </remarks>
     /// <param name="policy">The hosts and schemes the agent may reach.</param>
     /// <returns>This shell, for chaining.</returns>
+    /// <exception cref="ArgumentException">
+    /// The policy is not valid, or it lists <see cref="WebPolicy.ApprovalMethods"/> and <see cref="ShellOptions.EffectApprover"/> is
+    /// not set.
+    /// </exception>
     public Shell AllowWeb(WebPolicy policy)
     {
-        this.Web = new WebSession(policy);
+        var session = new WebSession(policy);
+        if (policy.ApprovalMethods.Count > 0 && this.Options.EffectApprover is null)
+        {
+            throw new ArgumentException("ApprovalMethods needs ShellOptions.EffectApprover", nameof(policy));
+        }
+
+        this.AllowWeb(session);
         return this;
     }
 
-    internal void AllowWeb(WebSession session) => this.Web = session;
+    internal void AllowWeb(WebSession session)
+    {
+        session.Effects = this.Effects;
+        this.Web = session;
+    }
 
     /// <summary>
     /// Shows <paramref name="source"/> as the directory <paramref name="path"/> (docs/mounts.md).
@@ -942,8 +963,10 @@ public sealed partial class Shell
         var previousUser = this.Fs.RunAs;
         this._totalIterations = this._scriptDepth = this._lineno = 0; // Each call is a new bash -c, so its lines count from 1.
         this.Web?.BeginCall();
+        this.Effects.BeginCall();
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         budget.CancelAfter(this.Options.MaxCallDuration);
+        this._callBudget = budget;
         this._callDeadline = this.Options.MaxCallDuration < TimeSpan.FromDays(365) ? DateTime.UtcNow + this.Options.MaxCallDuration : DateTime.MaxValue;
         var callToken = budget.Token; // Everything below, built-ins included, sees the call's time limit.
         this.Fs.RunAs = this.Options.User; // The agent's commands run as a regular user.
@@ -993,6 +1016,7 @@ public sealed partial class Shell
             // shortcut: `set -e` and `set -o pipefail` last for one tool call, so a stray `set -e` can't poison the session.
             this.Errexit = this.Pipefail = this.Nounset = this.Noglob = this.Xtrace = this.Noclobber = false;
             this._callDeadline = DateTime.MaxValue;
+            this._callBudget = null;
             this.Fds.Clear();
             this.Fs.RunAs = previousUser;
             if (this._procSubCount > 0 && this.Fs.IsDirectory("/dev/fd"))
@@ -1086,6 +1110,26 @@ public sealed partial class Shell
         {
             throw new LimitExceeded("maximum nesting level exceeded", "nesting");
         }
+    }
+
+    /// <summary>
+    /// Stops the call's time limit while host code waits (an approver), and returns what starts it again with the time that
+    /// was left.
+    /// </summary>
+    internal Action PauseCallBudget()
+    {
+        if (this._callBudget is not { } budget || this._callDeadline == DateTime.MaxValue)
+        {
+            return () => { };
+        }
+
+        var left = this._callDeadline - DateTime.UtcNow;
+        budget.CancelAfter(Timeout.InfiniteTimeSpan);
+        return () =>
+        {
+            this._callDeadline = DateTime.UtcNow + left;
+            budget.CancelAfter(left > TimeSpan.Zero ? left : TimeSpan.FromTicks(1));
+        };
     }
 
     internal void CheckDeadline()

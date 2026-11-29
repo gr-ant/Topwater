@@ -34,6 +34,7 @@
           "properties": {
             "domains": { "type": "array", "items": { "type": "string" } },
             "methods": { "type": "array", "items": { "type": "string" } },
+            "approvalMethods": { "type": "array", "items": { "type": "string" }, "description": "Methods that waited for the host's approver (C#, WebPolicy.ApprovalMethods)." },
             "allowHttp": { "type": "boolean" },
             "maxResponseBytes": { "type": "integer", "minimum": 0 },
             "maxRequestsPerCall": { "type": "integer", "minimum": 0 },
@@ -85,7 +86,7 @@
         "headers": { "type": "array", "items": { "type": "array", "items": { "type": "string" }, "minItems": 2, "maxItems": 2 } },
         "body": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "blobs/<sha256> holding the body, after credentials were scrubbed; absent when empty." },
         "size": { "type": "integer", "minimum": 0 },
-        "error": { "enum": ["resolve", "blocked", "connect", "timeout", "tls", "recv", "partial", "reset", "weird", "empty"], "description": "How the request failed instead of getting an answer; partial or reset with a status: the body ended early, and is what came." }
+        "error": { "enum": ["resolve", "blocked", "refused", "connect", "timeout", "tls", "recv", "partial", "reset", "weird", "empty"], "description": "How the request failed instead of getting an answer; partial or reset with a status: the body ended early, and is what came; refused: the host's approver said no (reason holds its reason) and nothing was sent." }
       }
     },
     "mountExchange": {

@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
@@ -44,6 +45,16 @@ public sealed class ApiEndpoint(string baseUrl)
     /// Gets the HTTP methods the agent may use. By default only <c>GET</c> is allowed, so access is read-only.
     /// </summary>
     public IReadOnlyList<string> Methods { get; init; } = ["GET"];
+    /// <summary>
+    /// Gets the HTTP methods the agent may use only after <see cref="ShellOptions.EffectApprover"/> approves each request.
+    /// </summary>
+    /// <remarks>
+    /// A method listed here is allowed even when <see cref="Methods"/> leaves it out. The request waits after every other check
+    /// and before <see cref="Auth"/> is called; a no is final for the rest of the call. The list is empty by default, and
+    /// <see cref="ApiCommandExtensions.RegisterApi"/> refuses a list when the shell has no approver.
+    /// </remarks>
+    [Experimental("TW005")]
+    public IReadOnlyList<string> ApprovalMethods { get; init; } = [];
     /// <summary>
     /// Gets the allowed path prefixes, relative to the base URL, which are checked after <c>.</c> and <c>..</c> are resolved.
     /// </summary>
@@ -106,8 +117,9 @@ public static class ApiCommandExtensions
     /// </remarks>
     /// <exception cref="ArgumentException">
     /// An endpoint's base URL is not an absolute https URL (or http with <see cref="ApiEndpoint.AllowHttp"/>), or contains user
-    /// info, a query or a fragment; an endpoint has an invalid method or credential header; or <paramref name="handler"/>
-    /// follows redirects.
+    /// info, a query or a fragment; an endpoint has an invalid method or credential header; an endpoint lists
+    /// <see cref="ApiEndpoint.ApprovalMethods"/> and <see cref="ShellOptions.EffectApprover"/> is not set; or
+    /// <paramref name="handler"/> follows redirects.
     /// </exception>
     public static Shell RegisterApi(this Shell shell, string program, IReadOnlyDictionary<string, ApiEndpoint> endpoints, HttpMessageHandler? handler = null)
     {
@@ -124,9 +136,14 @@ public static class ApiCommandExtensions
                 throw new ArgumentException($"{alias}: the base URL must not contain user info, a query or a fragment", nameof(endpoints));
             }
 
-            if (e.Methods.Any(m => !IsToken(m)) || BadAuthHeader(e.AuthHeader))
+            if (e.Methods.Concat(e.ApprovalMethods).Any(m => m is null || !IsToken(m)) || BadAuthHeader(e.AuthHeader))
             {
                 throw new ArgumentException($"{alias}: invalid method or credential header", nameof(endpoints));
+            }
+
+            if (e.ApprovalMethods.Count > 0 && shell.Options.EffectApprover is null)
+            {
+                throw new ArgumentException($"{alias}: ApprovalMethods needs ShellOptions.EffectApprover", nameof(endpoints));
             }
 
             bases[alias] = uri;
@@ -147,7 +164,7 @@ public static class ApiCommandExtensions
             sb.Append($"Usage: {program} METHOD ENDPOINT PATH [options]\n  e.g. {program} get {endpoints.Keys.FirstOrDefault() ?? "NAME"} /path --query key=value | jq .\n\nEndpoints:\n");
             foreach (var (alias, e) in endpoints)
             {
-                sb.Append($"  {alias}  {e.Description}\n      {bases[alias].AbsoluteUri.TrimEnd('/')}  methods: {string.Join(", ", e.Methods.Select(m => m.ToUpperInvariant()))}");
+                sb.Append($"  {alias}  {e.Description}\n      {bases[alias].AbsoluteUri.TrimEnd('/')}  methods: {string.Join(", ", AllMethods(e))}");
                 sb.Append(e.Paths is { Count: > 0 } p ? $"  paths: {string.Join(", ", p)}\n" : "\n");
             }
             sb.Append("\nOptions:\n");
@@ -241,9 +258,9 @@ public static class ApiCommandExtensions
                 return Usage($"unknown endpoint '{alias}'; endpoints: {string.Join(", ", endpoints.Keys)}");
             }
 
-            if (!IsToken(method) || !ep.Methods.Any(m => m.Equals(method, StringComparison.OrdinalIgnoreCase)))
+            if (!IsToken(method) || !AllMethods(ep).Contains(method))
             {
-                return Usage($"{method} is not allowed for {alias}; allowed: {string.Join(", ", ep.Methods.Select(m => m.ToUpperInvariant()))}");
+                return Usage($"{method} is not allowed for {alias}; allowed: {string.Join(", ", AllMethods(ep))}");
             }
 
             var baseUri = bases[alias];
@@ -265,6 +282,16 @@ public static class ApiCommandExtensions
                 if (body.Length > MaxRequestBytes)
                 {
                     return Usage($"the request body is {body.Length} bytes; the limit is {MaxRequestBytes}");
+                }
+            }
+
+            if (ep.ApprovalMethods.Any(m => m.Equals(method, StringComparison.OrdinalIgnoreCase)))
+            {
+                var decision = await ctx.Shell.Effects.AskAsync(EffectGate.Request(EffectKind.Api, program, method, uri.AbsoluteUri, body, ctx), ctx.CancellationToken).ConfigureAwait(false);
+                if (!decision.Approved)
+                {
+                    ctx.Stderr.WriteLine($"{program}: " + EffectGate.Refused($"{method} {alias} {Printable(path)}", decision.Reason));
+                    return 2; // As for a method that is not allowed.
                 }
             }
 
@@ -384,6 +411,7 @@ public static class ApiCommandExtensions
             .Where(s => s.Length >= 8).Distinct().OrderByDescending(s => s.Length).ToArray();  // A very short "secret" would shred ordinary output.
 
     private static bool IsToken(string s) => s.Length > 0 && s.All(char.IsAsciiLetter);
+    private static List<string> AllMethods(ApiEndpoint e) => e.Methods.Concat(e.ApprovalMethods).Select(m => m.ToUpperInvariant()).Distinct().ToList();
     // The agent may set the allowed headers, so the credential cannot live in one of them.
     private static bool BadAuthHeader(string name) => name.Length == 0 || name.Any(c => c <= ' ' || c >= 127 || c == ':') ||
         s_allowedHeaders.Contains(name, StringComparer.OrdinalIgnoreCase) || name.Equals("Host", StringComparison.OrdinalIgnoreCase);

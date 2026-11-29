@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Linq;
 using System.Text;
@@ -18,7 +19,18 @@ namespace Topwater;
 /// <param name="Name">The tool's name.</param>
 /// <param name="Description">What the tool does, or <see langword="null"/> when it has no description.</param>
 /// <param name="InputSchema">The JSON Schema of the tool's arguments.</param>
-public sealed record ToolSpec(string Name, string? Description, JsonElement InputSchema);
+public sealed record ToolSpec(string Name, string? Description, JsonElement InputSchema)
+{
+    /// <summary>
+    /// Gets a value indicating whether each call waits for <see cref="ShellOptions.EffectApprover"/> to approve it.
+    /// </summary>
+    /// <remarks>
+    /// The approver sees the tool's name and its arguments as JSON. A no is final for the rest of the call. Registering such a
+    /// tool in a shell without an approver fails. MCP mounts set this from the tool's <c>destructiveHint</c>.
+    /// </remarks>
+    [Experimental("TW005")]
+    public bool RequiresApproval { get; init; }
+}
 
 /// <summary>
 /// Represents what a tool call returned. An error goes to standard error and makes the command exit with status 1.
@@ -54,9 +66,17 @@ public static class ToolCommandExtensions
     /// <param name="invoke">The callback that calls a tool.</param>
     /// <param name="description">The program's summary, or <see langword="null"/> for one that counts the tools.</param>
     /// <returns>The same <paramref name="shell"/>, so calls can be chained.</returns>
+    /// <exception cref="ArgumentException">
+    /// A tool has <see cref="ToolSpec.RequiresApproval"/> set and <see cref="ShellOptions.EffectApprover"/> is not set.
+    /// </exception>
     public static Shell RegisterTools(this Shell shell, string program, IEnumerable<ToolSpec> tools, ToolInvoker invoke, string? description = null)
     {
         var list = tools.OrderBy(t => t.Name, StringComparer.Ordinal).ToList();
+        if (shell.Options.EffectApprover is null && list.Where(t => t.RequiresApproval).Select(t => t.Name).ToList() is { Count: > 0 } needing)
+        {
+            throw new ArgumentException($"These tools require approval but ShellOptions.EffectApprover is not set: {string.Join(", ", needing)}.", nameof(tools));
+        }
+
         var group = new ToolGroup(program, description, list, invoke);
         return shell.Register(program, group.RunAsync, description ?? $"{list.Count} tools; run `{program} --help`", $"{program} TOOL [--option value]...");
     }
@@ -109,6 +129,17 @@ internal sealed class ToolGroup(string program, string? description, List<ToolSp
             ctx.Stderr.WriteLine($"{program} {Kebab(tool.Name)}: {e.Message}");
             ctx.Stderr.WriteLine($"Try `{program} {Kebab(tool.Name)} --help`.");
             return 2;
+        }
+
+        if (tool.RequiresApproval)
+        {
+            var arguments = Encoding.UTF8.GetBytes(call.ToJsonString());
+            var decision = await ctx.Shell.Effects.AskAsync(EffectGate.Request(EffectKind.Tool, program, "call", tool.Name, arguments, ctx), ctx.CancellationToken).ConfigureAwait(false);
+            if (!decision.Approved)
+            {
+                ctx.Stderr.WriteLine($"{program} {Kebab(tool.Name)}: " + EffectGate.Refused("this call", decision.Reason));
+                return 1;
+            }
         }
 
         var result = await invoke(tool.Name, call, ctx.CancellationToken).ConfigureAwait(false);

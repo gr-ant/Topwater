@@ -52,7 +52,12 @@ public static class BashTool
         if (shell.Web is { IsReplay: false, Policy: var p } && !ReferenceEquals(p, WebSession.NoNetwork) && p.Domains.Count > 0)
         {
             var sites = string.Join(", ", p.Domains.Take(20).Select(d => d.Trim())) + (p.Domains.Count > 20 ? $", and {p.Domains.Count - 20} more" : "");
-            var methods = string.Join(", ", p.Methods.Select(m => m.ToUpperInvariant()));
+            var methods = string.Join(", ", p.Methods.Concat(p.ApprovalMethods).Select(m => m.ToUpperInvariant()).Distinct());
+            if (p.ApprovalMethods.Count > 0)
+            {
+                methods += $"; {string.Join(", ", p.ApprovalMethods.Select(m => m.ToUpperInvariant()))} need the user's approval";
+            }
+
             text = text.Replace(NoNetwork, $"Python and package installation are not; `curl` and `wget` reach only these sites (methods: {methods}): {sites}. ");
         }
         return text + MountSentences(shell);

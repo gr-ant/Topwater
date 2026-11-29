@@ -170,7 +170,7 @@ public sealed class Recording
         var w = this.Web ?? WebSession.NoNetwork;
         shell.AllowWeb(new WebSession(new WebPolicy
         {
-            Domains = w.Domains, Methods = w.Methods, AllowHttp = w.AllowHttp, MaxResponseBytes = w.MaxResponseBytes, MaxRequestsPerCall = w.MaxRequestsPerCall,
+            Domains = w.Domains, Methods = w.Methods, ApprovalMethods = w.ApprovalMethods, AllowHttp = w.AllowHttp, MaxResponseBytes = w.MaxResponseBytes, MaxRequestsPerCall = w.MaxRequestsPerCall,
             MaxRequests = w.MaxRequests, Timeout = w.Timeout, MaxRedirects = w.MaxRedirects, ExplainBlocked = w.ExplainBlocked,
             Credentials = w.Credentials.Keys.ToDictionary(h => h, _ => (Func<string>)(() => ""), StringComparer.OrdinalIgnoreCase),
         }, [.. this.Calls.Skip(firstCall).SelectMany(c => c.Web ?? [])]));
@@ -361,7 +361,7 @@ public sealed class Recording
             Metadata = this.Metadata.Count > 0 ? this.Metadata : null,
             Web = this.Web is { } p ? new WebEntry
             {
-                Domains = [.. p.Domains], Methods = [.. p.Methods], AllowHttp = p.AllowHttp, MaxResponseBytes = p.MaxResponseBytes,
+                Domains = [.. p.Domains], Methods = [.. p.Methods], ApprovalMethods = p.ApprovalMethods.Count > 0 ? [.. p.ApprovalMethods] : null, AllowHttp = p.AllowHttp, MaxResponseBytes = p.MaxResponseBytes,
                 MaxRequestsPerCall = p.MaxRequestsPerCall, MaxRequests = p.MaxRequests, TimeoutMs = (long)p.Timeout.TotalMilliseconds,
                 MaxRedirects = p.MaxRedirects, ExplainBlocked = p.ExplainBlocked, Credentials = [.. p.Credentials.Keys.Order(StringComparer.Ordinal)],
             } : null,
@@ -936,6 +936,7 @@ public sealed class Recording
     {
         public List<string>? Domains { get; set; }
         public List<string>? Methods { get; set; }
+        public List<string>? ApprovalMethods { get; set; }
         public bool AllowHttp { get; set; }
         public long MaxResponseBytes { get; set; }
         public int MaxRequestsPerCall { get; set; }
@@ -949,7 +950,7 @@ public sealed class Recording
         {
             var policy = new WebPolicy
             {
-                Domains = this.Domains ?? [], Methods = this.Methods ?? ["GET"], AllowHttp = this.AllowHttp, MaxResponseBytes = this.MaxResponseBytes,
+                Domains = this.Domains ?? [], Methods = this.Methods ?? ["GET"], ApprovalMethods = this.ApprovalMethods ?? [], AllowHttp = this.AllowHttp, MaxResponseBytes = this.MaxResponseBytes,
                 MaxRequestsPerCall = this.MaxRequestsPerCall, MaxRequests = this.MaxRequests, Timeout = TimeSpan.FromMilliseconds(Math.Clamp(this.TimeoutMs, 0, int.MaxValue)),
                 MaxRedirects = this.MaxRedirects, ExplainBlocked = this.ExplainBlocked,
                 Credentials = (this.Credentials ?? []).ToDictionary(h => h, _ => (Func<string>)(() => ""), StringComparer.OrdinalIgnoreCase),
@@ -988,7 +989,8 @@ public sealed class Recording
                     }
                 }
             }
-            return x.Error != null && x.Status == 0 ? new() { Method = x.Method, Url = x.Url, Error = x.Error }
+            // A refusal keeps the approver's reason, which the replay shows again.
+            return x.Error != null && x.Status == 0 ? new() { Method = x.Method, Url = x.Url, Error = x.Error, Reason = x.Error == "refused" && x.Reason.Length > 0 ? x.Reason : null }
                 : new() { Method = x.Method, Url = x.Url, Status = x.Status, Reason = x.Reason, Headers = [.. x.Headers.Select(h => new List<string> { h.Key, h.Value })], Body = blob, Size = x.Body.Length, Error = x.Error };
         }
 
@@ -999,14 +1001,14 @@ public sealed class Recording
                 throw Bad($"{where}: method and url are required");
             }
 
-            if (this.Error is not (null or "resolve" or "blocked" or "connect" or "timeout" or "tls" or "recv" or "partial" or "reset" or "weird" or "empty"))
+            if (this.Error is not (null or "resolve" or "blocked" or "refused" or "connect" or "timeout" or "tls" or "recv" or "partial" or "reset" or "weird" or "empty"))
             {
                 throw Bad($"{where}: unknown error {JsonSerializer.Serialize(this.Error)}");
             }
 
             if (this.Error != null && this.Status == null)
             {
-                return new(m, u, 0, "", [], []) { Error = this.Error }; // No answer. With a status, the response came in part.
+                return new(m, u, 0, this.Error == "refused" ? this.Reason ?? "" : "", [], []) { Error = this.Error }; // No answer. With a status, the response came in part.
             }
 
             if (this.Status is not (>= 100 and <= 999) || this.Size is not >= 0 || this.Headers?.Any(h => h is not { Count: 2 } || h.Contains(null!)) == true)
