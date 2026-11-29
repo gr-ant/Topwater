@@ -42,3 +42,6 @@
 {"id":"redirections-042","script":"cat <<< \"$(echo multi; echo line)\"","stdout":"multi\nline\n","exitCode":0,"quiet":true}
 {"id":"redirections-043","script":"cat <<\"EOF\"\nquoted delim $x\nEOF","stdout":"quoted delim $x\n","exitCode":0,"quiet":true}
 {"id":"redirections-044","script":"cat << EOF\nspaced $((1+1))\nEOF","stdout":"spaced 2\n","exitCode":0,"quiet":true}
+{"id":"redirections-045","script":"printf \"b\\na\\nb\\n\" > f; cat < f > g; wc -c < f; cat < f > f; wc -c < f; printf \"x\\n\" > f; { cat; } < f > f; wc -c < f; printf \"x\\n\" > f; while read l; do echo \"$l\"; done < f > f; wc -c < f","stdout":"6\n0\n0\n0\n","exitCode":0,"quiet":true,"notes":"a > to the file a < reads empties it before the command reads"}
+{"id":"redirections-046","script":"n=data; printf \"x\\ny\\n\" > \"$n\"; sort -r < \"$n\" > \"$n\"; echo \"[$(cat \"$n\")]\"","stdout":"[]\n","exitCode":0,"quiet":true,"notes":"the target comes from a variable"}
+{"id":"redirections-047","script":"printf \"b\\na\\nb\\n\" > f; tr a-z A-Z < f | sort -u > f; wc -c < f; printf \"x\\n\" > f; cat f | cat > f; wc -c < f","stdout":"0\n0\n","exitCode":0,"quiet":true,"notes":"bash starts the stages together, so the last stage empties f before the first reads it"}

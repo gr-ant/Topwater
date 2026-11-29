@@ -374,6 +374,7 @@ public sealed partial class Shell
         var input = io.Stdin;
         int code = 0, failed = 0;
         var statuses = new int[p.Commands.Count];
+        this.TruncateAhead(p.Commands);
         var labels = this.Labels;
         Taint stages = default;
         for (int k = 0; k < p.Commands.Count; k++)

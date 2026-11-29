@@ -256,6 +256,7 @@ class ExecutionPart:
         code = failed = 0
         statuses = []
         n = len(p.commands)
+        self._truncate_ahead(p.commands)
         for k, cmd in enumerate(p.commands):
             last = k == n - 1
             # shortcut: pipeline stages run one after another with buffered text; stream if huge outputs matter.

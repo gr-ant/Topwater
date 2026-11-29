@@ -126,6 +126,7 @@ public sealed partial class Shell
 
     private async Task<Io?> ApplyRedirectsAsync(List<Redirect> redirects, Io io, List<FileSink> sinks, CancellationToken ct)
     {
+        List<StdinBuffer> read = []; // Files that < opened here: bash reads them only after every redirect has been set up.
         foreach (var r in redirects)
         {
             try
@@ -134,6 +135,7 @@ public sealed partial class Shell
                 {
                     case "<<" or "<<<" or "<":
                         var input = await this.OpenInputAsync(r, io, ct).ConfigureAwait(false);
+                        read.Add(input);
                         io = r.Fd >= 3 ? io with { Fds = new(io.Fds ?? []) { [r.Fd] = input } } : io with { Stdin = input };
                         break;
                     case ">&" or "<&":
@@ -144,7 +146,21 @@ public sealed partial class Shell
                         io = WithFd(io, r.Fd, dup);
                         break;
                     default: // Covers >, >>, >|, &> and &>>.
-                        var w = await this.OpenOutputAsync(r, io, ct, path => { var sink = new FileSink(this, path); sinks.Add(sink); return sink; }).ConfigureAwait(false);
+                        var w = await this.OpenOutputAsync(r, io, ct, path =>
+                        {
+                            if (!r.Op.EndsWith(">>"))
+                            {
+                                // Truncated, so `cat < f > f` reads nothing, as in bash.
+                                foreach (var b in read.Where(b => b.Path == path))
+                                {
+                                    b.Reset("");
+                                }
+                            }
+
+                            var sink = new FileSink(this, path);
+                            sinks.Add(sink);
+                            return sink;
+                        }).ConfigureAwait(false);
                         io = r.Op.StartsWith('&') ? io with { Out = w, Err = w } : WithFd(io, r.Fd, w);
                         break;
                 }
@@ -156,6 +172,44 @@ public sealed partial class Shell
             }
         }
         return io;
+    }
+
+    /// <summary>
+    /// Bash starts every pipeline stage at once, so a later stage's <c>&gt;</c> empties its file before an earlier stage reads it
+    /// (<c>sort &lt; f | uniq &gt; f</c> leaves f empty). Stages run in turn here, so those files are emptied first.
+    /// shortcut: Only targets written out literally, and not with mounts; expand others ahead if they matter.
+    /// </summary>
+    private void TruncateAhead(IReadOnlyList<Command> commands)
+    {
+        if (this._mounts.Items.Count > 0)
+        {
+            return;
+        }
+
+        foreach (var r in commands.Skip(1).SelectMany(c => c.Redirects))
+        {
+            if (r.Op is not (">" or ">|" or "&>") || r.FdVariable is not null
+                || !r.Target!.Parts.All(p => p is LiteralPart l && (l.Quoted || l.Text.IndexOfAny(['~', '*', '?', '[', '{']) < 0)))
+            {
+                continue;
+            }
+
+            var path = this.ResolvePath(string.Concat(r.Target.Parts.Select(p => ((LiteralPart)p).Text)));
+            if (!path.StartsWith("/dev/", StringComparison.Ordinal) && this.Fs.IsFile(path) && !(this.Noclobber && r.Op != ">|"))
+            {
+                try
+                {
+                    using (this.Labels?.As(this.Labels.Floor))
+                    {
+                        this.Fs.WriteAllText(path, "");
+                    }
+                }
+                catch (ShellException)
+                {
+                    // The stage reports it when it opens the file itself.
+                }
+            }
+        }
     }
 
     private async Task<StdinBuffer> OpenInputAsync(Redirect r, Io io, CancellationToken ct)
@@ -182,7 +236,8 @@ public sealed partial class Shell
             await this._mounts.BeforeAsync("<", [], io.Err, target).ConfigureAwait(false);
         }
 
-        try { return new StdinBuffer(this.Fs.ReadPipeText(this.ResolvePath(target))); }
+        var path = this.ResolvePath(target);
+        try { return new StdinBuffer(this.Fs.ReadPipeText(path)) { Path = path }; }
         catch (ShellException e) { throw new ShellException($"{target}: {e.Message[(e.Message.LastIndexOf(": ", StringComparison.Ordinal) + 2)..]}"); }
     }
 

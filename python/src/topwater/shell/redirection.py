@@ -6,6 +6,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from .._spec import DIAGNOSTICS, ERRNO, diagnostic
+from ..parser import Literal
 from ..vfs import ShellError, VirtualFileSystem
 from .types import StdinBuffer, _Io, _Null
 
@@ -88,10 +89,12 @@ class RedirectionPart:
     # ---------- redirections ----------
 
     async def _apply_redirects(self, redirects, io_: _Io, sinks) -> _Io | None:
+        read: list[StdinBuffer] = []  # files `<` opened here: bash reads them only after every redirect has been set up
         for r in redirects:
             try:
                 if r.op in ("<<", "<<<", "<"):
                     inp = await self._open_input(r, io_)
+                    read.append(inp)
                     io_ = replace(io_, fds={**(io_.fds or {}), r.fd: inp}) if r.fd >= 3 else replace(io_, stdin=inp)
                 elif r.op in (">&", "<&"):
                     target = await self._expand_single(r.target, io_)
@@ -103,7 +106,11 @@ class RedirectionPart:
                         raise ShellError(diagnostic("redirectFailed", target=target, reason=ERRNO["EBADF"] if target.isdigit() else DIAGNOSTICS["ambiguousRedirect"]))
                     io_ = _with_fd(io_, r.fd, dup)
                 else:  # > >> >| &> &>>
-                    def open_sink(path: str):
+                    def open_sink(path: str, op=r.op):
+                        if not op.endswith(">>"):  # truncated, so `cat < f > f` reads nothing, as in bash
+                            for b in read:
+                                if b.path == path:
+                                    b.reset("")
                         sink = FileSink(self, path)
                         sinks.append(sink)
                         return sink
@@ -115,6 +122,25 @@ class RedirectionPart:
                 return None
         return io_
 
+    def _truncate_ahead(self, commands) -> None:
+        """Bash starts every pipeline stage at once, so a later stage's `>` empties its file before an earlier stage
+        reads it (`sort < f | uniq > f` leaves f empty). Stages run in turn here, so those files are emptied first.
+        shortcut: only targets written out literally, and not with mounts; expand others ahead if they matter."""
+        if self._mounts.items:
+            return
+        for cmd in commands[1:]:
+            for r in getattr(cmd, "redirects", ()):
+                if r.op not in (">", ">|", "&>") or r.fd_variable is not None or not all(
+                    isinstance(p, Literal) and (p.quoted or not any(c in p.text for c in "~*?[{")) for p in r.target.parts
+                ):
+                    continue
+                path = self.resolve("".join(p.text for p in r.target.parts))
+                if not path.startswith("/dev/") and self.fs.is_file(path) and not (self.noclobber and r.op != ">|"):
+                    try:
+                        self.fs.write_text(path, "")
+                    except ShellError:
+                        pass  # the stage reports it when it opens the file itself
+
     async def _open_input(self, r, io_: _Io) -> StdinBuffer:
         if r.op == "<<":
             return StdinBuffer(await self._expand_single(r.here.body, io_))
@@ -124,7 +150,8 @@ class RedirectionPart:
         if self._mounts.items:
             await self._mounts.before("<", [], io_.err, redirect=target)
         try:
-            return StdinBuffer(self.fs.read_pipe_text(self.resolve(target)))
+            path = self.resolve(target)
+            return StdinBuffer(self.fs.read_pipe_text(path), path)
         except ShellError as e:
             raise ShellError(f"{target}: {str(e).rsplit(': ', 1)[-1]}") from None
 
