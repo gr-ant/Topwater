@@ -392,11 +392,13 @@ internal sealed class ConnectorApi
 
     /// <summary>
     /// Sends one request and returns its status, headers, and body cut at <paramref name="limit"/> + 1 bytes. When
-    /// <paramref name="auth"/> is <see langword="false"/>, no Authorization header is sent (for a pre-signed URL).
+    /// <paramref name="auth"/> is <see langword="false"/>, no Authorization header is sent (for a pre-signed URL). A request
+    /// marked <paramref name="idempotent"/> (a read sent as POST) is retried like a GET.
     /// </summary>
     public async Task<(int Status, List<KeyValuePair<string, string>> Headers, byte[] Body)> SendAsync(string method, string url, byte[]? body,
-        IEnumerable<KeyValuePair<string, string>>? headers, CancellationToken ct, bool auth = true, long limit = ConnectorCommon.MaxResponse)
+        IEnumerable<KeyValuePair<string, string>>? headers, CancellationToken ct, bool auth = true, long limit = ConnectorCommon.MaxResponse, bool idempotent = false)
     {
+        bool safe = method == "GET" || idempotent;
         for (int attempt = 0; attempt <= ConnectorCommon.MaxRetries; attempt++)
         {
             TimeSpan wait;
@@ -442,14 +444,14 @@ internal sealed class ConnectorApi
             }
             catch (Exception e) when (!ct.IsCancellationRequested && e is not MountSourceException)
             {
-                if (method == "GET" && !last)
+                if (safe && !last)
                 {
                     await this.WaitAsync(TimeSpan.FromSeconds(Math.Pow(2, attempt)), ct).ConfigureAwait(false);
                     continue;
                 }
-                throw new MountSourceException(this.M(method == "GET" ? "noAnswer" : "noAnswerWrite"));
+                throw new MountSourceException(this.M(safe ? "noAnswer" : "noAnswerWrite"));
             }
-            if (status == 429 || status == 503 || (status >= 500 && method == "GET"))
+            if (status == 429 || status == 503 || (status >= 500 && safe))
             {
                 if (last)
                 {

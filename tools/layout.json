@@ -35,6 +35,7 @@
     { "name": "mounts", "cs": "Mounts.cs", "py": "mounts.py", "ts": "mounts.ts", "sections": ["sources", "changes", "mounts"] },
     { "name": "connectors.common", "cs": "Connectors/ConnectorCommon.cs", "py": null, "ts": null, "note": "C# only: the connectors are C#-first (docs/connectors/README.md)" },
     { "name": "connectors.graph", "cs": "Connectors/GraphSource.cs", "py": null, "ts": null, "note": "C# only: Microsoft Graph (docs/connectors/graph-design.md)" },
+    { "name": "connectors.mirage", "cs": "Connectors/MirageSource.cs", "py": null, "ts": null, "note": "C# only: a Mirage server (docs/connectors/mirage.md, decision 058)" },
     { "name": "spec", "cs": "CommandSpec.cs", "py": null, "ts": null,
       "note": "the lookups over the generated table; Python and TS generate them with the table (_spec.py, spec.generated.ts)" },
     { "name": "bytetext", "cs": "ByteText.cs", "py": "bytetext.py", "ts": "bytes.ts" },

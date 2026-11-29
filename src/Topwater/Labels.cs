@@ -208,6 +208,17 @@ public sealed class MountOptions
     /// agent writes there comes back from the source.
     /// </remarks>
     public DataLabel? Accepts { get; init; }
+
+    /// <summary>
+    /// Gets one line that says what the mount holds, such as "Open support tickets, one Markdown file each", or
+    /// <see langword="null"/> (the default) for the source's own description, if it has one.
+    /// </summary>
+    /// <remarks>
+    /// It appears in the bash tool's description (<see cref="BashTool.DescriptionFor"/>) and in <c>VFS.md</c>, cleaned and cut
+    /// to 150 characters. It is not saved in snapshots.
+    /// </remarks>
+    [Experimental("TW009")]
+    public string? Description { get; init; }
 }
 
 /// <summary>

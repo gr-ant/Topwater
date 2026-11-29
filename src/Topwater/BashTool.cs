@@ -1,7 +1,11 @@
 // Copyright (c) Grant Miller. Licensed under the MIT License.
 
 using System;
+using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -10,7 +14,7 @@ namespace Topwater;
 /// <summary>
 /// Provides the single tool definition to give the model. Wire its <c>command</c> input to <see cref="Shell.RunAsync"/>.
 /// </summary>
-public static class BashTool
+public static partial class BashTool
 {
     /// <summary>
     /// The tool's name, <c>bash</c>.
@@ -41,8 +45,16 @@ public static class BashTool
     /// Gets the <see cref="Description"/> tailored to a shell.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// When the shell has web access (<see cref="Shell.AllowWeb(WebPolicy)"/>), the text names the sites (the first 20) and methods
-    /// that <c>curl</c> and <c>wget</c> can reach instead of saying there is no network. It also names each mounted folder.
+    /// that <c>curl</c> and <c>wget</c> can reach instead of saying there is no network.
+    /// </para>
+    /// <para>
+    /// It then names the programs the host registered (the first 20), says what each mounted folder is (its source's kind and
+    /// description, cleaned and cut to 150 characters) and, when <c>/VFS.md</c> or <c>/SKILL.md</c> exists, tells the model to
+    /// read it. These additions take at most 1,500 characters; what doesn't fit is counted. A shell with none of them gets
+    /// <see cref="Description"/> unchanged. The text is fixed when the tool is created, so mount and register first.
+    /// </para>
     /// </remarks>
     /// <param name="shell">The shell the description is for.</param>
     /// <returns>The tool description for <paramref name="shell"/>.</returns>
@@ -60,18 +72,95 @@ public static class BashTool
 
             text = text.Replace(NoNetwork, $"Python and package installation are not; `curl` and `wget` reach only these sites (methods: {methods}): {sites}. ");
         }
-        return text + MountSentences(shell);
+        return text + Additions(shell);
     }
 
     /// <summary>
-    /// Builds one sentence per mount (see docs/mounts.md), so the model knows the folders from outside are there.
+    /// The most characters <see cref="DescriptionFor"/> adds for programs, mounts and the VFS.md pointer.
     /// </summary>
-    private static string MountSentences(Shell shell) => string.Concat(shell.Mounts.OrderBy(m => m.Path, StringComparer.Ordinal).Select(m => m.Mode switch
+    internal const int MaxAdditions = 1500;
+    private const int MaxPrograms = 20, MaxProgramsLength = 600, MaxLine = 150;
+
+    [GeneratedRegex("^[A-Za-z0-9][A-Za-z0-9._+:@-]{0,39}$")]
+    private static partial Regex PlainName();
+
+    /// <summary>
+    /// Builds the sentences about the host's programs, the mounts (see docs/mounts.md) and the AgentVFS files, within
+    /// <see cref="MaxAdditions"/>. Everything from a host, source or server is cleaned like VFS.md text first.
+    /// </summary>
+    private static string Additions(Shell shell)
     {
-        MountMode.ReadOnly => $" `{m.Path}` is a folder from outside, read-only.",
-        MountMode.Staged => $" `{m.Path}` is a folder from outside; your changes there are reviewed before they are saved (`mount --changes`).",
-        _ => $" `{m.Path}` is a folder from outside; your changes there are saved to it after each command.",
-    }));
+        var sb = new StringBuilder();
+        var programs = shell.AppCommandNames().ToList();
+        if (programs.Count > 0)
+        {
+            var names = new List<string>();
+            int length = 0;
+            foreach (var n in programs.Where(n => PlainName().IsMatch(n)))
+            {
+                if (names.Count == MaxPrograms || length + n.Length + 4 > MaxProgramsLength)
+                {
+                    break;
+                }
+
+                names.Add($"`{n}`");
+                length += n.Length + 4;
+            }
+
+            int rest = programs.Count - names.Count;
+            sb.Append(names.Count == 0 ? $" This application has {rest} programs; run `help` to list them."
+                : $" This application's programs: {string.Join(", ", names)}" + (rest > 0 ? $", and {rest} more; run `help` to list them." : "."));
+        }
+
+        string pointer;
+        using (shell.Fs.AsRoot())
+        {
+            bool vfs = shell.Fs.IsFile("/VFS.md"), skill = shell.Fs.IsFile("/SKILL.md");
+            pointer = (vfs, skill) switch
+            {
+                (true, true) => " Read `/VFS.md` for what each folder holds and `/SKILL.md` for the commands.",
+                (true, false) => " Read `/VFS.md` for what each folder holds.",
+                (false, true) => " Read `/SKILL.md` for the commands.",
+                _ => "",
+            };
+        }
+
+        var mounts = shell.Mounts.OrderBy(m => m.Path, StringComparer.Ordinal).ToList();
+        const string More = " {0} more folders from outside; run `mount` to list them.";
+        for (int i = 0; i < mounts.Count; i++)
+        {
+            var line = MountSentence(mounts[i]);
+            bool last = i == mounts.Count - 1;
+            int reserve = pointer.Length + (last ? 0 : More.Length + 4);
+            if (sb.Length + line.Length + reserve > MaxAdditions)
+            {
+                sb.Append(string.Format(CultureInfo.InvariantCulture, More, mounts.Count - i));
+                break;
+            }
+
+            sb.Append(line);
+        }
+
+        return sb.Append(pointer).ToString();
+    }
+
+    private static string MountSentence(MountInfo m)
+    {
+        static string Code(string s) => AgentVfsExtensions.Clean(s, 4096, cell: false).Replace('`', '\''); // Host-chosen; the total cap bounds it.
+        var what = Code(m.Type);
+        if (m.Description is { } d && AgentVfsExtensions.Clean(d, MaxLine, cell: false) is { Length: > 0 } c)
+        {
+            what += ": " + c;
+        }
+
+        var path = Code(m.Path);
+        return m.Mode switch
+        {
+            MountMode.ReadOnly => $" `{path}` is a folder from outside ({what}), read-only.",
+            MountMode.Staged => $" `{path}` is a folder from outside ({what}); your changes there are reviewed before they are saved (`mount --changes`).",
+            _ => $" `{path}` is a folder from outside ({what}); your changes there are saved to it after each command.",
+        };
+    }
 
     /// <summary>
     /// The tool's input schema: one required string property, <c>command</c>.

@@ -570,3 +570,4 @@ Connectors (mount sources for outside services, [connectors/README.md](connector
 |---|---|---|---|
 | What connectors share: the HTTP client with backoff and bounds, front matter, safe names | `Connectors/ConnectorCommon.cs` | | |
 | Microsoft Graph: OneDrive, SharePoint libraries, lists and subsites | `Connectors/GraphSource.cs` | | |
+| A Mirage server's workspace folder | `Connectors/MirageSource.cs` | | |

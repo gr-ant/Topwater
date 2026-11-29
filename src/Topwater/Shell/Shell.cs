@@ -754,7 +754,7 @@ public sealed partial class Shell
         ArgumentNullException.ThrowIfNull(options);
         byte label = options.Label.Bits;
         byte accepts = options.Accepts?.Bits ?? label;
-        return OffContext.Run(() => this._mounts.MountAsync(path, source, options.Mode, cancellationToken, ((byte)(label | accepts), accepts)));
+        return OffContext.Run(() => this._mounts.MountAsync(path, source, options.Mode, cancellationToken, ((byte)(label | accepts), accepts), options.Description));
     }
 
     /// <summary>
