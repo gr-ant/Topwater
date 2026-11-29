@@ -289,6 +289,36 @@ public class AuditTests
     }
 
     [Fact]
+    public async Task FileStoreWorkIsRecordedAndStopsWithTheSinkAsync()
+    {
+        var log = new List<string>();
+        bool down = false;
+        var sh = new Shell(new ShellOptions
+        {
+            OnHostError = _ => { },
+            Audit = new AuditOptions { Key = s_key, StopOnSinkFailure = true, Sink = l => { if (down) { throw new InvalidOperationException("disk full"); } log.Add(l); } },
+        });
+        var store = new Topwater.Agents.TopwaterFileStore(sh);
+        await store.WriteAsync("notes/a.md", "hello");
+        Assert.Equal("hello", await store.ReadAsync("notes/a.md"));
+        await sh.RunAsync("true");
+
+        Assert.Equal(3, log.Count);
+        var write = Record(log[0]);
+        Assert.Equal("file_store", (string?)write["tool"]);
+        Assert.Equal(Sha("Write notes/a.md"), (string?)write["command_sha256"]);
+        Assert.Equal(Sha("hello"), (string?)Record(log[1])["stdout_sha256"]);
+        Assert.Null(Record(log[2])["tool"]);
+        Assert.True(AuditLog.Verify(log, s_key).IsValid);
+
+        down = true;
+        await store.WriteAsync("notes/b.md", "x"); // Written, but its record was lost.
+        await Assert.ThrowsAsync<System.IO.IOException>(() => store.WriteAsync("notes/c.md", "x"));
+        Assert.True(sh.Fs.Exists(store.Root.TrimEnd('/') + "/notes/b.md"));
+        Assert.False(sh.Fs.Exists(store.Root.TrimEnd('/') + "/notes/c.md"));
+    }
+
+    [Fact]
     public async Task ACallInsideACallGetsItsOwnRecordAsync()
     {
         Shell? sh = null;

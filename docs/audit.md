@@ -74,7 +74,8 @@ options.CreateOptions = principal => new ShellOptions
 | `chain`, `seq` | The shell's chain id and the record's number in it, from 1 |
 | `time` | When the record was written, real UTC time (also on a shell with a virtual clock) |
 | `principal` | `AuditOptions.Principal`, when set |
-| `command_sha256` | SHA-256 of the command line as the model sent it; `command` holds the text with `IncludeSensitiveData` |
+| `tool` | For `Topwater.Agents`' file store (`file_store`) and `apply_mount_changes`, which work without a command line: the tool's name |
+| `command_sha256` | SHA-256 of the command line as the model sent it; `command` holds the text with `IncludeSensitiveData`. For a `tool` record, the action instead: the file store's operation and path (`Write notes/a.md`), or the function's name and mount |
 | `exit` | The exit code; absent with `cancelled: true` when the call threw or was cancelled |
 | `refused` | `true` when `StopOnSinkFailure` refused the call and nothing ran |
 | `stdout_*`, `stderr_*` | Size and SHA-256 of the call's output |
@@ -127,8 +128,10 @@ it`, and the refusal is itself written to the sink. Once a record gets through, 
 
 ## What it doesn't record
 
-- What `Topwater.Agents`' file tools and `apply_mount_changes` do: they work on the machine directly, not through
-  `RunAsync`, so they write no record and `StopOnSinkFailure` doesn't stop them.
+- What a `Topwater.Agents` file store read or wrote, or what `apply_mount_changes` changed, beyond the action, its
+  result's digest (a read's text, the function's answer to the model) and its exit code (1 when it threw). These
+  tools are refused like a call while `StopOnSinkFailure` holds, with an `IOException`. Reviewing the changes
+  (`ReviewAsync`) writes no record.
 - In a replay, effect decisions come from the recording and are not listed.
 - Requests that registered programs (`RegisterApi`) make without needing approval, reads by mounts and MCP tools that
   need no approval, and the details of a mount's change set. They show in the call's digests and exit code only.

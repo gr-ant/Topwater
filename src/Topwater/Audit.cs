@@ -276,13 +276,13 @@ internal sealed class AuditTrail
     /// Writes the call's record.
     /// </summary>
     /// <returns>The exception the sink threw, or <see langword="null"/>.</returns>
-    public Exception? End(string commandLine, ShellResult? result, string? limit, string? fault, bool refused, IReadOnlyList<WebExchange>? web)
+    public Exception? End(string commandLine, ShellResult? result, string? limit, string? fault, bool refused, IReadOnlyList<WebExchange>? web, string? tool = null)
     {
         var call = this._call.Value ?? new();
         this._call.Value = null;
         lock (this._lock) // The sink runs under the lock too, so records reach it in the order of their numbers.
         {
-            var body = this.Body(call, commandLine, result, limit, fault, refused, web);
+            var body = this.Body(call, commandLine, result, limit, fault, refused, web, tool);
             var mac = AuditLog.Mac(this._key, body);
             var line = Encoding.ASCII.GetString(body) + ",\"mac\":\"" + mac + "\"}";
             this._prev = mac;
@@ -303,7 +303,7 @@ internal sealed class AuditTrail
     /// <summary>
     /// Writes everything of the record but its MAC and closing brace: the bytes the MAC covers. Called under the lock.
     /// </summary>
-    private byte[] Body(Call call, string commandLine, ShellResult? result, string? limit, string? fault, bool refused, IReadOnlyList<WebExchange>? web)
+    private byte[] Body(Call call, string commandLine, ShellResult? result, string? limit, string? fault, bool refused, IReadOnlyList<WebExchange>? web, string? tool)
     {
         var buffer = new ArrayBufferWriter<byte>();
         using (var w = new Utf8JsonWriter(buffer)) // The default encoder writes ASCII only, so a record is one safe line.
@@ -316,6 +316,11 @@ internal sealed class AuditTrail
             if (this._options.Principal is { } principal)
             {
                 w.WriteString("principal", Cut(principal));
+            }
+
+            if (tool is not null)
+            {
+                w.WriteString("tool", tool); // A host tool that works on the machine without a command line (Topwater.Agents).
             }
 
             w.WriteString("command_sha256", Sha(commandLine));

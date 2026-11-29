@@ -150,7 +150,7 @@ public sealed class TopwaterMountChanges
             return $"Nothing was applied: the user approved without being shown the changes. Call {name} again to ask.";
         }
 
-        return await this._shell.RunGatedAsync(async () =>
+        return await this._shell.RunAuditedAsync(name, name + " " + mount, async () =>
         {
             if (this.Find(mount) is not { } info || info.Path != reviewed.Mount)
             {

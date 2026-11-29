@@ -32,7 +32,8 @@ Topwater is in preview: APIs and file formats may change between previews. The p
   each effect approval and refusal, and each label violation. Records are ASCII JSON lines chained by HMAC-SHA256
   (`AuditOptions.Key`) or SHA-256, and `AuditLog.Verify` names the first line where a chain was edited, cut, reordered
   or spliced (whole chains are checked against the heads you keep). `Shell.AuditChain` and `Shell.AuditHead` identify the chain and its newest record for anchoring;
-  `StopOnSinkFailure` refuses calls while the sink is failing. See [docs/audit.md](docs/audit.md).
+  `StopOnSinkFailure` refuses calls while the sink is failing. `Topwater.Agents`' file store and `apply_mount_changes`
+  write records too, marked with `tool`. See [docs/audit.md](docs/audit.md).
 
 ## 0.1.0-preview.8 (2026-11-28)
 

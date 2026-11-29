@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Agents.AI;
@@ -132,11 +133,12 @@ public sealed class TopwaterFileStore : AgentFileStore
             return true;
         }, cancellationToken);
 
-    private async Task<T> RunAsync<T>(string path, bool isDirectory, Func<VirtualFileSystem, string, T> operation, CancellationToken cancellationToken)
+    private async Task<T> RunAsync<T>(string path, bool isDirectory, Func<VirtualFileSystem, string, T> operation, CancellationToken cancellationToken, [CallerMemberName] string caller = "")
     {
         string relative = Normalize(path, isDirectory);
+        string action = caller.Replace("Async", "", StringComparison.Ordinal) + " " + relative;
 
-        return await this._shell.RunGatedAsync(() => Task.FromResult(this.RunInGate(path, relative, operation)), cancellationToken).ConfigureAwait(false);
+        return await this._shell.RunAuditedAsync("file_store", action, () => Task.FromResult(this.RunInGate(path, relative, operation)), cancellationToken).ConfigureAwait(false);
     }
 
     private T RunInGate<T>(string path, string relative, Func<VirtualFileSystem, string, T> operation)

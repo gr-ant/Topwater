@@ -45,9 +45,9 @@ public class MountApprovalTests
         }
     }
 
-    private static async Task<(Shell Shell, MemorySource Source, TopwaterMountChanges Changes, AIAgent Agent, AgentSession Session)> SetUpAsync()
+    private static async Task<(Shell Shell, MemorySource Source, TopwaterMountChanges Changes, AIAgent Agent, AgentSession Session)> SetUpAsync(ShellOptions? options = null)
     {
-        var shell = new Shell();
+        var shell = new Shell(options ?? new ShellOptions());
         var source = new MemorySource(new Dictionary<string, object?> { ["plan.md"] = "Draft\n" });
         await shell.MountAsync("/mnt/docs", source, MountMode.Staged);
         var changes = new TopwaterMountChanges(shell);
@@ -84,6 +84,25 @@ public class MountApprovalTests
         Assert.Equal("Final\n", await SourceTextAsync(source, "/plan.md"));
         Assert.Equal("hi\n", await SourceTextAsync(source, "/sub/new.md"));
         Assert.Empty(shell.PendingChanges("/mnt/docs"));
+    }
+
+    [Fact]
+    public async Task ApplyingWritesAnAuditRecordAsync()
+    {
+        var log = new List<string>();
+        var (shell, _, changes, agent, session) = await SetUpAsync(new ShellOptions { Audit = new AuditOptions { Sink = log.Add } });
+        await shell.RunAsync("echo hi > /mnt/docs/new.md");
+        var request = RequestIn(await agent.RunAsync("Publish it.", session));
+        await changes.ReviewAsync(request);
+        int before = log.Count;
+
+        await agent.RunAsync(new ChatMessage(ChatRole.User, [request.CreateResponse(true)]), session);
+
+        Assert.Equal(before + 1, log.Count);
+        var record = System.Text.Json.Nodes.JsonNode.Parse(log[^1])!;
+        Assert.Equal("apply_mount_changes", (string?)record["tool"]);
+        Assert.Equal(0, (int)record["exit"]!);
+        Assert.True(AuditLog.Verify(log).IsValid);
     }
 
     [Fact]

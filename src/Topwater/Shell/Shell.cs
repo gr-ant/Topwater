@@ -7,6 +7,7 @@ using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Diagnostics.Metrics;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -897,6 +898,55 @@ public sealed partial class Shell
             mine.Active = false;
             this._gate.Release();
         }
+    }
+
+    /// <summary>
+    /// Runs a host tool's work on the machine under the call lock, as <see cref="RunGatedAsync{T}"/> does, and writes it an
+    /// audit record when <see cref="ShellOptions.Audit"/> is on: the tool's name in <c>tool</c> and <paramref name="action"/>
+    /// in place of the command line.
+    /// </summary>
+    /// <param name="tool">The tool's name, such as <c>write_file</c>.</param>
+    /// <param name="action">What the tool does, such as its name and path; recorded like a command line.</param>
+    /// <param name="work">The work. A string result is recorded as the call's output; an exception as exit 1.</param>
+    /// <param name="cancellationToken">A token that cancels the wait for the lock.</param>
+    /// <exception cref="IOException">The last audit record didn't reach the sink and <see cref="AuditOptions.StopOnSinkFailure"/> is set.</exception>
+    internal Task<T> RunAuditedAsync<T>(string tool, string action, Func<Task<T>> work, CancellationToken cancellationToken)
+    {
+        if (this.AuditTrail is not { } audit)
+        {
+            return this.RunGatedAsync(work, cancellationToken);
+        }
+
+        return this.RunGatedAsync(async () =>
+        {
+            audit.Begin();
+            ShellResult? result = null;
+            bool refused = audit.Refusing;
+            try
+            {
+                if (refused)
+                {
+                    result = new ShellResult("", "the host's audit log is unavailable\n", 1);
+                    throw new IOException("The host's audit log is unavailable, so this was not done; retrying will not help until the host fixes it.");
+                }
+
+                T value = await work().ConfigureAwait(false);
+                result = new ShellResult(value as string ?? "", "", 0);
+                return value;
+            }
+            catch (Exception e) when (!refused && e is not OperationCanceledException)
+            {
+                result = new ShellResult("", e.Message + "\n", 1);
+                throw;
+            }
+            finally
+            {
+                if (audit.End(action, result, null, null, refused, [], tool) is { } failed)
+                {
+                    this.ReportHostError(failed);
+                }
+            }
+        }, cancellationToken);
     }
 
     /// <summary>
