@@ -412,9 +412,10 @@ shell.Fs.WriteAllText("/SKILL.md", shell.SkillMarkdown(options));
 
 They are ordinary files in the machine's memory, so the agent can change its own copy but reaches nothing on the host;
 write them again after you mount or register something. Descriptions from sources, MCP servers and you are untrusted
-text: control, zero-width and bidirectional characters are removed, line breaks become spaces, `|` and `\` are escaped,
-each cell keeps at most 300 characters and each table at most 1000 rows or 128 KiB, with a closing line counting the
-rest. The mount's error text never appears, only that it is unavailable. Per-format sections (`.<kind>.json`), nested
+text: control, zero-width and bidirectional characters are removed, line breaks become spaces, the characters that could
+start a new cell, a link, an image, HTML or code (`|`, `\`, `<`, `>`, `[`, `]`, `!` and the backtick) are escaped with a
+backslash, the front matter values are quoted where YAML could misread them, each cell keeps at most 300 characters and
+each table at most 1000 rows or 128K characters, with a closing line counting the rest. The mount's error text never appears, only that it is unavailable. Per-format sections (`.<kind>.json`), nested
 `VFS.md` files and the policy part of the specification aren't generated.
 
 ## Safety and limits

@@ -8,8 +8,6 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Linq;
 using System.Text;
-using System.Text.Encodings.Web;
-using System.Text.Json;
 
 namespace Topwater;
 
@@ -56,7 +54,7 @@ public sealed class AgentVfsOptions
 /// The text is only returned: the host decides whether the agent sees it, for example by writing it to <c>/VFS.md</c> with
 /// <see cref="VirtualFileSystem.WriteAllText"/>. Descriptions that come from sources, servers or the host are treated as
 /// untrusted: control, format and bidirectional characters are removed, line breaks become spaces, table cells escape
-/// <c>|</c> and <c>\</c>, and every cell, row count and document is capped.
+/// the characters that could start a new cell, a link, an image, HTML or code, and every cell, row count and table is capped.
 /// </remarks>
 [Experimental("TW008")]
 public static class AgentVfsExtensions
@@ -72,13 +70,14 @@ public static class AgentVfsExtensions
     public const int MaxCellLength = 300;
 
     /// <summary>
-    /// The most characters of rows a document holds; rows past that are counted in a closing line.
+    /// The most characters (UTF-16 code units) of rows a table holds; rows past that are counted in a closing line.
     /// </summary>
     public const int MaxLength = 128 * 1024;
 
     private const int MaxNameLength = 64;
     private const int MaxDescriptionLength = 1024;
-    private static readonly JsonSerializerOptions s_yaml = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+    private const string CellEscapes = "\\|<>[]!`";
+    private static readonly string[] s_yamlWords = ["true", "false", "null", "yes", "no", "on", "off", "y", "n"];
 
     /// <summary>
     /// Builds a <c>VFS.md</c> that describes the machine's root and every mount, with the host's descriptions.
@@ -100,13 +99,13 @@ public static class AgentVfsExtensions
 
         foreach (var (path, description) in options.PathDescriptions)
         {
-            rows[path] = description;
+            rows[path.TrimEnd('/') is { Length: > 0 } p ? p : path] = description;
         }
 
         var sb = FrontMatter(options.VfsName, "virtual-filesystem", options.VfsDescription);
         sb.Append("# Virtual Filesystem\n\n");
-        sb.Append("Every path below is a directory in this machine; read it with the usual commands (ls, cat, find, grep).\n");
-        sb.Append("Paths not listed are ordinary directories of the machine.\n\n");
+        sb.Append("Each path below is in this machine; read it with the usual commands (ls, cat, find, grep).\n");
+        sb.Append("Paths not listed are ordinary parts of the machine.\n\n");
         Table(sb, "Path", "Description", rows.Select(r => (r.Key, r.Value)));
         return sb.ToString();
     }
@@ -166,16 +165,17 @@ public static class AgentVfsExtensions
             }
         }
         var clean = n.ToString(0, Math.Min(n.Length, MaxNameLength)).Trim('-');
+        clean = clean.Length > 0 ? clean : fallback;
+        // A name YAML would read as a number or a boolean is quoted, so it stays a string.
+        clean = char.IsAsciiLetter(clean[0]) && !s_yamlWords.Contains(clean) ? clean : Quoted(clean);
         var d = Clean(description, MaxDescriptionLength, cell: false);
         return new StringBuilder()
-            .Append("---\nname: ").Append(clean.Length > 0 ? clean : fallback)
-            .Append("\ndescription: ").Append(Yaml(d)).Append("\n---\n\n");
+            .Append("---\nname: ").Append(clean)
+            .Append("\ndescription: ").Append(Quoted(d)).Append("\n---\n\n");
     }
 
-    // A plain YAML scalar when that can't be misread; otherwise a JSON string, which YAML reads as a double-quoted one.
-    private static string Yaml(string s) =>
-        s.Length > 0 && char.IsAsciiLetterOrDigit(s[0]) && s.All(c => char.IsAsciiLetterOrDigit(c) || " .,;()/-".Contains(c))
-            ? s : JsonSerializer.Serialize(s, s_yaml);
+    // A double-quoted YAML string; Clean has already removed the control characters that would need other escapes.
+    private static string Quoted(string s) => "\"" + s.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
 
     private static void Table(StringBuilder sb, string key, string value, IEnumerable<(string Key, string Value)> rows)
     {
@@ -200,19 +200,25 @@ public static class AgentVfsExtensions
     }
 
     /// <summary>
-    /// Makes untrusted text safe for one line of Markdown: whitespace runs become one space, control, format (bidirectional,
-    /// zero-width), private-use and unassigned characters go, and in a table cell <c>\</c> and <c>|</c> are escaped.
+    /// Makes untrusted text safe for one line of Markdown: whitespace runs become one space; control, format (bidirectional,
+    /// zero-width), private-use and unassigned characters go; at most <paramref name="max"/> characters stay, the last an
+    /// ellipsis when text was cut; and in a table cell the characters that could make a link, an image, HTML, code or a new
+    /// cell are escaped with <c>\</c>.
     /// </summary>
     internal static string Clean(string? text, int max, bool cell)
     {
-        var sb = new StringBuilder();
-        int kept = 0;
+        var parts = new List<string>(); // One per character kept, with its escape.
         bool space = false;
         foreach (var r in (text ?? "").EnumerateRunes())
         {
+            if (parts.Count > max)
+            {
+                break;
+            }
+
             if (Rune.IsWhiteSpace(r))
             {
-                space = sb.Length > 0;
+                space = parts.Count > 0;
                 continue;
             }
 
@@ -222,26 +228,24 @@ public static class AgentVfsExtensions
                 continue;
             }
 
-            if (kept >= max)
-            {
-                sb.Append('…');
-                break;
-            }
-
             if (space)
             {
-                sb.Append(' ');
-                kept++;
+                parts.Add(" ");
                 space = false;
             }
-            if (cell && r.Value is '|' or '\\')
+            var c = r.ToString();
+            parts.Add(cell && c.Length == 1 && CellEscapes.Contains(c[0]) ? "\\" + c : c);
+        }
+        if (parts.Count > max)
+        {
+            parts = [.. parts.Take(max - 1)];
+            if (parts.Count > 0 && parts[^1] == " ")
             {
-                sb.Append('\\');
+                parts.RemoveAt(parts.Count - 1);
             }
 
-            sb.Append(r.ToString());
-            kept++;
+            parts.Add("…");
         }
-        return sb.ToString();
+        return string.Concat(parts);
     }
 }

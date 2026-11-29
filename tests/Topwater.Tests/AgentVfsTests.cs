@@ -22,18 +22,18 @@ public class AgentVfsTests
         await sh.MountAsync("/mnt/work", new MemorySource(id: "drafts"), MountMode.Staged);
         var options = new AgentVfsOptions { VfsName = "Team Workspace!", VfsDescription = "Files for the support team." };
         options.PathDescriptions["/mnt/work"] = "Drafts the agent writes; a person reviews them.";
-        options.PathDescriptions["/data"] = "Exports from the ticket system, one JSON file per day.";
+        options.PathDescriptions["/data/"] = "Exports from the ticket system, one JSON file per day.";
 
         Assert.Equal("""
             ---
             name: team-workspace
-            description: Files for the support team.
+            description: "Files for the support team."
             ---
 
             # Virtual Filesystem
 
-            Every path below is a directory in this machine; read it with the usual commands (ls, cat, find, grep).
-            Paths not listed are ordinary directories of the machine.
+            Each path below is in this machine; read it with the usual commands (ls, cat, find, grep).
+            Paths not listed are ordinary parts of the machine.
 
             | Path | Description |
             |---|---|
@@ -106,9 +106,12 @@ public class AgentVfsTests
 
         var vfs = sh.VfsMarkdown(options);
         Assert.Contains("| /mnt/x | Mounted memory source a\\|b \\| /etc \\| owned \\|: read-only. |", vfs);
-        Assert.Contains("| /p \\| /q | " + new string('y', AgentVfsExtensions.MaxCellLength) + "… |", vfs);
+        Assert.Contains("| /p \\| /q | " + new string('y', AgentVfsExtensions.MaxCellLength - 1) + "… |", vfs);
         Assert.Contains("description: \"x --- name: other\"\n---\n", vfs);
         Assert.Equal(2, vfs.Split('\n').Count(l => l == "---"));
+
+        options.PathDescriptions["/img"] = "see ![x](https://t.example/p.gif) <img src=x> [a](javascript:alert) `code`";
+        Assert.Contains(@"| /img | see \!\[x\](https://t.example/p.gif) \<img src=x\> \[a\](javascript:alert) \`code\` |", sh.VfsMarkdown(options));
 
         var skill = sh.SkillMarkdown(options);
         Assert.Contains("name: etc\n", skill);
@@ -118,6 +121,23 @@ public class AgentVfsTests
             Assert.DoesNotContain(md, c => c is '\r' or '\u0007' or '‮' or '​');
             Assert.All(md.Split('\n').Where(l => l.StartsWith('|')), l => Assert.Equal(3, Unescaped(l)));
         }
+    }
+
+    [Theory]
+    [InlineData("2024", "\"2024\"")]
+    [InlineData("true", "\"true\"")]
+    [InlineData("Null", "\"null\"")]
+    [InlineData("-a b-", "a-b")]
+    [InlineData("!!!", "virtual-filesystem")]
+    public void FrontMatterValuesStayStrings(string name, string expected)
+    {
+        var md = new Shell().VfsMarkdown(new AgentVfsOptions { VfsName = name, VfsDescription = "say \"hi\" \\ \U0001F600 " + new string('d', 2000) });
+        Assert.Contains($"\nname: {expected}\n", md);
+        var line = md.Split('\n')[2];
+        Assert.StartsWith("description: \"say \\\"hi\\\" \\\\ \U0001F600 ddd", line);
+        Assert.EndsWith("d…\"", line);
+        var value = line["description: \"".Length..^1].Replace("\\\"", "\"").Replace("\\\\", "\\");
+        Assert.Equal(1024, value.EnumerateRunes().Count());
     }
 
     [Fact]
