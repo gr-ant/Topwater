@@ -150,8 +150,49 @@ def round3_tables(eps, baseline):
     return lines, summary
 
 
+def round4_tables(eps):
+    """The description A/B (README, "Round 4"): descriptive numbers per arm and model, and Dd − Dp paired by (model, task, repeat)."""
+    lines, summary = [], {}
+    metrics = [("success", lambda e: e["success"]), ("turns", lambda e: e["turns"]), ("tool calls", lambda e: e["tool_calls"]),
+               ("cost", lambda e: e["cost"])]
+    lines.append("| arm | model | episodes | success | mean turns | mean tool calls | mean cost |")
+    lines.append("|---|---|---|---|---|---|---|")
+    for a in ("Dp", "Dd"):
+        for m in sorted({e["model"] for e in eps}) + ["all"]:
+            sel = [e for e in eps if e["arm"] == a and m in ("all", e["model"])]
+            if not sel:
+                continue
+            n = len(sel)
+            d = {"n": n, "success": sum(e["success"] for e in sel), **{k: sum(f(e) for e in sel) / n for k, f in metrics[1:]}}
+            summary[f"desc/{a}/{m}"] = d
+            lines.append(f"| {a} | {m} | {n} | {d['success']}/{n} | {d['turns']:.2f} | {d['tool calls']:.2f} | ${d['cost']:.4f} |")
+    lines.append("")
+    lines.append("| Dd − Dp, paired | pairs | mean difference | 95% CI (bootstrap over tasks) | Dd lower / tie / higher |")
+    lines.append("|---|---|---|---|---|")
+    by = {(e["model"], e["task"], e["rep"], e["arm"]): e for e in eps}
+    for k, f in metrics:
+        r = bootstrap_diff(eps, "Dd", "Dp", f)
+        if r is None:
+            continue
+        diffs = [f(e) - f(by[(m, t, rep, "Dp")]) for (m, t, rep, a), e in by.items() if a == "Dd" and (m, t, rep, "Dp") in by]
+        signs = (sum(x < 0 for x in diffs), sum(x == 0 for x in diffs), sum(x > 0 for x in diffs))
+        summary[f"desc/Dd-Dp/{k}"] = {**r, "signs": signs}
+        fmt = (lambda v: f"{100 * v:+.1f} pts") if k == "success" else (lambda v: f"${v:+.4f}") if k == "cost" else (lambda v: f"{v:+.2f}")
+        lines.append(f"| {k} | {r['pairs']} | {fmt(r['diff'])} | [{fmt(r['ci'][0])}, {fmt(r['ci'][1])}] | {signs[0]} / {signs[1]} / {signs[2]} |")
+    lines.append("")
+    return lines, summary
+
+
 def analyze(out: Path):
     eps, blocked = load(out)
+    if any(e["arm"] in ("Dp", "Dd") for e in eps):  # round 4 has its own tables
+        lines, summary = round4_tables(eps)
+        summary["total_cost"] = sum(e["cost"] for e in eps)
+        (out / "summary.json").write_text(json.dumps(summary, indent=1, default=str) + "\n")
+        (out / "tables.md").write_text("\n".join(lines))
+        print("\n".join(lines))
+        print(f"episodes: {len(eps)}; cost of these episodes ${summary['total_cost']:.2f}")
+        return
     if any(e["arm"] in ROUND3_ARMS for e in eps):  # round 3 has its own tables; E-2 compares with round 1's arm A
         main = out.parent / "main"
         lines, summary = round3_tables(eps, load(main)[0] if (main / "episodes.jsonl").exists() else [])

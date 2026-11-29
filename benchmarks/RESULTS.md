@@ -4,6 +4,59 @@ The method is in [README.md](README.md), committed before any paid run (local co
 [results/main/tables.md](results/main/tables.md). Every episode: [results/main/episodes.jsonl](results/main/episodes.jsonl).
 Run on 2026-11-26 (local time, US Eastern).
 
+## Round 4: the bash tool description A/B (run 2026-11-29)
+
+Method: [README, Round 4](README.md#round-4-amendment-of-2026-11-29-the-tool-description-ab), committed in 92cd471
+before any request was paid for. Tables: [results/desc/tables.md](results/desc/tables.md); episodes:
+[results/desc/episodes.jsonl](results/desc/episodes.jsonl).
+
+**What was run.** Pilot: `d_oncall_ticket` × Dp, Dd × Sonnet, 2 episodes, $0.0365, so $0.0183 per episode; the
+largest request was $0.0088, so the reserve was $0.25. Money left M = $22.84 − $19.8836 − $0.25 = $2.71. By the
+sizing rule, 3 repeats projected $2.96 (too much) and 2 repeats $1.97, so the main run was **6 tasks × 2 arms × 3
+models × 2 repeats = 72 episodes**, all of which finished. Nothing was cut. Round 4 cost **$1.76** in all
+($0.04 pilot, $1.72 main); the largest single request was $0.037.
+
+| arm | model | episodes | success | mean turns | mean tool calls | mean cost |
+|---|---|---|---|---|---|---|
+| Dp (old text) | gemini | 12 | 12/12 | 7.33 | 6.33 | $0.0502 |
+| Dp | sonnet | 12 | 12/12 | 6.50 | 6.08 | $0.0179 |
+| Dp | terra | 12 | 12/12 | 8.42 | 8.08 | $0.0251 |
+| **Dp** | all | 36 | 36/36 | **7.42** | **6.83** | **$0.0311** |
+| Dd (preview.9) | gemini | 12 | 12/12 | 4.75 | 3.75 | $0.0213 |
+| Dd | sonnet | 12 | 12/12 | 4.75 | 4.25 | $0.0152 |
+| Dd | terra | 12 | 12/12 | 4.67 | 4.00 | $0.0136 |
+| **Dd** | all | 36 | 36/36 | **4.72** | **4.00** | **$0.0167** |
+
+| Dd − Dp, paired by (model, task, repeat) | pairs | mean difference | 95% CI (bootstrap over tasks) | Dd lower / tie / higher |
+|---|---|---|---|---|
+| success | 36 | +0.0 pts | [+0.0, +0.0] | 0 / 36 / 0 |
+| turns | 36 | −2.69 | [−3.25, −2.08] | 32 / 2 / 2 |
+| tool calls | 36 | −2.83 | [−3.31, −2.31] | 32 / 1 / 3 |
+| cost | 36 | −$0.0144 | [−$0.0179, −$0.0106] | 31 / 0 / 5 |
+
+Fewer turns on every task (mean turns Dp → Dd): launch date 6.7 → 3.3, incident cause 6.7 → 3.2, open invoices
+6.7 → 4.3, error endpoint 8.0 → 4.7, on-call ticket 6.8 → 4.7, duplicate-charge owner 9.7 → 8.2.
+
+**Verdict by the rule fixed in advance: helps.** Both arms solved all 72 episodes, so success can't tell them apart
+(the tasks were too easy for that). With the new description, agents used about 2.7 fewer turns (36% fewer) and 2.8
+fewer tool calls (41% fewer), and each episode cost 46% less. All three models improved, and the turns interval
+excludes zero. The test is still small: 6 tasks of one kind, and repeats at temperature 0 are close to copies, so
+the interval over tasks is the honest measure of uncertainty. "It helps" is supported for finding mounts and programs
+on a machine like this one. It says nothing about success rates on harder tasks.
+
+**What the transcripts show.** With the old text, agents spent their first call or two finding their way: 25 of 36
+episodes ran `help` (13 began with it, and most of the rest with `ls -la && help`), then `ls`, `mount` or `find`, and
+only 8 read `/VFS.md`. With the new text, none ran `help`. They went straight to the mount the task named
+(`grep -ri "Ledger v2" /mnt/slack/`, `find /mnt/s3 -type f`), and 22 of 36 read `/VFS.md` (often together with
+`SKILL.md` in the first call). Tool calls that failed: 15 in Dp, 7 in Dd. No failure modes in either arm: no wrong
+answers, turn limits or fuse stops. Of the 4 pairs where Dd wasn't shorter, 3 were `d_dup_charge_owner`. There the
+issue names invoice INV-5121, which the generated billing export gives to another customer (a flaw in the fixture,
+the same in both arms). In one of them Sonnet in Dd noticed and spent extra calls checking it before answering correctly.
+
+**Limits.** All of the README's: Python port, 6 tasks, mount names that say what they are, near-copy repeats. The new
+text also points at `/VFS.md` and `/SKILL.md`, which both arms had. The run measures the whole preview.9 addition
+together, not which sentence did the work.
+
 ## Round 2, and the rest of round 1 (run 2026-11-27 UTC)
 
 The round-2 amendment ([README.md, Round 2](README.md#round-2-amendment-of-2026-11-26)) was committed and **pushed
@@ -311,3 +364,6 @@ $8.00 went to the first run on 2026-11-26: $6.06 to finished main-run episodes, 
 episodes the key limit cut off. $11.84 went to round 2 and the rest of round 1 on 2026-11-27 (UTC), under the amendment's
 $14.00 cap ([steps above](#round-2-and-the-rest-of-round-1-run-2026-11-27-utc)). Finished episodes are skipped on a
 rerun, so the commands in the README's Round 2 section can be rerun without paying twice.
+
+**Round 4 (2026-11-29): $1.76** ($1.7570: $0.0365 pilot, $1.7204 main run, 448 requests) of the $3.00 Grant approved
+for it. The ledger now totals **$21.60** ($21.6041).

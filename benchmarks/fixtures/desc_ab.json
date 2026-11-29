@@ -1,0 +1,115 @@
+{
+  "path_only": "Run a command in a sandboxed Linux shell (bash). The working directory, environment variables and files persist between calls. Standard command-line tools are available (ls, cat, grep, sed, awk, jq, find, sort, diff, git, ...); git works on local repositories. Python, network access and package installation are not. Read Word, Excel, PowerPoint and HTML files with \u0060to-markdown FILE\u0060. Other programs on this machine are live interfaces to this application\u0027s systems, so their actions are real: run \u0060help\u0060 to list them and \u0060\u003Cprogram\u003E --help\u0060 for usage.",
+  "described": "Run a command in a sandboxed Linux shell (bash). The working directory, environment variables and files persist between calls. Standard command-line tools are available (ls, cat, grep, sed, awk, jq, find, sort, diff, git, ...); git works on local repositories. Python, network access and package installation are not. Read Word, Excel, PowerPoint and HTML files with \u0060to-markdown FILE\u0060. Other programs on this machine are live interfaces to this application\u0027s systems, so their actions are real: run \u0060help\u0060 to list them and \u0060\u003Cprogram\u003E --help\u0060 for usage. This application\u0027s programs: \u0060crm\u0060, \u0060pagerduty\u0060. \u0060/mnt/gdrive\u0060 is a folder from outside (mirage: Google Drive: the Finance and Sales folders; documents as Markdown, spreadsheets as CSV), read-only. \u0060/mnt/github\u0060 is a folder from outside (mirage: GitHub: issues and pull requests of the acme organization\u0027s repositories, one JSON file each), read-only. \u0060/mnt/linear\u0060 is a folder from outside (mirage: Linear: product and engineering tickets, one Markdown file each), read-only. \u0060/mnt/notion\u0060 is a folder from outside (mirage: Notion: the engineering wiki with runbooks, postmortems and RFCs, one Markdown page each), read-only. \u0060/mnt/pg\u0060 is a folder from outside (mirage: Postgres: last night\u0027s export of the billing database, one CSV file per table), read-only. \u0060/mnt/s3\u0060 is a folder from outside (mirage: S3: the bucket acme-prod-logs, request logs per service and day), read-only. \u0060/mnt/slack\u0060 is a folder from outside (mirage: Slack: one folder per channel, one JSON file of messages per day), read-only. Read \u0060/VFS.md\u0060 for what each folder holds and \u0060/SKILL.md\u0060 for the commands.",
+  "vfs_md": "---\nname: virtual-filesystem\ndescription: \u0022The layout of this machine\u0027s files and of the sources mounted into it.\u0022\n---\n\n# Virtual Filesystem\n\nEach path below is in this machine; read it with the usual commands (ls, cat, find, grep).\nPaths not listed are ordinary parts of the machine.\n\n| Path | Description |\n|---|---|\n| / | This machine\u0027s own files, held in memory: an Ubuntu 24.04 layout. Changes here stay in the machine. |\n| /mnt/gdrive | Mounted mirage source gdrive (Google Drive: the Finance and Sales folders; documents as Markdown, spreadsheets as CSV): read-only. |\n| /mnt/github | Mounted mirage source github (GitHub: issues and pull requests of the acme organization\u0027s repositories, one JSON file each): read-only. |\n| /mnt/linear | Mounted mirage source linear (Linear: product and engineering tickets, one Markdown file each): read-only. |\n| /mnt/notion | Mounted mirage source notion (Notion: the engineering wiki with runbooks, postmortems and RFCs, one Markdown page each): read-only. |\n| /mnt/pg | Mounted mirage source pg (Postgres: last night\u0027s export of the billing database, one CSV file per table): read-only. |\n| /mnt/s3 | Mounted mirage source s3 (S3: the bucket acme-prod-logs, request logs per service and day): read-only. |\n| /mnt/slack | Mounted mirage source slack (Slack: one folder per channel, one JSON file of messages per day): read-only. |\n",
+  "skill_md": "---\nname: shell-commands\ndescription: \u0022The commands this machine\u0027s bash shell can run: the programs the host added and the built-in ones.\u0022\n---\n\n# Commands\n\nRun these in the bash tool. \u0060\u003Ccommand\u003E --help\u0060 prints a command\u0027s options, and \u0060help\u0060 lists them all.\n\n## Programs added by the host\n\n| Command | Description |\n|---|---|\n| crm | Customer accounts in the CRM: owners, plans and contacts |\n| pagerduty | On-call schedules and incidents |\n\n## Built-in commands\n\n| Command | Description |\n|---|---|\n| . | Run a script in the current shell |\n| : | Do nothing, successfully (the null command) |\n| \\[ | Evaluate a conditional expression |\n| alias | Define or list aliases |\n| apt | Package manager stand-in: says that packages cannot be installed on this machine |\n| apt-cache | Package manager stand-in: says that packages cannot be installed on this machine |\n| apt-get | Package manager stand-in: says that packages cannot be installed on this machine |\n| awk | Run an awk program over lines and fields |\n| base64 | Base64 encode/decode |\n| basename | Print the last part of a path, optionally without a suffix |\n| bash | Run a command string (-c) or script file |\n| bc | Arbitrary-precision calculator |\n| break | Exit a loop |\n| builtin | Run a shell builtin, bypassing a function of the same name |\n| cat | Print files |\n| cd | Move to another directory |\n| chgrp | Change file group |\n| chmod | Set the permission bits of files (a mode, or --reference=FILE to copy another file\u0027s) |\n| chown | Change file owner |\n| clear | Clear the terminal |\n| cmp | Compare two files byte by byte and report the first difference |\n| column | Format input into aligned columns (-t) |\n| comm | Compare two sorted files line by line: lines only in the first, only in the second, and in both |\n| command | Run a command, or describe it with -v |\n| continue | Next loop iteration |\n| cp | Make copies of files or whole directory trees |\n| curl | Transfer data from or to a URL, within the web access the application allows |\n| cut | Select fields or characters from lines |\n| date | Print the date and time |\n| declare | Declare variables and their attributes (-a -A -i -r -x -l -u -n -p -f) |\n| df | Report filesystem disk space |\n| diff | Show the differences between files (-u for unified) |\n| dirname | Strip the last component from a path |\n| dirs | Show the directory stack |\n| disown | Forget background jobs |\n| dpkg | Package manager stand-in: says that packages cannot be installed on this machine |\n| du | Estimate disk usage |\n| echo | Print arguments |\n| egrep | Search text, like grep -E |\n| env | Print the environment, or run a command in a modified one |\n| eval | Run its arguments as shell code |\n| exec | Run a command in place of the shell, or redirect the shell\u0027s own input and output |\n| exit | Exit the shell |\n| export | Set environment variables |\n| false | Exit with status 1 and nothing else |\n| fgrep | Search text, like grep -F |\n| file | Guess what kind of data a file holds |\n| find | Search for files |\n| free | Display memory usage |\n| getopts | Parse command-line options |\n| git | Version control in local repositories: init, add, commit, log, diff, branch, merge, stash (no network) |\n| grep | Search text with regular expressions |\n| gunzip | Decompress .gz files (gzip -d) |\n| gzip | Compress or decompress files (-c -d -k -f -l -t -v -1..-9) |\n| hash | Remember command locations |\n| head | Print the first lines of files |\n| help | List available commands |\n| hexdump | Show file bytes in hex (-C canonical, -n LEN) |\n| history | Show command history |\n| hostname | Print the host name |\n| id | Show the user\u0027s and groups\u0027 ids |\n| jobs | List background jobs (none are ever still running) |\n| join | Join the lines of two sorted files that share a key field |\n| jq | Command-line JSON processor |\n| kill | Signal a process (background jobs have always finished already) |\n| less | View files (non-interactive: prints them) |\n| let | Evaluate arithmetic expressions |\n| ln | Create hard or symbolic links (-s symbolic, -f replace) |\n| local | Declare function-local variables |\n| ls | Show what a directory holds |\n| mapfile | Read lines from stdin into an array (-t drops the newlines) |\n| md5sum | Compute MD5 checksums |\n| mkdir | Create directories |\n| mktemp | Make a uniquely named temporary file or directory |\n| more | View files (non-interactive: prints them) |\n| mount | List the sources mounted into the machine, show their pending changes, or list them again |\n| mv | Move or rename files |\n| nl | Number lines |\n| nproc | Show how many processors there are |\n| od | Show bytes as octal, hex or characters (-c, -x, -t x1, -An, -N LEN) |\n| paste | Join the lines of several files side by side |\n| popd | Return to the directory pushd left |\n| printenv | Print environment variables |\n| printf | Print arguments through a format string |\n| ps | List processes |\n| pushd | Change directory, remembering the old one |\n| pwd | Print the working directory |\n| read | Split one input line into variables |\n| readarray | Read lines from stdin into an array (-t drops the newlines) |\n| readlink | Print where a symbolic link points (-f: the full resolved path) |\n| readonly | Make variables read-only |\n| realpath | Print the absolute path |\n| return | Return from a function |\n| rev | Reverse each line |\n| rm | Delete files, or directories with -r |\n| rmdir | Delete directories that are empty |\n| sed | Stream editor |\n| seq | Count from one number to another, one number per line |\n| set | Set shell options (-e, -u, -x, -f, -C, -o pipefail) or positional parameters |\n| sh | Run a command string (-c) or script file |\n| sha1sum | Compute SHA1 checksums |\n| sha256sum | Compute SHA256 checksums |\n| sha512sum | Compute SHA512 checksums |\n| shift | Shift positional parameters |\n| shopt | Set shell options (nullglob, dotglob, globstar, extglob, nocasematch ...) |\n| sleep | Pause for a number of seconds |\n| sort | Sort lines |\n| source | Run a script in the current shell |\n| stat | Show file status |\n| strings | Print printable character sequences in files (-n MIN) |\n| su | Run a command with a substitute user ID |\n| sudo | Run a command with another user\u0027s rights |\n| tac | Print lines in reverse order |\n| tail | Print the last lines of files |\n| tar | Create, list or extract tar archives (c/x/t, -f, -z, -v, -C, -O, --strip-components, --exclude, --transform) |\n| tee | Copy stdin to stdout and files |\n| test | Evaluate a conditional expression |\n| time | Time a command |\n| timeout | Stop a command that runs longer than a given time |\n| times | Show the shell\u0027s CPU times |\n| to-markdown | Convert documents (docx, xlsx, pptx, html, csv, json) to Markdown on stdout (-o FILE to save) |\n| touch | Create empty files / update timestamps |\n| tr | Replace, squeeze or drop characters read from stdin |\n| trap | Run a command when the shell exits (EXIT), a command fails (ERR) or a function returns (RETURN) |\n| tree | Show a directory tree |\n| true | Exit with status 0 and nothing else |\n| type | Describe a command |\n| typeset | Declare variables and their attributes (-a -A -i -r -x -l -u -n -p -f) |\n| ulimit | Show resource limits |\n| umask | Show or set the permission bits taken away from new files and directories |\n| unalias | Remove aliases |\n| uname | Show the kernel name and other machine facts |\n| uniq | Collapse adjacent duplicate lines |\n| unset | Remove variables or functions (-f) |\n| unzip | List or extract a zip archive (-l -o -n -d -p -q) |\n| uptime | Show the time, how long the machine has been up and its load |\n| wait | Wait for background jobs (they run to completion when started) |\n| wc | Count lines, words and bytes |\n| wget | Download files from the web, within the web access the application allows |\n| which | Show where a command\u0027s program file is |\n| whoami | Print the current user |\n| xargs | Build and run commands from stdin |\n| xxd | Make a hex dump (-p plain, -l LEN, -s OFFSET) |\n| zcat | Decompress .gz files to stdout (gzip -dc) |\n| zip | Package files into a zip archive (-r, -q) |\n",
+  "spec": {
+    "mounts": [
+      {
+        "path": "/mnt/gdrive",
+        "id": "gdrive",
+        "description": "Google Drive: the Finance and Sales folders; documents as Markdown, spreadsheets as CSV"
+      },
+      {
+        "path": "/mnt/github",
+        "id": "github",
+        "description": "GitHub: issues and pull requests of the acme organization\u0027s repositories, one JSON file each"
+      },
+      {
+        "path": "/mnt/linear",
+        "id": "linear",
+        "description": "Linear: product and engineering tickets, one Markdown file each"
+      },
+      {
+        "path": "/mnt/notion",
+        "id": "notion",
+        "description": "Notion: the engineering wiki with runbooks, postmortems and RFCs, one Markdown page each"
+      },
+      {
+        "path": "/mnt/pg",
+        "id": "pg",
+        "description": "Postgres: last night\u0027s export of the billing database, one CSV file per table"
+      },
+      {
+        "path": "/mnt/s3",
+        "id": "s3",
+        "description": "S3: the bucket acme-prod-logs, request logs per service and day"
+      },
+      {
+        "path": "/mnt/slack",
+        "id": "slack",
+        "description": "Slack: one folder per channel, one JSON file of messages per day"
+      }
+    ],
+    "programs": [
+      {
+        "name": "crm",
+        "description": "Customer accounts in the CRM: owners, plans and contacts",
+        "tools": [
+          {
+            "name": "find_account",
+            "description": "Find customer accounts by email domain or by name.",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "domain": {
+                  "type": "string",
+                  "description": "An email domain, such as example.com."
+                },
+                "name": {
+                  "type": "string",
+                  "description": "Part of the account\u0027s name."
+                }
+              }
+            }
+          },
+          {
+            "name": "get_contacts",
+            "description": "List an account\u0027s contacts.",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "account_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "account_id"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "name": "pagerduty",
+        "description": "On-call schedules and incidents",
+        "tools": [
+          {
+            "name": "list_teams",
+            "description": "List the teams that have an on-call schedule.",
+            "schema": {
+              "type": "object",
+              "properties": {}
+            }
+          },
+          {
+            "name": "oncall",
+            "description": "Who is on call for a team right now.",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "team": {
+                  "type": "string",
+                  "description": "The team\u0027s id, from list-teams."
+                }
+              },
+              "required": [
+                "team"
+              ]
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

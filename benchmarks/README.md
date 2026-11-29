@@ -5,6 +5,7 @@ This benchmark tests that against the two obvious alternatives, on the same task
 method. It was committed before any paid run. Results are in [RESULTS.md](RESULTS.md).
 Round 2, an amendment with new tasks and arms, is at the end: [Round 2](#round-2-amendment-of-2026-11-26). Round 3,
 two experiments on arm A (agent undo and a fault run), follows it: [Round 3](#round-3-amendment-of-2026-11-28-undo-and-faults).
+Round 4, an A/B test of the bash tool description, is last: [Round 4](#round-4-amendment-of-2026-11-29-the-tool-description-ab).
 
 ## Hypotheses
 
@@ -408,3 +409,98 @@ python3 benchmarks/run.py analyze --out benchmarks/results/undo && python3 bench
 Only after Grant approves the spend. Each command is resumable and skips finished episodes, and the budgets are totals
 over the one ledger, so a rerun can't spend twice. `analyze` on these directories prints round 3's tables; E-2's reads
 round 1's episodes from `results/main`.
+
+## Round 4: amendment of 2026-11-29, the tool description A/B
+
+Pre-registered by the team on 2026-11-29 (discussion "agent system prompt") and written and committed **before any
+round-4 request is paid for**. Earlier rounds stay as they were. Grant funded this one run with a hard cap of **$3.00**.
+
+**The question.** preview.9 changes `BashTool.DescriptionFor` in C#. For a shell with mounts or host programs, it
+appends to the old text the host's program names, one sentence per mount (its source kind and description), and,
+when `/VFS.md` or `/SKILL.md` exists, a sentence telling the model to read them. A plain shell's text is unchanged.
+**Hypothesis:** with the new text, agents need fewer turns and tool calls on tasks that depend on finding the right
+mount or program, and succeed at least as often. The release notes may say it helps only if this run shows it.
+
+### Arms
+
+The same machine in both arms. Only the bash tool's description differs.
+
+| Arm | Tool description |
+|---|---|
+| **Dp: path-only** | the old text: C# `BashTool.Description`, which is what a shell with these mounts and programs got before preview.9 |
+| **Dd: described** | the new text: C# `BashTool.DescriptionFor(shell)` for the same shell |
+
+Both texts come from the real C# code. [descgen](descgen/Program.cs) builds the machine's mounts and programs in C#
+from the spec in [bench/tasks_desc.py](bench/tasks_desc.py), writes `/VFS.md` and `/SKILL.md` with `VfsMarkdown` and
+`SkillMarkdown`, and stores both descriptions and both files in [fixtures/desc_ab.json](fixtures/desc_ab.json). The
+self-test fails if that file was made from another spec. To regenerate it:
+
+```sh
+python3 -c 'import json, sys; sys.path.insert(0, "benchmarks"); from bench.tasks_desc import spec; print(json.dumps(spec()))' > /tmp/spec.json
+dotnet run --project benchmarks/descgen -p:TargetFrameworks=net8.0 -- /tmp/spec.json benchmarks/fixtures/desc_ab.json
+```
+
+**The machine** (Python port, in-process, like arm A; the port is frozen and has no new description, so the harness
+passes the description in as the arm's text): seven read-only mounts of type `mirage`, filled with generated files:
+`/mnt/slack` (a folder per channel, a JSON file per day), `/mnt/gdrive` (finance and sales documents and CSVs),
+`/mnt/notion` (runbooks, postmortems, RFCs), `/mnt/github` (issues and pull requests as JSON), `/mnt/pg` (a CSV
+export of the billing database), `/mnt/s3` (request logs per service and day) and `/mnt/linear` (tickets). Two host
+programs: `crm` (find an account by domain or name, list contacts) and `pagerduty` (list teams, who is on call). Both
+machines hold the same `/VFS.md` and `/SKILL.md`. SKILL.md lists the C# port's built-in commands, which differ a
+little from the Python port's, in both arms alike.
+
+### Tasks
+
+Six, in [bench/tasks_desc.py](bench/tasks_desc.py). Prompts name the service as a user would ("in Slack", "the
+billing database", "on GitHub"), never a path or a program. Each needs the right mount, and two need a program too.
+Answers are checked on the final `ANSWER:` line, deterministically, against values computed from the generated data.
+Each task has a reference bash solution that the self-test runs in both arms.
+
+| task | needs | the trap or the work |
+|---|---|---|
+| `d_launch_date` | Slack | the agreed date, after two superseded proposals |
+| `d_incident_cause` | Notion | the config key from a postmortem; a Drive document has an earlier, wrong guess |
+| `d_open_invoices` | Postgres export | count and total of a customer's open invoices; a customer with a near-identical name |
+| `d_dup_charge_owner` | GitHub + `crm` | the customer who reported a double charge (not the internal flaky-test issue), then its account owner |
+| `d_error_endpoint` | S3 logs | the endpoint with the most 5xx on one day; other days have other leaders |
+| `d_oncall_ticket` | Linear + `pagerduty` | the ticket's team, then who is on call for it |
+
+### Models, settings, metrics
+
+The three models of the earlier rounds (`anthropic/claude-sonnet-5.5`, `openai/gpt-5.6-terra`,
+`google/gemini-4-argon`), temperature 0, seed 1000 + repeat, 25 turns, 32,000 output tokens per call, the 400,000-token
+fuse, round 1's system prompt. Per episode: success, turns (model calls), tool calls, cost, tokens.
+
+**Analysis.** Per arm and per arm × model: success, mean turns, mean tool calls, mean cost. Dd − Dp paired by (model,
+task, repeat) on each of the four, with a bootstrap interval over the 6 tasks, and the count of pairs where Dd was
+lower, tied or higher. **This test is underpowered**: 18 pairs per repeat and 6 tasks for the bootstrap, so the
+numbers are descriptive. The verdict is "helps" only if Dd's mean turns and tool calls are both lower, its interval on
+turns excludes zero, and its success is not lower; "hurts" in the mirror case; "no difference" if the mean turn
+difference is within ±0.5 and success differs by at most one pair; otherwise "inconclusive".
+
+### Budget and sizing
+
+The ledger stands at **$19.85** ($19.8471). The cap for this round is **$3.00, so every command runs with
+`--budget 22.84`**: the ledger total, round 4 included, can't pass $22.84. The runner starts no request once the
+ledger is within `--reserve` of the budget; with at most 4 requests in flight, the reserve covers them.
+
+1. `selftest`, no model calls.
+2. **Pilot**: `d_oncall_ticket` × Dp, Dd × Sonnet, one repeat (2 episodes), `--reserve 1.00`. Not part of the results.
+3. **Sizing rule, fixed now.** From the pilot's cost per episode c and its largest single request r: the reserve is
+   4 × r, at least $0.25. Money left M = $22.84 − ledger − reserve. The main run is 6 tasks × 2 arms × 3 models with
+   the largest number of repeats R in 3, 2, 1 such that 36 × R × c × 1.5 ≤ M (1.5 because other models may cost more
+   than Sonnet). If even R = 1 doesn't fit, Gemini is dropped, then Terra. Jobs run repeat by repeat, each task's
+   model × arm cells together in a seeded task order, so a budget stop cuts whole tasks and leaves the pairs balanced.
+   Paired comparisons use only complete pairs.
+
+```sh
+python3 benchmarks/run.py selftest
+TOPWATER_ALLOW_PAID=1 python3 benchmarks/run.py run --tasks d_oncall_ticket --arms Dp,Dd --models sonnet --reps 1 --budget 22.84 --reserve 1.00 --out benchmarks/results/desc-pilot
+TOPWATER_ALLOW_PAID=1 python3 benchmarks/run.py run --tasks desc --arms Dp,Dd --reps R --budget 22.84 --reserve RESERVE --out benchmarks/results/desc
+python3 benchmarks/run.py analyze --out benchmarks/results/desc
+```
+
+**Limits stated in advance.** Small n and one family of tasks. The machine runs on the Python port, whose `mount`,
+`help` and error texts differ in places from the C# port the description was written for. Temperature 0 makes repeats
+close to copies, so they add little independent evidence. The mount names here say what they are (`slack`, `pg`), as
+real Mirage mounts usually do, which leaves the new text less to add than with opaque names.
