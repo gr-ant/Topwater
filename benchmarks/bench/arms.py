@@ -8,6 +8,7 @@ read(path) and run(command) on the episode's machine. All of them start from the
   Bc classic+code  arm B plus a `run_python` tool; files, git and Python live in an arm-Cp container (round 2)
   Au/Auh undo   arm A plus the harness commands `checkpoint` and `rollback` (E-1); Auh also gets a one-line hint in the task
   Af faults     arm A under one fixed fault plan: a 256 KB disk, shop functions failing on their 2nd call, one timing out (E-2)
+  Dp/Dd desc    a Mirage-style machine (mounts, two programs); Dp gets the old tool description, Dd preview.9's (round 4)
 
 A task may bring its own files and a setup script (round 2); every arm loads them after the shared fixtures.
 """
@@ -626,4 +627,34 @@ class FaultArm(TopwaterArm):
 def make_arm(arm: str, shop: Shop, tag: str, task=None):
     return {"A": lambda: TopwaterArm(shop, task), "B": lambda: ClassicArm(shop, task), "C": lambda: DockerArm(shop, tag, task),
             "Cp": lambda: DockerArm(shop, tag, task, IMAGE_PY), "Bc": lambda: CodeArm(shop, tag, task),
-            "Au": lambda: UndoArm(shop, task), "Auh": lambda: UndoArm(shop, task, hint=True), "Af": lambda: FaultArm(shop, task)}[arm]()
+            "Au": lambda: UndoArm(shop, task), "Auh": lambda: UndoArm(shop, task, hint=True), "Af": lambda: FaultArm(shop, task),
+            "Dp": lambda: DescArm(shop, task), "Dd": lambda: DescArm(shop, task, described=True)}[arm]()
+
+
+# ---------- round 4 (README, "Round 4"): the tool description A/B on a Mirage-style machine ----------
+class DescArm(TopwaterArm):
+    """A machine with read-only service folders under /mnt and two host programs, as in tasks_desc. Dp gets the old
+    description (C# BashTool.Description), Dd the preview.9 one (DescriptionFor); the machine is the same in both."""
+
+    def __init__(self, shop: Shop, task=None, described=False):
+        from topwater.mounts import MemorySource
+
+        from . import tasks_desc as td
+
+        class Mirage(MemorySource):
+            type = "mirage"
+        texts = td.texts()
+        if texts["spec"] != td.spec():
+            raise RuntimeError("fixtures/desc_ab.json is stale: rerun benchmarks/descgen (README, Round 4)")
+        self.name, self.shop = ("Dd" if described else "Dp"), shop
+        self.sh = Shell(hostname="sandbox")
+        for path, mid, _ in td.MOUNTS:
+            self.sh.mount(path, Mirage(td.FILES[path], id=mid))
+        for prog, desc, tools in td.PROGRAMS:
+            def invoke(n, a, prog=prog):
+                text, err = td.program(prog, n, a)
+                return ToolResult(text + "\n", is_error=err)
+            register_tools(self.sh, prog, [ToolSpec(n, d, s) for n, d, s in tools], invoke, description=desc)
+        self.sh.fs.write_text("/VFS.md", texts["vfs_md"])
+        self.sh.fs.write_text("/SKILL.md", texts["skill_md"])
+        self.tools = [tool("bash", texts["described" if described else "path_only"], BASH_SCHEMA)]

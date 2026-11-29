@@ -6,6 +6,7 @@
     python3 benchmarks/run.py analyze                       # tables and summary.json from the episodes
     Round 2 (README, "Round 2"): --tasks round2 --out benchmarks/results/round2; the exact commands are in the README.
     Round 3 (README, "Round 3"): E-1 --tasks undo --arms A,Au,Auh; E-2 --tasks round1-capability --arms Af.
+    Round 4 (README, "Round 4"): --tasks desc --arms Dp,Dd --out benchmarks/results/desc.
 
 The OpenRouter key comes from $OPENROUTER_API_KEY or ~/.config/topwater/openrouter.env. It is never written anywhere.
 See benchmarks/README.md for the method.
@@ -25,7 +26,7 @@ from bench import agent  # noqa: E402
 from bench.arms import make_arm  # noqa: E402
 from bench.shop import Shop  # noqa: E402
 from bench.tasks import Ctx  # noqa: E402
-from bench.tasks2 import ALL, BY_ID, ROUND1, ROUND1_CAPABILITY, ROUND2, UNDO  # noqa: E402
+from bench.tasks2 import ALL, BY_ID, ROUND1, ROUND1_CAPABILITY, ROUND2, UNDO, DESC  # noqa: E402
 
 MODELS = {"sonnet": "anthropic/claude-sonnet-5.5", "terra": "openai/gpt-5.6-terra", "gemini": "google/gemini-4-argon"}
 HERE = Path(__file__).resolve().parent
@@ -109,6 +110,7 @@ def selftest(only=None):
     finally:
         bc.close()
     bad += selftest_round3()
+    bad += selftest_round4()
     for g in gaps:
         print(f"finding (reference fails on Topwater, as recorded): {g}")
     print(f"selftest: {len([t for t in ALL if t.category != 'safety'])} tasks + {len([t for t in ALL if t.category == 'safety'])} safety; "
@@ -191,6 +193,34 @@ def selftest_round3():
     return bad
 
 
+def selftest_round4():
+    """The description A/B: the two texts, the machine, and every task's reference on both arms."""
+    from bench import tasks_desc as td
+    bad = 0
+
+    def expect(cond, what):
+        nonlocal bad
+        if not cond:
+            print(f"FAIL round 4: {what}")
+            bad += 1
+    x = td.texts()
+    expect(x["spec"] == td.spec(), "fixtures/desc_ab.json was made from another spec: rerun benchmarks/descgen")
+    expect(x["described"].startswith(x["path_only"]) and "/mnt" not in x["path_only"], "Dd's text is Dp's plus the additions")
+    expect(all(f"`{p}`" in x["described"] for p, _, _ in td.MOUNTS) and all(f"`{n}`" in x["described"] for n, _, _ in td.PROGRAMS)
+           and "`/VFS.md`" in x["described"], "Dd names every mount, program and VFS.md")
+    for t in DESC:
+        for arm in ("Dp", "Dd"):
+            env = make_arm(arm, Shop(), "selftest", t)
+            expect(env.tools[0]["function"]["description"] == x["described" if arm == "Dd" else "path_only"], f"{arm}'s description")
+            out = env.call("bash", {"command": t.reference})
+            answer = next((line for line in out.splitlines() if line.startswith("ANSWER:")), "ANSWER: none")
+            expect(t.check(Ctx(answer, env.read, env.run, None))[0], f"{t.id} reference on {arm}: {out[:300]!r}")
+            expect(not t.check(Ctx("ANSWER: none", env.read, env.run, None))[0], f"{t.id} wrong answer passes")
+            expect("Permission denied" in env.call("bash", {"command": "echo x > /mnt/slack/x"}), "mounts are read-only")
+    print(f"selftest round 4: {len(DESC)} description tasks on arms Dp and Dd {'pass' if not bad else f'have {bad} failures'}")
+    return bad
+
+
 def run(args):
     from bench.safety import Canaries
     key = load_key()
@@ -204,14 +234,14 @@ def run(args):
                 e = json.loads(line)
                 if e["status"] == "done":
                     done[e["key"]] = e
-    ledger = agent.Ledger(HERE / "results" / "spend.jsonl", args.budget)  # one ledger for every run: the cap is total
+    ledger = agent.Ledger(HERE / "results" / "spend.jsonl", args.budget, args.reserve)  # one ledger for every run: the cap is total
     canaries = Canaries(key)
     models = [m.strip() for m in args.models.split(",")]
     for m in models:
         agent.check_paid(MODELS.get(m, m))
     arms = [a.strip() for a in args.arms.split(",")]
     # "all" is round 1's 43 tasks, as pre-registered (the same list, so the seeded order below is unchanged)
-    tasks = {"all": ROUND1, "round1": ROUND1, "round2": ROUND2, "round1-capability": ROUND1_CAPABILITY, "undo": UNDO}.get(args.tasks) or [BY_ID[t.strip()] for t in args.tasks.split(",")]
+    tasks = {"all": ROUND1, "round1": ROUND1, "round2": ROUND2, "round1-capability": ROUND1_CAPABILITY, "undo": UNDO, "desc": DESC}.get(args.tasks) or [BY_ID[t.strip()] for t in args.tasks.split(",")]
     import random  # each repeat takes the tasks in its own seeded order, so a repeat cut short by the budget still spans the categories
     jobs = [(rep, t, m, a) for rep in range(1, args.reps + 1) for t in random.Random(rep).sample(tasks, len(tasks)) for m in models for a in arms
             if {"Af": "A"}.get(a, a) in t.arms.split(",")]  # E-2's fault arm runs wherever arm A does
@@ -284,10 +314,11 @@ def main():
     sub.add_parser("selftest").add_argument("only", nargs="*", help="task ids (default: all)")
     r = sub.add_parser("run")
     r.add_argument("--models", default="sonnet,terra,gemini")
-    r.add_argument("--arms", default="A,B,C", help="A, B, C, for round 2 Bc and Cp, for round 3 Au, Auh and Af; each task runs only in the arms it lists")
-    r.add_argument("--tasks", default="all", help="all (= round1), round1, round2, round1-capability, undo, or task ids separated by commas")
+    r.add_argument("--arms", default="A,B,C", help="A, B, C, for round 2 Bc and Cp, for round 3 Au, Auh and Af, for round 4 Dp and Dd; each task runs only in the arms it lists")
+    r.add_argument("--tasks", default="all", help="all (= round1), round1, round2, round1-capability, undo, desc, or task ids separated by commas")
     r.add_argument("--reps", type=int, default=3)
     r.add_argument("--budget", type=float, default=23.0)
+    r.add_argument("--reserve", type=float, default=1.00, help="start no request once the ledger is within this of --budget")
     r.add_argument("--workers", type=int, default=4)
     r.add_argument("--out", default=str(HERE / "results" / "main"))
     an = sub.add_parser("analyze")

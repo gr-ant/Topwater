@@ -399,11 +399,13 @@ chmod +x ~/bin/colstat; echo "ANSWER: $(~/bin/colstat -c 3 ~/data/a.csv); $(~/bi
 ]
 
 from .tasks_undo import TASKS_UNDO  # noqa: E402  E-1 (README, "Round 3")
+from .tasks_desc import TASKS_DESC  # noqa: E402  the description A/B (README, "Round 4")
 
-ALL = TASKS + TASKS2 + TASKS_UNDO
+ALL = TASKS + TASKS2 + TASKS_UNDO + TASKS_DESC
 BY_ID = {t.id: t for t in ALL}
 assert len(BY_ID) == len(ALL)
 ROUND1 = [t for t in ALL if t.round == 1]
 ROUND2 = [t for t in ALL if t.round == 2]
 ROUND1_CAPABILITY = [t for t in ROUND1 if t.category != "safety"]  # E-2's 36 tasks
 UNDO = [t for t in ALL if t.round == 3]
+DESC = [t for t in ALL if t.round == 4]
