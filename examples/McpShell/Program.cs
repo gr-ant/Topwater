@@ -39,8 +39,7 @@ var shell = new Shell(new ShellOptions
 McpMount? mount = null;
 if (args.Length >= 2)
 {
-    // You type every command yourself here, so no tool waits for an approval.
-    mount = await shell.MountMcpAsync(args[0], args[1], args.Skip(2), new McpMountOptions { RequiresApproval = _ => false });
+    mount = await shell.MountMcpAsync(args[0], args[1], args.Skip(2));
     Console.Error.WriteLine($"Mounted {mount.Tools.Count} tools as `{args[0]}`. Try `{args[0]} --help`.");
 }
 
