@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -29,6 +30,17 @@ public sealed class McpMountOptions
     /// for example to expose only read-only tools.
     /// </summary>
     public Func<string, bool>? Include { get; init; }
+    /// <summary>
+    /// Gets a function that receives each tool's MCP name and returns whether every call to it waits for
+    /// <see cref="ShellOptions.EffectApprover"/> (<see cref="ToolSpec.RequiresApproval"/>).
+    /// </summary>
+    /// <remarks>
+    /// When this is <see langword="null"/> (the default), a tool needs approval when the server marks it
+    /// <c>destructiveHint: true</c>. Mounting such a tool in a shell without an approver fails, so return
+    /// <see langword="false"/> here to mount it without approvals.
+    /// </remarks>
+    [Experimental("TW005")]
+    public Func<string, bool>? RequiresApproval { get; init; }
 }
 
 /// <summary>
@@ -86,6 +98,7 @@ public static class McpExtensions
     /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
     /// <returns>The mount, which lists the exposed tools.</returns>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
+    /// <exception cref="ArgumentException">A tool needs approval and the shell has no <see cref="ShellOptions.EffectApprover"/>.</exception>
     public static Task<McpMount> MountMcpAsync(this Shell shell, string program, McpClient client, McpMountOptions? options = null, CancellationToken cancellationToken = default)
         => OffContext.Run(() => MountAsync(shell, program, client, options, ownsClient: false, cancellationToken));
 
@@ -101,6 +114,7 @@ public static class McpExtensions
     /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
     /// <returns>The mount, which owns the started server's client and closes it when disposed.</returns>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
+    /// <exception cref="ArgumentException">A tool needs approval and the shell has no <see cref="ShellOptions.EffectApprover"/>.</exception>
     public static Task<McpMount> MountMcpAsync(this Shell shell, string program, string command, IEnumerable<string>? arguments = null, McpMountOptions? options = null, CancellationToken cancellationToken = default)
         => OffContext.Run(() => StartAndMountAsync(shell, program, command, arguments, options, cancellationToken));
 
@@ -116,7 +130,10 @@ public static class McpExtensions
     {
         var tools = (await client.ListToolsAsync(cancellationToken: ct).ConfigureAwait(false))
             .Where(t => options?.Include?.Invoke(t.Name) ?? true)
-            .Select(t => new ToolSpec(t.Name, t.Description, t.JsonSchema)).ToList();
+            .Select(t => new ToolSpec(t.Name, t.Description, t.JsonSchema)
+            {
+                RequiresApproval = options?.RequiresApproval?.Invoke(t.Name) ?? t.ProtocolTool.Annotations?.DestructiveHint == true,
+            }).ToList();
         var description = options?.Description ?? client.ServerInfo?.Description ?? client.ServerInfo?.Title ?? $"{client.ServerInfo?.Name ?? program} tools";
 
         shell.RegisterTools(program, tools, async (tool, args, token) =>

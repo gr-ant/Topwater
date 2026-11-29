@@ -4,6 +4,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -108,6 +109,31 @@ public sealed class ShellOptions
     /// <see langword="null"/> (the default), the details are dropped.
     /// </remarks>
     public Action<Exception>? OnHostError { get => this._onHostError; init => this._onHostError = value; }
+
+    /// <summary>
+    /// Gets the approver asked before each effect that needs approval: a request under <see cref="WebPolicy.ApprovalMethods"/>
+    /// or <see cref="ApiEndpoint.ApprovalMethods"/>, or a call to a tool with <see cref="ToolSpec.RequiresApproval"/>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The call waits for the answer, holding the shell, and nothing is sent before a yes. A no is final for the rest of the
+    /// call: the same effect is refused again without asking. See docs/web.md.
+    /// </para>
+    /// <para>
+    /// When this is <see langword="null"/> (the default), setting an approval list fails with an <see cref="ArgumentException"/>.
+    /// </para>
+    /// </remarks>
+    [Experimental("TW005")]
+    public EffectApprover? EffectApprover { get; init; }
+
+    /// <summary>
+    /// Gets the longest time the approver may take for one effect; past it, the answer is no. The default is 5 minutes.
+    /// </summary>
+    /// <remarks>
+    /// The call's own limit (<see cref="MaxCallDuration"/>) is paused during the wait and goes on afterwards with the time
+    /// that was left.
+    /// </remarks>
+    public TimeSpan MaxApprovalWait { get; init; } = TimeSpan.FromMinutes(5);
 
     private Action<Exception>? _onHostError;
 

@@ -71,6 +71,13 @@ How arguments map:
   passed as JSON when it parses as JSON and as text otherwise.
 - A tool error goes to stderr with exit code 1, so `||` and `set -e` work as usual.
 
+A tool the server marks `destructiveHint: true` waits for `ShellOptions.EffectApprover` on every call (C#,
+experimental `TW005`; see [Approving writes](web.md#approving-writes)). The approver sees the program, the tool's name
+and its arguments as JSON; a no exits 1 with `program tool: this call was refused (reason). The decision is final: do
+not retry it or work around it.` and the server is not called. Mounting such a tool in a shell without an approver
+throws `ArgumentException`; `McpMountOptions.RequiresApproval` decides per tool name instead (return `false` to mount
+without approvals). `ToolSpec.RequiresApproval` does the same for `RegisterTools`.
+
 `McpMountOptions.Include` hides tools by name, and `Description` sets the text shown in `help`. The calls are
 real and reach the server, so expose only what you would let the agent do. Tools only: resources and prompts
 are not mounted, images come back as a placeholder, resource links as their URI, and the tool list is read once
@@ -163,6 +170,12 @@ What this guarantees, even if the agent is hostile (for example after a prompt i
 - **The agent cannot override it.** It may set only `Accept`, `Accept-Language`, `Content-Type`, `If-Match` and
   `If-None-Match`, so not `Authorization`, `Cookie`, `Host`, `Proxy-*` or your credential header. Header and query
   values cannot add lines, parameters or fragments. The default handler keeps no cookies between calls.
+- **Writes can wait for a person.** A method in `ApprovalMethods` (C#, experimental `TW005`) is allowed only after
+  `ShellOptions.EffectApprover` says yes to that request, which it sees with the full URL, a preview and digest of the
+  body, and the command line, never the credential (`Auth` is called after the yes). A no exits 2 with `api: POST
+  crm /contacts was refused (reason). The decision is final: do not retry it or work around it.`, and the same request
+  is refused for the rest of the call without asking. A list without an approver is refused at registration. See
+  [Approving writes](web.md#approving-writes).
 - **Only the methods you list.** GET by default. Base URLs must be `https://`; `AllowHttp = true` permits
   `http://` (local test servers), and then the credential travels in clear.
 

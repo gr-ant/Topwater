@@ -3,6 +3,7 @@
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
@@ -38,6 +39,22 @@ public sealed class WebPolicy
     /// Gets the HTTP methods the agent may use. GET also allows HEAD.
     /// </summary>
     public IReadOnlyList<string> Methods { get; init; } = ["GET"];
+    /// <summary>
+    /// Gets the HTTP methods the agent may use only after <see cref="ShellOptions.EffectApprover"/> approves each request.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A method listed here is allowed even when <see cref="Methods"/> leaves it out; GET here also covers HEAD. The request waits
+    /// at the moment it would be sent, after every other check, and goes out only on a yes. Each redirect is a new request, so a
+    /// redirect to another URL asks again. One yes covers <c>curl --retry</c> of the same request within one command, and a no
+    /// refuses the same request for the rest of the call. See docs/web.md.
+    /// </para>
+    /// <para>
+    /// The list is empty by default. A shell refuses a policy with a list but no approver.
+    /// </para>
+    /// </remarks>
+    [Experimental("TW005")]
+    public IReadOnlyList<string> ApprovalMethods { get; init; } = [];
     /// <summary>
     /// Gets a value indicating whether plain <c>http://</c> is permitted as well as <c>https://</c>.
     /// </summary>
@@ -107,7 +124,8 @@ public sealed record WebExchange(string Method, string Url, int Status, string R
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The value is one of <c>resolve</c>, <c>blocked</c>, <c>connect</c>, <c>timeout</c>, <c>tls</c> or <c>recv</c>; <c>partial</c>
+    /// The value is one of <c>resolve</c>, <c>blocked</c>, <c>connect</c>, <c>timeout</c>, <c>tls</c> or <c>recv</c>; <c>refused</c>
+    /// (the approver said no, and <see cref="Reason"/> holds its reason; nothing was sent); <c>partial</c>
     /// (the body ended before its Content-Length or last chunk); <c>reset</c> (the connection was reset during the body);
     /// <c>weird</c> (an unreadable status line or header); or <c>empty</c> (the connection closed before any response).
     /// </para>
@@ -492,12 +510,18 @@ internal sealed class WebSession
     private readonly HttpClient _client;
     private readonly List<(bool Wild, string Name, int? Port)> _domains = [];
     private readonly HashSet<string> _methods = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _approvalMethods = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Func<string>> _credentials = new(StringComparer.Ordinal);
     private readonly List<WebExchange> _log = [];
     private readonly IReadOnlyList<WebExchange>? _replay;
     private int _replayAt, _total, _thisCall;
 
     public WebPolicy Policy { get; }
+    /// <summary>
+    /// Gets or sets the shell's approvals, which requests under <see cref="WebPolicy.ApprovalMethods"/> ask. Without them such a
+    /// request is refused.
+    /// </summary>
+    public EffectGate? Effects { get; set; }
     /// <summary>
     /// Gets a value indicating whether the session serves a recording's responses instead of the network.
     /// </summary>
@@ -523,24 +547,29 @@ internal sealed class WebSession
 
             this._domains.Add((wild, wild ? "." + bare : bare, port));
         }
-        foreach (var m in policy.Methods)
+        foreach (var (list, set, name) in new[] { (policy.Methods, this._methods, "Methods"), (policy.ApprovalMethods, this._approvalMethods, "ApprovalMethods") })
         {
-            if (m is null)
+            foreach (var m in list)
             {
-                throw new ArgumentException("Methods holds a null", nameof(policy));
+                if (m is null)
+                {
+                    throw new ArgumentException($"{name} holds a null", nameof(policy));
+                }
+
+                if (m.Length == 0 || !m.All(char.IsAsciiLetter))
+                {
+                    throw new ArgumentException($"{m}: not an HTTP method", nameof(policy));
+                }
+
+                set.Add(m.ToUpperInvariant());
             }
 
-            if (m.Length == 0 || !m.All(char.IsAsciiLetter))
+            if (set.Contains("GET"))
             {
-                throw new ArgumentException($"{m}: not an HTTP method", nameof(policy));
+                set.Add("HEAD");
             }
+        }
 
-            this._methods.Add(m.ToUpperInvariant());
-        }
-        if (this._methods.Contains("GET"))
-        {
-            this._methods.Add("HEAD");
-        }
 
         foreach (var (key, auth) in policy.Credentials)
         {
@@ -647,18 +676,26 @@ internal sealed class WebSession
             throw new WebFailure(WebError.Protocol, "http") { Blocked = this.Policy.ExplainBlocked ? Reason("reasonHttps") : null };
         }
 
-        if (!this._methods.Contains(method))
+        if (!this._methods.Contains(method) && !this._approvalMethods.Contains(method))
         {
             throw new WebFailure(WebError.Policy, blocked: Reason("reasonMethod", ("method", method)));
         }
     }
+
+    private static WebFailure Refusal(string method, WebUrl url, string? reason) =>
+        new(WebError.Policy, blocked: Reason("reasonRefused", ("request", $"{method} {url}"), ("why", EffectGate.Why(reason))));
 
     /// <summary>
     /// Checks the URL against the policy, then sends one request without following redirects. The policy's credential
     /// for the host is added unless <paramref name="withCredential"/> is <see langword="false"/>. Throws
     /// <see cref="WebFailure"/>.
     /// </summary>
-    public async Task<WebResponse> SendAsync(WebUrl url, string method, List<KeyValuePair<string, string>> headers, byte[]? body, TimeSpan timeout, CancellationToken ct, bool withCredential = true)
+    /// <remarks>
+    /// A method under <see cref="WebPolicy.ApprovalMethods"/> waits here for <see cref="Effects"/>, after every check and before the
+    /// credential is fetched. <paramref name="scope"/> names the command that asks and holds what it already had approved.
+    /// </remarks>
+    public async Task<WebResponse> SendAsync(WebUrl url, string method, List<KeyValuePair<string, string>> headers, byte[]? body, TimeSpan timeout, CancellationToken ct, bool withCredential = true,
+        EffectScope? scope = null)
     {
         this.Check(url, method);
         if (body is { Length: > MaxRequestBytes })
@@ -670,6 +707,18 @@ internal sealed class WebSession
             || headers.Sum(h => h.Key.Length + h.Value.Length + 4) > 16 * 1024)
         {
             throw new WebFailure(WebError.BadHeader);
+        }
+
+        EffectRequest? effect = null;
+        string key = "";
+        if (this._approvalMethods.Contains(method))
+        {
+            effect = EffectGate.Request(EffectKind.Web, scope?.Program ?? "web", method, url.ToString(), body, scope?.Context);
+            key = EffectGate.Key(effect);
+            if (this.Effects is { } gate && gate.WasRefused(key, out var earlier))
+            {
+                throw Refusal(method, url, earlier); // Not asked, not counted and not recorded: the same answer as before.
+            }
         }
 
         lock (this._log)
@@ -685,6 +734,28 @@ internal sealed class WebSession
             }
 
             this._thisCall++; this._total++;
+        }
+
+        if (effect != null && scope?.Approved.Contains(key) != true)
+        {
+            // A replay never asks: it gives the recorded refusal, or goes on to the recorded response of an approved request.
+            var decision = this._replay != null ? this.RecordedRefusal(method, url.ToString()) is { } recorded ? new EffectDecision(false, recorded) : new EffectDecision(true)
+                : this.Effects is { } gate ? await gate.AskAsync(effect, ct).ConfigureAwait(false) : new EffectDecision(false);
+            if (!decision.Approved)
+            {
+                this.Effects?.Refuse(key, decision.Reason);
+                if (this._replay == null)
+                {
+                    lock (this._log)
+                    {
+                        this._log.Add(new(method, url.ToString(), 0, decision.Reason ?? "", [], []) { Error = "refused" });
+                    }
+                }
+
+                throw Refusal(method, url, decision.Reason);
+            }
+
+            scope?.Approved.Add(key);
         }
 
         var sent = headers.Where(h => !s_droppedHeaders.Contains(h.Key) && !h.Key.StartsWith("Proxy-", StringComparison.OrdinalIgnoreCase)).ToList();
@@ -752,6 +823,24 @@ internal sealed class WebSession
 
         bool truncated = exchange.Body.Length > this.Policy.MaxResponseBytes;
         return new(url, method, exchange.Status, exchange.Reason, [.. exchange.Headers], truncated ? exchange.Body[..(int)this.Policy.MaxResponseBytes] : exchange.Body, truncated) { Error = exchange.Error };
+    }
+
+    /// <summary>
+    /// Takes the next recorded exchange when it is a refusal of this request, and returns its reason ("" for none); otherwise
+    /// returns <see langword="null"/> and takes nothing.
+    /// </summary>
+    private string? RecordedRefusal(string method, string url)
+    {
+        lock (this._log)
+        {
+            if (this._replayAt < this._replay!.Count && this._replay[this._replayAt] is { Error: "refused" } next && next.Method == method && next.Url == url)
+            {
+                this._replayAt++;
+                return next.Reason;
+            }
+        }
+
+        return null;
     }
 
     private WebExchange NextRecorded(string method, string url)
@@ -982,7 +1071,7 @@ internal sealed class WebSession
     /// Throws <see cref="WebFailure"/>.
     /// </summary>
     public async Task<(WebResponse Response, int Redirects)> FetchAsync(WebUrl url, string method, string? forcedMethod, List<KeyValuePair<string, string>> headers, byte[]? body,
-        bool follow, int maxRedirects, TimeSpan timeout, Action<WebResponse>? onHop, CancellationToken ct, bool credential = true, bool credentialToOriginOnly = false)
+        bool follow, int maxRedirects, TimeSpan timeout, Action<WebResponse>? onHop, CancellationToken ct, bool credential = true, bool credentialToOriginOnly = false, EffectScope? scope = null)
     {
         int limit = maxRedirects < 0 ? this.Policy.MaxRedirects : Math.Min(maxRedirects, this.Policy.MaxRedirects);
         var origin = (url.Scheme, url.Host, url.Port);
@@ -992,7 +1081,7 @@ internal sealed class WebSession
             var hopHeaders = (url.Scheme, url.Host, url.Port) == origin ? headers
                 : headers.Where(h => !h.Key.Equals("Authorization", StringComparison.OrdinalIgnoreCase) && !h.Key.Equals("Cookie", StringComparison.OrdinalIgnoreCase)).ToList();
             bool hopCredential = credential && (!credentialToOriginOnly || (url.Scheme, url.Host, url.Port) == origin);
-            var response = await this.SendAsync(url, forcedMethod ?? method, hopHeaders, body, timeout, ct, hopCredential).ConfigureAwait(false);
+            var response = await this.SendAsync(url, forcedMethod ?? method, hopHeaders, body, timeout, ct, hopCredential, scope).ConfigureAwait(false);
             onHop?.Invoke(response);
             if (!follow || response.Error != null || response.Status is not (301 or 302 or 303 or 307 or 308) || response.Header("Location") is not { Length: > 0 } location)
             {

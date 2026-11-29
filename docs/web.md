@@ -39,6 +39,7 @@ shell.allowWeb({ domains: ['api.github.com', '*.wikipedia.org'], credentials: { 
 |---|---|---|
 | `Domains` | none | host names, exact or `*.name`, on port 443 (80 for http); `name:port` allows that port instead |
 | `Methods` | `GET` | |
+| `ApprovalMethods` (C#, experimental) | none | methods that wait for your approver on every request; see [Approving writes](#approving-writes) |
 | `AllowHttp` | false | https only unless set |
 | `MaxResponseBytes` | 10,000,000 | read as it streams; the command stops there (`curl` exit 63) |
 | `MaxRequestsPerCall`, `MaxRequests` | 20, 500 | per tool call and per shell; every redirect counts |
@@ -95,6 +96,48 @@ A host outside the policy says so: `curl: (6) Blocked by the web policy: evil.ex
 reporting a broken site. An IP address or a port that is not listed gets exit 7 the same way. A shell with no policy is
 an offline machine: `curl: (6) Could not resolve host`. With `ExplainBlocked = false` a policy's refusals look like that
 too. A method the policy does not allow, or a reached request limit, always says so (exit 1).
+
+## Approving writes
+
+C# only, experimental (`TW005`). A method in `ApprovalMethods` is allowed, but each request with it waits for your
+approver at the moment it would be sent, after every other check. The agent's call waits with it, and the request goes
+out only on a yes:
+
+```csharp
+var shell = new Shell(new ShellOptions
+{
+    EffectApprover = async (request, ct) =>
+        await AskTheUserAsync($"{request.Program}: {request.Method} {request.Target}\n{request.BodyPreview}", ct)
+            ? new EffectDecision(true)
+            : new EffectDecision(false, "the user said no"),
+});
+shell.AllowWeb(new WebPolicy { Domains = ["api.example.com"], ApprovalMethods = ["POST", "PATCH"] });
+```
+
+- **What you see is what is sent.** The `EffectRequest` holds the program (`curl` or `wget`), the method, the full URL,
+  the start of the body (UTF-8, control and formatting characters escaped, at most 4096 characters), the SHA-256 of the
+  whole body and the command line. It never holds the policy's credential, which is added after the yes.
+- **Fails closed.** A policy with `ApprovalMethods` and no `EffectApprover` is refused by `AllowWeb`. An approver that
+  throws, returns `null` or runs past `ShellOptions.MaxApprovalWait` (5 minutes) refuses. If your cancellation token
+  ends the wait, the call is cancelled.
+- **A no is a policy refusal and final for the call:** `curl: (1) Blocked by the web policy: POST https://... was
+  refused (the user said no). The decision is final: do not retry it or work around it`, the exit code of a method the
+  policy does not allow. The same request (method, URL and body) is refused again for the rest of the call without
+  asking, so a loop cannot flood the user; a new call asks again.
+- **Redirects ask again.** Each hop is a request: a 307 or 308 to another URL asks for that URL. A 303 that turns the
+  request into a GET asks only if GET is on the list. One yes covers `curl --retry` of the same request within one
+  command.
+- **The call's time limit stops during the wait.** `MaxCallDuration` is paused while the approver runs and goes on
+  afterwards with the time that was left. The shell stays busy (other calls on it wait), and a `timeout` command around
+  `curl` still counts the wait.
+- **Recordings keep the decisions.** A refused request is recorded with its reason and replays as the same refusal; an
+  approved one replays its response. A replay never calls the approver.
+
+The same approver answers for [`RegisterApi`](programs.md#authenticated-api-calls) endpoints with `ApprovalMethods` and
+for [tools that require approval](programs.md#mcp-servers), such as an MCP server's destructive tools. A host that
+already answers Microsoft.Extensions.AI approval requests can pass `toolApprover.AsEffectApprover()` (`Topwater.AI`,
+see [integrations](integrations.md#microsoftextensionsai)). Approvals check each request, not where its data came
+from: the agent can still send what it read to an approved request, so read what you approve.
 
 ## What it guarantees
 

@@ -186,6 +186,20 @@ The other direction works too: `shell.RegisterTools("crm", functions, approver)`
 as commands it discovers with `crm --help`, with approval for an `ApprovalRequiredAIFunction`. See
 [Microsoft.Extensions.AI functions](programs.md#microsoftextensionsai-functions-net).
 
+The same approver can answer the shell's effect approvals (experimental, `TW005`): `curl` writes under
+`WebPolicy.ApprovalMethods`, `RegisterApi` endpoints with `ApprovalMethods`, and destructive MCP tools.
+`approver.AsEffectApprover()` turns each into a `ToolApprovalRequestContent` named after the program (or the tool) whose
+arguments are `kind`, `program`, `method`, `target`, `bodyPreview`, `bodyDigest` and `commandLine`:
+
+```csharp
+var shell = new Shell(new ShellOptions { EffectApprover = approver.AsEffectApprover() });
+```
+
+The approver is awaited inside the running bash call, so it has to answer there (a console prompt, a desktop dialog, a
+card your host awaits). Microsoft.Extensions.AI's own approval flow, which returns the request to the caller and takes
+the answer in the next request, cannot pause a call that is already running; a bridge to it is not built yet. See
+[Approving writes](web.md#approving-writes).
+
 ### Semantic Kernel
 
 Semantic Kernel (1.4x and later) wraps any `AIFunction` as a kernel function, so the same function is a plugin with no

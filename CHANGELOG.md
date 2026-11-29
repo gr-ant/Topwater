@@ -5,6 +5,23 @@ Topwater is in preview: APIs and file formats may change between previews. The p
 
 ## Unreleased
 
+### Effect approvals (.NET, experimental)
+
+- **Writes can wait for a person** (`TW005`, decision 052). `ShellOptions.EffectApprover` is asked before each request
+  with a method in `WebPolicy.ApprovalMethods` (`curl`, `wget`) or `ApiEndpoint.ApprovalMethods` (`RegisterApi`), and
+  before each call to a tool with `ToolSpec.RequiresApproval`. The call waits at the effect with its time limit paused
+  (`ShellOptions.MaxApprovalWait`, 5 minutes by default), and the approver sees an `EffectRequest`: the program, the
+  method, the full URL or tool name, an escaped preview and SHA-256 of the body, and the command line, never a
+  credential the host adds. Nothing is sent before a yes; a no, a throwing or late approver, is a real refusal that
+  tells the model the decision is final, and the same request is refused for the rest of the call without asking. A
+  redirect to another URL asks again. Recordings store refusals (`error: "refused"`), and a replay never asks. See
+  [docs/web.md](docs/web.md#approving-writes).
+- **MCP mounts ask before destructive tools.** A tool marked `destructiveHint: true` now requires approval, so
+  mounting one in a shell without an approver throws `ArgumentException`; set `McpMountOptions.RequiresApproval` (for
+  example `_ => false`) to decide per tool instead.
+- `Topwater.AI`: `ToolApprover.AsEffectApprover()` answers effect approvals with a Microsoft.Extensions.AI approver
+  that replies in process. The bridge to Agent Framework's request/response approvals and MCP elicitation is not built.
+
 ### Security (.NET)
 
 - **Browser: another site's page can't send the policy's credential.** A credential went with any request whose frame

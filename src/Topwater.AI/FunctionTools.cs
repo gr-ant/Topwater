@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -77,6 +78,36 @@ public static partial class AIExtensions
 
         var specs = byName.Values.Select(f => new ToolSpec(f.Name, f.Description, f.JsonSchema));
         return shell.RegisterTools(program, specs, (name, args, token) => InvokeAsync(program, byName[name], needApproval.Contains(name) ? approver : null, args, token), description);
+    }
+
+    /// <summary>
+    /// Adapts <paramref name="approver"/> to answer the shell's effect approvals (<see cref="ShellOptions.EffectApprover"/>), for
+    /// hosts that already answer Microsoft.Extensions.AI approval requests in process.
+    /// </summary>
+    /// <remarks>
+    /// Each effect becomes a <see cref="ToolApprovalRequestContent"/> whose <see cref="FunctionCallContent"/> is named after the
+    /// tool (for a tool call) or the program (for a web or API request), with the arguments <c>kind</c>, <c>program</c>,
+    /// <c>method</c>, <c>target</c>, <c>bodyPreview</c>, <c>bodyDigest</c> and <c>commandLine</c>. The response's
+    /// <c>Approved</c> and <c>Reason</c> become the decision. The approver is awaited inside the running bash call, so it must
+    /// answer without ending the chat turn.
+    /// </remarks>
+    /// <param name="approver">The approver to ask.</param>
+    /// <returns>An effect approver that asks <paramref name="approver"/>.</returns>
+    [Experimental("TW005")]
+    public static EffectApprover AsEffectApprover(this ToolApprover approver)
+    {
+        ArgumentNullException.ThrowIfNull(approver);
+        return async (request, cancellationToken) =>
+        {
+            var arguments = new Dictionary<string, object?>
+            {
+                ["kind"] = request.Kind.ToString(), ["program"] = request.Program, ["method"] = request.Method, ["target"] = request.Target,
+                ["bodyPreview"] = request.BodyPreview, ["bodyDigest"] = request.BodyDigest, ["commandLine"] = request.CommandLine,
+            };
+            var call = new FunctionCallContent("call_" + Guid.NewGuid().ToString("N"), request.Kind == EffectKind.Tool ? request.Target : request.Program, arguments);
+            var response = await approver(new ToolApprovalRequestContent(Guid.NewGuid().ToString("N"), call), cancellationToken).ConfigureAwait(false);
+            return new EffectDecision(response is { Approved: true }, response?.Reason);
+        };
     }
 
     private static async Task<ToolResult> InvokeAsync(string program, AIFunction function, ToolApprover? approver, JsonObject args, CancellationToken token)

@@ -28,6 +28,7 @@
     { "name": "snapshot", "cs": "ShellSnapshot.cs", "py": "snapshot.py", "ts": "snapshot.ts" },
     { "name": "recording", "cs": "Recording.cs", "py": "recording.py", "ts": "recording.ts" },
     { "name": "webaccess", "cs": "WebAccess.cs", "py": "webaccess.py", "ts": "web.ts" },
+    { "name": "approvals", "cs": "Approvals.cs", "py": null, "ts": null, "note": "C# only: effect approvals (decision 052, I-1)" },
     { "name": "mounts", "cs": "Mounts.cs", "py": "mounts.py", "ts": "mounts.ts", "sections": ["sources", "changes", "mounts"] },
     { "name": "connectors.common", "cs": "Connectors/ConnectorCommon.cs", "py": null, "ts": null, "note": "C# only: the connectors are C#-first (docs/connectors/README.md)" },
     { "name": "connectors.graph", "cs": "Connectors/GraphSource.cs", "py": null, "ts": null, "note": "C# only: Microsoft Graph (docs/connectors/graph-design.md)" },

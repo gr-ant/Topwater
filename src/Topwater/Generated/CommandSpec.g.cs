@@ -182,6 +182,7 @@ internal static partial class CommandSpec
             ["reasonSessionLimit"] = "the limit of {limit} requests for this session was reached",
             ["reasonNoCredential"] = "the credentials for {host} are not available",
             ["reasonBadCredential"] = "the credentials for {host} are not a valid header value",
+            ["reasonRefused"] = "{request} was refused{why}. The decision is final: do not retry it or work around it",
         }),
         ["cut"] = new("cut", "Select fields or characters from lines", null, "cut (GNU coreutils) 9.4", true, false, true, "cut", 1, "Try 'cut --help' for more information.\n", ("nsz", "bcdf\u0002", "bytes=b,characters=c,delimiter=d,fields=f,output-delimiter=\u0002,only-delimited=s,complement=z"), new Dictionary<string, string>
         {

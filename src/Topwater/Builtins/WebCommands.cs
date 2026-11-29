@@ -383,6 +383,7 @@ internal static partial class Builtins
             int code = 0, redirects = 0;
             WebResponse? last = null;
             Dictionary<string, string> vars = [];
+            var approvals = new EffectScope("curl", ctx); // One yes covers --retry of the same request.
             for (long tries = 0; ; tries++)
             {
                 var buffer = new MemoryStream();
@@ -454,7 +455,7 @@ internal static partial class Builtins
                             throw new WebFailure(WebError.Protocol, next);
                         }
                     }
-                    (last, redirects) = await web.FetchAsync(url, method, forced, sent, body, follow, maxRedirs, timeout, OnHop, ctx.CancellationToken).ConfigureAwait(false);
+                    (last, redirects) = await web.FetchAsync(url, method, forced, sent, body, follow, maxRedirs, timeout, OnHop, ctx.CancellationToken, scope: approvals).ConfigureAwait(false);
                     var data = last.Body;
                     if (compressed && !last.Truncated && last.Header("Content-Encoding")?.Trim().ToLowerInvariant() is "gzip" or "x-gzip" or "deflate" && data.Length > 0)
                     {
@@ -891,7 +892,7 @@ internal static partial class Builtins
             }
             try
             {
-                var (r, _) = await web.FetchAsync(url, spider ? "HEAD" : body != null ? "POST" : "GET", null, [.. headers], body, true, maxRedirect, timeout, OnHop, ctx.CancellationToken).ConfigureAwait(false);
+                var (r, _) = await web.FetchAsync(url, spider ? "HEAD" : body != null ? "POST" : "GET", null, [.. headers], body, true, maxRedirect, timeout, OnHop, ctx.CancellationToken, scope: new EffectScope("wget", ctx)).ConfigureAwait(false);
                 if (r.Status >= 400)
                 {
                     if (brief)
