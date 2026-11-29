@@ -260,6 +260,26 @@ definitions are read on demand with `--help` rather than sent to the model up fr
 never by host, and the model never sees the credential (`api get jira /issue/PROJ-123 | jq .fields.status`).
 [Your programs](docs/programs.md) has the details.
 
+## Services through Mirage
+
+In .NET, `MirageSource` (experimental, `TW009`) mounts a [Mirage](https://github.com/strukto-ai/mirage) server that you
+run, so each service it connects appears as an ordinary folder (`/mnt/notion`, `/mnt/slack`) that the agent reads
+with `ls`, `cat`, `grep` and `jq`, under Topwater's approvals, labels and audit trail. Topwater supports Mirage 0.1.0,
+which offers:
+
+| Kind | Services |
+|---|---|
+| Files and documents | Google Drive, Google Docs, Google Sheets, Google Slides, Dropbox, Box, Notion, Airtable, OneDrive, SharePoint |
+| Work and messages | Slack, Discord, Gmail, Email, Google Calendar, GitHub, Linear, Trello |
+| Object storage | Amazon S3, Google Cloud Storage, Cloudflare R2, Backblaze B2, Wasabi, MinIO, Ceph, SeaweedFS, DigitalOcean Spaces, Scaleway, OCI Object Storage, Alibaba OSS, Tencent COS, QingStor, Supabase Storage, Databricks Volumes, Nextcloud, SSH |
+| Databases | Postgres, SQL databases, MongoDB, GridFS, Redis, TiDB Cloud |
+| AI and ML | Hugging Face (buckets, datasets, models, spaces), Chroma, Qdrant, LanceDB, Mem0, Langfuse, Weights & Biases, Dify, Jaeger |
+
+The list is Mirage's, not a promise: Topwater's tests run against Mirage's memory and disk stores only, and each
+service behaves as Mirage implements it. For OneDrive, SharePoint and the rest of Microsoft 365, the native
+[Graph connector](docs/connectors/graph.md) needs no Mirage server. Setup, version pinning and limits:
+[docs/connectors/mirage.md](docs/connectors/mirage.md). Topwater is not affiliated with Strukto AI.
+
 ## Save, move and replay
 
 | | .NET | Python | TypeScript |
@@ -428,7 +448,7 @@ Other virtual shells and filesystems for agents, each worth a look:
 | [bashkit](https://github.com/everruns/bashkit) | A virtual bash and filesystem in Rust, with Python, JavaScript and WebAssembly bindings and experimental git, Python and SQLite | A separate native implementation per language, .NET among them, instead of one core with bindings |
 | [gbash](https://github.com/ewhauser/gbash) | A sandbox-only bash-like runtime in Go, with a virtual filesystem, allowlisted `curl`, host directory mounts (a read-only overlay or read-write) and a WebAssembly build | For .NET, Python and TypeScript; `git`; mounts that can take changes for review |
 | [AgentFS](https://github.com/tursodatabase/agentfs) (Turso) | A filesystem for agents kept in one SQLite file, with SDKs, a FUSE/NFS mount and an integration for just-bash | A whole machine (shell, programs, git) rather than storage; its state is a `.topwater` file |
-| [Mirage](https://github.com/strukto-ai/mirage) (strukto.ai) | A virtual terminal that mounts about 60 services (S3, Google Drive, Slack, databases, ...) as one filesystem, with virtual CLIs, profiles and a policy engine; it publishes the [AgentVFS](https://agentvfs.org) interface | No built-in services beyond a host folder; you write a small source class |
+| [Mirage](https://github.com/strukto-ai/mirage) (strukto.ai) | A virtual terminal that mounts about 60 services (S3, Google Drive, Slack, databases, ...) as one filesystem, with virtual CLIs, profiles and a policy engine; it publishes the [AgentVFS](https://agentvfs.org) interface | A full shell with git, in .NET as well; Microsoft 365 through its own Graph connector, and Mirage's services through a [Mirage mount](#services-through-mirage) |
 
 What sets Topwater apart: three native implementations held to one corpus recorded from real bash,
 git in its real on-disk format, staged mounts whose changes come back as a change set, and recordings that replay
