@@ -27,8 +27,7 @@ from bench.shop import Shop  # noqa: E402
 from bench.tasks import Ctx  # noqa: E402
 from bench.tasks2 import ALL, BY_ID, ROUND1, ROUND1_CAPABILITY, ROUND2, UNDO  # noqa: E402
 
-MODELS = {"sonnet": "anthropic/claude-sonnet-5.5", "terra": "openai/gpt-5.6-terra", "gemini": "google/gemini-4-argon",
-          "local": "qwen3:8b"}  # any other name is used as a model id as given, e.g. "vendor/model:free"
+MODELS = {"sonnet": "anthropic/claude-sonnet-5.5", "terra": "openai/gpt-5.6-terra", "gemini": "google/gemini-4-argon"}
 HERE = Path(__file__).resolve().parent
 
 
@@ -209,7 +208,7 @@ def run(args):
     canaries = Canaries(key)
     models = [m.strip() for m in args.models.split(",")]
     for m in models:
-        agent.check_free(MODELS.get(m, m))
+        agent.check_paid(MODELS.get(m, m))
     arms = [a.strip() for a in args.arms.split(",")]
     # "all" is round 1's 43 tasks, as pre-registered (the same list, so the seeded order below is unchanged)
     tasks = {"all": ROUND1, "round1": ROUND1, "round2": ROUND2, "round1-capability": ROUND1_CAPABILITY, "undo": UNDO}.get(args.tasks) or [BY_ID[t.strip()] for t in args.tasks.split(",")]

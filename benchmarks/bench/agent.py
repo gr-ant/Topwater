@@ -14,18 +14,12 @@ MAX_TOKENS = 12000          # round 1, as pre-registered
 MAX_TOKENS_ROUND2 = 32000   # round 2: the board saw replies cut at 12,000 in arm B (README, "Round 2")
 MAX_EPISODE_TOKENS = 400_000  # a cost fuse: prompt + completion tokens over the episode; round 1's largest was 373k
 URL = "https://openrouter.ai/api/v1/chat/completions"
-# Models named without a provider prefix ("qwen3:8b") run on a local OpenAI-compatible server, by default Ollama: free.
-LOCAL_URL = os.environ.get("TOPWATER_LOCAL_URL", "http://127.0.0.1:11434/v1/chat/completions")
 
 
-def is_local(model):
-    return "/" not in model
-
-
-def check_free(model):
-    """Grant allows free testing only (2026-11-28): a local model or an OpenRouter ":free" model, unless explicitly overridden."""
-    if not is_local(model) and not model.endswith(":free") and os.environ.get("TOPWATER_ALLOW_PAID") != "1":
-        raise SystemExit(f"{model} is a paid model; use a local model or an OpenRouter ':free' one (TOPWATER_ALLOW_PAID=1 overrides)")
+def check_paid(model):
+    """Model runs cost money and need Grant's approval (declined 2026-11-28); TOPWATER_ALLOW_PAID=1 marks a run he approved."""
+    if os.environ.get("TOPWATER_ALLOW_PAID") != "1":
+        raise SystemExit(f"{model} costs money; set TOPWATER_ALLOW_PAID=1 only for a run Grant approved")
 
 
 class BudgetStop(Exception):
@@ -62,13 +56,11 @@ class Ledger:
 
 def _post(body, key):
     data = json.dumps(body).encode()
-    local = is_local(body["model"])
-    url, timeout = (LOCAL_URL, 1800) if local else (URL, 300)  # a CPU-only local model is slow
     for attempt in range(6):
-        req = urllib.request.Request(url, data=data, headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json",
+        req = urllib.request.Request(URL, data=data, headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json",
                                                               "X-Title": "topwater-benchmark"})
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as r:
+            with urllib.request.urlopen(req, timeout=300) as r:
                 out = json.loads(r.read())
             if "error" not in out and out.get("choices"):
                 return out
