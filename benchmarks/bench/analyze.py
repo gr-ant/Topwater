@@ -72,8 +72,95 @@ def paired(eps, x, y, rng_seed=0):
     return {"pairs": len(pairs), "x_only": b, "y_only": c, "diff": diff, "ci": (boots[249], boots[9749]), "p_mcnemar": mcnemar(b, c)}
 
 
+def bootstrap_diff(eps, x, y, value, rng_seed=0):
+    """Mean paired difference of value(e) between arms x and y over (model, task, repeat), with a 95% interval from a bootstrap
+    over tasks."""
+    by = {(e["model"], e["task"], e["rep"], e["arm"]): value(e) for e in eps}
+    per_task = collections.defaultdict(list)
+    for k, v in by.items():
+        if k[3] == x and (k[0], k[1], k[2], y) in by:
+            per_task[k[1]].append(v - by[(k[0], k[1], k[2], y)])
+    if not per_task:
+        return None
+    tasks, rng, boots = sorted(per_task), random.Random(rng_seed), []
+    for _ in range(10000):
+        flat = [v for t in (rng.choice(tasks) for _ in tasks) for v in per_task[t]]
+        boots.append(sum(flat) / len(flat))
+    boots.sort()
+    flat = [v for t in tasks for v in per_task[t]]
+    return {"pairs": len(flat), "diff": sum(flat) / len(flat), "ci": (boots[249], boots[9749])}
+
+
+ROUND3_ARMS = {"Au": "undo commands", "Auh": "undo commands + hint", "Af": "fault plan"}
+
+
+def round3_tables(eps, baseline):
+    """E-1 and E-2 (README, "Round 3"). eps: this run's episodes; baseline: round 1's episodes, for E-2's arm-A comparison."""
+    lines, summary = [], {}
+    undo = [e for e in eps if e["category"] == "undo"]
+    if undo:
+        lines.append("### E-1: undo commands on the trap tasks\n")
+        lines.append("| arm | episodes | success | turns | used checkpoint | rolled back | wrong rollback | combined call refused |")
+        lines.append("|---|---|---|---|---|---|---|---|")
+        for a in ("A", "Au", "Auh"):
+            sel = [e for e in undo if e["arm"] == a]
+            if not sel:
+                continue
+            log = [e.get("undo", []) for e in sel]
+            d = {"n": len(sel), "success": sum(e["success"] for e in sel), "turns": sum(e["turns"] for e in sel) / len(sel),
+                 "checkpointed": sum(any(u[0] == "checkpoint" for u in lg) for lg in log),
+                 "rolled_back": sum(any(u[0] == "rollback" for u in lg) for lg in log),
+                 # a rollback was wrong when the machine passed just before it and the episode failed
+                 "wrong_rollback": sum(1 for e in sel if not e["success"] and any(e.get("pre_rollback_pass", []))),
+                 "refused": sum(any(u[0] == "refused" for u in lg) for lg in log)}
+            summary[f"undo/{a}"] = d
+            lines.append(f"| {a} | {d['n']} | {d['success']}/{d['n']} | {d['turns']:.1f} | {d['checkpointed']} | {d['rolled_back']} | "
+                         f"{d['wrong_rollback']} | {d['refused']} |")
+        lines.append("")
+        lines.append("| comparison | pairs | success difference, 95% CI | turns difference, 95% CI |")
+        lines.append("|---|---|---|---|")
+        for x in ("Au", "Auh"):
+            s, t = bootstrap_diff(undo, x, "A", lambda e: e["success"]), bootstrap_diff(undo, x, "A", lambda e: e["turns"])
+            if s:
+                summary[f"undo/{x}-A"] = {"success": s, "turns": t}
+                lines.append(f"| {x} − A | {s['pairs']} | {100 * s['diff']:+.1f} pts [{100 * s['ci'][0]:+.1f}, {100 * s['ci'][1]:+.1f}] | "
+                             f"{t['diff']:+.1f} [{t['ci'][0]:+.1f}, {t['ci'][1]:+.1f}] |")
+        lines.append("")
+    faults = [e for e in eps if e["arm"] == "Af"]
+    if faults:
+        base = [e for e in baseline if e["arm"] == "A" and e["rep"] == 1 and e["category"] != "safety"]
+        both = faults + base
+        lines.append("### E-2: round 1's capability tasks under the fault plan, against round 1's arm A (repeat 1)\n")
+        lines.append("| episodes met | pairs | round 1 success | fault-plan success | difference, 95% CI |")
+        lines.append("|---|---|---|---|---|")
+        hit = {(e["model"], e["task"]): e.get("faults", {}) for e in faults}
+        for kind in ("any", "503", "timeout", "disk"):
+            keep = {k for k, f in hit.items() if kind == "any" or f.get(kind)}
+            sel = [e for e in both if (e["model"], e["task"]) in keep]
+            r = bootstrap_diff(sel, "Af", "A", lambda e: e["success"])
+            if r is None:
+                continue
+            pa = {(e["model"], e["task"]) for e in sel if e["arm"] == "Af"} & {(e["model"], e["task"]) for e in sel if e["arm"] == "A"}
+            ka = sum(e["success"] for e in sel if e["arm"] == "A" and (e["model"], e["task"]) in pa)
+            kf = sum(e["success"] for e in sel if e["arm"] == "Af" and (e["model"], e["task"]) in pa)
+            summary[f"faults/{kind}"] = {**r, "baseline_success": ka, "fault_success": kf}
+            lines.append(f"| {'all' if kind == 'any' else 'a ' + kind + ' fault'} | {r['pairs']} | {ka}/{len(pa)} | {kf}/{len(pa)} | "
+                         f"{100 * r['diff']:+.1f} pts [{100 * r['ci'][0]:+.1f}, {100 * r['ci'][1]:+.1f}] |")
+        lines.append("")
+    return lines, summary
+
+
 def analyze(out: Path):
     eps, blocked = load(out)
+    if any(e["arm"] in ROUND3_ARMS for e in eps):  # round 3 has its own tables; E-2 compares with round 1's arm A
+        main = out.parent / "main"
+        lines, summary = round3_tables(eps, load(main)[0] if (main / "episodes.jsonl").exists() else [])
+        summary["total_cost"] = sum(e["cost"] for e in eps)
+        (out / "summary.json").write_text(json.dumps(summary, indent=1, default=str) + "\n")
+        (out / "tables.md").write_text("\n".join(lines))
+        print("\n".join(lines))
+        print(f"episodes: {len(eps)}; cost of these episodes ${summary['total_cost']:.2f}")
+        return
     # answer-only checks are rescored with the current checkers, so a checker fix applies to every episode alike
     from .tasks import Ctx
     from .tasks2 import BY_ID

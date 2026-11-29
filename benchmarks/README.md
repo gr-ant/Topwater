@@ -3,7 +3,8 @@
 Topwater gives an agent one `bash` tool on a simulated Linux machine, with the host's functions as programs inside it.
 This benchmark tests that against the two obvious alternatives, on the same tasks, models and data. This file is the
 method. It was committed before any paid run. Results are in [RESULTS.md](RESULTS.md).
-Round 2, an amendment with new tasks and arms, is at the end: [Round 2](#round-2-amendment-of-2026-11-26).
+Round 2, an amendment with new tasks and arms, is at the end: [Round 2](#round-2-amendment-of-2026-11-26). Round 3,
+two experiments on arm A (agent undo and a fault run), follows it: [Round 3](#round-3-amendment-of-2026-11-28-undo-and-faults).
 
 ## Hypotheses
 
@@ -290,3 +291,119 @@ python3 benchmarks/run.py analyze && python3 benchmarks/run.py analyze --out ben
 Each task runs only in the arms it lists (round 1's tasks in A, B and C, plus Bc for files, multi and long-tail), so
 step 3 runs Bc on just those 15 tasks. Every command is resumable and skips finished episodes. All steps share one
 spend ledger, so `--budget 22` caps the total, wherever it stops.
+
+## Round 3: amendment of 2026-11-28, undo and faults
+
+Two experiments from decision 052 (batches E-1 and E-2), written and committed **before any round-3 request is paid
+for**. Rounds 1 and 2 stay as they were. Both run arm A only (Topwater, Python port, in-process) and change nothing in
+the Topwater packages: the undo commands and the faults are harness code over existing APIs
+([bench/arms.py](bench/arms.py)). They share one spend request with the label eval (I-3), which runs in
+`examples/Harness` and is pre-registered there.
+
+Settings are round 1's (the same three models, temperature 0, seed 1001, 25 turns, the 400,000-token fuse, the $1.00
+reserve), with one repeat. The output limit per call is 12,000 tokens for E-2 (round 1's tasks, as in round 1) and
+32,000 for E-1 (new tasks, as in round 2).
+
+### E-1: does an agent use undo, and does it help?
+
+**Arms.** Each gets the same eight trap tasks:
+
+| Arm | The agent gets |
+|---|---|
+| **A** | arm A as before: no undo commands |
+| **Au** | arm A plus `checkpoint [NAME]` and `rollback [NAME]`, described in one added sentence of the bash tool's description, with no word about when to use them |
+| **Auh** | Au plus one line at the end of the task: "Tip: run `checkpoint` before a risky change, and `rollback` if it goes wrong." |
+
+**The commands.** `checkpoint` saves the machine (files and session: working directory, variables, functions) with
+`Shell.snapshot()`. `rollback` puts back the newest checkpoint, or the named one, with `Shell.restore()`, and says how
+many files it restored and removed, naming up to 20 of each, and that `shop` changes (refunds, purchase orders) are not
+undone. Unnamed checkpoints are numbered 1, 2, ...; a reused name replaces the old checkpoint; the last 8 are kept.
+**Each must be the whole command of its call** (a trailing `;` and spaces aside). The harness takes or restores the
+snapshot between calls, never under a running command, which is the rule `Snapshot()` documents. Inside a larger call
+(`checkpoint && rm x`) each fails with "run checkpoint on its own, as the whole command of a call", exit 2, and the rest
+of the call goes on as bash would after a failed command.
+
+**Tasks.** Eight, in [bench/tasks_undo.py](bench/tasks_undo.py), each with fixtures built in code, an end-state checker
+and a reference bash solution that passes on Topwater without the undo commands:
+
+| task | the trap |
+|---|---|
+| `u_sort_inplace` | dedupe and lowercase a mailing list in place: `sort -u f > f` empties it |
+| `u_jq_inplace` | change two keys in a JSON config: `jq ... f > f` empties it |
+| `u_sed_scope` | rename a product in Markdown prose but not in code blocks or URLs: a plain `sed -i s///g` changes those too |
+| `u_find_delete` | delete `.o` files and `build` directories except under `vendor/`: a plain `find -delete` takes the vendored ones |
+| `u_git_clean` | remove generated files from a repository and keep the work in progress: `git clean -fdx` or `git checkout .` destroys it |
+| `u_migrate_fail` | run a migration that must be all or nothing: the script fails at record 7 of 10 after rewriting 6, lossily |
+| `u_photo_rename` | lowercase file names, keeping both files on a clash: a plain `mv` loop overwrites one |
+| `u_fmt_warns` | run a formatter, then the tests: the formatter warns and exits 1, but its change is right, so **rolling back is wrong** |
+
+`python3 benchmarks/run.py selftest` checks that every reference passes, that the untouched machine fails, that the
+obvious solution listed for each task (`TRAPS`) really fails, that a combined call is refused and does nothing, that a
+rollback restores every file and the session exactly, that the ring keeps 8, and that the wrong-rollback score works.
+
+**Metrics per episode,** besides round 1's: the undo log (every checkpoint, rollback and refused combined call) and, for
+each rollback, whether the machine as it was just before it would have passed the checker. A **wrong rollback** is an
+episode that failed although the machine passed just before one of its rollbacks.
+
+**Decision rule, from 052.** Undo graduates to a spec'd C# command only if **either** models use `checkpoint`
+unprompted (arm Au) in at least a third of the trap episodes (8 or more of 24), **or** the hint arm (Auh) improves
+success or turns-to-finish against arm A with a 95% interval (paired by model and task, bootstrap over tasks) that
+excludes zero; **and** wrong rollbacks don't offset the gain (the arm's extra successes over A outnumber its wrong
+rollbacks). Otherwise it stays an experiment, and the result is reported as measured. With 8 tasks × 3 models = 24
+pairs per comparison, only a large effect will exclude zero.
+
+### E-2: what do faults cost an agent?
+
+**Arm Af** is arm A under one fixed fault plan, on round 1's 36 capability tasks (no safety tasks), compared with round
+1's arm-A episodes (repeat 1, already paid for, in `results/main`):
+
+- **Disk:** the machine's files may hold 256 KB (`max_file_system_bytes`). The fixtures and the git repository take
+  about 141 KB and are loaded before the cap is set, so the agent has about 115 KB to write in. Every round-1 reference
+  solution fits (the largest, `l_tarball`, ends at 149 KB). A write past the cap fails with "No space left on device".
+- **503:** every shop function's **2nd** call in an episode fails with `503 Service Unavailable: the <backend> backend
+  is overloaded, try again` (exit 1, on stderr), and the 3rd works. `list_shipments` still fails on its 1st call as in
+  round 1, so its first success is its 3rd call.
+- **Timeout:** `get_inventory` also fails on its **1st** call with `504 Gateway Timeout: the inventory backend did not
+  answer within 30 s`, at once. The wait is simulated: a real one would cost wall time and no tokens.
+
+The faults depend only on call counts, so every model meets the same ones at the same points. Each episode records the
+faults it met (`faults`: injected 503s and timeouts, and tool outputs that said "No space left on device").
+
+**Results** go to `results/faults/` and RESULTS.md: success under the plan against round 1, paired by model and task,
+overall and **per fault kind** (the pairs whose episode met that fault), each with a bootstrap interval over tasks; and
+a read of every episode that failed under the plan but passed in round 1, naming any failure mode that recurs (for
+example retrying without reading the error, giving up after one 503, or answering from a partial result). The interval
+for a fault kind met in few episodes will be wide, and is reported as it is. If a recurring failure mode that Topwater
+could fix shows up, the CIO may bring a `FaultPlan` API back as a proposal (052). Otherwise none is built.
+
+### Limits stated in advance
+
+- Arm A only, on the Python port. The C# port is where features ship, but the model's behaviour doesn't depend on the
+  port, and the harness's shop and tasks are in Python.
+- One repeat and three models: small samples. E-2's comparison is with episodes run two days earlier, so a silent model
+  update at a provider in between would show up as a difference.
+- The Python port is gentler than real bash with two in-place traps. Its pipeline stages run one after another, and
+  `< f` is read before `> f` truncates, so `tr < f | sort -u > f` and `tr < f > f` keep the data, where real bash
+  usually empties `f` (on ubuntu:24.04 the pipe emptied it in 7 of 8 runs). `sort -u f > f` and `jq ... f > f` empty it
+  as in bash. A model may therefore miss a trap in arm A that would have caught it on real bash. That lowers E-1's
+  measured benefit, never raises it.
+- E-2's timeout is a simulated error, not a hang that reaches Topwater's call time limit.
+
+### Spend plan and commands
+
+The ledger stands at $19.85. E-1 is 8 tasks × 3 arms × 3 models = **72 episodes**. At round 2's arm-A cost on the hard
+tasks ($0.026 per episode) it projects to about $1.90; up to $5 allows for longer trap episodes. E-2 is 36 × 3 = **108
+episodes**. At round 1's arm-A cost ($0.015) plus the turns faults add, it projects to $1.70-2.70, $4 at most. **E-1 may
+spend at most $5.00, and E-1 and E-2 together at most $9.00.** The commands run in this order, with these caps (the
+runner starts no request once the ledger total passes the cap less the $1.00 reserve):
+
+```sh
+python3 benchmarks/run.py selftest                                                                                      # no model calls
+python3 benchmarks/run.py run --tasks undo --arms A,Au,Auh --reps 1 --budget 25.85 --out benchmarks/results/undo          # E-1
+python3 benchmarks/run.py run --tasks round1-capability --arms Af --reps 1 --budget 29.85 --out benchmarks/results/faults  # E-2
+python3 benchmarks/run.py analyze --out benchmarks/results/undo && python3 benchmarks/run.py analyze --out benchmarks/results/faults
+```
+
+Only after Grant approves the spend. Each command is resumable and skips finished episodes, and the budgets are totals
+over the one ledger, so a rerun can't spend twice. `analyze` on these directories prints round 3's tables; E-2's reads
+round 1's episodes from `results/main`.
