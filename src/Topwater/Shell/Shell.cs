@@ -1047,23 +1047,24 @@ public sealed partial class Shell
         // call's time limit, request count and refusals as they were.
         var outer = this._callBudget is null ? null : new OuterCall(this._callBudget, this._callDeadline, this.Web?.SaveCall(), this.Effects.SaveCall());
         var audit = this.AuditTrail;
-        var outerAudit = audit?.Begin();
+        var outerLimit = (this._callLimit, this._callFault);
         ShellResult? result = null;
         List<WebExchange>? web = null;
         bool refused = false;
         try
         {
+            if (audit is not null)
+            {
+                audit.Begin();
+                this._callLimit = this._callFault = null;
+            }
+
             if (audit is { Refusing: true })
             {
                 // The last record didn't reach the sink: nothing runs until one does (AuditOptions.StopOnSinkFailure).
                 refused = true;
                 web = [];
                 return result = new ShellResult("", "bash: the host's audit log is unavailable, so this command was not run; retrying will not help until the host fixes it\n", 1);
-            }
-
-            if (audit is not null)
-            {
-                this._callLimit = this._callFault = null;
             }
 
             if (this.Recorder is not { } recorder)
@@ -1081,9 +1082,17 @@ public sealed partial class Shell
         }
         finally
         {
-            if (audit is not null && audit.End(outerAudit!, commandLine, result, this._callLimit, this._callFault, refused, web ?? this.Web?.SaveCall().Log) is { } failed)
+            if (audit is not null)
             {
-                this.ReportHostError(failed);
+                if (audit.End(commandLine, result, this._callLimit, this._callFault, refused, web ?? this.Web?.SaveCall().Log) is { } failed)
+                {
+                    this.ReportHostError(failed);
+                }
+
+                if (outer is not null)
+                {
+                    (this._callLimit, this._callFault) = outerLimit; // A call inside a call doesn't hand the outer one its limit.
+                }
             }
 
             if (outer is not null)

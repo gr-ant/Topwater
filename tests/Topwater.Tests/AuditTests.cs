@@ -215,6 +215,7 @@ public class AuditTests
         cts.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => sh.RunAsync("sleep 1", cts.Token));
         Assert.True((bool)Record(log[1])["cancelled"]!);
+        Assert.Null(Record(log[1])["limit"]); // Each record has its own call's limit only.
 
         // Line breaks, non-ASCII and bidi characters never break the one-line, ASCII-only record.
         var (s2, log2) = Make(a => new AuditOptions { Sink = a.Sink, Key = a.Key, IncludeSensitiveData = true, Principal = "evil\n{\"seq\":1}‮" });
@@ -236,6 +237,21 @@ public class AuditTests
         Assert.Equal(64, rec["effects"]!.AsArray().Count);
         Assert.Equal(36, (int)rec["effects_dropped"]!);
         Assert.Equal("tool", (string)rec["effects"]![0]!["kind"]!);
+    }
+
+    [Fact]
+    public async Task WorstCaseRecordStaysSmallAsync()
+    {
+        // Review finding 1: characters JSON escapes six bytes each, in every URL of a full call, once made a 1.5 MB line
+        // that Verify refused, which hid everything after it.
+        var net = new Net();
+        var (sh, log) = Make(options: o => new ShellOptions { Audit = o.Audit, EffectApprover = (_, _) => ValueTask.FromResult(new EffectDecision(false, new string('+', 600))) });
+        sh.AllowWeb(new WebPolicy { Domains = ["api.test"], AllowHttp = true, ApprovalMethods = ["POST"], MaxRequestsPerCall = 200, Handler = net });
+        await sh.RunAsync("p=$(printf '+%.0s' $(seq 3000)); for i in $(seq 70); do curl -s -X POST -d x \"http://api.test/$p\"; curl -s \"http://api.test/$p\" > /dev/null; done");
+        Assert.True(log[0].Length < 128 * 1024, $"record is {log[0].Length} characters");
+        var rec = Record(log[0]);
+        Assert.True((int)rec["effects_dropped"]! > 0);
+        Assert.True(AuditLog.Verify(log, s_key).IsValid);
     }
 
     [Fact]

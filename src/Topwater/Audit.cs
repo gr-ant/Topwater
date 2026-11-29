@@ -20,7 +20,9 @@ namespace Topwater;
 /// </summary>
 /// <remarks>
 /// Each record is one line of ASCII JSON that holds the previous record's MAC, so a record that is edited, removed, moved or
-/// copied breaks the chain at that line (<see cref="AuditLog.Verify"/>). Without a <see cref="Key"/>, anyone can recompute
+/// copied within a chain breaks it at that line (<see cref="AuditLog.Verify"/>). A whole chain can still be removed or added:
+/// keep each shell's <see cref="Shell.AuditChain"/> and <see cref="Shell.AuditHead"/> elsewhere and compare them with
+/// <see cref="AuditVerification.Heads"/>. Without a <see cref="Key"/>, anyone can recompute
 /// the chain: keep a key, or store <see cref="Shell.AuditHead"/> where the log's writer can't change it.
 /// </remarks>
 [Experimental("TW007")]
@@ -30,7 +32,8 @@ public sealed class AuditOptions
     /// Gets the sink that receives each record as one line of JSON, without a line ending.
     /// </summary>
     /// <remarks>
-    /// It is called on the thread running the call, after the call ends, one record at a time per shell. An exception it throws
+    /// It is called on the thread running the call, after the call ends, one record at a time per shell and in the order of
+    /// the records' numbers; it must not run the shell. A sink that several shells share must be thread-safe. An exception it throws
     /// goes to <see cref="ShellOptions.OnHostError"/>; the chain still moves on, so the missing record shows when the log is
     /// verified (and see <see cref="StopOnSinkFailure"/>).
     /// </remarks>
@@ -197,14 +200,26 @@ internal sealed class AuditTrail
     /// The most entries of each kind one record lists; the rest are only counted.
     /// </summary>
     internal const int MaxEntries = 64;
-    private const int MaxText = 2048;
+
+    /// <summary>
+    /// The longest string a record holds, in characters before JSON escaping (which can make each one six bytes).
+    /// </summary>
+    private const int MaxText = 256;
+
+    /// <summary>
+    /// Once a record is this long, its lists stop and count the rest, so a record stays far below
+    /// <see cref="AuditLog"/>'s line limit and the size of a log ingestion request.
+    /// </summary>
+    internal const int MaxListBytes = 48 * 1024;
 
     private readonly AuditOptions _options;
     private readonly byte[]? _key;
     private readonly object _lock = new();
     private long _seq;
     private string _prev = Genesis;
-    private Call _call = new();
+    // The call's events live in its own async flow, so a call run inside it (or alongside it, by an approver that ran
+    // past its wait) collects its own.
+    private readonly System.Threading.AsyncLocal<Call?> _call = new();
 
     public AuditTrail(AuditOptions options)
     {
@@ -244,51 +259,44 @@ internal sealed class AuditTrail
     private bool SinkFailed { get; set; }
 
     /// <summary>
-    /// Starts collecting a call's events; returns the collector of the call it runs inside, for <see cref="End"/>.
+    /// Starts collecting a call's events in the current async flow; the caller's flow keeps its own when the call returns.
     /// </summary>
-    public object Begin()
-    {
-        var outer = this._call;
-        this._call = new();
-        return outer;
-    }
+    public void Begin() => this._call.Value = new();
 
     public void NoteEffect(EffectRequest request, EffectDecision decision, bool repeat)
     {
         var target = request.Kind == EffectKind.Tool ? Cut(request.Target) : this.Url(request.Target);
-        this._call.Add(this._call.Effects, new Effect(request.Kind, Cut(request.Program), Cut(request.Method), target, request.BodyDigest, request.BodyLength,
+        this._call.Value?.Add(true, new Effect(request.Kind, Cut(request.Program), Cut(request.Method), target, request.BodyDigest, request.BodyLength,
             decision.Approved, decision.Reason is null ? null : Cut(decision.Reason), repeat));
     }
 
-    public void NoteLabel(string sink, string data, string action) => this._call.Add(this._call.Labels, new Violation(Cut(sink), data, action));
+    public void NoteLabel(string sink, string data, string action) => this._call.Value?.Add(false, new Violation(Cut(sink), data, action));
 
     /// <summary>
-    /// Writes the call's record and goes back to the outer call's collector.
+    /// Writes the call's record.
     /// </summary>
     /// <returns>The exception the sink threw, or <see langword="null"/>.</returns>
-    public Exception? End(object outer, string commandLine, ShellResult? result, string? limit, string? fault, bool refused, IReadOnlyList<WebExchange>? web)
+    public Exception? End(string commandLine, ShellResult? result, string? limit, string? fault, bool refused, IReadOnlyList<WebExchange>? web)
     {
-        var call = this._call;
-        this._call = (Call)outer;
-        string line;
-        lock (this._lock)
+        var call = this._call.Value ?? new();
+        this._call.Value = null;
+        lock (this._lock) // The sink runs under the lock too, so records reach it in the order of their numbers.
         {
             var body = this.Body(call, commandLine, result, limit, fault, refused, web);
             var mac = AuditLog.Mac(this._key, body);
-            line = Encoding.ASCII.GetString(body) + ",\"mac\":\"" + mac + "\"}";
+            var line = Encoding.ASCII.GetString(body) + ",\"mac\":\"" + mac + "\"}";
             this._prev = mac;
-        }
-
-        try
-        {
-            this._options.Sink(line);
-            this.SinkFailed = false;
-            return null;
-        }
-        catch (Exception e)
-        {
-            this.SinkFailed = true;
-            return e;
+            try
+            {
+                this._options.Sink(line);
+                this.SinkFailed = false;
+                return null;
+            }
+            catch (Exception e)
+            {
+                this.SinkFailed = true;
+                return e;
+            }
         }
     }
 
@@ -393,6 +401,11 @@ internal sealed class AuditTrail
         int shown = 0;
         foreach (var item in items)
         {
+            if (w.BytesCommitted + w.BytesPending > MaxListBytes)
+            {
+                break;
+            }
+
             if (shown == 0)
             {
                 w.WriteStartArray(name);
@@ -446,17 +459,21 @@ internal sealed class AuditTrail
         public int DroppedEffects { get; private set; }
         public int DroppedLabels { get; private set; }
 
-        public void Add<T>(List<T> list, T item)
+        public void Add(bool effect, object item)
         {
-            lock (list)
+            lock (this)
             {
-                if (list.Count < MaxEntries)
+                if (effect && this.Effects.Count < MaxEntries)
                 {
-                    list.Add(item);
+                    this.Effects.Add((Effect)item);
                 }
-                else if (ReferenceEquals(list, this.Effects))
+                else if (effect)
                 {
                     this.DroppedEffects++;
+                }
+                else if (this.Labels.Count < MaxEntries)
+                {
+                    this.Labels.Add((Violation)item);
                 }
                 else
                 {
