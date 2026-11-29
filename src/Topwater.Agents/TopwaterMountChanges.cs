@@ -150,6 +150,7 @@ public sealed class TopwaterMountChanges
             return $"Nothing was applied: the user approved without being shown the changes. Call {name} again to ask.";
         }
 
+        bool applied = false;
         return await this._shell.RunAuditedAsync(name, name + " " + mount, async () =>
         {
             if (this.Find(mount) is not { } info || info.Path != reviewed.Mount)
@@ -165,12 +166,14 @@ public sealed class TopwaterMountChanges
 
             if (changes.Count == 0)
             {
+                applied = true;
                 return $"There were no pending changes in {info.Path}.";
             }
 
             MountApplyResult result = await this._shell.ApplyChangesAsync(info.Path, changes, cancellationToken).ConfigureAwait(false);
             if (result.Failed is null)
             {
+                applied = true;
                 return $"The user approved, and all {changes.Count} changes in {info.Path} were applied.";
             }
 
@@ -178,7 +181,10 @@ public sealed class TopwaterMountChanges
             return $"The user approved, but applying stopped at {result.Failed.KindName} {Show(result.Failed.Path)}: " +
                 (result.Conflict ? "the source changed since it was read" : "the source failed") +
                 $". {result.Applied.Count} of {changes.Count} changes were applied; the rest are still pending.";
-        }, cancellationToken).ConfigureAwait(false);
+        },
+        cancellationToken,
+        exitOf: _ => applied ? 0 : 1, // Anything short of applying every change is a failure in the record.
+        whenRefused: () => $"Nothing was applied: the host's audit log is unavailable, so the changes are still pending. Calling {name} again will not help until the host fixes it.").ConfigureAwait(false);
     }
 
     private bool IsMine(string name)

@@ -76,7 +76,7 @@ options.CreateOptions = principal => new ShellOptions
 | `principal` | `AuditOptions.Principal`, when set |
 | `tool` | For `Topwater.Agents`' file store (`file_store`) and `apply_mount_changes`, which work without a command line: the tool's name |
 | `command_sha256` | SHA-256 of the command line as the model sent it; `command` holds the text with `IncludeSensitiveData`. For a `tool` record, the action instead: the file store's operation and path (`Write notes/a.md`), or the function's name and mount |
-| `exit` | The exit code; absent with `cancelled: true` when the call threw or was cancelled |
+| `exit` | The exit code; absent with `cancelled: true` when the call threw or was cancelled. A `tool` record has `exit: 1` when the tool threw, or when `apply_mount_changes` didn't apply every change |
 | `refused` | `true` when `StopOnSinkFailure` refused the call and nothing ran |
 | `stdout_*`, `stderr_*` | Size and SHA-256 of the call's output |
 | `tool_output_sha256` | SHA-256 of `ShellResult.ToToolOutput()`, the text most adapters hand the model (`Topwater.Agents`' `run_shell` formats its own) |

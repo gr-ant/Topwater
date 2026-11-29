@@ -905,12 +905,14 @@ public sealed partial class Shell
     /// audit record when <see cref="ShellOptions.Audit"/> is on: the tool's name in <c>tool</c> and <paramref name="action"/>
     /// in place of the command line.
     /// </summary>
-    /// <param name="tool">The tool's name, such as <c>write_file</c>.</param>
+    /// <param name="tool">The tool's name, such as <c>file_store</c> or <c>apply_mount_changes</c>.</param>
     /// <param name="action">What the tool does, such as its name and path; recorded like a command line.</param>
     /// <param name="work">The work. A string result is recorded as the call's output; an exception as exit 1.</param>
     /// <param name="cancellationToken">A token that cancels the wait for the lock.</param>
-    /// <exception cref="IOException">The last audit record didn't reach the sink and <see cref="AuditOptions.StopOnSinkFailure"/> is set.</exception>
-    internal Task<T> RunAuditedAsync<T>(string tool, string action, Func<Task<T>> work, CancellationToken cancellationToken)
+    /// <param name="exitOf">The exit code to record for a result; 0 when not given.</param>
+    /// <param name="whenRefused">The result to return instead of throwing when the audit log refuses the work.</param>
+    /// <exception cref="IOException">The last audit record didn't reach the sink, <see cref="AuditOptions.StopOnSinkFailure"/> is set and <paramref name="whenRefused"/> isn't given.</exception>
+    internal Task<T> RunAuditedAsync<T>(string tool, string action, Func<Task<T>> work, CancellationToken cancellationToken, Func<T, int>? exitOf = null, Func<T>? whenRefused = null)
     {
         if (this.AuditTrail is not { } audit)
         {
@@ -927,11 +929,13 @@ public sealed partial class Shell
                 if (refused)
                 {
                     result = new ShellResult("", "the host's audit log is unavailable\n", 1);
-                    throw new IOException("The host's audit log is unavailable, so this was not done; retrying will not help until the host fixes it.");
+                    return whenRefused is not null
+                        ? whenRefused()
+                        : throw new IOException("The host's audit log is unavailable, so this was not done; retrying will not help until the host fixes it.");
                 }
 
                 T value = await work().ConfigureAwait(false);
-                result = new ShellResult(value as string ?? "", "", 0);
+                result = new ShellResult(value as string ?? "", "", exitOf?.Invoke(value) ?? 0);
                 return value;
             }
             catch (Exception e) when (!refused && e is not OperationCanceledException)

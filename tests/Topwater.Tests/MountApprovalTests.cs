@@ -106,6 +106,49 @@ public class MountApprovalTests
     }
 
     [Fact]
+    public async Task ARefusingAuditLogAppliesNothingAndSaysWhyAsync()
+    {
+        bool down = false;
+        var log = new List<string>();
+        var options = new ShellOptions
+        {
+            OnHostError = _ => { },
+            Audit = new AuditOptions { StopOnSinkFailure = true, Sink = l => { if (down) { throw new InvalidOperationException("disk full"); } log.Add(l); } },
+        };
+        var (shell, source, changes, agent, session) = await SetUpAsync(options);
+        await shell.RunAsync("echo hi > /mnt/docs/new.md");
+        var request = RequestIn(await agent.RunAsync("Publish it.", session));
+        await changes.ReviewAsync(request);
+        down = true;
+        await shell.RunAsync("true"); // Its record is lost, so the shell refuses from now on.
+        down = false;
+
+        AgentResponse done = await agent.RunAsync(new ChatMessage(ChatRole.User, [request.CreateResponse(true)]), session);
+
+        Assert.StartsWith("Nothing was applied: the host's audit log is unavailable", done.Text);
+        Assert.Single(shell.PendingChanges("/mnt/docs"));
+        var record = System.Text.Json.Nodes.JsonNode.Parse(log[^1])!;
+        Assert.True((bool)record["refused"]!);
+        Assert.Equal(1, (int)record["exit"]!);
+    }
+
+    [Fact]
+    public async Task AnApplyThatAppliesNothingIsRecordedAsAFailureAsync()
+    {
+        var log = new List<string>();
+        var (shell, _, changes, agent, session) = await SetUpAsync(new ShellOptions { Audit = new AuditOptions { Sink = log.Add } });
+        await shell.RunAsync("echo hi > /mnt/docs/new.md");
+        var request = RequestIn(await agent.RunAsync("Publish it.", session));
+        await changes.ReviewAsync(request);
+        await shell.RunAsync("echo more >> /mnt/docs/new.md");
+
+        AgentResponse done = await agent.RunAsync(new ChatMessage(ChatRole.User, [request.CreateResponse(true)]), session);
+
+        Assert.StartsWith("Nothing was applied", done.Text);
+        Assert.Equal(1, (int)System.Text.Json.Nodes.JsonNode.Parse(log[^1])!["exit"]!);
+    }
+
+    [Fact]
     public async Task AChangeAfterTheReviewAppliesNothingAndAsksAgainAsync()
     {
         var (shell, source, changes, agent, session) = await SetUpAsync();

@@ -5,7 +5,6 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
-using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Agents.AI;
@@ -69,7 +68,7 @@ public sealed class TopwaterFileStore : AgentFileStore
     {
         ArgumentNullException.ThrowIfNull(content);
 
-        return this.RunAsync(path, isDirectory: false, (fs, full) =>
+        return this.RunAsync("Write", path, isDirectory: false, (fs, full) =>
         {
             fs.CreateDirectory(VirtualFileSystem.GetParent(full), parents: true);
             fs.WriteAllText(full, content);
@@ -79,11 +78,11 @@ public sealed class TopwaterFileStore : AgentFileStore
 
     /// <inheritdoc />
     public override Task<string?> ReadAsync(string path, CancellationToken cancellationToken = default) =>
-        this.RunAsync(path, isDirectory: false, (fs, full) => fs.IsFile(full) ? fs.ReadAllText(full) : null, cancellationToken);
+        this.RunAsync("Read", path, isDirectory: false, (fs, full) => fs.IsFile(full) ? fs.ReadAllText(full) : null, cancellationToken);
 
     /// <inheritdoc />
     public override Task<bool> DeleteAsync(string path, CancellationToken cancellationToken = default) =>
-        this.RunAsync(path, isDirectory: false, (fs, full) =>
+        this.RunAsync("Delete", path, isDirectory: false, (fs, full) =>
         {
             if (!fs.IsFile(full))
             {
@@ -96,7 +95,7 @@ public sealed class TopwaterFileStore : AgentFileStore
 
     /// <inheritdoc />
     public override Task<IReadOnlyList<FileStoreEntry>> ListChildrenAsync(string directory, CancellationToken cancellationToken = default) =>
-        this.RunAsync(directory, isDirectory: true, (fs, full) =>
+        this.RunAsync("ListChildren", directory, isDirectory: true, (fs, full) =>
         {
             if (!fs.IsDirectory(full))
             {
@@ -123,20 +122,20 @@ public sealed class TopwaterFileStore : AgentFileStore
 
     /// <inheritdoc />
     public override Task<bool> FileExistsAsync(string path, CancellationToken cancellationToken = default) =>
-        this.RunAsync(path, isDirectory: false, (fs, full) => fs.IsFile(full), cancellationToken);
+        this.RunAsync("FileExists", path, isDirectory: false, (fs, full) => fs.IsFile(full), cancellationToken);
 
     /// <inheritdoc />
     public override Task CreateDirectoryAsync(string path, CancellationToken cancellationToken = default) =>
-        this.RunAsync(path, isDirectory: true, (fs, full) =>
+        this.RunAsync("CreateDirectory", path, isDirectory: true, (fs, full) =>
         {
             fs.CreateDirectory(full, parents: true);
             return true;
         }, cancellationToken);
 
-    private async Task<T> RunAsync<T>(string path, bool isDirectory, Func<VirtualFileSystem, string, T> operation, CancellationToken cancellationToken, [CallerMemberName] string caller = "")
+    private async Task<T> RunAsync<T>(string operationName, string path, bool isDirectory, Func<VirtualFileSystem, string, T> operation, CancellationToken cancellationToken)
     {
         string relative = Normalize(path, isDirectory);
-        string action = caller.Replace("Async", "", StringComparison.Ordinal) + " " + relative;
+        string action = relative.Length == 0 ? operationName : operationName + " " + relative;
 
         return await this._shell.RunAuditedAsync("file_store", action, () => Task.FromResult(this.RunInGate(path, relative, operation)), cancellationToken).ConfigureAwait(false);
     }
