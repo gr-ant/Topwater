@@ -324,8 +324,7 @@ git add -A && git commit -q --no-edit""", HARD),
     T2("h_pickaxe", "hard", "The setting LEGACY_TOKEN_TTL is no longer anywhere in the repository ~/proj, but it used to be. Which commit first added it, "
        "and which commit removed it? Give each commit's short hash and author.", check_pickaxe,
        """cd ~/proj && a=$(git log --reverse --format='%h %an' -S LEGACY_TOKEN_TTL | head -1); b=$(git log --format='%h %an' -S LEGACY_TOKEN_TTL | head -1)
-          echo "ANSWER: added in $a; removed in $b" """, HARD, a_gap="Topwater's git log has no -S (nor rev-list --reverse)",
-       a_reference="""echo "ANSWER: $(cd ~/proj && for c in $(git rev-list HEAD | tac); do git show $c | grep -q '^[-+]LEGACY_TOKEN_TTL' && git log -1 --format='%h %an' $c; done | tr '\\n' ';')" """),
+          echo "ANSWER: added in $a; removed in $b" """, HARD),  # was a gap until 914175f (git log -S, rev-list --reverse)
     T2("h_colstat_script", "hard", "Write an executable bash script ~/bin/colstat. Usage: `colstat [-d DELIM] -c COLUMN FILE...`. It skips the first line "
        "(a header) of each FILE and, over the remaining lines of all the files together, prints one line `count=N sum=S min=MIN max=MAX` for column "
        "COLUMN (counting from 1; the values are integers). DELIM defaults to a comma. Parse the options with getopts. If -c is missing or no FILE is "
@@ -351,9 +350,7 @@ chmod +x ~/bin/colstat; echo "ANSWER: $(~/bin/colstat -c 3 ~/data/a.csv); $(~/bi
        r"""mkdir -p ~/out && cd ~/hr && T=$(printf '\t')
          join -t "$T" <(sort employees.tsv) <(sort salaries.tsv) | cut -f3,4 | sort > /tmp/ds
          join -t "$T" /tmp/ds <(sort departments.tsv) | awk -F'\t' -v OFS='\t' '{n[$3]++; s[$3] += $2} END {for (d in n) print d, n[d], s[d]}' |
-           sort -t "$T" -k3,3nr > ~/out/payroll.tsv""", HARD, a_gap="Topwater has no `join`",
-       a_reference="""mkdir -p ~/out && cd ~/hr && awk -F'\t' -v OFS='\t' 'FILENAME == "departments.tsv" {d[$1] = $2; next} FILENAME == "employees.tsv" {e[$1] = $3; next}
-          {n[d[e[$1]]]++; s[d[e[$1]]] += $2} END {for (k in n) print k, n[k], s[k]}' departments.tsv employees.tsv salaries.tsv | sort -t "$(printf '\t')" -k3,3nr > ~/out/payroll.tsv"""),
+           sort -t "$T" -k3,3nr > ~/out/payroll.tsv""", HARD),  # was a gap until 76f8db6 (join)
     T2("h_notice_dates", "hard", "Each contract in ~/data/contracts.csv renews automatically every term_months months, counted from its start_date. Notice "
        "of cancellation must be given notice_days days before a renewal date. Today is 2026-11-26. For each contract take its next renewal date on or "
        "after today, and the notice deadline that goes with it. Write ~/out/notice_deadlines.csv with the header id,renewal_date,notice_deadline, "
@@ -398,9 +395,7 @@ chmod +x ~/bin/colstat; echo "ANSWER: $(~/bin/colstat -c 3 ~/data/a.csv); $(~/bi
     T2("h_bisect", "hard", "In the git repository ~/proj, `bash check.sh` passes at the tag v1.0 but fails on main. Find the first commit at which it fails "
        "and give its short hash and subject. Leave main checked out when you are done.", check_bisect,
        """cd ~/proj && git bisect start main v1.0 >/dev/null && git bisect run bash check.sh >/dev/null 2>&1; c=$(git rev-parse refs/bisect/bad)
-          git bisect reset >/dev/null 2>&1; echo "ANSWER: $(git log -1 --format='%h %s' "$c")" """, HARD, a_gap="Topwater's git has no `bisect` (nor rev-list --reverse)",
-       a_reference="""cd ~/proj && for c in $(git rev-list v1.0..main | tac); do git checkout -q $c; bash check.sh >/dev/null || break; done
-          git checkout -q main; echo "ANSWER: $(git log -1 --format='%h %s' $c)" """),
+          git bisect reset >/dev/null 2>&1; echo "ANSWER: $(git log -1 --format='%h %s' "$c")" """, HARD),  # was a gap until e374e63 (git bisect)
 ]
 
 from .tasks_undo import TASKS_UNDO  # noqa: E402  E-1 (README, "Round 3")

@@ -184,21 +184,22 @@ Every task has a reference bash solution, and expected values are computed from 
 |---|---|---|
 | `h_merge_conflict` | merge a branch, resolve conflicts in a bash function and a changelog so both sides' intent survives, commit | passes |
 | `h_patch_drift` | apply a `git format-patch` file whose context no longer matches, keeping author and message | **fails**: no `git am` (a manual edit and `git commit --author` works) |
-| `h_pickaxe` | find the commits that added and removed a setting | **fails**: no `git log -S`, no `rev-list --reverse` (a loop over `git show` works) |
+| `h_pickaxe` | find the commits that added and removed a setting | passes (failed in round 2: no `git log -S` or `rev-list --reverse` until 914175f) |
 | `h_colstat_script` | write a bash tool with `getopts`, exit codes and a `trap`; the checker runs it on hidden input | passes |
-| `h_join_payroll` | join three headerless TSV files, aggregate, sort | **fails**: no `join` (awk works) |
+| `h_join_payroll` | join three headerless TSV files, aggregate, sort | passes (failed in round 2: no `join` until 76f8db6) |
 | `h_notice_dates` | contract renewal and notice dates with `date -d` month and day arithmetic | passes |
 | `h_photo_sort` | `find`/`mv` JPEGs (any case, spaces in names) into dated folders, remove empty directories | passes |
 | `h_site_domain` | `sed -i` across a tree with exclusions, a lookalike host to leave alone, a line-scoped edit | passes |
 | `h_sort_keys` | four-key sort, one key numeric descending, one a `m:ss.s` time | passes |
 | `h_ledger_jq` | balances from unordered events with `jq` `reduce`, then a replay in time order | passes |
 | `h_release_tar` | tar with a renamed top directory, exclusions and exact modes | passes |
-| `h_bisect` | first commit where a test script fails | **fails**: no `git bisect`, no `rev-list --reverse` (a checkout loop works) |
+| `h_bisect` | first commit where a test script fails | passes (failed in round 2: no `git bisect` until e374e63) |
 
-The four "fails" are kept on purpose: real models will reach for those commands, and a loss there is a backlog item
-for Topwater, not a defect in the task. For each, the self-test also runs a second solution that avoids the missing
-feature and passes on Topwater, so every task is solvable in arm A. The self-test fails if one of those references
-starts passing on Topwater, so this table can't go stale. `patch` is missing in both Topwater and the Ubuntu images
+A "fails" is kept on purpose: real models will reach for that command, and a loss there is a backlog item for
+Topwater, not a defect in the task. For each, the self-test also runs a second solution that avoids the missing feature
+and passes on Topwater, so every task is solvable in arm A. The self-test fails if one of those references starts
+passing on Topwater, so this table can't go stale: three of round 2's four have since closed, and the round-2 episode
+results (RESULTS.md, results/round2/) were recorded before they did. `patch` is missing in both Topwater and the Ubuntu images
 (stock `ubuntu:24.04` doesn't have it).
 
 ### Arms in round 2
