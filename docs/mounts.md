@@ -385,6 +385,10 @@ fails like any other.
 
 ## Safety and limits
 
+A mount is its own device, as on Linux: a hard link between a mount and anything outside it (or another mount) fails with
+`Invalid cross-device link`, and `mv` across the boundary copies and then removes, which breaks any hard link. So a write
+outside a mount never changes one of its files, labels or not.
+
 Everything a source returns is treated as untrusted:
 
 - Names that are empty, `.` or `..`, contain `/` or NUL, or are longer than 255 bytes are skipped, as are duplicates.

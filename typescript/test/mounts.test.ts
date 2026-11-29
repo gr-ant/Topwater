@@ -118,6 +118,18 @@ describe('mounts', () => {
     expect((await sh.run('mount -r /mnt/h')).stderr.split('mount: /mnt/h:').length - 1).toBe(2);
   });
 
+  it('never lets a hard link span a mount boundary', async () => {
+    // as across devices on Linux: ln fails with EXDEV, and mv copies and removes, which breaks the link
+    const src = new MemorySource({ a: 'x\n' }, 'pub');
+    const sh = new Shell();
+    await sh.mount('/mnt/pub', src, 'live');
+    const r = await sh.run('cd /tmp; ln /mnt/pub/a h; echo $?; echo one > f; ln f g; mv g /mnt/pub/g; echo two > f; cat /mnt/pub/g; ls g');
+    expect(r.stderr).toContain('Invalid cross-device link');
+    expect(r.stderr).toContain('No such file');
+    expect(r.stdout).toBe('1\none\n');
+    expect(text(src.tree()['/g']!)).toBe('one\n');
+  });
+
   it('does not fetch a file bigger than the disk', async () => {
     const src = new MemorySource({ 'big.bin': new Uint8Array(5000).fill(120), 'small.txt': 's\n' });
     const sh = new Shell({ maxFileSystemBytes: baseBytes() + 4000 });

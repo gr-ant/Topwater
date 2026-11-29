@@ -113,6 +113,8 @@ class Shell(SessionPart, ExecutionPart, RedirectionPart, InvocationPart, Variabl
         self._web = None  # allow_web(): the web access curl and wget get; None: no network
         from ..mounts import Mounts
         self._mounts = Mounts(self)  # mount(): outside sources shown as directories
+        if self.fs.mount_of is None:
+            self.fs.mount_of = self._mount_point_of
         home = f"/home/{user}"
         for d in (home, "/tmp", "/var/tmp", "/usr/bin", "/bin", "/usr/local/bin", "/opt", "/etc", "/dev/fd", "/var/log"):
             self.fs.mkdir(d, parents=True)
@@ -324,6 +326,11 @@ class Shell(SessionPart, ExecutionPart, RedirectionPart, InvocationPart, Variabl
     def unmount(self, path: str) -> None:
         """Removes a mount and its pending changes; the mount point stays as an empty directory."""
         self._mounts.unmount(path)
+
+    def _mount_point_of(self, path: str) -> str | None:
+        """The mount point holding a machine path, or None: the file system's device boundary for hard links."""
+        m = self._mounts.find(path)
+        return m.path if m else None
 
     @property
     def mounts(self) -> list:

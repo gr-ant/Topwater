@@ -41,10 +41,15 @@ Topwater is in preview: APIs and file formats may change between previews. The p
   labels off writes the same versions as before. See [docs/labels.md](docs/labels.md), which also lists what labels
   can't see (the model channel, timing, length and metadata). Labels have not been evaluated against prompt injection.
 - Every change to a mount is checked (new, removed and renamed names, links), a symbolic link's target carries its
-  label, a hard link across a mount boundary fails with `Invalid cross-device link`, and a labeled shell's file system
-  can't be shared with another shell.
-- `spec/`: curl's `reasonLabel` and mount's `labelBlocked` messages, and the `EXDEV` errno (C# only; the frozen ports
-  carry unused entries).
+  label, and a labeled shell's file system can't be shared with another shell.
+- `spec/`: curl's `reasonLabel` and mount's `labelBlocked` messages (C# only; the frozen ports carry unused entries),
+  and the `EXDEV` errno.
+
+### Mounts (all ports)
+
+- **A hard link never spans a mount boundary.** As between devices on Linux, `ln` between a mount and anything outside
+  it fails with `Invalid cross-device link`, and `mv` across the boundary copies and then removes. Before, a hard link
+  out of a writable mount let a write elsewhere change the source.
 
 ### Security (.NET)
 

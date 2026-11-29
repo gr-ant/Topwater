@@ -140,6 +140,7 @@ export class Shell implements ArithHost {
     this.secondsBase = this.options.startTime ?? Date.now();
     const fs = this.fs = options.fileSystem ?? new VirtualFileSystem();
     fs.capacity = this.options.maxFileSystemBytes;
+    fs.mountOf ??= p => this.mountTable.find(p)?.path ?? null;
     const user = this.options.user, home = '/home/' + user;
     this.agentFs = fs.as(user);
     this.virtualClock = this.options.startTime;

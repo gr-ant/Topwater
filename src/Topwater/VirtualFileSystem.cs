@@ -1318,7 +1318,8 @@ public sealed class VirtualFileSystem
             {
                 if (!followAll)
                 {
-                    return new LinkNode { Target = l.Target, Owner = this.RunAs ?? parent.Owner, Mode = l.Mode, Modified = this.Clock() };
+                    this.Flow?.Read(l.Label, path);
+                    return new LinkNode { Target = l.Target, Owner = this.RunAs ?? parent.Owner, Mode = l.Mode, Modified = this.Clock(), Label = (byte)(l.Label | this.Stamp) };
                 }
 
                 if (this.Find(path, out var reason) is not { } to) { broken(path, reason); return null; }
@@ -1452,6 +1453,19 @@ public sealed class VirtualFileSystem
         if (existing != null)
         {
             this.RequireNotSticky(target, existing, dest);
+        }
+
+        if (this.MountOf is { } mountOf && mountOf(from.Real) != mountOf(to.Real))
+        {
+            // Across a mount boundary, as across devices on Linux: copy, then remove, so no hard link ever spans it.
+            if (existing != null)
+            {
+                this.Delete(dest);
+            }
+
+            this.Copy(source, dest, (p, _) => throw new ShellException($"{p}: {CommandSpec.Errno.EACCES}"), followTop: false, preserve: true);
+            this.Delete(source, recursive: true);
+            return;
         }
 
         this.CheckWrite(from.Real, this.Stamp); // Taking a name away is a change too.

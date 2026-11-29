@@ -146,7 +146,11 @@ export interface VfsEntry {
 }
 
 /** The state every view of one filesystem shares. */
-interface Store { root: Dir; capacity: number; usedBytes: number; clock: () => number; entries: number }
+interface Store {
+  root: Dir; capacity: number; usedBytes: number; clock: () => number; entries: number;
+  /** The mount point holding a path, or null (the shell sets it): a hard link can't join two of them, as on Linux, where each is its own device. */
+  mountOf?: (path: string) => string | null;
+}
 
 /**
  * In-memory Unix-style filesystem with owners and permission bits. Calls from your app are unrestricted (root).
@@ -177,6 +181,8 @@ export class VirtualFileSystem {
   set clock(v: () => number) { this.store.clock = v; }
 
   /** Most bytes the files may hold in total; the agent's writes past it fail with "No space left on device". */
+  /** @internal */ get mountOf(): ((path: string) => string | null) | undefined { return this.store.mountOf; }
+  /** @internal */ set mountOf(v: ((path: string) => string | null) | undefined) { this.store.mountOf = v; }
   get capacity(): number { return this.store.capacity; }
   set capacity(v: number) { this.store.capacity = v; }
   /** Bytes all files hold now (what `df` reports as used). */
@@ -388,6 +394,8 @@ export class VirtualFileSystem {
     if (spot.node) throw new ShellError(`${path}: ${ERRNO.EEXIST}`);
     this.require(spot.parent, 2, path);
     if (this.restricted && node.owner !== this.runAs && !this.allowed(node, 6)) throw new ShellError(`${path}: ${ERRNO.EPERM}`);
+    const mountOf = this.store.mountOf;
+    if (mountOf && mountOf(this.walk(existing, follow).real) !== mountOf(spot.real)) throw new ShellError(`${path}: ${ERRNO.EXDEV}`);
     this.reserveEntry(path);
     node.nlink++;
     spot.parent.children.set(spot.name, node);
@@ -722,6 +730,16 @@ export class VirtualFileSystem {
     if (node instanceof Dir && from.parent !== target) this.require(node, 2, source); // its ".." entry changes
     this.requireNotSticky(from.parent, node, source);
     if (existing) this.requireNotSticky(target, existing, dest);
+    const mountOf = this.store.mountOf;
+    if (mountOf && mountOf(from.real) !== mountOf(to.real)) {
+      // across a mount boundary, as across devices on Linux: copy, then remove, so no hard link ever spans it
+      if (existing) this.delete(dest);
+      this.copy(source, dest, undefined, false);
+      const copied = this.node(dest, false);
+      if (copied) { copied.mode = node.mode; copied.modified = node.modified; }
+      this.delete(source, true);
+      return;
+    }
     from.parent.children.delete(from.name);
     if (existing) this.usedBytes -= unlink(existing);
     target.children.set(to.name, node);

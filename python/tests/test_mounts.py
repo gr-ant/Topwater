@@ -106,6 +106,17 @@ def test_hostile_names_are_skipped_and_listing_is_bounded():
     assert sh.run("mount -r /mnt/h").stderr.count("mount: /mnt/h:") == 2
 
 
+def test_a_hard_link_never_spans_a_mount_boundary():
+    # as across devices on Linux: ln fails with EXDEV, and mv copies and removes, which breaks the link
+    src = MemorySource({"a": "x\n"}, id="pub")
+    sh = Shell()
+    sh.mount("/mnt/pub", src, "live")
+    r = sh.run("cd /tmp; ln /mnt/pub/a h; echo $?; echo one > f; ln f g; mv g /mnt/pub/g; echo two > f; cat /mnt/pub/g; ls g")
+    assert "Invalid cross-device link" in r.stderr and "No such file" in r.stderr
+    assert r.stdout == "1\none\n"
+    assert src.tree()["/g"] == b"one\n"
+
+
 def test_a_file_bigger_than_the_disk_is_not_fetched():
     src = MemorySource({"big.bin": b"x" * 5000, "small.txt": "s\n"})
     sh = Shell(max_file_system_bytes=sh_bytes() + 4000)
