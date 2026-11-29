@@ -64,6 +64,11 @@ public sealed partial class Shell
             this.Labels = new LabelFlow(this, labels);
         }
 
+        if (this.Options.Audit is { } audit)
+        {
+            this.AuditTrail = new AuditTrail(audit);
+        }
+
         if (this.Fs.Owner is Shell other && other != this && (other.Labels != null || this.Labels != null))
         {
             // The labels live in the tree, and the other shell's agent would read and write it without them.
@@ -402,6 +407,29 @@ public sealed partial class Shell
     /// </remarks>
     [Experimental("TW006")]
     public DataLabel SessionLabel => DataLabel.FromBits(this.Labels?.Session.Bits ?? 0);
+
+    /// <summary>
+    /// Gets the shell's audit chain (<see cref="ShellOptions.Audit"/>), or <see langword="null"/> when it is off.
+    /// </summary>
+    internal AuditTrail? AuditTrail { get; }
+
+    /// <summary>
+    /// Gets the id of this shell's audit chain, which every record it writes carries; or <see langword="null"/> when
+    /// <see cref="ShellOptions.Audit"/> is not set. Each shell, a fork included, starts its own chain.
+    /// </summary>
+    [Experimental("TW007")]
+    public string? AuditChain => this.AuditTrail?.ChainId;
+
+    /// <summary>
+    /// Gets the MAC of the newest audit record this shell wrote (64 zeros before the first), or <see langword="null"/> when
+    /// <see cref="ShellOptions.Audit"/> is not set.
+    /// </summary>
+    /// <remarks>
+    /// Store it where the log's writer can't change it: a log whose last records were removed still verifies, but its head
+    /// in <see cref="AuditVerification.Heads"/> is then older than this one.
+    /// </remarks>
+    [Experimental("TW007")]
+    public string? AuditHead => this.AuditTrail?.Head;
 
     /// <summary>
     /// Gets the running call's telemetry span, while a listener wants it.
@@ -1018,27 +1046,61 @@ public sealed partial class Shell
         // A call run inside a running one (an approver or command handler re-entering the shell) must leave the outer
         // call's time limit, request count and refusals as they were.
         var outer = this._callBudget is null ? null : new OuterCall(this._callBudget, this._callDeadline, this.Web?.SaveCall(), this.Effects.SaveCall());
+        var audit = this.AuditTrail;
+        var outerLimit = (this._callLimit, this._callFault);
+        ShellResult? result = null;
+        List<WebExchange>? web = null;
+        bool refused = false;
         try
         {
+            if (audit is not null)
+            {
+                audit.Begin();
+                this._callLimit = this._callFault = null;
+            }
+
+            if (audit is { Refusing: true })
+            {
+                // The last record didn't reach the sink: nothing runs until one does (AuditOptions.StopOnSinkFailure).
+                refused = true;
+                web = [];
+                return result = new ShellResult("", "bash: the host's audit log is unavailable, so this command was not run; retrying will not help until the host fixes it\n", 1);
+            }
+
             if (this.Recorder is not { } recorder)
             {
-                return await this.RunCallAsync(commandLine, cancellationToken).ConfigureAwait(false);
+                result = await this.RunCallAsync(commandLine, cancellationToken).ConfigureAwait(false);
+                return result;
             }
 
             var started = this.NowUtc;
             var watch = System.Diagnostics.Stopwatch.StartNew();
-            var result = await this.RunCallAsync(commandLine, cancellationToken).ConfigureAwait(false);
+            result = await this.RunCallAsync(commandLine, cancellationToken).ConfigureAwait(false);
+            web = audit is null ? null : this.Web?.SaveCall().Log; // Before the recorder takes the log.
             recorder.Add(commandLine, result, watch.Elapsed, started, this.Web?.TakeLog(), this._mounts.TakeLog());
             return result;
         }
         finally
         {
+            if (audit is not null)
+            {
+                if (audit.End(commandLine, result, this._callLimit, this._callFault, refused, web ?? this.Web?.SaveCall().Log) is { } failed)
+                {
+                    this.ReportHostError(failed);
+                }
+
+                if (outer is not null)
+                {
+                    (this._callLimit, this._callFault) = outerLimit; // A call inside a call doesn't hand the outer one its limit.
+                }
+            }
+
             if (outer is not null)
             {
                 (this._callBudget, this._callDeadline) = (outer.Budget, outer.Deadline);
-                if (outer.Web is { } web)
+                if (outer.Web is { } outerWeb)
                 {
-                    this.Web?.RestoreCall(web);
+                    this.Web?.RestoreCall(outerWeb);
                 }
 
                 this.Effects.RestoreCall(outer.Refused);

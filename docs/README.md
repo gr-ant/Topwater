@@ -19,6 +19,7 @@ and say where each implementation differs.
 | [Snapshots and recordings](snapshots-and-recordings.md) | Undo, fork, save and load; deterministic runs; record and replay; the `.topwater` file |
 | [Containers](containers.md) | A machine as a Docker image, and a container as a machine |
 | [Limits and safety](limits.md) | What is simulated, what is real, and every limit |
+| [Audit trail](audit.md) | A tamper-evident record of every call: who, what, requests, approvals, label violations (.NET, experimental) |
 | [Telemetry](telemetry.md) | Spans and metrics for every call, through `System.Diagnostics` (.NET); the host-only error callback |
 
 Elsewhere in the repository:

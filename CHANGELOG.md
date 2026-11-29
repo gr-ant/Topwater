@@ -13,6 +13,13 @@ Topwater is in preview: APIs and file formats may change between previews. The p
   built-in commands with their summaries from `spec/`. Untrusted descriptions are cleaned and escaped, and every table is
   capped. The host decides whether the agent sees them (for example `shell.Fs.WriteAllText("/VFS.md", ...)`). See
   [docs/mounts.md](docs/mounts.md#agentvfs).
+- **Audit trail** (`TW007`, experimental). `ShellOptions.Audit` makes every call write one record to a sink you own:
+  the principal, SHA-256 of the command (its text only with `IncludeSensitiveData`), exit code and limit, size and
+  SHA-256 of the output and of what the model was shown, each `curl`/`wget` request (URLs without query by default),
+  each effect approval and refusal, and each label violation. Records are ASCII JSON lines chained by HMAC-SHA256
+  (`AuditOptions.Key`) or SHA-256, and `AuditLog.Verify` names the first line where a chain was edited, cut, reordered
+  or spliced (whole chains are checked against the heads you keep). `Shell.AuditChain` and `Shell.AuditHead` identify the chain and its newest record for anchoring;
+  `StopOnSinkFailure` refuses calls while the sink is failing. See [docs/audit.md](docs/audit.md).
 
 ## 0.1.0-preview.8 (2026-11-28)
 
