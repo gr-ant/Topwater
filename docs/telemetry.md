@@ -58,6 +58,10 @@ Events on the span:
 - `topwater.shell.truncated`, with `topwater.shell.truncated.by`, when something was cut short: `tool_output` when
   the output is longer than `ToToolOutput()` shows by default, `curl` or `wget` for a response past the web policy's
   size limit, or the `RegisterApi` program's name for a response past its endpoint's limit.
+- `topwater.shell.label_violation` (C#, experimental), when data would reach a sink that doesn't accept its
+  [label](labels.md#dry-run): `topwater.label.sink`, `topwater.label.data` (`private`, `untrusted` or both),
+  `topwater.label.action` (`logged` in dry run, `refused` or `asked`), and `topwater.label.source` (a path, URL or
+  program) only with `EnableSensitiveTelemetryData`.
 
 If your agent framework also traces tool calls (Microsoft.Extensions.AI's `FunctionInvokingChatClient` with
 `UseOpenTelemetry`), its `execute_tool bash` span is the parent of Topwater's: the outer one is the model's tool

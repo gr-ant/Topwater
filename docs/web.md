@@ -41,6 +41,7 @@ shell.allowWeb({ domains: ['api.github.com', '*.wikipedia.org'], credentials: { 
 | `Domains` | none | host names, exact or `*.name`, on port 443 (80 for http); `name:port` allows that port instead |
 | `Methods` | `GET` | |
 | `ApprovalMethods` (C#, experimental) | none | methods that wait for your approver on every request; see [Approving writes](#approving-writes) |
+| `Label`, `Accepts` (C#, experimental) | untrusted; public data | with [labels](labels.md) on: the label of what comes back, and the most a request may carry |
 | `AllowHttp` | false | https only unless set |
 | `MaxResponseBytes` | 10,000,000 | read as it streams; the command stops there (`curl` exit 63) |
 | `MaxRequestsPerCall`, `MaxRequests` | 20, 500 | per tool call and per shell; every redirect counts |

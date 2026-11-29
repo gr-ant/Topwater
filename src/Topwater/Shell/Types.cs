@@ -135,6 +135,16 @@ public sealed class ShellOptions
     /// </remarks>
     public TimeSpan MaxApprovalWait { get; init; } = TimeSpan.FromMinutes(5);
 
+    /// <summary>
+    /// Gets the information-flow label settings: whether the shell tracks where data came from and keeps it from sinks that
+    /// don't accept it. Labels are off by default.
+    /// </summary>
+    /// <remarks>
+    /// See docs/labels.md for what labels follow and what they can't see.
+    /// </remarks>
+    [Experimental("TW006")]
+    public LabelOptions Labels { get; init; } = new();
+
     private Action<Exception>? _onHostError;
 
     /// <summary>
@@ -216,9 +226,13 @@ internal sealed class StdinBuffer(string text)
 {
     private int _pos;
     /// <summary>
+    /// The label of what the buffer holds (Labels.cs).
+    /// </summary>
+    public Taint Label;
+    /// <summary>
     /// Implements <c>exec &lt;file</c>: the shell's stdin becomes the file's contents.
     /// </summary>
-    public void Reset(string newText) { text = newText; this._pos = 0; }
+    public void Reset(string newText, Taint label = default) { text = newText; this._pos = 0; this.Label = label; }
     /// <summary>
     /// Gets a value that is <see langword="false"/> when the last <see cref="ReadLine"/> hit the end of input before the delimiter.
     /// </summary>

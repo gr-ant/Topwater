@@ -512,6 +512,7 @@ internal static partial class Builtins
                 input = int.TryParse(u, out var fd) && (ctx.Fds?.GetValueOrDefault(fd) as StdinBuffer ?? sh.InputFd(fd)) is { } fdInput ? fdInput : throw new ShellException(CommandSpec.Message(ctx.Name, "badFileDescriptor", ("fd", u)));
             }
 
+            sh.InputToState(input);
             var delim = a.Value('d') is { } dv ? (dv.Length == 0 ? '\0' : dv[0]) : '\n';
             string? line;
             if (a.Value('N') is { } exact)
@@ -572,6 +573,7 @@ internal static partial class Builtins
                 input = int.TryParse(u, out var fd) && (ctx.Fds?.GetValueOrDefault(fd) as StdinBuffer ?? sh.InputFd(fd)) is { } fdInput ? fdInput : throw new ShellException(CommandSpec.Message(ctx.Name, "badFileDescriptor", ("fd", u)));
             }
 
+            sh.InputToState(input);
             var delim = a.Value('d') is { } dv ? (dv.Length == 0 ? '\0' : dv[0]) : '\n';
             long max = a.Value('n') is { } n ? long.Parse(n) : 0, skip = a.Value('s') is { } sk ? long.Parse(sk) : 0;
             long index = a.Value('O') is { } origin ? long.Parse(origin) : 0;

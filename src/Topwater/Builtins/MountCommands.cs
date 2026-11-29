@@ -55,6 +55,12 @@ internal static partial class Builtins
 
         foreach (var m in chosen)
         {
+            // Changes and warnings name what is in the mount, so they carry its label; a bare mount line does not.
+            if (a.Has('r') || a.Has('c') || (!a.Has('d') && (m.Warnings.Count > 0 || m.Held.Count > 0 || m.Shown != null)))
+            {
+                ctx.Shell.Labels?.Read(m.Label, m.Path);
+            }
+
             if (a.Has('r'))
             {
                 try { await mounts.RefreshAsync(m.Path).ConfigureAwait(false); }

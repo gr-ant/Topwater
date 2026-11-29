@@ -507,6 +507,7 @@ public sealed partial class Shell
         await this.RunSubstitutionAsync(source, io with { Stdin = new StdinBuffer(""), Out = output }, ct).ConfigureAwait(false);
         var path = $"/dev/fd/{63 + this._procSubCount++}";
         using (this.Fs.AsRoot())
+        using (this.Labels?.As(output.Label))
         {
             this.Fs.WriteAllText(path, output.ToString());
         }
@@ -521,7 +522,7 @@ public sealed partial class Shell
             var target = await this.ExpandSingleAsync(fileWord, io, ct).ConfigureAwait(false);
             try
             {
-                var text = this.Fs.ReadAllText(this.ResolvePath(target));
+                var text = this.Labels is { } labels ? labels.ToFloor(() => this.Fs.ReadAllText(this.ResolvePath(target))) : this.Fs.ReadAllText(this.ResolvePath(target));
                 this.LastExitCode = 0;
                 return text.TrimEnd('\n');
             }
@@ -534,6 +535,7 @@ public sealed partial class Shell
         }
         var output = new CappedWriter(this);
         this.LastExitCode = await this.RunSubstitutionAsync(source, io with { Stdin = new StdinBuffer(""), Out = output }, ct).ConfigureAwait(false);
+        this.Labels?.RaiseFloor(output.Label.Join(this.Labels.Status)); // The output and the status become shell state.
         return output.ToString().TrimEnd('\n');
     }
 
@@ -878,7 +880,8 @@ public sealed partial class Shell
 
             foreach (var f in fields)
             {
-                var matches = f.HasGlob && !this.Noglob ? Glob.Expand(this, f.Pattern.ToString()) : [];
+                // The names a glob finds become words, which can reach variables, so a listing raises the floor.
+                var matches = !f.HasGlob || this.Noglob ? [] : this.Labels is { } labels ? labels.ToFloor(() => Glob.Expand(this, f.Pattern.ToString())) : Glob.Expand(this, f.Pattern.ToString());
                 if (matches.Count > 0)
                 {
                     result.AddRange(matches);

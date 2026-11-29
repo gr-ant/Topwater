@@ -224,6 +224,27 @@ public sealed partial class Shell
     private static readonly string[] s_bashVersInfo = ["5", "2", "21", "1", "release", "x86_64-pc-linux-gnu"];
 
     /// <summary>
+    /// Returns <paramref name="value"/>, an exit status, after raising the call floor by its label (docs/labels.md).
+    /// </summary>
+    private T StatusRead<T>(T value)
+    {
+        this.Labels?.RaiseFloor(this.Labels.Status);
+        return value;
+    }
+
+    /// <summary>
+    /// Raises the call floor by what the running command read, and by <paramref name="input"/>'s label, as <c>read</c>,
+    /// <c>mapfile</c> and <c>source</c> turn it into shell state (docs/labels.md).
+    /// </summary>
+    internal void InputToState(StdinBuffer? input)
+    {
+        if (this.Labels is { } labels)
+        {
+            labels.RaiseFloor(input is null ? labels.Current : labels.Current.Join(input.Label));
+        }
+    }
+
+    /// <summary>
     /// Gets the array called <paramref name="name"/>, following namerefs, including the shell's own FUNCNAME, PIPESTATUS and
     /// BASH_VERSINFO.
     /// </summary>
@@ -239,7 +260,7 @@ public sealed partial class Shell
         {
             "FUNCNAME" when this._funcNames.Count > 0 => Enumerable.Reverse(this._funcNames),
             "BASH_SOURCE" when this._sources.Count > 0 => Enumerable.Reverse(this._sources),
-            "PIPESTATUS" => this._pipeStatus.Select(c => c.ToString(CultureInfo.InvariantCulture)),
+            "PIPESTATUS" => this.StatusRead(this._pipeStatus.Select(c => c.ToString(CultureInfo.InvariantCulture))),
             "BASH_VERSINFO" => s_bashVersInfo,
             _ => null,
         };
@@ -289,7 +310,7 @@ public sealed partial class Shell
 
         return name switch
         {
-            "?" => this.LastExitCode.ToString(CultureInfo.InvariantCulture),
+            "?" => this.StatusRead(this.LastExitCode.ToString(CultureInfo.InvariantCulture)),
             "$" => "4242",
             "!" => this._lastBg == 0 ? "" : this._lastBg.ToString(CultureInfo.InvariantCulture),
             "#" => this.Positional.Count.ToString(CultureInfo.InvariantCulture),

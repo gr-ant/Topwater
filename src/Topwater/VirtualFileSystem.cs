@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -93,6 +94,10 @@ public sealed class VirtualFileSystem
         /// </summary>
         public long Changed = Interlocked.Increment(ref s_changeClock);
         public void Touch() => this.Changed = Interlocked.Increment(ref s_changeClock);
+        /// <summary>
+        /// The information-flow label (Labels.cs): of a file's content, or of a directory's list of names.
+        /// </summary>
+        public byte Label;
     }
     /// <summary>
     /// Counts changes to the nodes of every file system, so a <see cref="ChangeTracker"/> visits only what changed since it last
@@ -203,6 +208,100 @@ public sealed class VirtualFileSystem
     private int Masked(int mode) => mode & ~(this.RunAs == null ? 0b000_010_010 : this.Umask);
 
     private Dir _root = new() { Mode = DefaultDirMode };
+
+    /// <summary>
+    /// The owning shell's labels, when it tracks them: reads join the running command's label, and writes are stamped with it.
+    /// </summary>
+    internal LabelFlow? Flow;
+
+    /// <summary>
+    /// Gets the mount point that holds a path, or <see langword="null"/>; a hard link can't join two of them (or a mount and
+    /// the rest of the tree), as on Linux, where each is its own device.
+    /// </summary>
+    internal Func<string, string?>? MountOf;
+
+    /// <summary>
+    /// The shell this file system belongs to, so that a second shell can't share it when either tracks labels.
+    /// </summary>
+    internal object? Owner;
+
+    /// <summary>
+    /// Gets the label a write or a name change is stamped with now: the running command's, or none outside a call.
+    /// </summary>
+    private byte Stamp => this.Flow?.Stamp ?? 0;
+
+    /// <summary>
+    /// Checks the agent's write of data labeled <paramref name="label"/> to <paramref name="real"/> against the mount it lands in.
+    /// </summary>
+    private void CheckWrite(string real, byte label)
+    {
+        if (this.Flow is { } flow && this.RunAs != null)
+        {
+            flow.CheckWrite(real, label);
+        }
+    }
+
+    private static byte TreeLabel(Node n) => n is Dir d ? d.Children.Values.Aggregate(d.Label, (l, c) => (byte)(l | TreeLabel(c))) : n.Label;
+
+    /// <summary>
+    /// Gets the information-flow label of a file's content or a directory's list of names (docs/labels.md).
+    /// </summary>
+    /// <param name="path">The path; a symbolic link is followed.</param>
+    /// <returns>The label.</returns>
+    /// <exception cref="ShellException">The path can't be reached.</exception>
+    [Experimental("TW006")]
+    public DataLabel GetLabel(string path) => DataLabel.FromBits((this.Find(path, out var why) ?? throw new ShellException($"{path}: {why}")).Label);
+
+    /// <summary>
+    /// Sets the information-flow label of a file's content or a directory's list of names, such as for private data your app
+    /// puts in the file system (docs/labels.md).
+    /// </summary>
+    /// <remarks>
+    /// This is your app's call; nothing the agent types can lower a label.
+    /// </remarks>
+    /// <param name="path">The path; a symbolic link is followed.</param>
+    /// <param name="label">The new label.</param>
+    /// <param name="recursive"><see langword="true"/> to set it on everything below a directory as well.</param>
+    /// <exception cref="ShellException">The path can't be reached.</exception>
+    [Experimental("TW006")]
+    public void SetLabel(string path, DataLabel label, bool recursive = false)
+    {
+        var node = this.Find(path, out var why) ?? throw new ShellException($"{path}: {why}");
+        void Set(Node n)
+        {
+            n.Label = label.Bits;
+            n.Touch();
+            if (recursive && n is Dir d)
+            {
+                foreach (var c in d.Children.Values)
+                {
+                    Set(c);
+                }
+            }
+        }
+
+        Set(node);
+    }
+
+    /// <summary>
+    /// Raises every label in the tree to at least <paramref name="bits"/>, for a snapshot restored without labels.
+    /// </summary>
+    internal void RaiseAll(byte bits)
+    {
+        static void Raise(Node n, byte bits)
+        {
+            n.Label |= bits;
+            if (n is Dir d)
+            {
+                foreach (var c in d.Children.Values)
+                {
+                    Raise(c, bits);
+                }
+            }
+        }
+
+        Raise(this._root, bits);
+    }
 
     /// <summary>
     /// Where new modification times come from: the owning shell's clock, which is virtual when
@@ -507,6 +606,7 @@ public sealed class VirtualFileSystem
 
             if (next is LinkNode link && (!bare || follow))
             {
+                this.Flow?.Read(link.Label, path); // Where the walk goes next depends on what the link holds.
                 if (++hops > MaxLinkHops)
                 {
                     return Fail(Loop);
@@ -668,9 +768,15 @@ public sealed class VirtualFileSystem
     {
         Dir d => new(true, 4096, d.Modified, d.Mode, d.Owner, 2 + d.Children.Values.Count(c => c is Dir)),
         FileNode f => new(false, f.ReportedSize ?? f.Data?.Length ?? System.Text.Encoding.UTF8.GetByteCount(f.Content), f.Modified, f.Mode, f.Owner, f.Nlink),
-        LinkNode l => new(false, System.Text.Encoding.UTF8.GetByteCount(l.Target), l.Modified, l.Mode, l.Owner, l.Nlink, l.Target),
+        LinkNode l => new(false, System.Text.Encoding.UTF8.GetByteCount(l.Target), l.Modified, l.Mode, l.Owner, l.Nlink, this.ReadTarget(l, path)),
         _ => throw new ShellException($"{path}: {why}"),
     };
+
+    private string ReadTarget(LinkNode l, string path)
+    {
+        this.Flow?.Read(l.Label, path);
+        return l.Target;
+    }
 
     /// <summary>
     /// Returns the path a symbolic link holds, as <c>readlink</c> does.
@@ -682,7 +788,7 @@ public sealed class VirtualFileSystem
     /// </exception>
     public string ReadLink(string path) => this.Find(path, out var why, follow: false) switch
     {
-        LinkNode l => l.Target,
+        LinkNode l => this.ReadTarget(l, path),
         null => throw new ShellException($"{path}: {why}"),
         _ => throw new ShellException($"{path}: {CommandSpec.Errno.EINVAL}"),
     };
@@ -761,9 +867,11 @@ public sealed class VirtualFileSystem
         }
 
         this.Require(spot.Parent!, 2, path);
+        this.CheckWrite(spot.Real, this.Stamp);
         this.ReserveEntries(1, path);
-        spot.Parent!.Children[spot.Name] = new LinkNode { Target = target, Owner = this.RunAs ?? spot.Parent.Owner, Mode = 0x1FF, Modified = this.Clock() };
+        spot.Parent!.Children[spot.Name] = new LinkNode { Target = target, Owner = this.RunAs ?? spot.Parent.Owner, Mode = 0x1FF, Modified = this.Clock(), Label = this.Stamp };
         spot.Parent.Modified = this.Clock();
+        spot.Parent.Label |= this.Stamp;
     }
 
     /// <summary>
@@ -801,10 +909,17 @@ public sealed class VirtualFileSystem
             throw new ShellException($"{path}: {CommandSpec.Errno.EPERM}");
         }
 
+        if (this.MountOf is { } mountOf && mountOf(this.Walk(existing, follow).Real) != mountOf(spot.Real))
+        {
+            throw new ShellException($"{path}: {CommandSpec.Errno.EXDEV}");
+        }
+
+        this.CheckWrite(spot.Real, (byte)(node.Label | this.Stamp));
         this.ReserveEntries(1, path);
         node.Nlink++;
         spot.Parent!.Children[spot.Name] = node;
         spot.Parent.Modified = this.Clock();
+        spot.Parent.Label |= this.Stamp;
     }
 
     /// <summary>
@@ -833,7 +948,7 @@ public sealed class VirtualFileSystem
     {
         switch (this.Find(path, out var why))
         {
-            case FileNode f: this.Require(f, 4, path); f.Loader?.Invoke(f, path); return f;
+            case FileNode f: this.Require(f, 4, path); f.Loader?.Invoke(f, path); this.Flow?.Read(f.Label, path); return f;
             case Dir: throw new ShellException($"{path}: {CommandSpec.Errno.EISDIR}");
             default: throw new ShellException($"{path}: {why}");
         }
@@ -912,16 +1027,21 @@ public sealed class VirtualFileSystem
                 f.Loader?.Invoke(f, path);
             }
 
+            byte label = (byte)(this.Stamp | (append ? f.Label : 0));
+            this.CheckWrite(spot.Real, label);
             f.Store(content, data, append, d => this.Reserve(d, path));
             f.Modified = this.Clock();
+            f.Label = label;
         }
         else
         {
             this.Require(dir, 2, path);
+            this.CheckWrite(spot.Real, this.Stamp);
             this.ReserveEntries(1, path);
-            var file = new FileNode { Owner = this.RunAs ?? dir.Owner, Mode = this.Masked(0b110_110_110), Modified = this.Clock() };
+            var file = new FileNode { Owner = this.RunAs ?? dir.Owner, Mode = this.Masked(0b110_110_110), Modified = this.Clock(), Label = this.Stamp };
             file.Store(content, data, false, d => this.Reserve(d, path));
             dir.Children[spot.Name] = file;
+            dir.Label |= this.Stamp;
         }
         dir.Modified = this.Clock();
     }
@@ -1030,9 +1150,11 @@ public sealed class VirtualFileSystem
         var spot = this.Place(path);
         this.Require(spot.Parent!, 2, path);
         RequireDepth(spot.Real, null, path); // Through a link, the real path can be longer.
+        this.CheckWrite(spot.Real, this.Stamp);
         this.ReserveEntries(1, path);
         spot.Parent!.Children[spot.Name] = new Dir { Owner = this.RunAs ?? spot.Parent.Owner, Mode = this.Masked(0b111_111_111), Modified = this.Clock() };
         spot.Parent.Modified = this.Clock();
+        spot.Parent.Label |= this.Stamp;
     }
 
     /// <summary>
@@ -1054,6 +1176,7 @@ public sealed class VirtualFileSystem
                     throw new ShellException($"{path}: {u(d)}");
                 }
 
+                this.Flow?.Read(d.Label, path);
                 return d.Children.Keys.ToList();
             case null: throw new ShellException($"{path}: {why}");
             default: throw new ShellException($"{path}: {CommandSpec.Errno.ENOTDIR}");
@@ -1099,7 +1222,9 @@ public sealed class VirtualFileSystem
 
         this.Require(parent, 2, path);
         this.RequireNotSticky(parent, node, path);
+        this.CheckWrite(spot.Real, this.Stamp);
         parent.Children.Remove(spot.Name);
+        parent.Label |= this.Stamp;
         this.UsedBytes -= Unlink(node);
     }
 
@@ -1193,7 +1318,8 @@ public sealed class VirtualFileSystem
             {
                 if (!followAll)
                 {
-                    return new LinkNode { Target = l.Target, Owner = this.RunAs ?? parent.Owner, Mode = l.Mode, Modified = this.Clock() };
+                    this.Flow?.Read(l.Label, path);
+                    return new LinkNode { Target = l.Target, Owner = this.RunAs ?? parent.Owner, Mode = l.Mode, Modified = this.Clock(), Label = (byte)(l.Label | this.Stamp) };
                 }
 
                 if (this.Find(path, out var reason) is not { } to) { broken(path, reason); return null; }
@@ -1217,7 +1343,8 @@ public sealed class VirtualFileSystem
                     throw new ShellException($"{dest}: {NoSpace}");
                 }
 
-                return new FileNode { Content = f.Content, Data = f.Data, Size = f.Size, Owner = this.RunAs ?? parent.Owner, Mode = preserve ? f.Mode : this.Masked(f.Mode) & ~0xC00, Modified = preserve ? f.Modified : this.Clock() };
+                this.Flow?.Read(f.Label, path);
+                return new FileNode { Content = f.Content, Data = f.Data, Size = f.Size, Owner = this.RunAs ?? parent.Owner, Mode = preserve ? f.Mode : this.Masked(f.Mode) & ~0xC00, Modified = preserve ? f.Modified : this.Clock(), Label = (byte)(f.Label | this.Stamp) };
             }
             var dir = (Dir)n;
             if (dir.Unlisted is { } u)
@@ -1230,7 +1357,8 @@ public sealed class VirtualFileSystem
                 throw new ShellException($"{dest}: {CommandSpec.Errno.ENAMETOOLONG}");
             }
 
-            var copy = new Dir { Owner = this.RunAs ?? parent.Owner, Mode = preserve ? n.Mode : this.Masked(n.Mode), Modified = preserve ? n.Modified : this.Clock() };
+            this.Flow?.Read(dir.Label, path);
+            var copy = new Dir { Owner = this.RunAs ?? parent.Owner, Mode = preserve ? n.Mode : this.Masked(n.Mode), Modified = preserve ? n.Modified : this.Clock(), Label = (byte)(dir.Label | this.Stamp) };
             copying.Add(dir);
             foreach (var (k, v) in dir.Children)
             {
@@ -1247,11 +1375,14 @@ public sealed class VirtualFileSystem
         {
             return;
         }
+
+        this.CheckWrite(place.Real, TreeLabel(clone));
         // Copying onto an existing file writes into it, keeping its owner and mode, as cp does.
         if (target is FileNode tf && clone is FileNode cf)
         {
             tf.Store(cf.Content, cf.Data, false, d => this.Reserve(d, dest));
             tf.Modified = cf.Modified;
+            tf.Label = cf.Label;
             if (preserve)
             {
                 tf.Mode = cf.Mode;
@@ -1268,6 +1399,7 @@ public sealed class VirtualFileSystem
             }
 
             parent.Children[place.Name] = clone;
+            parent.Label |= this.Stamp;
         }
     }
 
@@ -1323,6 +1455,21 @@ public sealed class VirtualFileSystem
             this.RequireNotSticky(target, existing, dest);
         }
 
+        if (this.MountOf is { } mountOf && mountOf(from.Real) != mountOf(to.Real))
+        {
+            // Across a mount boundary, as across devices on Linux: copy, then remove, so no hard link ever spans it.
+            if (existing != null)
+            {
+                this.Delete(dest);
+            }
+
+            this.Copy(source, dest, (p, _) => throw new ShellException($"{p}: {CommandSpec.Errno.EACCES}"), followTop: false, preserve: true);
+            this.Delete(source, recursive: true);
+            return;
+        }
+
+        this.CheckWrite(from.Real, this.Stamp); // Taking a name away is a change too.
+        this.CheckWrite(to.Real, (byte)(TreeLabel(node) | this.Stamp));
         from.Parent!.Children.Remove(from.Name);
         if (existing != null)
         {
@@ -1330,6 +1477,8 @@ public sealed class VirtualFileSystem
         }
 
         target.Children[to.Name] = node;
+        from.Parent!.Label |= this.Stamp;
+        target.Label |= this.Stamp;
     }
 
     // ---------- snapshots ----------
@@ -1340,7 +1489,7 @@ public sealed class VirtualFileSystem
     /// path of an earlier entry that this one is another name of; the entry still carries the content.
     /// </summary>
     internal readonly record struct Entry(string Path, bool IsDirectory, int Mode, string Owner, DateTime Modified, string? Text = null, byte[]? Data = null,
-        long? ReportedSize = null, string? LinkTarget = null, string? HardLink = null);
+        long? ReportedSize = null, string? LinkTarget = null, string? HardLink = null, byte Label = 0);
 
     /// <summary>
     /// Makes a detached copy of the tree. Contents (strings and byte arrays, which are never changed in place) are shared, not
@@ -1374,7 +1523,7 @@ public sealed class VirtualFileSystem
             LinkNode l => new LinkNode { Target = l.Target },
             _ => new Dir(),
         };
-        (copy.Mode, copy.Owner, copy.Modified, copy.Nlink) = (n.Mode, n.Owner, n.Modified, n.Nlink);
+        (copy.Mode, copy.Owner, copy.Modified, copy.Nlink, copy.Label) = (n.Mode, n.Owner, n.Modified, n.Nlink, n.Label);
         if (n.Nlink > 1)
         {
             copies[n] = copy;
@@ -1423,9 +1572,9 @@ public sealed class VirtualFileSystem
 
     private static Entry EntryOf(Node n, string path, string? hard) => n switch
     {
-        FileNode f => new(path, false, f.Mode, f.Owner, f.Modified, f.Data == null ? f.Content : null, f.Data, f.ReportedSize, HardLink: hard),
-        LinkNode l => new(path, false, l.Mode, l.Owner, l.Modified, LinkTarget: l.Target, HardLink: hard),
-        _ => new(path, true, n.Mode, n.Owner, n.Modified),
+        FileNode f => new(path, false, f.Mode, f.Owner, f.Modified, f.Data == null ? f.Content : null, f.Data, f.ReportedSize, HardLink: hard, Label: f.Label),
+        LinkNode l => new(path, false, l.Mode, l.Owner, l.Modified, LinkTarget: l.Target, HardLink: hard, Label: l.Label),
+        _ => new(path, true, n.Mode, n.Owner, n.Modified, Label: n.Label),
     };
 
     /// <summary>
@@ -1606,6 +1755,7 @@ public sealed class VirtualFileSystem
         node.Mode = e.Mode;
         node.Owner = e.Owner;
         node.Modified = e.Modified;
+        node.Label = e.Label;
         if (e.Path == "/")
         {
             return;

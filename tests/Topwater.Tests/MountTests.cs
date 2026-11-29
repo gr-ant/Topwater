@@ -204,6 +204,20 @@ public class MountTests
         Assert.Equal(2, (await sh.RunAsync("mount -r /mnt/h")).Stderr.Split("mount: /mnt/h:").Length - 1);
     }
 
+    [Fact]
+    public async Task AHardLinkNeverSpansAMountBoundaryAsync()
+    {
+        // As across devices on Linux: ln fails with EXDEV, and mv copies and removes, which breaks the link.
+        var src = new MemorySource(new Dictionary<string, object?> { ["a"] = "x\n" }, id: "pub");
+        var sh = new Shell();
+        await sh.MountAsync("/mnt/pub", src, MountMode.Live);
+        var r = await sh.RunAsync("cd /tmp; ln /mnt/pub/a h; echo $?; echo one > f; ln f g; mv g /mnt/pub/g; echo two > f; cat /mnt/pub/g; ls g");
+        Assert.Contains("Invalid cross-device link", r.Stderr);
+        Assert.Equal("1\none\n", r.Stdout);
+        Assert.Contains("No such file", r.Stderr);
+        Assert.Equal("one\n", Encoding.UTF8.GetString(src.Tree()["/g"]!));
+    }
+
     private static long FreshBytes() => new Shell().Fs.UsedBytes;
 
     [Fact]

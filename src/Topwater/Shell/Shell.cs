@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Diagnostics.Metrics;
 using System.Globalization;
 using System.Linq;
@@ -53,7 +54,30 @@ public sealed partial class Shell
         this.Options = options;
         this.Effects = new EffectGate(this);
         this.Fs = forked ?? this.Options.FileSystem ?? new VirtualFileSystem();
+        if (this.Options.Labels is { Mode: not LabelMode.Off } labels)
+        {
+            if (labels is { Mode: LabelMode.Enforce, OnViolation: LabelViolationAction.Ask } && this.Options.EffectApprover is null)
+            {
+                throw new ArgumentException("Labels.OnViolation = Ask needs ShellOptions.EffectApprover", nameof(options));
+            }
+
+            this.Labels = new LabelFlow(this, labels);
+        }
+
+        if (this.Fs.Owner is Shell other && other != this && (other.Labels != null || this.Labels != null))
+        {
+            // The labels live in the tree, and the other shell's agent would read and write it without them.
+            throw new ArgumentException("ShellOptions.FileSystem already belongs to another shell; a shell that tracks labels can't share one", nameof(options));
+        }
+
+        this.Fs.Owner ??= this;
+        if (this.Fs.Owner == this)
+        {
+            this.Fs.Flow = this.Labels;
+        }
+
         this._mounts = new MountManager(this);
+        this.Fs.MountOf ??= p => this._mounts.Find(p)?.Path;
         this.Fs.Capacity = this.Options.MaxFileSystemBytes;
         this._virtualNow = this.Options.StartTime?.UtcDateTime;
         if (this.Options.RandomSeed is { } seed)
@@ -328,7 +352,7 @@ public sealed partial class Shell
     internal WebSession? Web { get; private set; }
 
     /// <summary>
-    /// The outside sources shown as directories (<see cref="MountAsync"/>).
+    /// The outside sources shown as directories (<see cref="MountAsync(string, IMountSource, MountMode, CancellationToken)"/>).
     /// </summary>
     private readonly MountManager _mounts;
     internal MountManager MountTable => this._mounts;
@@ -362,6 +386,32 @@ public sealed partial class Shell
     /// Gets the shell's effect approvals (<see cref="ShellOptions.EffectApprover"/>).
     /// </summary>
     internal EffectGate Effects { get; }
+
+    /// <summary>
+    /// Gets the shell's labels (<see cref="ShellOptions.Labels"/>), or <see langword="null"/> when they are off.
+    /// </summary>
+    internal LabelFlow? Labels { get; }
+
+    /// <summary>
+    /// Gets the session label: the join of everything the tool output has shown the model so far, which every call's
+    /// command text carries, since the model may retype what it saw.
+    /// </summary>
+    /// <remarks>
+    /// It only rises; restoring a snapshot sets it to the snapshot's. With labels off it stays trusted and public. See
+    /// docs/labels.md.
+    /// </remarks>
+    [Experimental("TW006")]
+    public DataLabel SessionLabel => DataLabel.FromBits(this.Labels?.Session.Bits ?? 0);
+
+    /// <summary>
+    /// Gets the running call's telemetry span, while a listener wants it.
+    /// </summary>
+    internal Activity? CallActivity => this._callActivity;
+
+    /// <summary>
+    /// Gets the mount that holds a machine path, or <see langword="null"/>.
+    /// </summary>
+    internal MountPoint? MountFor(string path) => this._mounts.Items.Count == 0 ? null : this._mounts.Find(path);
 
     // The variables the shell itself created. Anything else in Environment came from the host and is exported.
     private readonly HashSet<string> _unexported = new(StringComparer.Ordinal);
@@ -635,6 +685,7 @@ public sealed partial class Shell
     internal void AllowWeb(WebSession session)
     {
         session.Effects = this.Effects;
+        session.Labels = this.Labels;
         this.Web = session;
     }
 
@@ -654,6 +705,29 @@ public sealed partial class Shell
     /// <returns>A task that completes when the source is mounted.</returns>
     public Task MountAsync(string path, IMountSource source, MountMode mode = MountMode.ReadOnly, CancellationToken cancellationToken = default) =>
         OffContext.Run(() => this._mounts.MountAsync(path, source, mode, cancellationToken));
+
+    /// <summary>
+    /// Shows <paramref name="source"/> as the directory <paramref name="path"/>, with the mode and labels in
+    /// <paramref name="options"/> (docs/mounts.md, docs/labels.md).
+    /// </summary>
+    /// <remarks>
+    /// Everything the source lists and holds gets <see cref="MountOptions.Label"/>, and so does a mount of the same source
+    /// (type and id) restored from a snapshot, at whatever path. The agent's writes into the mount are checked against
+    /// <see cref="MountOptions.Accepts"/> as they happen.
+    /// </remarks>
+    /// <param name="path">The mount point.</param>
+    /// <param name="source">The outside source to show.</param>
+    /// <param name="options">The mode and the labels.</param>
+    /// <param name="cancellationToken">A token that cancels the first listing.</param>
+    /// <returns>A task that completes when the source is mounted.</returns>
+    [Experimental("TW006")]
+    public Task MountAsync(string path, IMountSource source, MountOptions options, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        byte label = options.Label.Bits;
+        byte accepts = options.Accepts?.Bits ?? label;
+        return OffContext.Run(() => this._mounts.MountAsync(path, source, options.Mode, cancellationToken, ((byte)(label | accepts), accepts)));
+    }
 
     /// <summary>
     /// Removes a mount and its pending changes. The mount point stays as an empty directory.
@@ -964,6 +1038,7 @@ public sealed partial class Shell
         this._totalIterations = this._scriptDepth = this._lineno = 0; // Each call is a new bash -c, so its lines count from 1.
         this.Web?.BeginCall();
         this.Effects.BeginCall();
+        this.Labels?.BeginCall();
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         budget.CancelAfter(this.Options.MaxCallDuration);
         this._callBudget = budget;
@@ -1031,6 +1106,14 @@ public sealed partial class Shell
             }
 
             this._procSubCount = 0;
+            if (this.Labels is { } labels)
+            {
+                labels.EndCall(stdout.Label, stderr.Label);
+                if (labels.Blocked is { } blocked)
+                {
+                    trailer = $"[blocked: {blocked}]" + (trailer is null ? "" : "\n" + trailer);
+                }
+            }
         }
         this.LastExitCode = code;
         return new ShellResult(ByteText.Printable(stdout.ToString()), ByteText.Printable(stderr.ToString()), code) { Trailer = trailer };

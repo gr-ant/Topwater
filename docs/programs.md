@@ -186,6 +186,10 @@ method with typed parameters for anything that writes. Scrubbing catches the cre
 copies of it (base64, URL-encoded, split across JSON strings). The base URL is yours: check it for look-alike
 (IDN) host names before you register it.
 
+With [information-flow labels](labels.md) on (C#, experimental), `ApiEndpoint.Label` is the label of what an endpoint
+returns (untrusted by default) and `ApiEndpoint.Accepts` the most a request may carry (public data by default), and
+`LabelOptions.Programs` labels the output of any registered program by name.
+
 ## Real host programs
 
 Some tools are too big to re-implement: ffmpeg, DuckDB, OfficeCLI, your own binaries. You can expose a real

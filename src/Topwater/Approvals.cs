@@ -54,7 +54,16 @@ public enum EffectKind
 /// <param name="BodyDigest">The SHA-256 of the whole body in lowercase hex, which covers what the preview leaves out.</param>
 /// <param name="CommandLine">The command that asked, shell-quoted, at most 4096 characters.</param>
 [Experimental("TW005")]
-public sealed record EffectRequest(EffectKind Kind, string Program, string Method, string Target, string BodyPreview, string BodyDigest, string CommandLine);
+public sealed record EffectRequest(EffectKind Kind, string Program, string Method, string Target, string BodyPreview, string BodyDigest, string CommandLine)
+{
+    /// <summary>
+    /// Gets why the request is asked about because of labels (<see cref="LabelViolationAction.Ask"/>): the data it would carry
+    /// is more private or less trusted than the target accepts. It is <see langword="null"/> when only the method needs
+    /// approval.
+    /// </summary>
+    [Experimental("TW006")]
+    public string? LabelReason { get; init; }
+}
 
 /// <summary>
 /// Represents the host's answer to an <see cref="EffectRequest"/>.

@@ -41,7 +41,8 @@
     "timedOut": "the source did not answer in time",
     "truncated": "{dir}: listing stopped at {limit} entries",
     "skipped": "{dir}: skipped {count} entries with names that can't be files",
-    "replay": "{op} {path} is not in the Topwater recording"
+    "replay": "{op} {path} is not in the Topwater recording",
+    "labelBlocked": "blocked, since data from {source} is {label} and the mount {mount} accepts only {accepts} data. This is final, so do not retry it, change its form or write it another way"
   },
   "notes": "Topwater's own command: real mount lists kernel filesystems. The listing uses the same 'SOURCE on DIR type TYPE (OPTIONS)' shape."
 }

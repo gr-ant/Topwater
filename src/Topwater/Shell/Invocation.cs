@@ -25,8 +25,9 @@ public sealed partial class Shell
             // shortcut: the DEBUG trap runs only before simple commands, not before (( )), [[ ]], for and case.
             this._inDebugTrap = true;
             var status = this.LastExitCode;
+            var statusLabel = this.Labels?.Status ?? default;
             try { await this.RunScriptTextAsync(debug, io, subshell: false, ct).ConfigureAwait(false); }
-            finally { this._inDebugTrap = false; this.LastExitCode = status; }
+            finally { this._inDebugTrap = false; this.LastExitCode = status; this.RestoreStatusLabel(statusLabel); }
         }
         var words = c.Words;
         bool declaration = words.Count > 1 && IsDeclaration(words[0]);
@@ -93,7 +94,7 @@ public sealed partial class Shell
         {
             if (assigned.Count == 0)
             {
-                return await this.InvokeAsync(argv, io, ct).ConfigureAwait(false);
+                return await this.InvokeAsync(argv, io, ct, typed: true).ConfigureAwait(false);
             }
 
             // In VAR=x cmd, the variable exists only for that command.
@@ -103,7 +104,7 @@ public sealed partial class Shell
                 this.Environment[k] = append ? this.Environment.GetValueOrDefault(k) + v : v;
                 this.SetAttrs(k, "x"); // The variable is exported to the command.
             }
-            try { return await this.InvokeAsync(argv, io, ct).ConfigureAwait(false); }
+            try { return await this.InvokeAsync(argv, io, ct, typed: true).ConfigureAwait(false); }
             finally
             {
                 foreach (var (k, (v, attrs)) in saved)
@@ -166,11 +167,12 @@ public sealed partial class Shell
     /// <param name="skipFunctions">
     /// <see langword="true"/> for <c>command ls</c> or <c>builtin cd</c>: run the command itself even when a function has its name.
     /// </param>
-    internal async Task<int> InvokeAsync(IReadOnlyList<string> argv, Io io, CancellationToken ct, bool skipFunctions = false)
+    internal async Task<int> InvokeAsync(IReadOnlyList<string> argv, Io io, CancellationToken ct, bool skipFunctions = false, bool typed = false)
     {
         var name = argv[0];
         if (!skipFunctions && this.Functions.TryGetValue(name, out var fn))
         {
+            this.StateFromArguments(typed);
             return await this.CallFunctionAsync(fn.Body, argv, io, ct).ConfigureAwait(false);
         }
 
@@ -233,6 +235,16 @@ public sealed partial class Shell
             await mounts.BeforeAsync(name, argv, io.Err).ConfigureAwait(false);
         }
 
+        if (this.Labels is { } labels && labels.Options.Programs?.TryGetValue(name, out var programLabel) == true)
+        {
+            labels.Read(programLabel, name); // What the program prints carries its label.
+        }
+
+        if (Builtins.IsShellBuiltin(this, name))
+        {
+            this.StateFromArguments(typed);
+        }
+
         try { return await this.RunHandlerAsync(cmd, ctx, name, io).ConfigureAwait(false); }
         finally
         {
@@ -240,6 +252,20 @@ public sealed partial class Shell
             {
                 await mounts.AfterAsync().ConfigureAwait(false);
             }
+        }
+    }
+
+    /// <summary>
+    /// Raises the call floor by the running command's label before a shell builtin or a function that another program runs
+    /// (<c>xargs</c>, <c>find -exec</c>, <c>env</c>, <c>timeout</c>, <c>command</c>), since its arguments can then come from
+    /// data rather than command text, and it may turn them into shell state (<c>printf -v</c>, <c>declare</c>, <c>cd</c>). A
+    /// command typed in the call has arguments the floor already covers (docs/labels.md).
+    /// </summary>
+    private void StateFromArguments(bool typed)
+    {
+        if (!typed)
+        {
+            this.Labels?.RaiseFloor(this.Labels.Current);
         }
     }
 
@@ -580,7 +606,9 @@ public sealed partial class Shell
         if (this.Traps.TryGetValue("RETURN", out var trap) && trap != onReturn && trap.Length > 0)
         {
             this.Traps.Remove("RETURN");
+            var statusLabel = this.Labels?.Status ?? default;
             await this.RunScriptTextAsync(trap, io, subshell: false, ct).ConfigureAwait(false);
+            this.RestoreStatusLabel(statusLabel);
         }
         return this.LastExitCode = code;
     }

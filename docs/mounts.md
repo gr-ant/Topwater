@@ -378,7 +378,16 @@ wait for the source:
 - **Your changes** are the files themselves: the mount remembers which file it read with which version (and a hash
   of its content), and a change set is the difference.
 
+With [information-flow labels](labels.md) on (C#, experimental), `MountAsync(path, source, new MountOptions { Mode = ...,
+Label = DataLabel.Private })` labels everything the source lists and holds, and `MountOptions.Accepts` caps what the
+agent may write there (by default, nothing less trusted or more private than the mount's label). A write over the cap
+fails like any other.
+
 ## Safety and limits
+
+A mount is its own device, as on Linux: a hard link between a mount and anything outside it (or another mount) fails with
+`Invalid cross-device link`, and `mv` across the boundary copies and then removes, which breaks any hard link. So a write
+outside a mount never changes one of its files, labels or not.
 
 Everything a source returns is treated as untrusted:
 

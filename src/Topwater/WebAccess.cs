@@ -106,6 +106,22 @@ public sealed class WebPolicy
     /// check happens where the name is resolved, so a handler that connects somewhere itself must make that check.
     /// </remarks>
     public HttpMessageHandler? Handler { get; init; }
+    /// <summary>
+    /// Gets the label of what the web returns, when <see cref="ShellOptions.Labels"/> tracks labels. The default is
+    /// <see cref="DataLabel.Untrusted"/>: a page can say anything.
+    /// </summary>
+    [Experimental("TW006")]
+    public DataLabel Label { get; init; } = DataLabel.Untrusted;
+    /// <summary>
+    /// Gets the most a request may carry, when <see cref="ShellOptions.Labels"/> tracks labels. The default accepts public data
+    /// of any integrity, so private data never leaves through <c>curl</c> or <c>wget</c>.
+    /// </summary>
+    /// <remarks>
+    /// The check covers the whole request (URL, headers and body), since the running command's label covers all it read,
+    /// and it runs before every request, a redirect's included. See docs/labels.md.
+    /// </remarks>
+    [Experimental("TW006")]
+    public DataLabel Accepts { get; init; } = DataLabel.Untrusted;
 }
 
 /// <summary>
@@ -523,6 +539,10 @@ internal sealed class WebSession
     /// </summary>
     public EffectGate? Effects { get; set; }
     /// <summary>
+    /// Gets or sets the shell's labels, which each request is checked against (<see cref="WebPolicy.Accepts"/>).
+    /// </summary>
+    public LabelFlow? Labels { get; set; }
+    /// <summary>
     /// Gets a value indicating whether the session serves a recording's responses instead of the network.
     /// </summary>
     public bool IsReplay => this._replay != null;
@@ -709,11 +729,29 @@ internal sealed class WebSession
             throw new WebFailure(WebError.BadHeader);
         }
 
+        string? labelReason = null;
+        if (this.Labels is { Active: true } labels)
+        {
+            bool ask = labels.Options.OnViolation == LabelViolationAction.Ask;
+            var sink = url.HostForUrl;
+            if (labels.Check(labels.Current, this.Policy.Accepts, sink, (source, label, accepts) =>
+                Reason("reasonLabel", ("source", source), ("label", label), ("sink", sink), ("accepts", accepts)), ask) is { } blocked)
+            {
+                if (!ask)
+                {
+                    labels.NoteBlocked($"{scope?.Program ?? "curl"}: {blocked}");
+                    throw new WebFailure(WebError.Policy, blocked: blocked);
+                }
+
+                labelReason = blocked; // The approver decides, as for a method under ApprovalMethods.
+            }
+        }
+
         EffectRequest? effect = null;
         string key = "";
-        if (this._approvalMethods.Contains(method))
+        if (this._approvalMethods.Contains(method) || labelReason != null)
         {
-            effect = EffectGate.Request(EffectKind.Web, scope?.Program ?? "web", method, url.ToString(), body, scope?.Context);
+            effect = EffectGate.Request(EffectKind.Web, scope?.Program ?? "web", method, url.ToString(), body, scope?.Context) with { LabelReason = labelReason };
             key = EffectGate.Key(effect);
             if (this.Effects is { } gate && gate.WasRefused(key, out var earlier))
             {
@@ -812,6 +850,11 @@ internal sealed class WebSession
         lock (this._log)
         {
             this._log.Add(exchange);
+        }
+
+        if (exchange.Status != 0)
+        {
+            this.Labels?.Read(this.Policy.Label, $"{url.Scheme}://{url.HostForUrl}"); // What the command writes from here on carries the web's label.
         }
 
         if (exchange.Error is { } error && exchange.Status == 0)

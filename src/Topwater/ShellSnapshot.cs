@@ -44,8 +44,13 @@ public sealed class ShellSnapshot
     /// Version 3 added mounts; a reader that does not know them would load the machine without them. Only a snapshot with
     /// mounts is written as version 3.
     /// </para>
+    /// <para>
+    /// Version 4 added information-flow labels: the session's <c>"label"</c> and each entry's <c>"label"</c> (left out when
+    /// trusted and public). A reader that does not know them would drop them and turn private files public, so a shell that
+    /// tracks labels, or a snapshot with any label, is written as version 4.
+    /// </para>
     /// </remarks>
-    public const int FormatVersion = 3;
+    public const int FormatVersion = 4;
     private const string FormatName = "topwater-snapshot";
 
     internal ShellSnapshot(VirtualFileSystem fs, ShellState state, string user, string hostname, DateTime created)
@@ -156,15 +161,17 @@ public sealed class ShellSnapshot
     internal void WriteTo(ZipArchive zip, string name, HashSet<string> written)
     {
         var files = new List<FileEntry>();
-        bool links = false;
+        bool links = false, labeled = this.State.SessionLabel != null;
         foreach (var e in this.Fs.Entries())
         {
             var entry = new FileEntry
             {
                 Path = e.Path, Type = e.IsDirectory ? "dir" : e.LinkTarget != null ? "symlink" : "file", Mode = Convert.ToString(e.Mode, 8).PadLeft(4, '0'),
                 Owner = e.Owner, Mtime = FormatTime(e.Modified), Target = e.LinkTarget, Link = e.HardLink,
+                Label = e.Label == 0 ? null : DataLabel.Text(e.Label),
             };
             links |= e.LinkTarget != null || e.HardLink != null;
+            labeled |= e.Label != 0;
             if (entry.Type == "file")
             {
                 var bytes = e.Data ?? Encoding.UTF8.GetBytes(e.Text!);
@@ -189,7 +196,7 @@ public sealed class ShellSnapshot
         var names = new SortedSet<string>(st.Variables.Keys.Concat(st.Arrays.Keys).Concat(st.Attributes.Keys), StringComparer.Ordinal);
         var manifest = new Manifest
         {
-            Format = FormatName, Version = st.Mounts.Count > 0 ? 3 : links ? 2 : 1, Created = FormatTime(this.Created), User = this.User, Hostname = this.Hostname, Cwd = st.Cwd,
+            Format = FormatName, Version = labeled ? 4 : st.Mounts.Count > 0 ? 3 : links ? 2 : 1, Created = FormatTime(this.Created), User = this.User, Hostname = this.Hostname, Cwd = st.Cwd,
             Files = files,
             Variables = names.Select(n => new VariableEntry
             {
@@ -207,6 +214,7 @@ public sealed class ShellSnapshot
             LastBackgroundPid = st.LastBackgroundPid, NextPid = st.NextPid,
             Clock = st.Clock is { } clock ? FormatTime(clock) : null, Random = st.Random?.ToString(CultureInfo.InvariantCulture),
             Mounts = st.Mounts.Count > 0 ? [.. st.Mounts.Select(d => MountJson.From(d, zip, written))] : null,
+            Label = st.SessionLabel is { } session ? DataLabel.Text(session) : null, // Unknown without labels: a loading shell assumes the default.
         };
         using var m = zip.CreateEntry(name, CompressionLevel.Fastest).Open();
         JsonSerializer.Serialize(m, manifest, s_json);
@@ -679,7 +687,8 @@ public sealed class ShellSnapshot
                 throw Bad($"{path}: unknown type {JsonSerializer.Serialize(f.Type)}");
             }
 
-            fs.Put(new(path, f.Type == "dir", Convert.ToInt32(mode, 8), owner, mtime, text, data, f.ReportedSize, f.Type == "symlink" ? f.Target : null, f.Link));
+            var label = f.Label is null ? (byte)0 : DataLabel.Parse(f.Label) ?? throw Bad($"{path}: bad label");
+            fs.Put(new(path, f.Type == "dir", Convert.ToInt32(mode, 8), owner, mtime, text, data, f.ReportedSize, f.Type == "symlink" ? f.Target : null, f.Link, label));
         }
         return fs;
     }
@@ -847,6 +856,7 @@ public sealed class ShellSnapshot
             LastBackgroundPid = m.LastBackgroundPid, NextPid = m.NextPid,
             Clock = m.Clock is null ? null : ParseTime(m.Clock, "clock"),
             Random = m.Random is null ? null : ulong.TryParse(m.Random, NumberStyles.None, CultureInfo.InvariantCulture, out var r) ? r : throw Bad("bad random state"),
+            SessionLabel = m.Label is null ? null : DataLabel.Parse(m.Label) ?? throw Bad("bad label"),
         };
     }
 
@@ -1032,6 +1042,8 @@ public sealed class ShellSnapshot
         public string? Random { get; set; }
         // Added for mounted sources: each mount's definition and pending changes, never the source's files.
         public List<MountJson?>? Mounts { get; set; }
+        // Added in version 4: the session label, written by a shell that tracks labels (and only then).
+        public string? Label { get; set; }
     }
 
     private sealed class MountJson
@@ -1082,6 +1094,8 @@ public sealed class ShellSnapshot
         // Added in version 2: a symbolic link's target and, for another name of a file or link, the path it was first saved at.
         public string? Target { get; set; }
         public string? Link { get; set; }
+        // Added in version 4: the entry's label, left out when trusted and public.
+        public string? Label { get; set; }
     }
 
     private sealed class VariableEntry
@@ -1153,6 +1167,10 @@ internal sealed class ShellState
     /// Gets the mounts' definitions and pending changes (Mounts.cs); their files are not in the snapshot.
     /// </summary>
     public List<SavedMount> Mounts { get; set; } = [];
+    /// <summary>
+    /// Gets the session label's bits (Labels.cs), or <see langword="null"/> when the machine was saved without labels.
+    /// </summary>
+    public byte? SessionLabel { get; init; }
 
     public bool IsExported(string name) =>
         this.Attributes.TryGetValue(name, out var a) && a.Contains('x') || this.Variables.ContainsKey(name) && !this.Unexported.Contains(name);

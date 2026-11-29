@@ -183,6 +183,7 @@ internal static partial class CommandSpec
             ["reasonNoCredential"] = "the credentials for {host} are not available",
             ["reasonBadCredential"] = "the credentials for {host} are not a valid header value",
             ["reasonRefused"] = "{request} was refused{why}. The decision is final: do not retry it or work around it",
+            ["reasonLabel"] = "data from {source} is {label}, and {sink} accepts only {accepts} data. This is final: do not retry it, change its form or send it another way",
         }),
         ["cut"] = new("cut", "Select fields or characters from lines", null, "cut (GNU coreutils) 9.4", true, false, true, "cut", 1, "Try 'cut --help' for more information.\n", ("nsz", "bcdf\u0002", "bytes=b,characters=c,delimiter=d,fields=f,output-delimiter=\u0002,only-delimited=s,complement=z"), new Dictionary<string, string>
         {
@@ -866,6 +867,7 @@ internal static partial class CommandSpec
             ["truncated"] = "{dir}: listing stopped at {limit} entries",
             ["skipped"] = "{dir}: skipped {count} entries with names that can't be files",
             ["replay"] = "{op} {path} is not in the Topwater recording",
+            ["labelBlocked"] = "blocked, since data from {source} is {label} and the mount {mount} accepts only {accepts} data. This is final, so do not retry it, change its form or write it another way",
         }),
         ["mv"] = new("mv", "Move or rename files", null, "mv (GNU coreutils) 9.4", true, false, true, "mv", 1, "Try 'mv --help' for more information.\n", ("finvZ", "", "force=f,dereference=L,no-dereference=P,recursive=r"), new Dictionary<string, string>
         {
@@ -1242,6 +1244,7 @@ internal static partial class CommandSpec
         internal const string EBADF = "Bad file descriptor";
         internal const string ELOOP = "Too many levels of symbolic links";
         internal const string ENAMETOOLONG = "File name too long";
+        internal const string EXDEV = "Invalid cross-device link";
     }
     internal static class Diagnostics
     {

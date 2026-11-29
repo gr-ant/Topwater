@@ -263,6 +263,9 @@ class VirtualFileSystem:
         self.capacity = 1 << 62  # most bytes the files may hold; the agent's writes past it fail (the Shell sets it)
         self.used_bytes = 0  # bytes all files hold now (what `df` reports as used)
         self._entries = 0  # names made since the last count: an over-estimate, recounted when it passes the limit
+        # mount_of(path) -> the mount point holding path, or None (the Shell sets it): a hard link can't join two of them, as
+        # on Linux, where each is its own device
+        self.mount_of = None
         # context-local, so your app's own calls stay unrestricted while an agent command is awaiting
         self._run_as: ContextVar[str | None] = ContextVar("run_as", default=None)
         self._umask: ContextVar[int] = ContextVar("umask", default=0o022)
@@ -517,6 +520,8 @@ class VirtualFileSystem:
         self._require(spot.parent, 2, path)
         if self._restricted and node.owner != self.run_as and not self._allowed(node, 6):
             raise ShellError(f"{path}: {ERRNO['EPERM']}")
+        if self.mount_of is not None and self.mount_of(self._walk(existing, follow).real) != self.mount_of(spot.real):
+            raise ShellError(f"{path}: {ERRNO['EXDEV']}")
         self._reserve_entry(path)
         node.nlink += 1
         spot.parent.children[spot.name] = node
@@ -813,6 +818,13 @@ class VirtualFileSystem:
         self._require_not_sticky(origin.parent, n, source)
         if existing is not None:
             self._require_not_sticky(target, existing, dest)
+        if self.mount_of is not None and self.mount_of(origin.real) != self.mount_of(to.real):
+            # across a mount boundary, as across devices on Linux: copy, then remove, so no hard link ever spans it
+            if existing is not None:
+                self.delete(dest)
+            self.copy(source, dest, follow_top=False, preserve=True)
+            self.delete(source, recursive=True)
+            return
         del origin.parent.children[origin.name]
         if existing is not None:
             self.used_bytes -= _unlink(existing)

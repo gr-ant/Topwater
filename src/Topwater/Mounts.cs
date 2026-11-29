@@ -1030,6 +1030,8 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
     public List<MountChange> Stuck = []; // In live mode, the changes that failed; they aren't tried again until they change.
     public bool Busy; // Set while applying; a pipeline's other stage leaves applying to the end of the call.
     public bool Trusted = true; // Held changes may be replayed at the next listing (a replay's), not only by the host.
+    public byte Label; // The label of what the source lists and holds (Labels.cs).
+    public byte Accepts; // The most the agent may write into the mount; Label always covers it, so nothing written comes back lower.
     public string? LastSafe; // What the agent may see of the last apply's error.
 
     private VirtualFileSystem Fs => this.Mounts.Shell.Fs;
@@ -1219,6 +1221,7 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
         Node node = e.IsDir
             ? new Dir { Modified = when, Owner = owner, Mode = ro ? Shell.Oct("555") : Shell.Oct("755"), Unlisted = listable ? this.NotListed : null }
             : new FileNode { Modified = when, Owner = owner, Mode = ro ? Shell.Oct("444") : Shell.Oct("644"), ReportedSize = e.Size ?? 0, Loader = this.Miss };
+        node.Label = this.Label;
         parent.Children[p[(p.LastIndexOf('/') + 1)..]] = node;
         this.Base[p] = new(e, node);
         return node;
@@ -1240,7 +1243,7 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
             this.Fs.CreateDirectory(this.Path, parents: true);
             root = (Dir)this.Fs.Find(this.Path)!;
         }
-        (root.Owner, root.Mode) = ro ? ("root", Shell.Oct("555")) : (this.Mounts.Shell.Options.User, Shell.Oct("755"));
+        (root.Owner, root.Mode, root.Label) = ro ? ("root", Shell.Oct("555"), this.Label) : (this.Mounts.Shell.Options.User, Shell.Oct("755"), this.Label);
         root.Unlisted = entries == null ? this.NotListed : null;
         this.Base = new(StringComparer.Ordinal) { ["/"] = new(new MountEntry("", true), root) };
         this._fetched = []; this._misses = []; this._failed.Clear();
@@ -1365,6 +1368,8 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
     public void Replay(IReadOnlyList<MountChange> changes)
     {
         using var _ = this.Fs.AsRoot();
+        // The agent wrote these, so they may be anything the mount accepts.
+        using var labeled = this.Fs.Flow?.As(Taint.Of((byte)(this.Label | this.Accepts), this.Path));
         foreach (var c in changes)
         {
             var path = this.Machine(c.Path);
@@ -1945,7 +1950,7 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
 }
 
 /// <summary>
-/// Manages a shell's mounts (<see cref="Shell.MountAsync"/> and the related members call into it), the sources the host
+/// Manages a shell's mounts (<see cref="Shell.MountAsync(string, IMountSource, MountMode, CancellationToken)"/> and the related members call into it), the sources the host
 /// mounted (by type and ID, with the mode it chose) and, while recording, the source exchanges of the current call.
 /// </summary>
 internal sealed class MountManager(Shell shell)
@@ -1970,7 +1975,7 @@ internal sealed class MountManager(Shell shell)
     private readonly AsyncLocal<CancellationToken> _hostToken = new();
 
     /// <summary>
-    /// Gets the token of the host's call in progress (<see cref="Shell.MountAsync"/> and the others), which every
+    /// Gets the token of the host's call in progress (<see cref="Shell.MountAsync(string, IMountSource, MountMode, CancellationToken)"/> and the others), which every
     /// source call also honors.
     /// </summary>
     public CancellationToken HostToken => this._hostToken.Value;
@@ -2015,7 +2020,24 @@ internal sealed class MountManager(Shell shell)
 
     // ----- the host's API -----
 
-    public async Task MountAsync(string path, IMountSource source, MountMode mode, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// Gets the labels the host gave each source (<see cref="MountOptions"/>), by type and id as <see cref="Sources"/> keeps
+    /// them, so a restored mount of the same source gets them wherever the snapshot put it.
+    /// </summary>
+    public Dictionary<(string Type, string Id), (byte Label, byte Accepts)> LabelsBySource = [];
+
+    private MountPoint NewMount(string path, IMountSource? source, MountMode mode, (string, string) key)
+    {
+        var m = new MountPoint(this, path, source, mode);
+        if (this.LabelsBySource.TryGetValue(key, out var labels))
+        {
+            (m.Label, m.Accepts) = labels;
+        }
+
+        return m;
+    }
+
+    public async Task MountAsync(string path, IMountSource source, MountMode mode, CancellationToken cancellationToken = default, (byte Label, byte Accepts)? labels = null)
     {
         this._hostToken.Value = cancellationToken; // Set in this async method, so its callees see it and its caller doesn't.
         if (!Enum.IsDefined(mode))
@@ -2061,7 +2083,10 @@ internal sealed class MountManager(Shell shell)
                 throw new ArgumentException($"{path}: exists and is not an empty directory");
             }
         }
-        var mount = new MountPoint(this, path, source, mode);
+        var labelKey = (source.Type ?? "", source.Id ?? "");
+        var hadLabels = this.LabelsBySource.TryGetValue(labelKey, out var oldLabels);
+        this.LabelsBySource[labelKey] = labels ?? (0, 0);
+        var mount = this.NewMount(path, source, mode, labelKey);
         if (old != null)
         {
             mount.Held = old.Held; // Still the host's to accept.
@@ -2072,11 +2097,13 @@ internal sealed class MountManager(Shell shell)
         catch (SourceFailure e)
         {
             this.Cleanup(mount, old);
+            this.RestoreLabels(labelKey, hadLabels, oldLabels);
             throw new ArgumentException($"{path}: {e.Full}");
         }
         catch
         {
             this.Cleanup(mount, old);
+            this.RestoreLabels(labelKey, hadLabels, oldLabels);
             throw;
         }
         if (old != null)
@@ -2090,6 +2117,18 @@ internal sealed class MountManager(Shell shell)
 
         var key = (mount.Type, mount.Id);
         this.Sources[key] = (source, mode, [.. this.Sources.TryGetValue(key, out var had) ? had.Paths : [], path]);
+    }
+
+    private void RestoreLabels((string, string) key, bool had, (byte, byte) old)
+    {
+        if (had)
+        {
+            this.LabelsBySource[key] = old;
+        }
+        else
+        {
+            this.LabelsBySource.Remove(key);
+        }
     }
 
     private void Cleanup(MountPoint m, MountPoint? old)
@@ -2440,7 +2479,8 @@ internal sealed class MountManager(Shell shell)
         foreach (var d in saved)
         {
             var (source, mode) = this.SourceFor(d.Type, d.Id, d.Path, d.Mode);
-            var m = new MountPoint(this, d.Path, source, mode) { Type = d.Type, Id = d.Id };
+            var m = this.NewMount(d.Path, source, mode, (d.Type, d.Id));
+            (m.Type, m.Id) = (d.Type, d.Id);
             this.Items.Add(m);
             m.Held = [.. d.Held, .. d.Listing != null && source != null ? [] : d.Changes];
             m.Trusted = this.ReplayAnswers != null; // A replay's sources are its recorded answers, so there is nothing real to protect.
