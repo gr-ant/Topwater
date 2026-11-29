@@ -3,7 +3,7 @@
 Topwater is in preview: APIs and file formats may change between previews. The packages are on NuGet, PyPI and npm
 (from 0.1.0-preview.4 for PyPI and npm).
 
-## Unreleased
+## 0.1.0-preview.8 (2026-11-28)
 
 ### Effect approvals (.NET, experimental)
 
@@ -16,7 +16,7 @@ Topwater is in preview: APIs and file formats may change between previews. The p
   tells the model the decision is final, and the same request is refused for the rest of the call without asking. A
   redirect to another URL asks again. Recordings store refusals (`error: "refused"`), and a replay never asks. See
   [docs/web.md](docs/web.md#approving-writes).
-- **MCP mounts ask before destructive tools.** A tool that may be destructive (see the review fixes below) requires approval, so
+- **Breaking: MCP mounts ask before destructive tools.** A tool that may be destructive (see the review fixes below) requires approval, so
   mounting one in a shell without an approver throws `ArgumentException`; set `McpMountOptions.RequiresApproval` (for
   example `_ => false`) to decide per tool instead.
 - `Topwater.AI`: `ToolApprover.AsEffectApprover()` answers effect approvals with a Microsoft.Extensions.AI approver
@@ -99,6 +99,9 @@ Topwater is in preview: APIs and file formats may change between previews. The p
   need an approver.
 - Benchmarks: `h_pickaxe`, `h_join_payroll` and `h_bisect` now pass on Topwater (git `log -S`, `join`, `git bisect`);
   the round-2 episodes, recorded before, are unchanged.
+- New docs section "Fault testing with Polly" in [docs/web.md](docs/web.md): a Polly chaos pipeline as
+  `WebPolicy.Handler` makes requests fail, slow down or time out on purpose, so a host can see how its agent copes. The
+  example on the page runs as a test.
 
 ## 0.1.0-preview.7 (2026-11-28)
 

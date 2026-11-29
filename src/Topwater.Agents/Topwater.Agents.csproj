@@ -8,8 +8,6 @@
     <PackageId>Topwater.Agents</PackageId>
     <Description>Run Microsoft Agent Framework's shell tool and file tools in a Topwater shell: a ShellExecutor and an AgentFileStore over the in-process sandbox, so no command reaches the host.</Description>
     <PackageTags>agents;llm;tool-use;bash;shell;sandbox;microsoft-agent-framework</PackageTags>
-    <!-- new in this release: there is no earlier package to compare with -->
-    <DisablePackageBaselineValidation>true</DisablePackageBaselineValidation>
     <!-- AgentFileStore is experimental in the framework (MAAI001); this package is experimental as a whole (TW003) -->
     <NoWarn>$(NoWarn);MAAI001</NoWarn>
   </PropertyGroup>
