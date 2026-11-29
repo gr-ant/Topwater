@@ -233,6 +233,11 @@ public sealed partial class Shell
             await mounts.BeforeAsync(name, argv, io.Err).ConfigureAwait(false);
         }
 
+        if (this.Labels is { } labels && labels.Options.Programs?.TryGetValue(name, out var programLabel) == true)
+        {
+            labels.Read(programLabel, name); // What the program prints carries its label.
+        }
+
         try { return await this.RunHandlerAsync(cmd, ctx, name, io).ConfigureAwait(false); }
         finally
         {

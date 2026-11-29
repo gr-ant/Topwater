@@ -33,7 +33,7 @@ replaced: a snapshot zip (`manifest.json` and `blobs/` only, the same thing) and
 ## Versions
 
 `manifest.json` and checkpoints keep the snapshot manifest's versioning (`"format":"topwater-snapshot"`, version 1,
-2 when there are symbolic or hard links, 3 when there are mounts). `history.jsonl` starts at `"format":"topwater-history"`, version 1. A
+2 when there are symbolic or hard links, 3 when there are mounts, 4 when there are labels). `history.jsonl` starts at `"format":"topwater-history"`, version 1. A
 reader refuses a newer version with an error that says so, before looking at anything that version might have changed.
 
 ## What readers check beyond the schemas
@@ -66,6 +66,15 @@ The shell keeps bytes that are not valid UTF-8 (`IFS=$'\xff'`, `x=$(gzip -c f)`,
 lone surrogates U+DC80..U+DCFF, one per byte, as Python's "surrogateescape" does. Any string in the JSON (a variable,
 an alias, a function, `lastArg`, a path, a link target) carries them as the escapes `\udc80`..`\udcff`; a reader keeps
 them as they are, and a writer never replaces them with U+FFFD. File contents are blobs and hold the bytes themselves.
+
+## Labels
+
+Version 4, C# only. A shell that tracks [information-flow labels](../../docs/labels.md) writes the session label as
+the manifest's `label`, and each entry whose label isn't `trusted public` gets a `label` too (`untrusted public`,
+`trusted private` or `untrusted private`). It writes version 4 whenever it tracks labels, even when every label is
+`trusted public`, so that an older reader refuses the file instead of dropping labels and turning private files public.
+A reader refuses any other label value. A manifest without a session `label` restored into a shell that tracks labels
+gives the session and every file that shell's default label. Python and TypeScript read up to version 3.
 
 ## Mounts
 

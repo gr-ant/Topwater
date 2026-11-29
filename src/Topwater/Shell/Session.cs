@@ -66,6 +66,7 @@ public sealed partial class Shell
         var state = this.CaptureState();
         fork._mounts.Sources = this._mounts.Sources.ToDictionary(kv => kv.Key, kv => (kv.Value.Source, kv.Value.Mode, new HashSet<string>(kv.Value.Paths))); // The fork's mounts use the same sources (for a replay, its recorded answers).
         fork._mounts.ReplayAnswers = this._mounts.ReplayAnswers;
+        fork._mounts.LabelsByPath = new(this._mounts.LabelsByPath, StringComparer.Ordinal);
         fork._mounts.Restore(state.Mounts);
         fork.ApplyState(state);
         fork.SyncProgramFiles();
@@ -148,6 +149,7 @@ public sealed partial class Shell
             Positional = [.. this.Positional], DirStack = [.. this.DirStack], History = [.. this._history], LastExitCode = this.LastExitCode,
             SecondsBase = this._secondsBase, LastArg = this._lastArg, PipeStatus = [.. this._pipeStatus], Getopts = this.GetoptsState, Jobs = new(this._jobs),
             LastBackgroundPid = this._lastBg, NextPid = this._nextPid, Clock = this._virtualNow, Random = this._random, Mounts = this._mounts.Capture(),
+            SessionLabel = this.Labels?.Session.Bits,
         };
     }
 
@@ -199,6 +201,17 @@ public sealed partial class Shell
         if (this._random != null && s.Random is { } random)
         {
             this._random = random;
+        }
+
+        if (this.Labels is { } labels)
+        {
+            // A machine saved without labels may hold anything the model saw, so everything in it gets the default label.
+            var unlabeled = s.SessionLabel is null;
+            labels.Session = Taint.Of(s.SessionLabel ?? labels.Options.DefaultLabel.Bits, unlabeled ? "a snapshot saved without labels" : null);
+            if (unlabeled)
+            {
+                this.Fs.RaiseAll(labels.Options.DefaultLabel.Bits);
+            }
         }
 
         this._variableChars = this.StoredChars();

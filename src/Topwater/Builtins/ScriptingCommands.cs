@@ -297,6 +297,7 @@ internal static partial class Builtins
                 return await sh.RunScriptTextAsync(text, io, subshell: true, ctx.CancellationToken, args.Skip(1).ToList(), new(args[0], args[0], Setup, login)).ConfigureAwait(false);
             }
 
+            sh.InputToState(null); // What the file defines becomes this shell's state.
             sh.SourceDepth++;
             try { return await sh.RunScriptTextAsync(text, io, subshell: false, ctx.CancellationToken, args.Count > 1 ? args.Skip(1).ToList() : null, sourced: args[0]).ConfigureAwait(false); }
             catch (ReturnSignal r) { return r.Code; }   // `return` in a sourced file ends only that file.

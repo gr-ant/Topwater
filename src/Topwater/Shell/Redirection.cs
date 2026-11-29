@@ -25,9 +25,18 @@ public sealed partial class Shell
     {
         private readonly long _limit = limit ?? shell.Options.MaxStringBytes;
         protected Shell Owner => shell; // Lets subclasses reach the shell without capturing it a second time.
+        /// <summary>
+        /// The join of the labels of the commands that wrote here (Labels.cs).
+        /// </summary>
+        public Taint Label { get; set; }
         protected virtual void Full() => throw shell.TooLarge("output", "write to a file in smaller pieces or filter earlier in the pipeline");
         private void Check(long adding)
         {
+            if (shell.Labels is { Active: true } labels)
+            {
+                this.Label = this.Label.Join(labels.Current);
+            }
+
             if (this.GetStringBuilder().Length + adding > this._limit)
             {
                 this.Full();
@@ -54,14 +63,33 @@ public sealed partial class Shell
         {
             var text = this.ToString();
             this.GetStringBuilder().Clear(); // Dropped even when the disk is full, so a loop writing to a full disk doesn't grow the buffer.
-            this.Owner.Fs.AppendAllText(this.Path, text);
+            this.Append(text);
         }
 
         public override void Write(string? value)
         {
             if (value is not { Length: >= 1 << 20 }) { base.Write(value); return; }
             this.Full(); // A big write (such as cat of a big file) goes straight to the file instead of through the buffer.
-            this.Owner.Fs.AppendAllText(this.Path, value);
+            if (this.Owner.Labels is { Active: true } labels)
+            {
+                this.Label = this.Label.Join(labels.Current);
+            }
+
+            this.Append(value);
+        }
+
+        /// <summary>
+        /// Writes what is buffered to the file, when the command and its redirections end.
+        /// </summary>
+        public void Commit() => this.Append(this.ToString());
+
+        // The text carries the label of the commands that wrote it, which may be gone by the time it reaches the file.
+        private void Append(string text)
+        {
+            using (this.Owner.Labels?.As(this.Label))
+            {
+                this.Owner.Fs.AppendAllText(this.Path, text);
+            }
         }
     }
 
@@ -130,12 +158,21 @@ public sealed partial class Shell
         return io;
     }
 
-    private async Task<StdinBuffer> OpenInputAsync(Redirect r, Io io, CancellationToken ct) => r.Op switch
+    private async Task<StdinBuffer> OpenInputAsync(Redirect r, Io io, CancellationToken ct)
     {
-        "<<" => new StdinBuffer(await this.ExpandSingleAsync(r.Here!.Body, io, ct).ConfigureAwait(false)),
-        "<<<" => new StdinBuffer(await this.ExpandSingleAsync(r.Target!, io, ct).ConfigureAwait(false) + "\n"),
-        _ => await this.ReadRedirectAsync(r, io, ct).ConfigureAwait(false),
-    };
+        var input = r.Op switch
+        {
+            "<<" => new StdinBuffer(await this.ExpandSingleAsync(r.Here!.Body, io, ct).ConfigureAwait(false)),
+            "<<<" => new StdinBuffer(await this.ExpandSingleAsync(r.Target!, io, ct).ConfigureAwait(false) + "\n"),
+            _ => await this.ReadRedirectAsync(r, io, ct).ConfigureAwait(false),
+        };
+        if (this.Labels is { } labels)
+        {
+            input.Label = labels.Current; // What was read (a file, or an expansion) has joined the command's label.
+        }
+
+        return input;
+    }
 
     private async Task<StdinBuffer> ReadRedirectAsync(Redirect r, Io io, CancellationToken ct)
     {
@@ -189,9 +226,13 @@ public sealed partial class Shell
 
         try
         {
-            if (!r.Op.EndsWith(">>") || !this.Fs.Exists(path))
+            // The name comes from the command text, so the new entry carries only the floor, not what the command read.
+            using (this.Labels?.As(this.Labels.Floor))
             {
-                this.Fs.WriteAllText(path, "");
+                if (!r.Op.EndsWith(">>") || !this.Fs.Exists(path))
+                {
+                    this.Fs.WriteAllText(path, "");
+                }
             }
         } // Truncate on open, as bash does.
         catch (ShellException e) { throw new ShellException($"{target}: {e.Message[(e.Message.LastIndexOf(": ", StringComparison.Ordinal) + 2)..]}"); }
@@ -261,7 +302,7 @@ public sealed partial class Shell
 
                     if (fd == 0)
                     {
-                        io.Stdin.Reset(target is StdinBuffer sb ? sb.ReadAll() : "");
+                        io.Stdin.Reset(target is StdinBuffer sb ? sb.ReadAll() : "", (target as StdinBuffer)?.Label ?? default);
                     }
                     else if (fd <= 2)
                     {

@@ -282,9 +282,11 @@ The machine itself is two kinds of entry:
 Version 2 added `symlink` entries and `link`. A machine without any link is written as version 1, but a default
 machine has four (`/etc/os-release` among them), so in practice every machine saved by this version is version 2 and
 `0.1.0-preview.2` cannot load it. Version 3 added `mounts` ([mounted sources](mounts.md#snapshots-and-recordings)):
-only a machine with a mount is written as version 3. A newer `version` than this Topwater knows fails with
-`NotSupportedException`: `snapshot format version 4 is newer than this version of Topwater supports (3); upgrade
-Topwater to load it`. Later versions of Topwater are meant to keep reading versions 1 to 3.
+only a machine with a mount is written as version 3. Version 4 (C#) added information-flow labels: the session's
+`label` and each entry's `label` ([labels](labels.md#snapshots-forks-and-recordings)); a shell that tracks labels always
+writes version 4. A newer `version` than this Topwater knows fails with `NotSupportedException`: `snapshot format
+version 5 is newer than this version of Topwater supports (4); upgrade Topwater to load it`. Later versions of
+Topwater are meant to keep reading versions 1 to 4; the Python and TypeScript ports read up to version 3.
 
 ### The history
 

@@ -8,9 +8,10 @@
   "properties": {
     "format": { "const": "topwater-snapshot" },
     "version": {
-      "type": "integer", "minimum": 1, "maximum": 3,
-      "description": "1, 2 when a file entry is a symbolic link or has a link, 3 when there are mounts. A writer uses the lowest it can, so older readers load it. A reader refuses a newer version than it knows."
+      "type": "integer", "minimum": 1, "maximum": 4,
+      "description": "1, 2 when a file entry is a symbolic link or has a link, 3 when there are mounts, 4 when there are labels (C#). A writer uses the lowest it can, so older readers load it. A reader refuses a newer version than it knows."
     },
+    "label": { "$ref": "#/$defs/label", "description": "Version 4 (C#): the session label, written by a shell that tracks information-flow labels (docs/labels.md). Absent: the session's label is unknown, and a shell that tracks labels gives the session and every file its default label." },
     "created": { "$ref": "#/$defs/time" },
     "user": { "$ref": "#/$defs/userName" },
     "hostname": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]{0,63}$" },
@@ -106,9 +107,11 @@
         "reportedSize": { "type": "integer", "minimum": 0, "description": "The size ls and stat show, when it differs from the content (a sparse or placeholder file)." },
         "blob": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA-256 of the content, which is blobs/<blob>. Required for a file with size > 0 and no link." },
         "target": { "type": "string", "minLength": 1, "maxLength": 4096, "description": "Version 2: a symbolic link's target, as written (relative or absolute)." },
-        "link": { "$ref": "#/$defs/path", "description": "Version 2: another name of a file or symbolic link: the path of its first name, which comes earlier in files. Never a directory." }
+        "link": { "$ref": "#/$defs/path", "description": "Version 2: another name of a file or symbolic link: the path of its first name, which comes earlier in files. Never a directory." },
+        "label": { "$ref": "#/$defs/label", "description": "Version 4 (C#): the label of a file's content or a directory's names; left out when trusted public." }
       }
     },
+    "label": { "enum": ["trusted public", "untrusted public", "trusted private", "untrusted private"], "description": "An information-flow label: integrity, then confidentiality." },
     "variable": {
       "type": "object", "required": ["name"],
       "properties": {

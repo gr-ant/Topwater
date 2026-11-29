@@ -110,6 +110,7 @@ A dash means the port has no such module; §8 records why.
 | `AttributeBinder.cs` / `binder.py` | C#, Python | Attribute or decorator binding; TS registers plain functions |
 | `OffContext.cs` | C# | |
 | `Approvals.cs` | C# | Effect approvals (decision 052); Python and TS are frozen |
+| `Labels.cs` | C# | Information-flow labels, step 1 (decision 052); Python and TS are frozen |
 | `containers.py`, `mcp.py`, `web.py` (the web terminal) | Python | |
 | `regex.ts`, `md5.ts`, `sha1.ts`, `compress.ts`, `inflate.ts` | TS | The platform has no POSIX regex, hashes or zlib built in |
 | `integrations/*` | Python, TS | Per-framework adapters; each list has its own frameworks |

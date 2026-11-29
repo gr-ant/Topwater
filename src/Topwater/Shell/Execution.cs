@@ -257,6 +257,7 @@ public sealed partial class Shell
             for (int k = 0; k < item.Rest.Count; k++)
             {
                 var (op, next) = item.Rest[k];
+                this.TestedStatus();
                 if ((op == "&&") != (code == 0))
                 {
                     continue;
@@ -266,6 +267,11 @@ public sealed partial class Shell
                 lastRun = k + 1;
                 negated = next.Negate;
             }
+            if (this.Errexit || this.Traps.ContainsKey("ERR"))
+            {
+                this.TestedStatus(); // Whether the script goes on depends on the status.
+            }
+
             if (code != 0 && this._condDepth == 0 && lastRun == item.Rest.Count && !negated)
             {
                 if (this.Traps.TryGetValue("ERR", out var onError) && onError.Length > 0 && !this._inErrTrap)
@@ -311,6 +317,7 @@ public sealed partial class Shell
         catch (ExitSignal e) { code = e.Code; }
         catch (LineAbort) { code = 1; }
         finally { this.RestoreState(saved); }
+        this.TestedStatus(); // `wait` hands its status on.
         this._lastBg = ++this._nextPid;
         this._jobs[this._lastBg] = code;
         this.LastExitCode = 0;
@@ -364,6 +371,8 @@ public sealed partial class Shell
         var input = io.Stdin;
         int code = 0, failed = 0;
         var statuses = new int[p.Commands.Count];
+        var labels = this.Labels;
+        Taint stages = default;
         for (int k = 0; k < p.Commands.Count; k++)
         {
             bool last = k == p.Commands.Count - 1;
@@ -396,11 +405,17 @@ public sealed partial class Shell
             }
 
             statuses[k] = code;
+            if (labels != null)
+            {
+                stages = stages.Join(labels.LastCommand);
+            }
+
             if (!last)
             {
-                input = new StdinBuffer(output.ToString()!);
+                input = new StdinBuffer(output.ToString()!) { Label = ((CappedWriter)output).Label };
             }
         }
+        labels?.EndPipeline(stages);
         this._pipeStatus = statuses;
         if (this.Pipefail)
         {
@@ -413,7 +428,7 @@ public sealed partial class Shell
 
     // ---------- compound commands ----------
 
-    private async Task<int> ExecCommandAsync(Command cmd, Io io, CancellationToken ct)
+    private Task<int> ExecCommandAsync(Command cmd, Io io, CancellationToken ct)
     {
         // A stack overflow can't be caught in .NET and would take the host process down.
         if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
@@ -421,6 +436,21 @@ public sealed partial class Shell
             throw new LimitExceeded("maximum nesting level exceeded", "nesting");
         }
 
+        return this.Labels is { } labels ? this.ExecLabeledAsync(labels, cmd, io, ct) : this.ExecCommandCoreAsync(cmd, io, ct);
+    }
+
+    /// <summary>
+    /// Runs a command with its caller's label, the floor and its inputs' labels; what it reads joins in until it ends.
+    /// </summary>
+    private async Task<int> ExecLabeledAsync(LabelFlow labels, Command cmd, Io io, CancellationToken ct)
+    {
+        var outer = labels.Enter(io);
+        try { return await this.ExecCommandCoreAsync(cmd, io, ct).ConfigureAwait(false); }
+        finally { labels.Leave(outer); }
+    }
+
+    private async Task<int> ExecCommandCoreAsync(Command cmd, Io io, CancellationToken ct)
+    {
         if (cmd is SimpleCommand { Assignments.Count: 0, Words: [var only] } && only.Is("exec"))
         {
             return await this.ExecRedirectsAsync(cmd.Redirects, io, ct).ConfigureAwait(false);
@@ -470,7 +500,7 @@ public sealed partial class Shell
         {
             foreach (var sink in sinks)
             {
-                try { this.Fs.AppendAllText(sink.Path, sink.ToString()); }
+                try { sink.Commit(); }
                 catch (ShellException e) { io.Err.WriteLine($"{this.ErrPrefix}{e.Message}"); code = 1; }
             }
             if (this._mounts.Items.Count > 0 && DateTime.UtcNow < this._callDeadline)
@@ -504,11 +534,18 @@ public sealed partial class Shell
         finally { this._condDepth--; }
     }
 
+    /// <summary>
+    /// Raises the call floor by the label of <c>$?</c>, since control flow is about to depend on it (docs/labels.md).
+    /// </summary>
+    private void TestedStatus() => this.Labels?.RaiseFloor(this.Labels.Status);
+
     private async Task<int> ExecIfAsync(IfCommand c, Io io, CancellationToken ct)
     {
         foreach (var (cond, body) in c.Branches)
         {
-            if (await this.ConditionAsync(cond, io, ct).ConfigureAwait(false) == 0)
+            bool taken = await this.ConditionAsync(cond, io, ct).ConfigureAwait(false) == 0;
+            this.TestedStatus();
+            if (taken)
             {
                 return await this.ExecScriptAsync(body, io, ct).ConfigureAwait(false);
             }
@@ -558,7 +595,9 @@ public sealed partial class Shell
         int code = 0, n = 0;
         while (true)
         {
-            if ((await this.ConditionAsync(l.Cond, io, ct).ConfigureAwait(false) == 0) == l.Until)
+            bool stop = (await this.ConditionAsync(l.Cond, io, ct).ConfigureAwait(false) == 0) == l.Until;
+            this.TestedStatus();
+            if (stop)
             {
                 break;
             }
@@ -619,6 +658,7 @@ public sealed partial class Shell
                 continue; // An empty answer shows the menu again.
             }
 
+            this.Labels?.RaiseFloor(this.Labels.Current.Join(io.Stdin.Label)); // The answer becomes shell state.
             this.SetVar("REPLY", line);
             this.SetVar(f.Var, int.TryParse(line.Trim(), out var choice) && choice >= 1 && choice <= items.Count ? items[choice - 1] : "");
             var (c, brk) = await this.LoopBodyAsync(f.Body, io, ct).ConfigureAwait(false);

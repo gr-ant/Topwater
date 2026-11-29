@@ -56,6 +56,21 @@ public sealed class ApiEndpoint(string baseUrl)
     [Experimental("TW005")]
     public IReadOnlyList<string> ApprovalMethods { get; init; } = [];
     /// <summary>
+    /// Gets the label of what the endpoint returns, when <see cref="ShellOptions.Labels"/> tracks labels. The default is
+    /// <see cref="DataLabel.Untrusted"/>, since an API often returns what outside parties wrote (issues, comments, mail).
+    /// </summary>
+    [Experimental("TW006")]
+    public DataLabel Label { get; init; } = DataLabel.Untrusted;
+    /// <summary>
+    /// Gets the most a request to the endpoint may carry, when <see cref="ShellOptions.Labels"/> tracks labels. The default
+    /// accepts public data of any integrity.
+    /// </summary>
+    /// <remarks>
+    /// The check covers the whole request (path, query, headers and body) and runs before any approval. See docs/labels.md.
+    /// </remarks>
+    [Experimental("TW006")]
+    public DataLabel Accepts { get; init; } = DataLabel.Untrusted;
+    /// <summary>
     /// Gets the allowed path prefixes, relative to the base URL, which are checked after <c>.</c> and <c>..</c> are resolved.
     /// </summary>
     /// <remarks>
@@ -285,9 +300,28 @@ public static class ApiCommandExtensions
                 }
             }
 
-            if (ep.ApprovalMethods.Any(m => m.Equals(method, StringComparison.OrdinalIgnoreCase)))
+            string? labelReason = null;
+            if (ctx.Shell.Labels is { Active: true } labels)
             {
-                var decision = await ctx.Shell.Effects.AskAsync(EffectGate.Request(EffectKind.Api, program, method, uri.AbsoluteUri, body, ctx), ctx.CancellationToken).ConfigureAwait(false);
+                bool ask = labels.Options.OnViolation == LabelViolationAction.Ask;
+                var sink = $"{program} {alias}";
+                if (labels.Check(labels.Current, ep.Accepts, sink, (source, label, accepts) =>
+                    CommandSpec.Message("curl", "reasonLabel", ("source", source), ("label", label), ("sink", sink), ("accepts", accepts)), ask) is { } blocked)
+                {
+                    if (!ask)
+                    {
+                        labels.NoteBlocked($"{program}: blocked: {blocked}");
+                        ctx.Stderr.WriteLine($"{program}: blocked: {blocked}");
+                        return 2; // As for a method that is not allowed.
+                    }
+
+                    labelReason = blocked;
+                }
+            }
+
+            if (labelReason != null || ep.ApprovalMethods.Any(m => m.Equals(method, StringComparison.OrdinalIgnoreCase)))
+            {
+                var decision = await ctx.Shell.Effects.AskAsync(EffectGate.Request(EffectKind.Api, program, method, uri.AbsoluteUri, body, ctx) with { LabelReason = labelReason }, ctx.CancellationToken).ConfigureAwait(false);
                 if (!decision.Approved)
                 {
                     ctx.Stderr.WriteLine($"{program}: " + EffectGate.Refused($"{method} {alias} {Printable(path)}", decision.Reason));
@@ -325,6 +359,7 @@ public static class ApiCommandExtensions
 
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ctx.CancellationToken);
             timeout.CancelAfter(ep.Timeout);
+            ctx.Shell.Labels?.Read(ep.Label, $"{program} {alias}"); // What the command writes from here on carries the endpoint's label.
             string text;
             HttpResponseMessage response;
             bool truncated;

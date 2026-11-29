@@ -22,6 +22,26 @@ Topwater is in preview: APIs and file formats may change between previews. The p
 - `Topwater.AI`: `ToolApprover.AsEffectApprover()` answers effect approvals with a Microsoft.Extensions.AI approver
   that replies in process. The bridge to Agent Framework's request/response approvals and MCP elicitation is not built.
 
+### Information-flow labels, step 1 (.NET, experimental)
+
+- **Data keeps track of where it came from** (`TW006`, decision 052). With `ShellOptions.Labels` set to
+  `LabelMode.Enforce`, every file, pipe and command output carries a `DataLabel` (trusted or untrusted, public or
+  private). Sources: a mount's `MountOptions.Label` (new `MountAsync` overload), `WebPolicy.Label` and
+  `ApiEndpoint.Label` (untrusted by default), `LabelOptions.Programs` for registered programs, and
+  `VirtualFileSystem.SetLabel` for your own files. Sinks: `WebPolicy.Accepts`, `ApiEndpoint.Accepts` and
+  `MountOptions.Accepts`; a request or write carrying more is refused as a policy block that names the source, on
+  stderr and in the trailer, or, with `LabelViolationAction.Ask`, goes to `ShellOptions.EffectApprover`
+  (`EffectRequest.LabelReason`).
+- Labels follow data per command, through pipes and redirections: `grep x private | jq . > out; echo done` leaves `out`
+  private and shows the model only public data. A call floor covers control flow (`$(...)`, `read`, `$?`, tested exit
+  statuses, globs), and `Shell.SessionLabel` covers what the model was shown, since it can retype it. `LabelMode.DryRun`
+  changes nothing the agent sees and logs each violation as a `topwater.shell.label_violation` span event.
+- **Snapshot format version 4.** A shell that tracks labels saves each file's label and the session label; snapshots
+  without labels restore with `LabelOptions.DefaultLabel` (private). Forks and recordings keep labels. A shell with
+  labels off writes the same versions as before. See [docs/labels.md](docs/labels.md), which also lists what labels
+  can't see (the model channel, timing, length and metadata). Labels have not been evaluated against prompt injection.
+- `spec/`: curl's `reasonLabel` and mount's `labelBlocked` messages (C# only; the frozen ports carry unused entries).
+
 ### Security (.NET)
 
 - **Browser: another site's page can't send the policy's credential.** A credential went with any request whose frame

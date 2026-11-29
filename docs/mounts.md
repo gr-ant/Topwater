@@ -378,6 +378,11 @@ wait for the source:
 - **Your changes** are the files themselves: the mount remembers which file it read with which version (and a hash
   of its content), and a change set is the difference.
 
+With [information-flow labels](labels.md) on (C#, experimental), `MountAsync(path, source, new MountOptions { Mode = ...,
+Label = DataLabel.Private })` labels everything the source lists and holds, and `MountOptions.Accepts` caps what the
+agent may write there (by default, nothing less trusted or more private than the mount's label). A write over the cap
+fails like any other.
+
 ## Safety and limits
 
 Everything a source returns is treated as untrusted:
