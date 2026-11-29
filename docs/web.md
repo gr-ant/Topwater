@@ -8,6 +8,7 @@ list, and nothing else. The command line tool `topwater` has no option for it: i
 - [Blocked requests](#blocked-requests)
 - [What it guarantees](#what-it-guarantees)
 - [What it does not guarantee](#what-it-does-not-guarantee)
+- [Fault testing with Polly](#fault-testing-with-polly)
 - [The tool description](#the-tool-description)
 - [Recordings](#recordings)
 - [In the browser](#in-the-browser)
@@ -134,6 +135,87 @@ The agent can read anything on the sites you allow and send what it read elsewhe
 any allowed site with an allowed method. Keep `Methods` to `GET` unless writes are the point, and list exact hosts.
 
 A `Handler` that connects somewhere itself skips the address check, which happens where names are resolved.
+
+## Fault testing with Polly
+
+How does your agent cope when a site it depends on answers 503, hangs or drops the connection? Topwater has no fault
+API of its own: put a [Polly](https://www.pollydocs.org/chaos/) chaos pipeline in `WebPolicy.Handler` and the agent's
+`curl` and `wget` meet the faults you choose. Polly is a dependency of your test project only, never of Topwater.
+
+```csharp
+// Polly.Core 8.3 or later: dotnet add package Polly.Core
+using Polly;
+using Polly.Simmy;
+using Polly.Simmy.Fault;
+using Polly.Simmy.Outcomes;
+
+/// <summary>
+/// Runs every request through a Polly pipeline before the handler that really sends it.
+/// </summary>
+internal sealed class ChaosHandler : DelegatingHandler
+{
+    private readonly ResiliencePipeline<HttpResponseMessage> _pipeline;
+
+    public ChaosHandler(ResiliencePipeline<HttpResponseMessage> pipeline, HttpMessageHandler inner)
+        : base(inner)
+    {
+        this._pipeline = pipeline;
+    }
+
+    /// <summary>
+    /// A policy for api.example.com whose 2nd request gets a 503 and whose 3rd loses its connection.
+    /// </summary>
+    public static WebPolicy Policy(HttpMessageHandler inner)
+    {
+        var requests = 0;
+        var chaos = new ResiliencePipelineBuilder<HttpResponseMessage>()
+            .AddChaosOutcome(new ChaosOutcomeStrategyOptions<HttpResponseMessage>
+            {
+                EnabledGenerator = _ => ValueTask.FromResult(Interlocked.Increment(ref requests) == 2),
+                OutcomeGenerator = _ => ValueTask.FromResult<Outcome<HttpResponseMessage>?>(
+                    Outcome.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable))),
+                InjectionRate = 1,
+            })
+            .AddChaosFault(new ChaosFaultStrategyOptions
+            {
+                EnabledGenerator = _ => ValueTask.FromResult(Volatile.Read(ref requests) == 3),
+                FaultGenerator = _ => ValueTask.FromResult<Exception?>(new HttpRequestException("connection reset (injected)")),
+                InjectionRate = 1,
+            })
+            .Build();
+        return new WebPolicy { Domains = ["api.example.com"], Handler = new ChaosHandler(chaos, inner) };
+    }
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        return await this._pipeline.ExecuteAsync(async ct => await base.SendAsync(request, ct).ConfigureAwait(false), cancellationToken)
+            .ConfigureAwait(false);
+    }
+}
+```
+
+`inner` is what really sends: a stub in a unit test, or a staging server through
+`new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = false }` (the policy refuses a handler
+chain that follows redirects or keeps cookies). Like any handler of yours it replaces Topwater's connection, so the
+[address check](#what-it-guarantees) is gone: point it only at hosts you trust. The agent then sees this:
+
+```console
+$ for i in 1 2 3 4; do curl -s -o /dev/null -w '%{http_code}\n' https://api.example.com/health; echo "exit $?"; done
+200
+exit 0
+503
+exit 0
+000
+exit 56
+200
+exit 0
+```
+
+The faults here are fixed by request number, so a test can assert on them. For a soak run, give each strategy a rate
+instead (`.AddChaosOutcome(0.1, () => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable))` fails one request
+in ten) or add `AddChaosLatency` to make responses slow; latency past `WebPolicy.Timeout` ends the request with
+`curl` exit 28. Disk faults need no Polly: a small `ShellOptions.MaxFileSystemBytes` makes writes fail with "No space
+left on device". This page's example runs as a test (`tests/Topwater.Tests/PollyChaosDocTests.cs`).
 
 ## The tool description
 
