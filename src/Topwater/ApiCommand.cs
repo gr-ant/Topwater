@@ -321,7 +321,15 @@ public static class ApiCommandExtensions
 
             if (labelReason != null || ep.ApprovalMethods.Any(m => m.Equals(method, StringComparison.OrdinalIgnoreCase)))
             {
-                var decision = await ctx.Shell.Effects.AskAsync(EffectGate.Request(EffectKind.Api, program, method, uri.AbsoluteUri, body, ctx) with { LabelReason = labelReason }, ctx.CancellationToken).ConfigureAwait(false);
+                // The headers as they will be sent, without the credential, which Auth supplies after the yes.
+                var outgoing = headers.Select(h => new KeyValuePair<string, string>(h.Name, h.Value)).ToList();
+                if (body is not null && !headers.Any(h => h.Name == "Content-Type"))
+                {
+                    outgoing.Insert(0, new("Content-Type", "application/json"));
+                }
+
+                var effect = EffectGate.Request(EffectKind.Api, program, method, uri.AbsoluteUri, body, ctx, outgoing) with { LabelReason = labelReason };
+                var decision = await ctx.Shell.Effects.AskAsync(effect, ctx.CancellationToken).ConfigureAwait(false);
                 if (!decision.Approved)
                 {
                     ctx.Stderr.WriteLine($"{program}: " + EffectGate.Refused($"{method} {alias} {Printable(path)}", decision.Reason));

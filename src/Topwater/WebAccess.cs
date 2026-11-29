@@ -625,6 +625,12 @@ internal sealed class WebSession
     /// Starts a new tool call: its request count starts again, and its exchanges are collected afresh.
     /// </summary>
     public void BeginCall() { lock (this._log) { this._thisCall = 0; this._log.Clear(); } }
+    /// <summary>
+    /// Saves the running call's request count and exchanges, for a call run inside it (a host callback re-entering the
+    /// shell), which <see cref="RestoreCall"/> puts back afterwards.
+    /// </summary>
+    public (int Count, List<WebExchange> Log) SaveCall() { lock (this._log) { return (this._thisCall, this._log.ToList()); } }
+    public void RestoreCall((int Count, List<WebExchange> Log) saved) { lock (this._log) { this._thisCall = saved.Count; this._log.Clear(); this._log.AddRange(saved.Log); } }
     public List<WebExchange> TakeLog() { lock (this._log) { var l = this._log.ToList(); this._log.Clear(); return l; } }
 
     /// <summary>
@@ -715,7 +721,7 @@ internal sealed class WebSession
     /// credential is fetched. <paramref name="scope"/> names the command that asks and holds what it already had approved.
     /// </remarks>
     public async Task<WebResponse> SendAsync(WebUrl url, string method, List<KeyValuePair<string, string>> headers, byte[]? body, TimeSpan timeout, CancellationToken ct, bool withCredential = true,
-        EffectScope? scope = null)
+        EffectScope? scope = null, bool reuseApproval = true)
     {
         this.Check(url, method);
         if (body is { Length: > MaxRequestBytes })
@@ -747,11 +753,23 @@ internal sealed class WebSession
             }
         }
 
+        // The headers as they go out; the approver sees these, never the policy's credential, which is added after the yes.
+        var sent = headers.Where(h => !s_droppedHeaders.Contains(h.Key) && !h.Key.StartsWith("Proxy-", StringComparison.OrdinalIgnoreCase)).ToList();
+        var auth = withCredential ? this.CredentialFor(url) : null;
+        if (auth != null)
+        {
+            // The agent cannot replace the credential, nor ask for pieces of a page that shows it (two ranges that split it
+            // would pass the scrub).
+            sent.RemoveAll(h => h.Key is var k && (k.Equals("Authorization", StringComparison.OrdinalIgnoreCase) || k.Equals("Range", StringComparison.OrdinalIgnoreCase)
+                || k.Equals("If-Range", StringComparison.OrdinalIgnoreCase)));
+        }
+
         EffectRequest? effect = null;
         string key = "";
         if (this._approvalMethods.Contains(method) || labelReason != null)
         {
-            effect = EffectGate.Request(EffectKind.Web, scope?.Program ?? "web", method, url.ToString(), body, scope?.Context) with { LabelReason = labelReason };
+            // The target is the URL as HttpClient sends it, with dot segments (also escaped ones) resolved.
+            effect = EffectGate.Request(EffectKind.Web, scope?.Program ?? "web", method, new Uri(url.ToString()).AbsoluteUri, body, scope?.Context, sent) with { LabelReason = labelReason };
             key = EffectGate.Key(effect);
             if (this.Effects is { } gate && gate.WasRefused(key, out var earlier))
             {
@@ -774,7 +792,8 @@ internal sealed class WebSession
             this._thisCall++; this._total++;
         }
 
-        if (effect != null && scope?.Approved.Contains(key) != true)
+        // A yes is reused only by --retry of the same request (the first hop of an attempt), never by a redirect hop.
+        if (effect != null && !(reuseApproval && scope?.Approved.Contains(key) == true))
         {
             // A replay never asks: it gives the recorded refusal, or goes on to the recorded response of an approved request.
             var decision = this._replay != null ? this.RecordedRefusal(method, url.ToString()) is { } recorded ? new EffectDecision(false, recorded) : new EffectDecision(true)
@@ -793,18 +812,15 @@ internal sealed class WebSession
                 throw Refusal(method, url, decision.Reason);
             }
 
-            scope?.Approved.Add(key);
+            if (reuseApproval)
+            {
+                scope?.Approved.Add(key);
+            }
         }
 
-        var sent = headers.Where(h => !s_droppedHeaders.Contains(h.Key) && !h.Key.StartsWith("Proxy-", StringComparison.OrdinalIgnoreCase)).ToList();
         string[] secrets = [];
-        var auth = withCredential ? this.CredentialFor(url) : null;
         if (auth != null)
         {
-            // The agent cannot replace the credential, nor ask for pieces of a page that shows it (two ranges that split it
-            // would pass the scrub).
-            sent.RemoveAll(h => h.Key is var k && (k.Equals("Authorization", StringComparison.OrdinalIgnoreCase) || k.Equals("Range", StringComparison.OrdinalIgnoreCase)
-                || k.Equals("If-Range", StringComparison.OrdinalIgnoreCase)));
             string credential;
             try { credential = auth() ?? ""; }
             catch (Exception e) { throw new WebFailure(WebError.Policy, blocked: Reason("reasonNoCredential", ("host", url.Host))) { HostError = e }; } // The message may describe the secret.
@@ -1124,7 +1140,7 @@ internal sealed class WebSession
             var hopHeaders = (url.Scheme, url.Host, url.Port) == origin ? headers
                 : headers.Where(h => !h.Key.Equals("Authorization", StringComparison.OrdinalIgnoreCase) && !h.Key.Equals("Cookie", StringComparison.OrdinalIgnoreCase)).ToList();
             bool hopCredential = credential && (!credentialToOriginOnly || (url.Scheme, url.Host, url.Port) == origin);
-            var response = await this.SendAsync(url, forcedMethod ?? method, hopHeaders, body, timeout, ct, hopCredential, scope).ConfigureAwait(false);
+            var response = await this.SendAsync(url, forcedMethod ?? method, hopHeaders, body, timeout, ct, hopCredential, scope, reuseApproval: redirects == 0).ConfigureAwait(false);
             onHop?.Invoke(response);
             if (!follow || response.Error != null || response.Status is not (301 or 302 or 303 or 307 or 308) || response.Header("Location") is not { Length: > 0 } location)
             {

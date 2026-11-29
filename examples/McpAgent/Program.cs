@@ -69,7 +69,8 @@ _ = server.RunAsync(stop.Token);
 await using var client = await McpClient.CreateAsync(new StreamClientTransport(toServer.Writer.AsStream(), toClient.Reader.AsStream()));
 
 var shell = new Shell();
-await shell.MountMcpAsync("tracker", client);
+// The tracker is this demo's own in-memory data, so its tools run without an approver (see docs/programs.md).
+await shell.MountMcpAsync("tracker", client, new McpMountOptions { RequiresApproval = _ => false });
 
 // ---------- the agent loop ----------
 const string Prompt = """

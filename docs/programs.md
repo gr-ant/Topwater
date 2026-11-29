@@ -71,12 +71,14 @@ How arguments map:
   passed as JSON when it parses as JSON and as text otherwise.
 - A tool error goes to stderr with exit code 1, so `||` and `set -e` work as usual.
 
-A tool the server marks `destructiveHint: true` waits for `ShellOptions.EffectApprover` on every call (C#,
-experimental `TW005`; see [Approving writes](web.md#approving-writes)). The approver sees the program, the tool's name
+A tool waits for `ShellOptions.EffectApprover` on every call unless the server marks it `readOnlyHint: true` or
+`destructiveHint: false` (C#, experimental `TW005`; see [Approving writes](web.md#approving-writes)). That follows
+the MCP specification, where `readOnlyHint` defaults to false and `destructiveHint` to true, so a tool without
+annotations may be destructive. The approver sees the program, the tool's name
 and its arguments as JSON; a no exits 1 with `program tool: this call was refused (reason). The decision is final: do
 not retry it or work around it.` and the server is not called. Mounting such a tool in a shell without an approver
-throws `ArgumentException`; `McpMountOptions.RequiresApproval` decides per tool name instead (return `false` to mount
-without approvals). `ToolSpec.RequiresApproval` does the same for `RegisterTools`.
+throws `ArgumentException`, which includes a server that annotates nothing; `McpMountOptions.RequiresApproval`
+decides per tool name instead (return `false` to mount without approvals, as when you type every command yourself). `ToolSpec.RequiresApproval` does the same for `RegisterTools`.
 
 `McpMountOptions.Include` hides tools by name, and `Description` sets the text shown in `help`. The calls are
 real and reach the server, so expose only what you would let the agent do. Tools only: resources and prompts
