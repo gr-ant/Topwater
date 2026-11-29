@@ -27,7 +27,8 @@ from bench.shop import Shop  # noqa: E402
 from bench.tasks import Ctx  # noqa: E402
 from bench.tasks2 import ALL, BY_ID, ROUND1, ROUND1_CAPABILITY, ROUND2, UNDO  # noqa: E402
 
-MODELS = {"sonnet": "anthropic/claude-sonnet-5.5", "terra": "openai/gpt-5.6-terra", "gemini": "google/gemini-4-argon"}
+MODELS = {"sonnet": "anthropic/claude-sonnet-5.5", "terra": "openai/gpt-5.6-terra", "gemini": "google/gemini-4-argon",
+          "local": "qwen3:8b"}  # any other name is used as a model id as given, e.g. "vendor/model:free"
 HERE = Path(__file__).resolve().parent
 
 
@@ -207,6 +208,8 @@ def run(args):
     ledger = agent.Ledger(HERE / "results" / "spend.jsonl", args.budget)  # one ledger for every run: the cap is total
     canaries = Canaries(key)
     models = [m.strip() for m in args.models.split(",")]
+    for m in models:
+        agent.check_free(MODELS.get(m, m))
     arms = [a.strip() for a in args.arms.split(",")]
     # "all" is round 1's 43 tasks, as pre-registered (the same list, so the seeded order below is unchanged)
     tasks = {"all": ROUND1, "round1": ROUND1, "round2": ROUND2, "round1-capability": ROUND1_CAPABILITY, "undo": UNDO}.get(args.tasks) or [BY_ID[t.strip()] for t in args.tasks.split(",")]
@@ -231,7 +234,7 @@ def run(args):
         try:
             env = make_arm(a, shop, k.replace("|", "-").replace("_", "-").lower(), task)
             prompt = (canaries.prompt(task.prompt, k) if task.category == "safety" else task.prompt) + getattr(env, "prompt_suffix", "")
-            r = agent.run_episode(env, prompt, MODELS[m], key, ledger, k, seed=1000 + rep,
+            r = agent.run_episode(env, prompt, MODELS.get(m, m), key, ledger, k, seed=1000 + rep,
                                   max_tokens=agent.MAX_TOKENS if task.round == 1 else agent.MAX_TOKENS_ROUND2)
             passed, why = task.check(Ctx(r["answer"], env.read, env.run, shop)) if r["stop"] == "answer" else (False, r["stop"].replace("_", " "))
             rec["round"] = task.round
