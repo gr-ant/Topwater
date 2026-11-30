@@ -36,8 +36,28 @@ Console.WriteLine(await agent.RunAsync("How many lines are in notes.txt?"));
   changes to be applied, through the framework's tool approval: `changes.AsAIFunction()` is `apply_mount_changes`,
   and `await changes.ReviewAsync(request)` gives you the changes and a bounded summary to show your user. Approval
   applies exactly the reviewed changes, or nothing if they changed since; rejection leaves them pending.
-- Calls through every executor, file store and `TopwaterMountChanges` over the same shell run one at a time, together
-  with the shell's `AsAIFunction()` and `BashTool.ExecuteAsync`.
+- `TopwaterSkillScriptRunner` (experimental, `TW013`) runs Agent Skills scripts in the shell: pass its `RunAsync`
+  to the framework's `AgentSkillsProvider` (below). The skill's folder is copied read-only to `/skills/<name>/`, and
+  the scripts run under the shell's limits, approvals, labels and audit trail. `.sh` runs in Topwater's bash; Python
+  runs only through a `python3` you register, otherwise it fails with `command not found` (127).
+- Calls through every executor, file store, `TopwaterMountChanges` and skill script over the same shell run one at a
+  time, together with the shell's `AsAIFunction()` and `BashTool.ExecuteAsync`.
+
+Agent Skills, with their scripts in the shell:
+
+```csharp
+#pragma warning disable TW013 // experimental
+var skills = new AgentSkillsProvider("skills", new TopwaterSkillScriptRunner(shell).RunAsync, options: new()
+{
+    // The framework asks a person before each skill tool by default.
+    DisableLoadSkillApproval = true,
+    DisableReadSkillResourceApproval = true,
+    DisableRunSkillScriptApproval = true,
+});
+AIAgent agent = chatClient.AsAIAgent(new ChatClientAgentOptions { AIContextProviders = [skills] });
+```
+
+See [docs/agent-skills.md](https://github.com/gr-ant/Topwater/blob/main/docs/agent-skills.md) for Python and the details.
 
 If you use `ShellEnvironmentProvider`, set `OverrideFamily = ShellFamily.Posix` and your own `InstructionsFormatter`:
 its default text names the host's operating system, not the shell's.

@@ -7,6 +7,16 @@ Topwater is in preview: APIs and file formats may change between previews. The p
 
 ### Added (.NET)
 
+- **Agent Skills scripts in the shell** (`TW013`, experimental). `TopwaterSkillScriptRunner` in `Topwater.Agents` is
+  a script runner for Agent Framework's `AgentSkillsProvider`:
+  `new AgentSkillsProvider("skills", new TopwaterSkillScriptRunner(shell).RunAsync)`. It runs a skill's scripts in a
+  Topwater shell instead of host processes. The skill's folder is copied read-only to `/skills/<name>/` with a label
+  you choose (trusted and public by default), bounded in files, bytes and depth, without following links, and copied
+  again only when its content changes. Arguments must be a JSON array of strings and each reaches the script as one
+  literal word. The shell's limits, effect approvals, labels, audit trail and call lock apply. `.sh` scripts run in
+  Topwater's bash; Python, Node and PowerShell scripts run only through a `python3`, `node` or `pwsh` you register
+  (for example a host Python in bubblewrap), otherwise they fail with `command not found` (127): Topwater is not a
+  Python sandbox. `examples/AgentSkills` runs one offline. See [docs/agent-skills.md](docs/agent-skills.md).
 - **Mirage mount** (`TW009`, experimental). `MirageSource` mounts a folder of a Mirage server you run (Notion, Slack,
   Gmail, S3, Postgres and its other integrations) as an ordinary folder, read-only, staged or live, with approvals,
   labels and the audit trail applying as for any mount. It is tested with `mirage-ai` 0.1.0 (API version `0.1`) and

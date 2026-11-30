@@ -231,7 +231,7 @@ Adapters do this wiring for common agent frameworks:
 
 | | Frameworks | How |
 |---|---|---|
-| **.NET** | Microsoft Agent Framework | The framework's own shell tool and file tools over `TopwaterShellExecutor` and `TopwaterFileStore` from the `Topwater.Agents` package (experimental), or `shell.AsAIFunction()` below. [Details](docs/integrations.md#microsoft-agent-framework) |
+| **.NET** | Microsoft Agent Framework | The framework's own shell tool and file tools over `TopwaterShellExecutor` and `TopwaterFileStore` from the `Topwater.Agents` package (experimental), or `shell.AsAIFunction()` below. Agent Skills scripts run in the shell through `TopwaterSkillScriptRunner` ([Agent Skills](docs/agent-skills.md)). [Details](docs/integrations.md#microsoft-agent-framework) |
 | **.NET** | Microsoft.Extensions.AI, Semantic Kernel, the OpenAI and Anthropic SDKs | `shell.AsAIFunction()` from the `Topwater.AI` package. [Details](docs/integrations.md#microsoftextensionsai) |
 | **Python** | LangChain and LangGraph, LlamaIndex, OpenAI Agents SDK, Claude Agent SDK, Pydantic AI, CrewAI, smolagents, Google ADK | `bash_tool(shell)` from `topwater.integrations.<framework>`. [Details](python/README.md#agent-frameworks) |
 | **TypeScript** | Vercel AI SDK, OpenAI Agents, LangChain.js and LangGraph.js, Mastra, Claude Agent SDK | `bashTool(shell)` from `topwater/<framework>`. [Details](typescript/README.md#agent-frameworks) |
@@ -431,6 +431,7 @@ Without `URL`, WebShell listens on all network interfaces.
 | `examples/OfficeAgent` | an agent that writes a Word document with the real OfficeCLI | a Gemini API key |
 | `examples/DuckDbAgent` | an agent that answers questions over CSV files with the real DuckDB | a Gemini API key |
 | `examples/AgentFrameworkAgent` | the shell in a Microsoft Agent Framework agent | `OPENAI_API_KEY` |
+| `examples/AgentSkills` | an Agent Framework agent whose Agent Skills scripts run in the shell (`TopwaterSkillScriptRunner`) | nothing (runs a script directly); `OPENAI_API_KEY` for an agent |
 | [`examples/AspireAgent`](examples/AspireAgent/README.md) | an Agent Framework agent on `TopwaterShellExecutor`, its spans and metrics in the Aspire dashboard | nothing (a scripted model); `OPENAI_API_KEY` for a real one |
 | `examples/BrowserMount` | a live website mounted at `/web`, driven by a bash script or a model | Chromium (installed on first run); an OpenRouter API key for a model |
 | `examples/Harness` | six everyday tasks under different wordings of the tool description | a Gemini or OpenRouter API key |
