@@ -2,9 +2,10 @@
 //   dist-browser/topwater.js   the library as one ES module for browsers (same API as the Node package)
 //   dist-browser/worker.js     a ready-made Web Worker that runs a shell (see browser/session.ts)
 //   browser/dist/              the demo (terminal and recording viewer): a folder of static files that works from any static host
+//   browser/dist/visualizer/   the machine visualizer from fun/visualizer, in its static mode (the shell runs in the tab)
 import { build } from 'esbuild';
-import { cpSync, mkdirSync, rmSync, statSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { cpSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const common = { bundle: true, format: 'esm', platform: 'browser', target: 'es2022', minify: true, legalComments: 'none', logLevel: 'warning' };
@@ -21,5 +22,16 @@ mkdirSync(`${site}/brand`, { recursive: true });
 for (const f of ['topwater_lockup.svg', 'topwater_lockup_dark.svg', 'topwater_mark.svg', 'topwater_icon_512.svg', 'favicon_32.svg', 'favicon_32.png', 'topwater_icon_128.png'])
   cpSync(`${root}../assets/brand/${f}`, `${site}/brand/${f}`);
 
+// The machine visualizer: its page marked static, the in-tab backend, the library it runs and the replay episodes.
+const vis = `${site}/visualizer`, visSrc = `${root}../fun/visualizer`;
+mkdirSync(vis, { recursive: true });
+const page = readFileSync(`${visSrc}/index.html`, 'utf8');
+if (!page.includes('<meta charset="utf-8">')) throw new Error('fun/visualizer/index.html: no <meta charset="utf-8"> to mark static');
+writeFileSync(`${vis}/index.html`, page.replace('<meta charset="utf-8">', '$&\n<meta name="topwater-mode" content="static">'));
+for (const f of ['static.js', 'worker.js', 'machine.js']) cpSync(`${visSrc}/web/${f}`, `${vis}/${f}`);
+cpSync(`${root}dist-browser/topwater.js`, `${vis}/topwater.js`);
+const { exportEpisodes } = await import(pathToFileURL(`${visSrc}/web/episodes.mjs`).href);
+writeFileSync(`${vis}/episodes.json`, JSON.stringify(exportEpisodes(`${root}..`)));
+
 const kb = p => (statSync(p).size / 1024).toFixed(0) + ' KB';
-console.log(`dist-browser/topwater.js ${kb(`${root}dist-browser/topwater.js`)}, browser/dist/worker.js ${kb(`${site}/worker.js`)}, browser/dist/main.js ${kb(`${site}/main.js`)}, browser/dist/replay-worker.js ${kb(`${site}/replay-worker.js`)}`);
+console.log(`dist-browser/topwater.js ${kb(`${root}dist-browser/topwater.js`)}, browser/dist/worker.js ${kb(`${site}/worker.js`)}, browser/dist/main.js ${kb(`${site}/main.js`)}, browser/dist/replay-worker.js ${kb(`${site}/replay-worker.js`)}, visualizer/episodes.json ${kb(`${vis}/episodes.json`)}`);

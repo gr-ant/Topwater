@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Topwater Machine Map</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6' fill='%235b5bd6'/%3E%3C/svg%3E">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js"></script>
 <style>
 :root {
@@ -183,7 +184,7 @@ function isOpen(p) {
 function openAncestors(p) { for (let a = parentOf(p); a; a = parentOf(a)) override.set(a, true); }
 
 async function loadTree() {
-  const t = await (await fetch("/tree")).json();
+  const t = await api.tree();
   nodes = new Map(); override.clear(); limits.clear();
   addNode("/", true, 0);
   for (const [p, d, s] of t.nodes) addNode(p, d, s);
@@ -290,7 +291,7 @@ function clickNode(d) {
   showPreview(d.path);
 }
 async function showPreview(path) {
-  const r = await (await fetch("/file?path=" + encodeURIComponent(path))).json();
+  const r = await api.file(path);
   $("pvpath").textContent = path; $("pvtext").textContent = r.text; $("preview").classList.add("on");
 }
 $("pvclose").onclick = () => $("preview").classList.remove("on");
@@ -449,37 +450,53 @@ for (const b of document.querySelectorAll(".tabs button")) b.onclick = () => {
   document.querySelectorAll(".tabs button").forEach(x => x.classList.toggle("on", x === b));
   document.querySelectorAll(".pane").forEach(p => p.classList.toggle("on", p.id === "p-" + b.dataset.tab));
 };
+// Two backends answer the same calls: the .NET server (Program.cs, over fetch and Server-Sent Events), or on a static host
+// such as GitHub Pages, web/static.js, which runs the shell in this tab. The static build marks the page with a meta tag.
+const STATIC = document.querySelector('meta[name="topwater-mode"]')?.content === "static";
 const post = (url, body) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) });
+const server = {
+  info: async () => (await fetch("/info")).json(),
+  tree: async () => (await fetch("/tree")).json(),
+  file: async path => (await fetch("/file?path=" + encodeURIComponent(path))).json(),
+  run: command => post("/run", { command }),
+  reset: () => post("/reset"),
+  stop: () => post("/stop"),
+  replay: (id, delayMs) => post("/replay", { id, delayMs }),
+  agent: async prompt => { const r = await post("/agent", { prompt }); return { ok: r.ok, text: await r.text() }; },
+  listen: cb => { new EventSource("/events").onmessage = m => cb(JSON.parse(m.data)); },
+};
+let api = server;
 $("p-type").onsubmit = async ev => {
   ev.preventDefault();
   const c = $("cmd").value; if (!c.trim()) return;
   $("cmd").value = "";
-  await post("/run", { command: c });
+  await api.run(c);
 };
 $("fit").onclick = () => fit();
-$("reset").onclick = () => post("/reset");
+$("reset").onclick = () => api.reset();
 $("speed").oninput = () => $("speedv").textContent = ($("speed").value / 1000).toFixed(1) + " s";
 $("speed").oninput();
-$("play").onclick = () => post("/replay", { id: +$("episode").value, delayMs: +$("speed").value });
-$("stop1").onclick = $("stop2").onclick = () => post("/stop");
+$("play").onclick = () => api.replay(+$("episode").value, +$("speed").value);
+$("stop1").onclick = $("stop2").onclick = () => api.stop();
 $("go").onclick = async () => {
-  const r = await post("/agent", { prompt: $("prompt").value });
-  if (!r.ok) $("agenthint").textContent = await r.text();
+  const r = await api.agent($("prompt").value);
+  if (!r.ok) $("agenthint").textContent = r.text;
 };
 
 let episodes = [];
 (async () => {
-  const info = await (await fetch("/info")).json();
+  if (STATIC) api = await (await import("./static.js")).create();
+  const info = await api.info();
   episodes = info.episodes;
   $("episode").replaceChildren(...episodes.map(e => { const o = document.createElement("option"); o.value = e.id; o.textContent = `${e.title} (${e.steps} commands)`; return o; }));
   const showPrompt = () => $("eprompt").textContent = episodes[+$("episode").value]?.prompt ?? "";
   $("episode").onchange = showPrompt; showPrompt();
   $("model").textContent = info.model;
-  if (!info.agent) { $("go").disabled = true; $("agenthint").textContent = "Start the server with OPENROUTER_API_KEY set to drive the map with a real model. Each tool call shows up as it happens."; }
+  if (info.static) { $("go").disabled = true; $("agenthint").textContent = "This page runs the shell in your browser, with no server, so it has no model. Run the visualizer locally (dotnet run --project fun/visualizer) with OPENROUTER_API_KEY set for the live agent."; }
+  else if (!info.agent) { $("go").disabled = true; $("agenthint").textContent = "Start the server with OPENROUTER_API_KEY set to drive the map with a real model. Each tool call shows up as it happens."; }
   else $("agenthint").textContent = "Each tool call the model makes appears on the map as it happens. Runs cost money on your OpenRouter key.";
   await loadTree();
-  const es = new EventSource("/events");
-  es.onmessage = m => enqueue(JSON.parse(m.data));
+  api.listen(enqueue);
 })();
 window.addEventListener("resize", () => placeMarker(0));
 </script>

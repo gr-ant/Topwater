@@ -364,6 +364,7 @@ internal sealed class Machine(string repo)
 
 internal readonly record struct Entry(bool Dir, long Size, DateTime Modified);
 
+// web/machine.js ports Machine and Heuristics to JavaScript for the static site: change both together.
 /// <summary>Guesses reads and copy/move arcs from the command text; the tree diff gives the rest.</summary>
 internal static class Heuristics
 {
@@ -648,6 +649,7 @@ internal static class Episodes
     /// <summary>The built-in tour plus every recorded benchmark transcript that used the bash tool.</summary>
     public static List<Episode> Load(string repo)
     {
+        // The static site's copy of the tour is in web/episodes.mjs: change both together.
         var list = new List<Episode>
         {
             new("Demo tour: create, copy, move, archive, delete", "A scripted walk through the common file actions.",
