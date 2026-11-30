@@ -69,12 +69,27 @@ public class CommandSpecTests
         }
     }
 
+    /// <summary>
+    /// A shell with the command: a new one, plus the package that adds it when the spec names one.
+    /// </summary>
+    private static Shell ShellWith(JsonElement c) => Str(c, "package") switch
+    {
+        null => new Shell(),
+        "Topwater.Sqlite" => new Shell().AddSqlite(),
+        var p => throw new InvalidOperationException($"add {p} to ShellWith"),
+    };
+
     [Fact]
     public void BuiltinsAreExactlyTheSpecCommands()
     {
         var registered = new Shell().Commands.Keys.ToHashSet();
-        Assert.Empty(s_spec.Keys.Where(n => !registered.Contains(n)));   // In the spec, but not registered.
+        Assert.Empty(s_spec.Where(c => Str(c.Value, "package") is null).Select(c => c.Key).Where(n => !registered.Contains(n)));   // In the spec, but not registered.
         Assert.Empty(registered.Where(n => !s_spec.ContainsKey(n)));     // Registered, but not in the spec: add it, or mark the port missing.
+        foreach (var (name, c) in s_spec.Where(c => Str(c.Value, "package") is not null))
+        {
+            Assert.DoesNotContain(name, registered);                     // A package's command comes only with the package.
+            Assert.Contains(name, ShellWith(c).Commands.Keys);
+        }
     }
 
     [Theory]
@@ -82,7 +97,7 @@ public class CommandSpecTests
     public async Task HelpAndVersionComeFromTheSpecAsync(string name)
     {
         var c = s_spec[name];
-        var cmd = new Shell().Commands[name];
+        var cmd = ShellWith(c).Commands[name];
         var summary = Str(c, "summary")!;
         var help = c.TryGetProperty("help", out var h) ? Lines(h, name, summary) : null;
         Assert.Equal(summary, cmd.Description);

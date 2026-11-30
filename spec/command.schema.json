@@ -18,6 +18,10 @@
       "type": "array", "items": { "$ref": "#/$defs/port" }, "uniqueItems": true, "minItems": 1,
       "description": "The ports that have this command. Absent: all three. Anything else is a known gap, listed in spec/README.md."
     },
+    "package": {
+      "type": "string", "pattern": "^Topwater\\.[A-Za-z][A-Za-z.]*$",
+      "description": "The NuGet package that adds this command to a shell (C# only); a plain new Shell() lacks it. Its help and messages still come from here."
+    },
     "shellBuiltin": { "type": "boolean", "default": false, "description": "Part of bash itself: `type` says 'shell builtin' and errors are prefixed 'bash: '." },
     "programFile": { "type": "boolean", "default": true, "description": "Whether /usr/bin/<name> exists (false for builtins a real system has no program for)." },
     "standardOptions": { "type": "boolean", "default": true, "description": "Whether a lone --help / --version is answered with help / version (false: the command sees them as arguments)." },

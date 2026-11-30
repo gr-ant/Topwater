@@ -27,6 +27,14 @@ def git_image():
     return GIT_IMAGE
 
 
+def apt_image(pkgs):
+    tag = "topwater-apt-" + "-".join(sorted(pkgs))
+    if subprocess.run(["docker", "image", "inspect", tag], capture_output=True).returncode != 0:
+        dockerfile = GIT_DOCKERFILE.replace("install -y git", "install -y " + " ".join(sorted(pkgs)))
+        subprocess.run(["docker", "build", "-q", "-t", tag, "-"], input=dockerfile.encode(), check=True, timeout=600)
+    return tag
+
+
 def run(script, local, apt, agent=False, image=IMAGE):
     env = {"TZ": "UTC", "LC_ALL": "C.UTF-8"}
     if local:
@@ -37,20 +45,16 @@ def run(script, local, apt, agent=False, image=IMAGE):
             return subprocess.run(["bash", "-c", script], cwd=w, env=full, capture_output=True, timeout=TIMEOUT)
     if not shutil.which("docker"):
         sys.exit("record.py: docker not found; use --local")
-    prep = ""
     if apt:
-        # apt needs the network, so installing runs as a separate step before the script runs offline
-        pkgs = " ".join(apt)
-        prep = f"apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq {pkgs} >/dev/null 2>&1 && "
-    net = [] if apt else ["--network", "none"]
+        image = apt_image(apt)  # the packages are installed once, into an image, so the script still runs offline
     start = 'mkdir -p /tmp/w && cd /tmp/w && exec timeout 5 bash -c "$1"'
     if agent:
         # the image's uid-1000 user, renamed to match Topwater's
         start = ("usermod -l agent -d /home/agent -m ubuntu && groupmod -n agent ubuntu && mkdir -p /tmp/w && chown agent: /tmp/w"
                  ' && cd /tmp/w && exec timeout 5 setpriv --reuid=agent --regid=agent --init-groups env HOME=/home/agent bash -c "$1"')
-    cmd = ["docker", "run", "--rm", "--log-driver", "none", "-i", *net, *sum((["-e", f"{k}={v}"] for k, v in env.items()), []), image,
-           "bash", "-c", prep + start, "_", script]
-    return subprocess.run(cmd, capture_output=True, timeout=TIMEOUT + (300 if apt else 0))
+    cmd = ["docker", "run", "--rm", "--log-driver", "none", "-i", "--network", "none", *sum((["-e", f"{k}={v}"] for k, v in env.items()), []), image,
+           "bash", "-c", start, "_", script]
+    return subprocess.run(cmd, capture_output=True, timeout=TIMEOUT)
 
 
 def main():

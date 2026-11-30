@@ -44,6 +44,11 @@ public class CorpusTests
         string? Str(string name) => c.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
         var script = Str("script")!;
         var sh = new Shell();
+        if (id.StartsWith("sqlite3-", StringComparison.Ordinal))
+        {
+            sh.AddSqlite(); // a package's command (spec/commands/sqlite3.json, "package")
+        }
+
         await sh.RunAsync("mkdir -p /tmp/w && cd /tmp/w && hash -r");
         if (Str("setup") is { } setup)
         {

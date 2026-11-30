@@ -1,2 +1,3 @@
 {
+  "sqlite3-044": "a file that is not a database fails at its first statement, even one that reads no table: sqlite3_deserialize reads the header first"
 }
