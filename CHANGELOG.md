@@ -7,6 +7,20 @@ Topwater is in preview: APIs and file formats may change between previews. The p
 
 ### Added (.NET)
 
+- **One machine per agent session, saved with the session** (`TW014`, experimental). `TopwaterSessionMachines` in
+  `Topwater.Agents` gives each Agent Framework `AgentSession` its own Topwater machine:
+  `var machines = new TopwaterSessionMachines("machines")` and `tools: [machines.AsAIFunction()]`. The tool finds the
+  running session through the framework's `AIAgent.CurrentRunContext`. The session's `StateBag` holds only a random
+  machine id with an HMAC-SHA256 over the id and the owner (`Owner`, from your own context); the machine is saved to
+  an `IShellStore` after every call and comes back after `SerializeSessionAsync`/`DeserializeSessionAsync` or a
+  workflow checkpoint restore, with its files, working directory, variables, history, labels and staged mount changes.
+  Live mounts are attached again from the template (`Configure`), never saved. An edited, made-up, foreign-owner or
+  other-key id, a missing store entry or a snapshot that fails the limits gives a fresh machine and a logged warning,
+  never someone else's machine. A failed save is logged as an error and the call's result says so.
+  `examples/SessionMachines` runs offline. See [docs/session-machines.md](docs/session-machines.md).
+- `IShellStore` and `FileShellStore` (`TW004`) moved from `Topwater.Mcp.Server` to `Topwater` (namespace `Topwater`),
+  so the HTTP MCP server and session machines share one store. The MCP server is unreleased; code that used them only
+  needs `using Topwater;`.
 - **Purview sensitivity labels as Topwater labels** (`TW015`, experimental). `GraphOptions.SensitivityLabels` maps
   your tenant's Microsoft Purview sensitivity label ids to `DataLabel`s: with labels on, the first read of a Word,
   Excel, PowerPoint or PDF file in a Graph mount asks Graph for its labels (`extractSensitivityLabels`, cached per file
