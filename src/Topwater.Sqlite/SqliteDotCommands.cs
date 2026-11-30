@@ -289,7 +289,9 @@ internal sealed partial class SqliteCommand
         string[] values = [.. patterns];
         var w = this.Writer;
         w.Write("PRAGMA foreign_keys=OFF;\nBEGIN TRANSACTION;\n");
-        bool writableSchema = false;
+        // a virtual table is written as its CREATE VIRTUAL TABLE and its rows, and SQLite rebuilds the shadow tables
+        // that hold its data; the real shell writes those through PRAGMA writable_schema, which this machine refuses
+        var shadows = this.Query("SELECT name FROM pragma_table_list WHERE schema='main' AND type='shadow'").Select(r => r[0]!).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var tables = this.Query("SELECT name, sql FROM sqlite_schema WHERE sql IS NOT NULL AND type='table'" + filter
             + " ORDER BY name='sqlite_sequence', rowid", values);
         foreach (var t in tables)
@@ -299,20 +301,9 @@ internal sealed partial class SqliteCommand
             {
                 w.Write("DELETE FROM sqlite_sequence;\n");
             }
-            else if (name.StartsWith("sqlite_", StringComparison.Ordinal))
+            else if (name.StartsWith("sqlite_", StringComparison.Ordinal) || shadows.Contains(name))
             {
                 continue; // shortcut: sqlite_stat* (ANALYZE results) are left out; the real shell writes them back too
-            }
-            else if (sql.StartsWith("CREATE VIRTUAL TABLE", StringComparison.OrdinalIgnoreCase))
-            {
-                if (!writableSchema)
-                {
-                    w.Write("PRAGMA writable_schema=ON;\n");
-                    writableSchema = true;
-                }
-
-                w.Write($"INSERT INTO sqlite_schema(type,name,tbl_name,rootpage,sql)VALUES('table',{SqliteText.QuoteString(name)},{SqliteText.QuoteString(name)},0,{SqliteText.QuoteString(sql)});\n");
-                continue;
             }
             else
             {
@@ -328,11 +319,6 @@ internal sealed partial class SqliteCommand
         foreach (var row in this.Query("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL AND type IN ('index','trigger','view')" + filter + " ORDER BY rowid", values))
         {
             w.Write(row[0] + ";\n");
-        }
-
-        if (writableSchema)
-        {
-            w.Write("PRAGMA writable_schema=OFF;\n");
         }
 
         w.Write("COMMIT;\n");
@@ -470,14 +456,22 @@ internal sealed partial class SqliteCommand
             }
         }
 
-        if (SqliteDatabase.Open(this._ctx, file, readOnly, out string? error) is { } db)
+        if (SqliteDatabase.Open(this._ctx, this._run, file, readOnly, out string? error) is { } db)
         {
             this._db = db;
             return true;
         }
 
         this.Error(error!);
-        this._db = SqliteDatabase.Open(this._ctx, null, false, out _)!;
+        if (SqliteDatabase.Open(this._ctx, this._run, null, false, out _) is { } memory)
+        {
+            this._db = memory;
+        }
+        else
+        {
+            (this._db, this._quit, this._exitCode) = (null!, true, 1);
+        }
+
         return false;
     }
 
@@ -489,6 +483,12 @@ internal sealed partial class SqliteCommand
         }
 
         string schema = args.Count == 3 ? args[1] : "main", file = args[^1];
+        if (!this._db.Schemas().Contains(schema, StringComparer.OrdinalIgnoreCase))
+        {
+            this.Error(Msg("unknownDatabase", ("name", schema)));
+            return false;
+        }
+
         try
         {
             this._ctx.Fs.WriteAllBytes(this._ctx.ResolvePath(file), this._db.Serialize(schema));
@@ -583,8 +583,11 @@ internal sealed partial class SqliteCommand
         }
 
         csv |= !ascii && this._out.Mode == "csv";
-        var records = csv ? ParseCsv(text) : ParsePlain(text, ascii ? "\x1f" : this._out.ColumnSeparator, ascii ? "\x1e" : "\n");
-        records = records.Skip(skip).ToList();
+        var reader = new RecordReader(text, csv, ascii ? "\x1f" : this._out.ColumnSeparator, ascii ? "\x1e" : "\n");
+        for (int k = 0; k < skip && reader.Next(); k++)
+        {
+        }
+
         string target = (schema is null ? "" : SqliteText.QuoteIdentifier(schema) + ".") + SqliteText.QuoteIdentifier(table);
         var db = this._db.Handle;
         int columns = 0;
@@ -596,13 +599,12 @@ internal sealed partial class SqliteCommand
         probe.Dispose();
         if (columns == 0)
         {
-            if (records.Count == 0)
+            if (!reader.Next())
             {
                 return true;
             }
 
-            var names = records[0].Fields;
-            records.RemoveAt(0);
+            var names = reader.Fields.Select(reader.Text).ToList();
             string create = $"CREATE TABLE {target}(\n{string.Join(", ", names.Select(n => SqliteText.QuoteIdentifier(n) + " TEXT"))})";
             if (!this.RunSql(create, 0, argument: true))
             {
@@ -620,26 +622,33 @@ internal sealed partial class SqliteCommand
             return false;
         }
 
+        // one record at a time, in one transaction; an unfinished import is rolled back when the connection closes
         bool begun = raw.sqlite3_get_autocommit(db) != 0 && raw.sqlite3_exec(db, "BEGIN") == raw.SQLITE_OK;
         bool ok = true;
+        long count = 0;
         using (stmt)
         {
-            foreach (var (line, fields) in records)
+            while (reader.Next())
             {
-                string at = line.ToString(CultureInfo.InvariantCulture), expected = columns.ToString(CultureInfo.InvariantCulture), found = fields.Count.ToString(CultureInfo.InvariantCulture);
-                if (fields.Count > columns)
+                if (++count % 1000 == 0 && !this._db.Check())
                 {
-                    this.Error(Msg("importExtra", ("file", file), ("line", at), ("expected", expected), ("found", found)));
+                    this._ctx.CancellationToken.ThrowIfCancellationRequested();
+                    this.Error(Msg("dotError", ("message", this._db.StopReason!)));
+                    (this._quit, this._exitCode, ok) = (true, 1, false);
+                    break;
                 }
-                else if (fields.Count < columns)
+
+                var fields = reader.Fields;
+                if (fields.Count != columns)
                 {
-                    this.Error(Msg("importShort", ("file", file), ("line", at), ("expected", expected), ("found", found)));
+                    string at = reader.Line.ToString(CultureInfo.InvariantCulture), expected = columns.ToString(CultureInfo.InvariantCulture), found = fields.Count.ToString(CultureInfo.InvariantCulture);
+                    this.Error(Msg(fields.Count > columns ? "importExtra" : "importShort", ("file", file), ("line", at), ("expected", expected), ("found", found)));
                 }
 
                 raw.sqlite3_clear_bindings(stmt);
                 for (int i = 0; i < Math.Min(columns, fields.Count); i++)
                 {
-                    raw.sqlite3_bind_text(stmt, i + 1, fields[i]);
+                    raw.sqlite3_bind_text16(stmt, i + 1, reader.Span(fields[i]));
                 }
 
                 int rc = raw.sqlite3_step(stmt);
@@ -647,12 +656,13 @@ internal sealed partial class SqliteCommand
                 {
                     if (this._db.StopReason is { } stop)
                     {
+                        this._ctx.CancellationToken.ThrowIfCancellationRequested();
                         this.Error(Msg("dotError", ("message", stop)));
                         (this._quit, this._exitCode, ok) = (true, 1, false);
                         break;
                     }
 
-                    this.Error(Msg("importFailed", ("file", file), ("line", at), ("message", raw.sqlite3_errmsg(db).utf8_to_string())));
+                    this.Error(Msg("importFailed", ("file", file), ("line", reader.Line.ToString(CultureInfo.InvariantCulture)), ("message", raw.sqlite3_errmsg(db).utf8_to_string())));
                 }
 
                 raw.sqlite3_reset(stmt);
@@ -670,86 +680,120 @@ internal sealed partial class SqliteCommand
     private const string ImportUsage = ".import ?--csv? ?--skip N? ?--schema S? FILE TABLE";
 
     /// <summary>
-    /// Splits CSV into records: commas between fields, double quotes around a field that holds commas, quotes or line
-    /// breaks, and a CR before the line feed dropped.
+    /// Reads .import's input one record at a time, without copying unquoted fields: CSV (commas, double quotes around a
+    /// field that holds commas, quotes or line breaks, a CR before the line feed dropped), or text split by separators.
     /// </summary>
-    private static List<(int Line, List<string> Fields)> ParseCsv(string text)
+    private sealed class RecordReader(string text, bool csv, string columnSeparator, string rowSeparator)
     {
-        var records = new List<(int, List<string>)>();
-        var fields = new List<string>();
-        var field = new StringBuilder();
-        int line = 1, start = 1, i = 0;
-        bool quoted = false, any = false;
-        while (i < text.Length)
+        private int _pos, _line = 1;
+
+        /// <summary>
+        /// Gets the fields of the current record: a range of the input, or the text of a quoted field with "" inside.
+        /// </summary>
+        internal List<(int Start, int Length, string? Text)> Fields { get; } = [];
+
+        /// <summary>
+        /// Gets the line the current record started on.
+        /// </summary>
+        internal int Line { get; private set; }
+
+        internal ReadOnlySpan<char> Span((int Start, int Length, string? Text) f) => f.Text is { } t ? t.AsSpan() : text.AsSpan(f.Start, f.Length);
+
+        internal string Text((int Start, int Length, string? Text) f) => f.Text ?? text.Substring(f.Start, f.Length);
+
+        internal bool Next()
         {
-            char c = text[i++];
-            any = true;
-            if (quoted)
+            this.Fields.Clear();
+            if (this._pos >= text.Length)
             {
-                if (c == '"' && i < text.Length && text[i] == '"')
+                return false;
+            }
+
+            this.Line = this._line;
+            return csv ? this.NextCsv() : this.NextPlain();
+        }
+
+        private bool NextPlain()
+        {
+            int end = text.IndexOf(rowSeparator, this._pos, StringComparison.Ordinal);
+            int stop = end < 0 ? text.Length : end;
+            for (int start = this._pos; ;)
+            {
+                int sep = columnSeparator.Length == 0 ? -1 : text.IndexOf(columnSeparator, start, stop - start, StringComparison.Ordinal);
+                if (sep < 0)
                 {
-                    field.Append('"');
-                    i++;
+                    this.Fields.Add((start, stop - start, null));
+                    break;
                 }
-                else if (c == '"')
+
+                this.Fields.Add((start, sep - start, null));
+                start = sep + columnSeparator.Length;
+            }
+
+            this._pos = end < 0 ? text.Length : end + rowSeparator.Length;
+            this._line++;
+            return true;
+        }
+
+        private bool NextCsv()
+        {
+            int i = this._pos, n = text.Length;
+            while (true)
+            {
+                if (i < n && text[i] == '"')
                 {
-                    quoted = false;
+                    StringBuilder? escaped = null;
+                    int start = ++i;
+                    while (i < n && !(text[i] == '"' && (i + 1 >= n || text[i + 1] != '"')))
+                    {
+                        if (text[i] == '"')
+                        {
+                            (escaped ??= new StringBuilder()).Append(text, start, i - start + 1);
+                            start = i += 2;
+                            continue;
+                        }
+
+                        if (text[i] == '\n')
+                        {
+                            this._line++;
+                        }
+
+                        i++;
+                    }
+
+                    this.Fields.Add(escaped is null ? (start, i - start, null) : (0, 0, escaped.Append(text, start, i - start).ToString()));
+                    while (i < n && text[i] != ',' && text[i] != '\n')
+                    {
+                        i++; // the closing quote, and anything after it up to the next separator
+                    }
                 }
                 else
                 {
-                    if (c == '\n')
+                    int start = i;
+                    while (i < n && text[i] != ',' && text[i] != '\n')
                     {
-                        line++;
+                        i++;
                     }
 
-                    field.Append(c);
+                    int end = i < n && i > start && text[i - 1] == '\r' ? i - 1 : i;
+                    this.Fields.Add((start, end - start, null));
                 }
-            }
-            else if (c == '"' && field.Length == 0)
-            {
-                quoted = true;
-            }
-            else if (c == ',')
-            {
-                fields.Add(field.ToString());
-                field.Clear();
-            }
-            else if (c == '\n')
-            {
-                if (field.Length > 0 && field[^1] == '\r')
+
+                if (i < n && text[i] == ',')
                 {
-                    field.Length--;
+                    i++;
+                    continue;
                 }
 
-                fields.Add(field.ToString());
-                records.Add((start, fields));
-                (fields, any) = (new List<string>(), false);
-                field.Clear();
-                start = ++line;
+                if (i < n)
+                {
+                    i++; // the line feed
+                    this._line++;
+                }
+
+                this._pos = i;
+                return true;
             }
-            else
-            {
-                field.Append(c);
-            }
         }
-
-        if (any)
-        {
-            fields.Add(field.ToString());
-            records.Add((start, fields));
-        }
-
-        return records;
-    }
-
-    private static List<(int Line, List<string> Fields)> ParsePlain(string text, string columnSeparator, string rowSeparator)
-    {
-        var rows = text.Split(rowSeparator).ToList();
-        if (rows.Count > 0 && rows[^1].Length == 0)
-        {
-            rows.RemoveAt(rows.Count - 1);
-        }
-
-        return rows.Select((r, i) => (i + 1, r.Split(columnSeparator).ToList())).ToList();
     }
 }

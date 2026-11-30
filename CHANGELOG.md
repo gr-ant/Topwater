@@ -15,8 +15,9 @@ Topwater is in preview: APIs and file formats may change between previews. The p
   `.schema`, `.import`, `.read`, `.dump`, `.output`, `.mode`, `.headers`, ...) behave as sqlite3 3.45.1 does on
   Ubuntu 24.04 (63 recorded corpus cases). Nothing reaches the host: `ATTACH`, `.import`, `.read`, `.output`, `.open`
   and `.save` use machine files, `.shell` runs the machine's bash, and `VACUUM INTO`, extensions and the pragmas that
-  touch process-wide state are refused; SQLite keeps its temporary data in memory. The call's time limit and
-  cancellation, a 256 MB memory budget, `MaxStringBytes` per value and the disk cap apply, and labels, approvals,
+  touch process-wide state are refused; pragmas are an allowlist, SQLite keeps its temporary data in memory, and it runs only on the bundled
+  e_sqlite3, whose lockdown each connection reads back. The call's time limit and cancellation, a 256 MB memory budget
+  counted per connection (with a 1 GB process-wide backstop), streaming `.import`, `MaxStringBytes` per value and the disk cap apply, and labels, approvals,
   mounts and the audit trail see the file's read and write like any command's. See [docs/sqlite.md](docs/sqlite.md).
 - `spec/` commands can name the package that adds them (`"package"`); options inherit the command's `ports`.
 - **One machine per agent session, saved with the session** (`TW014`, experimental). `TopwaterSessionMachines` in

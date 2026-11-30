@@ -2,8 +2,10 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading;
 using SQLitePCL;
 
 namespace Topwater.Sqlite;
@@ -29,29 +31,88 @@ namespace Topwater.Sqlite;
 internal sealed class SqliteDatabase : IDisposable
 {
     /// <summary>
-    /// How much SQLite memory one run may add, in megabytes.
+    /// How much SQLite memory the sqlite3 runs of one tool call may hold beyond the files they loaded, in megabytes.
     /// </summary>
     internal const int MemoryBudgetMb = 256;
 
-    private const int ProgressInterval = 100;
-    private const int MaxExprDepth = 200, MaxTriggerDepth = 100, MaxAttached = 10;
+    /// <summary>
+    /// How much SQLite memory the whole process may gain during one tool call's sqlite3 runs before they stop, in
+    /// megabytes: a backstop for the memory the per-connection count can't see (sorting, large values in flight).
+    /// </summary>
+    internal const int BackstopMb = 1024;
 
-    // pragmas whose setting reaches outside this connection or undoes the lockdown; reading them is harmless
-    private static readonly HashSet<string> s_lockedPragmas = new(StringComparer.OrdinalIgnoreCase)
+    private const int ProgressInterval = 100, MemoryCheckEvery = 10;
+    private const int MaxExprDepth = 200, MaxTriggerDepth = 100, MaxAttached = 10;
+    private const string BundledLibrary = "e_sqlite3";
+
+    // The pragmas sqlite3 accepts; any other (a provider's own, such as SQLCipher's cipher_*, or one that changes
+    // process-wide state) is refused. Reporting pragmas, and those that take a table or index name, in any form:
+    private static readonly HashSet<string> s_queryPragmas = new(StringComparer.OrdinalIgnoreCase)
     {
-        "temp_store", "temp_store_directory", "data_store_directory", "mmap_size", "soft_heap_limit", "hard_heap_limit",
-        "threads", "trusted_schema", "writable_schema", "cell_size_check",
+        "table_info", "table_xinfo", "table_list", "index_list", "index_info", "index_xinfo", "foreign_key_list",
+        "foreign_key_check", "integrity_check", "quick_check", "optimize", "incremental_vacuum", "wal_checkpoint",
+        "shrink_memory", "database_list", "collation_list", "function_list", "module_list", "pragma_list",
+        "compile_options", "page_count", "freelist_count", "data_version", "schema_version", "stats", "temp_store",
+        "trusted_schema", "cell_size_check", "writable_schema", "mmap_size", "soft_heap_limit", "hard_heap_limit",
+        "threads", "journal_size_limit",
     };
+
+    // ...and these settings, which change only this connection's own behaviour (the query forms that take no value are
+    // the ones above). cache_size and journal_mode are checked further in Authorize.
+    private static readonly HashSet<string> s_settablePragmas = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "foreign_keys", "recursive_triggers", "case_sensitive_like", "defer_foreign_keys", "ignore_check_constraints",
+        "legacy_alter_table", "reverse_unordered_selects", "automatic_index", "query_only", "synchronous", "auto_vacuum",
+        "busy_timeout", "analysis_limit", "user_version", "application_id", "page_size", "secure_delete", "max_page_count",
+        "encoding", "count_changes", "full_column_names", "short_column_names", "locking_mode", "cache_spill",
+        "cache_size", "journal_mode",
+    };
+
+    private static readonly HashSet<string> s_journalModes = new(StringComparer.OrdinalIgnoreCase) { "delete", "truncate", "persist", "memory", "off" };
 
     private static readonly object s_init = new();
     private static bool s_ready;
 
+    // the sqlite3 runs of the current tool call, innermost last (.shell can run sqlite3 inside sqlite3)
+    private static readonly AsyncLocal<Run?> s_run = new();
+
     private readonly CommandContext _ctx;
     private readonly sqlite3 _db;
+    private readonly Run _owner;
+    private readonly bool _readOnly;
     private readonly List<DbFile> _files = [];
     private readonly HashSet<string> _detaching = new(StringComparer.OrdinalIgnoreCase);
-    private long _memoryCeiling;
+    private int _progressCalls;
     private bool _deserializing; // sqlite3_deserialize runs an ATTACH of its own
+
+    /// <summary>
+    /// One sqlite3 command's run: the connection it has open now, inside the run that started it, if any. The memory
+    /// budget covers every connection of the chain together, and its backstop is fixed when the outermost run starts.
+    /// </summary>
+    internal sealed class Run
+    {
+        private Run(Run? outer)
+        {
+            this.Outer = outer;
+            this.GlobalCeiling = outer?.GlobalCeiling ?? raw.sqlite3_memory_used() + ((long)BackstopMb << 20);
+        }
+
+        internal Run? Outer { get; }
+
+        internal long GlobalCeiling { get; }
+
+        internal SqliteDatabase? Db { get; set; }
+
+        /// <summary>
+        /// Starts a run inside the current one (if any) and makes it current for this async flow.
+        /// </summary>
+        internal static Run Begin()
+        {
+            var run = new Run(s_run.Value);
+            s_run.Value = run;
+            return run;
+        }
+    }
 
     /// <summary>
     /// A machine file loaded into one schema of the connection.
@@ -64,10 +125,12 @@ internal sealed class SqliteDatabase : IDisposable
         public bool ReadOnly { get; } = readOnly;
     }
 
-    private SqliteDatabase(CommandContext ctx, sqlite3 db)
+    private SqliteDatabase(CommandContext ctx, sqlite3 db, Run owner, bool readOnly)
     {
         this._ctx = ctx;
         this._db = db;
+        this._owner = owner;
+        this._readOnly = readOnly;
     }
 
     /// <summary>
@@ -101,9 +164,11 @@ internal sealed class SqliteDatabase : IDisposable
     internal bool IsReadOnly(string schema) => this._files.Any(f => string.Equals(f.Schema, schema, StringComparison.OrdinalIgnoreCase) && f.ReadOnly);
 
     /// <summary>
-    /// Sets the SQLite provider once, unless the host already chose one (for example Microsoft.Data.Sqlite or SQLCipher).
+    /// Sets the bundled SQLite provider once, unless the host already chose one, and checks that the provider in use is
+    /// the bundled e_sqlite3: the lockdown is verified on that library only (another, such as SQLCipher, adds pragmas
+    /// and functions that reach the host).
     /// </summary>
-    /// <returns>An error message when the library is too old, else <see langword="null"/>.</returns>
+    /// <returns>An error message when sqlite3 can't run on this provider, else <see langword="null"/>.</returns>
     internal static string? EnsureLibrary()
     {
         lock (s_init)
@@ -123,6 +188,12 @@ internal sealed class SqliteDatabase : IDisposable
             }
         }
 
+        string library = raw.GetNativeLibraryName();
+        if (library != BundledLibrary)
+        {
+            return CommandSpec.Message("sqlite3", "otherProvider", ("provider", library));
+        }
+
         return raw.sqlite3_libversion_number() < 3_037_000
             ? CommandSpec.Message("sqlite3", "libraryTooOld", ("version", raw.sqlite3_libversion().utf8_to_string()))
             : null;
@@ -133,7 +204,7 @@ internal sealed class SqliteDatabase : IDisposable
     /// <c>:memory:</c> for a database that lives only in memory.
     /// </summary>
     /// <returns>The connection, or <see langword="null"/> with <paramref name="error"/> set.</returns>
-    internal static SqliteDatabase? Open(CommandContext ctx, string? file, bool readOnly, out string? error)
+    internal static SqliteDatabase? Open(CommandContext ctx, Run run, string? file, bool readOnly, out string? error)
     {
         int rc = raw.sqlite3_open_v2("topwater", out var db, raw.SQLITE_OPEN_READWRITE | raw.SQLITE_OPEN_CREATE, "memdb");
         if (rc != raw.SQLITE_OK)
@@ -143,8 +214,15 @@ internal sealed class SqliteDatabase : IDisposable
             return null;
         }
 
-        var self = new SqliteDatabase(ctx, db);
-        self.LockDown();
+        var self = new SqliteDatabase(ctx, db, run, readOnly);
+        if (self.LockDown() is { } failed)
+        {
+            error = CommandSpec.Message("sqlite3", "lockdownFailed", ("what", failed));
+            self.Close(save: false);
+            return null;
+        }
+
+        run.Db = self;
         if (file is null or "" or ":memory:")
         {
             error = null;
@@ -160,34 +238,147 @@ internal sealed class SqliteDatabase : IDisposable
         return self;
     }
 
-    private void LockDown()
+    /// <summary>
+    /// Locks the connection down, then reads every setting back.
+    /// </summary>
+    /// <returns>What did not hold, or <see langword="null"/>.</returns>
+    private string? LockDown()
     {
         var db = this._db;
-        raw.sqlite3_db_config(db, raw.SQLITE_DBCONFIG_DEFENSIVE, 1, out _);
-        raw.sqlite3_db_config(db, raw.SQLITE_DBCONFIG_TRUSTED_SCHEMA, 0, out _);
-        raw.sqlite3_db_config(db, raw.SQLITE_DBCONFIG_ENABLE_LOAD_EXTENSION, 0, out _);
-        raw.sqlite3_db_config(db, raw.SQLITE_DBCONFIG_ENABLE_FTS3_TOKENIZER, 0, out _);
-        // the sqlite3 shell on Ubuntu accepts "text" as a string literal; agents rely on it
-        raw.sqlite3_db_config(db, raw.SQLITE_DBCONFIG_DQS_DML, 1, out _);
-        raw.sqlite3_db_config(db, raw.SQLITE_DBCONFIG_DQS_DDL, 1, out _);
-        raw.sqlite3_enable_load_extension(db, 0);
+        // the sqlite3 shell on Ubuntu accepts "text" as a string literal; agents rely on it (DQS)
+        (int Op, int Value, string Name)[] configs =
+        [
+            (raw.SQLITE_DBCONFIG_DEFENSIVE, 1, "defensive mode"),
+            (raw.SQLITE_DBCONFIG_TRUSTED_SCHEMA, 0, "trusted_schema"),
+            (raw.SQLITE_DBCONFIG_ENABLE_LOAD_EXTENSION, 0, "extension loading"),
+            (raw.SQLITE_DBCONFIG_ENABLE_FTS3_TOKENIZER, 0, "fts3_tokenizer"),
+            (raw.SQLITE_DBCONFIG_DQS_DML, 1, "DQS_DML"),
+            (raw.SQLITE_DBCONFIG_DQS_DDL, 1, "DQS_DDL"),
+        ];
+        foreach (var (op, value, name) in configs)
+        {
+            if (raw.sqlite3_db_config(db, op, value, out _) != raw.SQLITE_OK
+                || raw.sqlite3_db_config(db, op, -1, out int now) != raw.SQLITE_OK || now != value)
+            {
+                return name;
+            }
+        }
+
+        if (raw.sqlite3_enable_load_extension(db, 0) != raw.SQLITE_OK)
+        {
+            return "extension loading";
+        }
 
         int maxValue = (int)Math.Min(this._ctx.Shell.Options.MaxStringBytes, int.MaxValue);
-        raw.sqlite3_limit(db, raw.SQLITE_LIMIT_LENGTH, maxValue);
-        raw.sqlite3_limit(db, raw.SQLITE_LIMIT_SQL_LENGTH, maxValue);
-        raw.sqlite3_limit(db, raw.SQLITE_LIMIT_EXPR_DEPTH, MaxExprDepth);
-        raw.sqlite3_limit(db, raw.SQLITE_LIMIT_TRIGGER_DEPTH, MaxTriggerDepth);
-        raw.sqlite3_limit(db, raw.SQLITE_LIMIT_ATTACHED, MaxAttached);
-        raw.sqlite3_limit(db, raw.SQLITE_LIMIT_WORKER_THREADS, 0);
+        (int Id, int Value)[] limits =
+        [
+            (raw.SQLITE_LIMIT_LENGTH, maxValue), (raw.SQLITE_LIMIT_SQL_LENGTH, maxValue), (raw.SQLITE_LIMIT_EXPR_DEPTH, MaxExprDepth),
+            (raw.SQLITE_LIMIT_TRIGGER_DEPTH, MaxTriggerDepth), (raw.SQLITE_LIMIT_ATTACHED, MaxAttached), (raw.SQLITE_LIMIT_WORKER_THREADS, 0),
+        ];
+        foreach (var (id, value) in limits)
+        {
+            raw.sqlite3_limit(db, id, value);
+            if (raw.sqlite3_limit(db, id, -1) > value)
+            {
+                return "limits";
+            }
+        }
 
         // the defaults of the sqlite3 shell, which this library's build changes; temporary data stays in memory
-        raw.sqlite3_exec(db, "PRAGMA temp_store=MEMORY; PRAGMA foreign_keys=OFF; PRAGMA recursive_triggers=OFF; PRAGMA cell_size_check=ON;");
-        raw.sqlite3_set_authorizer(db, this.Authorize, null);
+        if (raw.sqlite3_exec(db, "PRAGMA temp_store=MEMORY; PRAGMA foreign_keys=OFF; PRAGMA recursive_triggers=OFF; PRAGMA cell_size_check=ON;") != raw.SQLITE_OK
+            || this.ScalarInt("PRAGMA temp_store") != 2 || this.ScalarInt("PRAGMA trusted_schema") != 0 || this.ScalarInt("PRAGMA cell_size_check") != 1)
+        {
+            return "temp_store";
+        }
+
+        if (raw.sqlite3_db_status(db, raw.SQLITE_DBSTATUS_CACHE_USED, out _, out _, 0) != raw.SQLITE_OK || raw.sqlite3_memory_used() <= 0)
+        {
+            return "memory accounting";
+        }
+
+        if (raw.sqlite3_set_authorizer(db, this.Authorize, null) != raw.SQLITE_OK)
+        {
+            return "authorizer";
+        }
+
         raw.sqlite3_progress_handler(db, ProgressInterval, this.Progress, null);
-        this.ResetMemoryCeiling();
+        return null;
     }
 
-    private void ResetMemoryCeiling() => this._memoryCeiling = raw.sqlite3_memory_used() + ((long)MemoryBudgetMb << 20);
+    private long? ScalarInt(string sql)
+    {
+        if (raw.sqlite3_prepare_v2(this._db, sql, out var stmt) != raw.SQLITE_OK)
+        {
+            stmt.Dispose();
+            return null;
+        }
+
+        using (stmt)
+        {
+            return raw.sqlite3_step(stmt) == raw.SQLITE_ROW ? raw.sqlite3_column_int64(stmt, 0) : null;
+        }
+    }
+
+    /// <summary>
+    /// Gets the SQLite memory this connection holds: its page cache, schemas and statements, and the in-memory database
+    /// files loaded into it. Memory SQLite uses while it sorts or builds a value is not included (the backstop covers it).
+    /// </summary>
+    private long OwnMemory()
+    {
+        long sum = 0;
+        foreach (int op in new[] { raw.SQLITE_DBSTATUS_CACHE_USED, raw.SQLITE_DBSTATUS_SCHEMA_USED, raw.SQLITE_DBSTATUS_STMT_USED })
+        {
+            if (raw.sqlite3_db_status(this._db, op, out int current, out _, 0) == raw.SQLITE_OK)
+            {
+                sum += current;
+            }
+        }
+
+        // every one of these schemas is a memdb image, so this reads its size without running SQL
+        foreach (string schema in this._files.Select(f => f.Schema).Append("main").Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            raw.sqlite3_serialize(this._db, schema, out long size, raw.SQLITE_SERIALIZE_NOCOPY);
+            sum += Math.Max(0, size);
+        }
+
+        return sum;
+    }
+
+    /// <summary>
+    /// Checks the time and the memory budget; sets <see cref="StopReason"/> when either ran out.
+    /// </summary>
+    /// <returns><see langword="false"/> when the run must stop.</returns>
+    internal bool Check(bool memory = true)
+    {
+        if (this._ctx.CancellationToken.IsCancellationRequested)
+        {
+            this.StopReason = CommandSpec.Message("sqlite3", "timeLimit");
+            return false;
+        }
+
+        if (!memory)
+        {
+            return true;
+        }
+
+        // the budget is what this tool call's sqlite3 runs hold beyond the files they loaded, never "now plus a budget"
+        long used = 0;
+        for (var run = this._owner; run is not null; run = run.Outer)
+        {
+            if (run.Db is { } db && !db._db.IsInvalid)
+            {
+                used += db.OwnMemory() - db._files.Sum(f => (long)(f.Original?.Length ?? 0));
+            }
+        }
+
+        if (used > (long)MemoryBudgetMb << 20 || raw.sqlite3_memory_used() > this._owner.GlobalCeiling)
+        {
+            this.StopReason = CommandSpec.Message("sqlite3", "memoryLimit", ("limit", MemoryBudgetMb.ToString(CultureInfo.InvariantCulture)));
+            return false;
+        }
+
+        return true;
+    }
 
     /// <summary>
     /// Clears the reasons left by the last statement and saves the files a pending DETACH is about to drop.
@@ -238,7 +429,7 @@ internal sealed class SqliteDatabase : IDisposable
             return false;
         }
 
-        if (!this.Load(schema, file, false, out error))
+        if (!this.Load(schema, file, this._readOnly, out error))
         {
             raw.sqlite3_exec(this._db, "DETACH " + SqliteText.QuoteIdentifier(schema));
             return false;
@@ -296,9 +487,8 @@ internal sealed class SqliteDatabase : IDisposable
             return false;
         }
 
-        if (bytes is { Length: > 0 } || readOnly)
+        // always a memdb image, even for a new file, so that its size can be read without running SQL (OwnMemory)
         {
-            // a read-only empty file still needs a buffer, so that writes fail as they do on a read-only file
             int length = bytes?.Length ?? 0;
             IntPtr buffer = raw.sqlite3_malloc64(Math.Max(length, 1));
             if (buffer == IntPtr.Zero)
@@ -324,7 +514,6 @@ internal sealed class SqliteDatabase : IDisposable
         }
 
         this._files.Add(new DbFile(schema, path, bytes, readOnly));
-        this.ResetMemoryCeiling();
         return true;
     }
 
@@ -488,9 +677,9 @@ internal sealed class SqliteDatabase : IDisposable
                     return raw.SQLITE_OK;
                 case raw.SQLITE_PRAGMA:
                     string pragma = arg1.utf8_to_string() ?? "";
-                    return arg2.utf8_to_string() is not null && s_lockedPragmas.Contains(pragma)
-                        ? this.Deny(CommandSpec.Message("sqlite3", "denied", ("what", $"PRAGMA {pragma.ToLowerInvariant()}=..."), ("hint", "")))
-                        : raw.SQLITE_OK;
+                    return PragmaAllowed(pragma, arg2.utf8_to_string())
+                        ? raw.SQLITE_OK
+                        : this.Deny(CommandSpec.Message("sqlite3", "denied", ("what", $"PRAGMA {pragma.ToLowerInvariant()}" + (arg2.utf8_to_string() is null ? "" : "=...")), ("hint", "")));
                 case raw.SQLITE_FUNCTION:
                     string function = arg2.utf8_to_string() ?? "";
                     return function.Equals("load_extension", StringComparison.OrdinalIgnoreCase) || function.Equals("fts3_tokenizer", StringComparison.OrdinalIgnoreCase)
@@ -506,6 +695,36 @@ internal sealed class SqliteDatabase : IDisposable
         }
     }
 
+    private static bool PragmaAllowed(string pragma, string? value)
+    {
+        if (s_queryPragmas.Contains(pragma) && (value is null || IsNameArgument(pragma)))
+        {
+            return true;
+        }
+
+        if (!s_settablePragmas.Contains(pragma))
+        {
+            return false;
+        }
+
+        if (value is null)
+        {
+            return true;
+        }
+
+        return pragma.ToLowerInvariant() switch
+        {
+            "cache_size" => long.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long n) && n is >= -262_144 and <= 65_536,
+            "journal_mode" => s_journalModes.Contains(value),
+            _ => true,
+        };
+    }
+
+    // the reporting pragmas that take an argument: a table or index name, a row limit, or a mode
+    private static bool IsNameArgument(string pragma) => pragma.ToLowerInvariant() is "table_info" or "table_xinfo" or "table_list"
+        or "index_list" or "index_info" or "index_xinfo" or "foreign_key_list" or "foreign_key_check" or "integrity_check"
+        or "quick_check" or "optimize" or "incremental_vacuum" or "wal_checkpoint";
+
     private int Deny(string reason)
     {
         this.DenyReason = reason;
@@ -516,21 +735,7 @@ internal sealed class SqliteDatabase : IDisposable
     {
         try
         {
-            if (this._ctx.CancellationToken.IsCancellationRequested)
-            {
-                this.StopReason = CommandSpec.Message("sqlite3", "timeLimit");
-                return 1;
-            }
-
-            // shortcut: SQLite counts memory for the whole process, so another connection's use counts here too; a
-            // per-connection allocator would need a custom SQLite build
-            if (raw.sqlite3_memory_used() > this._memoryCeiling)
-            {
-                this.StopReason = CommandSpec.Message("sqlite3", "memoryLimit", ("limit", MemoryBudgetMb.ToString(System.Globalization.CultureInfo.InvariantCulture)));
-                return 1;
-            }
-
-            return 0;
+            return this.Check(++this._progressCalls % MemoryCheckEvery == 0) ? 0 : 1;
         }
         catch (Exception)
         {

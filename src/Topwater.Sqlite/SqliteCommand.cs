@@ -30,6 +30,7 @@ internal sealed partial class SqliteCommand
     private readonly CommandContext _ctx;
     private readonly SqliteOutput _out = new();
     private SqliteDatabase _db = null!;
+    private SqliteDatabase.Run _run = null!;
     private sqlite3_stmt? _printf;
     private bool _readOnly, _bail, _echo, _quit, _failed;
     private int? _exitCode;
@@ -66,11 +67,13 @@ internal sealed partial class SqliteCommand
 
     private async Task<int> MainAsync()
     {
-        if (SqliteDatabase.EnsureLibrary() is { } tooOld)
+        if (SqliteDatabase.EnsureLibrary() is { } unusable)
         {
-            this.Error(tooOld);
+            this.Error(unusable);
             return 1;
         }
+
+        this._run = SqliteDatabase.Run.Begin(); // for this async flow only: .shell's nested sqlite3 sees it as its outer run
 
         string? file = null;
         bool haveFile = false, optionsDone = false;
@@ -159,10 +162,9 @@ internal sealed partial class SqliteCommand
             }
         }
 
-        if (SqliteDatabase.Open(this._ctx, file, this._readOnly, out string? error) is not { } db)
+        if (SqliteDatabase.Open(this._ctx, this._run, file, this._readOnly, out string? error) is not { } db)
         {
             this.Error(error!);
-            this._db = SqliteDatabase.Open(this._ctx, null, false, out _)!; // Shutdown closes it
             return 1;
         }
 
@@ -355,6 +357,11 @@ internal sealed partial class SqliteCommand
                 }
 
                 db.ClearReasons();
+                if (!db.Check())
+                {
+                    return this.Fail(db.StopReason!, raw.SQLITE_INTERRUPT, prepare: false, line, argument);
+                }
+
                 int rc = raw.sqlite3_prepare_v2(db.Handle, rest, out var stmt, out string tail);
                 using (stmt)
                 {

@@ -9,7 +9,7 @@ empty /tmp/w with TZ=UTC, LC_ALL=C.UTF-8 and no network. --local uses this machi
 `ls -l` owners and "Permission denied" cases. --git uses an image with git 2.43 (built once as topwater-git-ref) and stores
 GIT_SETUP as the case's setup: fixed author, committer and dates, so commit ids are the same everywhere.
 """
-import argparse, json, os, re, shutil, subprocess, sys, tempfile
+import argparse, hashlib, json, os, re, shutil, subprocess, sys, tempfile
 
 CORPUS = os.path.dirname(os.path.abspath(__file__))
 IMAGE = "ubuntu:24.04"
@@ -28,9 +28,10 @@ def git_image():
 
 
 def apt_image(pkgs):
-    tag = "topwater-apt-" + "-".join(sorted(pkgs))
+    # a hash, not the names: a tag can't hold every character a package name can (c++, g++)
+    tag = "topwater-apt-" + hashlib.sha256(" ".join(sorted(set(pkgs))).encode()).hexdigest()[:12]
     if subprocess.run(["docker", "image", "inspect", tag], capture_output=True).returncode != 0:
-        dockerfile = GIT_DOCKERFILE.replace("install -y git", "install -y " + " ".join(sorted(pkgs)))
+        dockerfile = GIT_DOCKERFILE.replace("install -y git", "install -y " + " ".join(sorted(set(pkgs))))
         subprocess.run(["docker", "build", "-q", "-t", tag, "-"], input=dockerfile.encode(), check=True, timeout=600)
     return tag
 
@@ -85,8 +86,11 @@ def main():
     setup = GIT_SETUP if a.git else None
     if a.git and a.local:
         sys.exit("record.py: --git needs docker")
-    r = run(setup + "\n" + a.script if setup else a.script, a.local, [x for x in a.apt.split(",") if x], a.agent,
-            git_image() if a.git else IMAGE)
+    apt = [x for x in a.apt.split(",") if x]
+    if a.git and apt:
+        apt.append("git")  # one image with both: the apt image is built on plain ubuntu, not on the git one
+    r = run(setup + "\n" + a.script if setup else a.script, a.local, apt, a.agent,
+            git_image() if a.git and not apt else IMAGE)
     try:
         stdout = r.stdout.decode("utf-8")
     except UnicodeDecodeError:

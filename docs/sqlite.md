@@ -97,10 +97,34 @@ Everything that could reach the host is either routed through the machine or ref
 | `ATTACH` with a file name built by an expression, a bare word, or a `file:` URI with `vfs=` | refused (the authorizer allows only `:memory:` and the empty name SQLite uses for `VACUUM`) |
 | `VACUUM INTO 'file'` | refused; use `.save FILE` |
 | `load_extension()`, `.load`, `fts3_tokenizer()` | refused; extension loading is also off in the connection |
-| `PRAGMA temp_store`, `temp_store_directory`, `data_store_directory`, `mmap_size`, `soft_heap_limit`, `hard_heap_limit`, `threads`, `trusted_schema`, `writable_schema`, `cell_size_check` with a value | refused: they change process-wide state or undo the lockdown. Reading them is allowed |
+| any `PRAGMA` not on the list below | refused, whether it reads or sets |
 | `.output`, `.once`, `.save`, `.backup`, `.open`, `.read`, `.import` | machine files |
 | `.shell`, `.system` | the machine's own bash, with its limits, labels and audit |
 | temporary files | none: the connection's VFS is `memdb` and `temp_store` is memory; a test watches the host's temp directories with an ordinary connection as the control |
+
+**Pragmas are an allowlist.** Accepted in any form: the reporting ones and those that take a table or index name
+(`table_info`, `table_xinfo`, `table_list`, `index_list`, `index_info`, `index_xinfo`, `foreign_key_list`,
+`foreign_key_check`, `integrity_check`, `quick_check`, `optimize`, `incremental_vacuum`, `wal_checkpoint`,
+`shrink_memory`, `database_list`, `collation_list`, `function_list`, `module_list`, `pragma_list`, `compile_options`,
+`page_count`, `freelist_count`, `data_version`, `schema_version`, `stats`). Read-only: `temp_store`, `trusted_schema`,
+`cell_size_check`, `writable_schema`, `mmap_size`, `soft_heap_limit`, `hard_heap_limit`, `threads`,
+`journal_size_limit`. Read and set, since they change only this connection: `foreign_keys`, `recursive_triggers`,
+`case_sensitive_like`, `defer_foreign_keys`, `ignore_check_constraints`, `legacy_alter_table`,
+`reverse_unordered_selects`, `automatic_index`, `query_only`, `synchronous`, `auto_vacuum`, `busy_timeout`,
+`analysis_limit`, `user_version`, `application_id`, `page_size`, `secure_delete`, `max_page_count`, `encoding`,
+`count_changes`, `full_column_names`, `short_column_names`, `locking_mode`, `cache_spill`, `cache_size` (from
+-262144 to 65536, at most 256 MB) and `journal_mode` (`delete`, `truncate`, `persist`, `memory` or `off`; the database
+stays in memory either way). Every other pragma, including a provider's own (SQLCipher's `cipher_*`) and those that
+change process-wide state, is refused; SQLite ignores an unknown pragma, `sqlite3` here refuses it.
+
+**Only the bundled SQLite.** `sqlite3` runs on the `e_sqlite3` library that comes with SQLitePCLRaw's bundle, the one
+its lockdown was checked on. If your process set another SQLitePCLRaw provider (SQLCipher, a system SQLite), `sqlite3`
+refuses to run and names it: another library can add pragmas and functions that reach the host (SQLCipher's
+`cipher_profile` writes a host file) or change your own connections' defaults. Each connection's lockdown is read
+back after it is set (every `db_config` setting, the limits, `temp_store`, `trusted_schema`, `cell_size_check`, the
+memory counters); if any of it doesn't hold, `sqlite3` refuses to run. SQLitePCLRaw has one provider per process:
+set yours before shells start and don't change it while a `sqlite3` command runs (a provider swapped under a running
+command would be called with the other library's connection).
 
 The connection also runs in SQLite's defensive mode, with schemas untrusted (`trusted_schema` off), cell size checks on,
 and the limits below.
@@ -110,18 +134,27 @@ and the limits below.
 | Limit | Value | What the agent sees |
 |---|---|---|
 | Time | the call's (`MaxCallDuration`, 120 s), and the caller's cancellation, checked every 100 SQLite instructions | the call's `[stopped: ...]` trailer; with a cancelled call, `query stopped: the call's time limit passed` |
-| Memory | 256 MB of SQLite memory per run, on top of the loaded databases | `query stopped: it used more than 256 MB of memory; work on less data at a time`, exit 1 |
+| Memory | 256 MB of SQLite memory for one tool call's `sqlite3` runs together, beyond the database files they loaded; a 1 GB process-wide backstop | `query stopped: it used more than 256 MB of memory; work on less data at a time`, exit 1 |
 | One string or blob, one statement | `MaxStringBytes` (32 MB) | `string or blob too big`, `statement too long` |
 | Expression depth, trigger depth, attached databases, worker threads | 200, 100, 10, 0 | SQLite's own errors |
 | A database file | the machine's disk (`MaxFileSystemBytes`) | `Error: could not save /path: ... No space left on device`; the old file stays |
 | Output | the shell's output limit; `column`, `table`, `box` and `markdown` hold the whole result until the end, so they stop at `MaxStringBytes` | `output too large` |
 | `.read` nesting | 20 | `Error: .read is nested more than 20 deep` |
 
-**Memory is counted for the whole process.** SQLite has no per-connection allocator, so the budget is
-`sqlite3_memory_used()` when the command started plus 256 MB. Several shells running big queries at the same moment
-share that count: one can be stopped by another's use. A process-wide `sqlite3_hard_heap_limit64` would be firmer, but
-it would also apply to any other SQLite use in your process (Entity Framework, your own databases), so Topwater
-doesn't set it. Set it yourself if `sqlite3` is the only SQLite user in the process.
+**How memory is counted.** Each connection counts what it holds itself: its page cache (temporary tables live
+there), schemas and prepared statements (`sqlite3_db_status`), plus the size of every database file image loaded into
+it. The budget is that count, over the `sqlite3` commands of one tool call together (a `sqlite3` that `.shell` runs
+inside another counts with it), minus the bytes of the files they loaded: loading a big file doesn't use the budget,
+growing it does. The ceiling is never moved to "now plus 256 MB", so attaching, detaching or reloading doesn't reset
+it. It is checked every 1,000 SQLite instructions, before each statement and every 1,000 rows of `.import`, so one
+statement can overshoot by a few values of at most `MaxStringBytes`. Another shell's use, and your app's own SQLite,
+don't count against it.
+
+What a connection can't see is memory SQLite takes while it works: a sort's buffers, a value being built. For that
+there is a backstop on the process-wide counter (`sqlite3_memory_used()`): SQLite may not gain more than 1 GB in the
+process while a tool call's `sqlite3` runs. That counter includes other shells and your app, so a sort that grows to
+nearly a gigabyte can be stopped by them, or stop late. A process-wide `sqlite3_hard_heap_limit64` would be firmer,
+but it would also apply to your app's own SQLite use, so Topwater doesn't set it.
 
 ## Hostile database files
 
@@ -137,6 +170,9 @@ a crash.
 - A file that is not a database fails at its first statement, even `select 1` (the real shell opens lazily and only
   fails once a table is read).
 - `Parse error` messages don't show the statement with a caret under the error.
+- `.dump` writes a virtual table (FTS5, R*Tree) as its `CREATE VIRTUAL TABLE` and its rows, so the dump loads back
+  here; the real shell writes the shadow tables through `PRAGMA writable_schema`, which is refused here. A contentless
+  FTS5 table (`content=''`) has no rows to write.
 - `.dump` leaves out `sqlite_stat*` tables, and text that already holds `\n` is written back with a newline there.
 - `-help` prints this command's own help (to stderr, exit 1, as the real shell does).
 - The library is the one the package ships (3.53.4 at the time of writing; `sqlite3 -version` says which). Numbers with
@@ -149,5 +185,6 @@ a crash.
 for about 30 platforms. The managed part adds about 160 KB (Topwater.Sqlite 70 KB, SQLitePCLRaw 95 KB); the `Topwater.Sqlite` package itself is 86 KB, and the native `SQLite` package it pulls in is a 27.5 MB download. The native library is 1.5 to 2 MB for one platform
 (1.4 MB `linux-x64`, 1.7 MB `osx-arm64`, 1.9 MB `win-x64`); a framework-dependent app published without a runtime
 identifier carries all of them, about 52 MB. It is a separate package so that the core `Topwater` package stays free
-of native code, and so that an app that already uses SQLite (Microsoft.Data.Sqlite, SQLCipher) chooses whether to add
-it. If your app already set a SQLite provider, `sqlite3` uses it (SQLite 3.37 or later is needed).
+of native code, and so that an app that already uses SQLite chooses whether to add it. An app that uses
+Microsoft.Data.Sqlite with the same bundle shares the provider, which is fine; one that uses another provider (such as
+SQLCipher) can't run `sqlite3` (see above).

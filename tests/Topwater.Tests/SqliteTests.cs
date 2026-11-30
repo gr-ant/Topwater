@@ -281,6 +281,11 @@ public class SqliteTests
     [InlineData("pragma soft_heap_limit=1")]
     [InlineData("pragma threads=4")]
     [InlineData("pragma cell_size_check=OFF")]
+    [InlineData("pragma cipher_profile='/tmp/x'")]
+    [InlineData("pragma cipher_default_kdf_iter=1")]
+    [InlineData("pragma journal_mode=WAL")]
+    [InlineData("pragma cache_size=100000000")]
+    [InlineData("pragma no_such_pragma")]
     public async Task PragmasThatReachOutsideTheConnectionAreRefusedAsync(string sql)
     {
         var sh = await MakeAsync();
@@ -288,6 +293,17 @@ public class SqliteTests
         Assert.Equal(1, r.ExitCode);
         Assert.Contains("not available in this machine", r.Stderr);
         Assert.Equal("2\n0\n", (await sh.RunAsync("sqlite3 :memory: 'pragma temp_store' 'pragma trusted_schema'")).Stdout);
+    }
+
+    [Fact]
+    public async Task ThePragmasAgentsUseWorkAsync()
+    {
+        var sh = await MakeAsync();
+        var r = await sh.RunAsync("sqlite3 d.db 'create table t(a, b)' 'pragma table_info(t)' 'pragma foreign_keys=ON' 'pragma foreign_keys' "
+            + "'pragma cache_size=-4000' 'pragma journal_mode=memory' 'pragma user_version=7' 'pragma user_version' 'pragma integrity_check' "
+            + "'select name from pragma_table_info(\"t\")'");
+        Assert.Equal("", r.Stderr);
+        Assert.Equal("0|a||0||0\n1|b||0||0\n1\nmemory\n7\nok\na\nb\n", r.Stdout);
     }
 
     [Fact]
