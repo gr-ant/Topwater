@@ -192,7 +192,7 @@ internal sealed class MachineRegistry : IHostedService, IAsyncDisposable
                 string text;
                 try
                 {
-                    text = (await shell.RunAsync(command, cancellationToken).ConfigureAwait(false)).ToToolOutput();
+                    text = (await shell.RunAsync(command, cancellationToken).ConfigureAwait(false)).ToShownText();
                 }
                 finally
                 {

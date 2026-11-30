@@ -70,6 +70,11 @@ public sealed partial class Shell
             this.AuditTrail = new AuditTrail(audit);
         }
 
+        if (this.Options.OutputOverflow is { } overflow && (overflow.Keep < 1 || overflow.MaxBytes < 1))
+        {
+            throw new ArgumentException("OutputOverflow.Keep and OutputOverflow.MaxBytes must be at least 1", nameof(options));
+        }
+
         if (this.Fs.Owner is Shell other && other != this && (other.Labels != null || this.Labels != null))
         {
             // The labels live in the tree, and the other shell's agent would read and write it without them.
@@ -1033,7 +1038,7 @@ public sealed partial class Shell
                 if (this.Options.EnableSensitiveTelemetryData)
                 {
                     activity.SetTag("gen_ai.tool.call.arguments", commandLine);
-                    activity.SetTag("gen_ai.tool.call.result", result.ToToolOutput());
+                    activity.SetTag("gen_ai.tool.call.result", result.ToShownText());
                 }
             }
 
@@ -1172,6 +1177,7 @@ public sealed partial class Shell
         int code;
         string? trailer = null;
         var previousUser = this.Fs.RunAs;
+        bool nested = this._callBudget is not null; // A call inside a call goes back to its caller, not to the model.
         this._totalIterations = this._scriptDepth = this._lineno = 0; // Each call is a new bash -c, so its lines count from 1.
         this.Web?.BeginCall();
         this.Effects.BeginCall();
@@ -1253,8 +1259,136 @@ public sealed partial class Shell
             }
         }
         this.LastExitCode = code;
-        return new ShellResult(ByteText.Printable(stdout.ToString()), ByteText.Printable(stderr.ToString()), code) { Trailer = trailer };
+        var result = new ShellResult(ByteText.Printable(stdout.ToString()), ByteText.Printable(stderr.ToString()), code) { Trailer = trailer };
+        if (nested || this.Options.OutputOverflow is not { } overflow)
+        {
+            return result;
+        }
+
+        this._overflowThisCall = 0;
+        var outNote = this.Overflow(overflow, result.Stdout, ShellResult.DefaultMaxChars, "out", stdout.Label);
+        var errNote = this.Overflow(overflow, result.Stderr, ShellResult.StderrChars(ShellResult.DefaultMaxChars), "err", stderr.Label);
+        return outNote is null && errNote is null ? result : result with { OverflowNotes = (outNote, errNote) };
     }
+
+    // Output overflow (TW010, docs/output-overflow.md): a stream the tool output cuts is saved to a ring of files.
+
+    /// <summary>
+    /// The directory of the output overflow ring. Snapshots, forks and recordings leave it out while overflow is on.
+    /// </summary>
+    internal const string OverflowDir = "/tmp/.output";
+
+    /// <summary>
+    /// The files the ring holds now, oldest first.
+    /// </summary>
+    private readonly Queue<string> _overflowRing = new();
+    private long _overflowNumber;
+    /// <summary>
+    /// How many of the ring's newest files the running call saved; they are never dropped to make room for its next one.
+    /// </summary>
+    private int _overflowThisCall;
+
+    /// <summary>
+    /// Saves a stream the tool output cuts to the next file of the ring, with the label of the output, and returns the note
+    /// that names it; returns <see langword="null"/> when the stream isn't cut or can't be saved, so the plain note is shown.
+    /// </summary>
+    private string? Overflow(OutputOverflowOptions options, string text, int shown, string suffix, Taint label)
+    {
+        if (text.Length <= shown)
+        {
+            return null;
+        }
+
+        // Every character takes at least one byte, so MaxBytes characters hold all that may be saved.
+        int total = Encoding.UTF8.GetByteCount(text), chars = (int)Math.Min(text.Length, options.MaxBytes);
+        if (chars < text.Length && char.IsHighSurrogate(text[chars - 1]))
+        {
+            chars--;
+        }
+
+        var bytes = Encoding.UTF8.GetBytes(text, 0, chars);
+        int saved = (int)Math.Min(bytes.Length, options.MaxBytes);
+        while (saved < bytes.Length && saved > 0 && (bytes[saved] & 0xC0) == 0x80)
+        {
+            saved--; // Not in the middle of a character.
+        }
+
+        var previousUser = this.Fs.RunAs;
+        this.Fs.RunAs = this.Options.User; // Saved as the agent would save it: only where it could write, within its disk limit.
+        try
+        {
+            // The agent may have put something else at the path, and a mount there would send the bytes outside.
+            // /tmp is checked too: a root agent could make it a link into a mount, which a path comparison wouldn't see.
+            if (this._mounts.Find(OverflowDir) is not null || !this.Fs.IsDirectory("/tmp", follow: false)
+                || (this.Fs.Exists(OverflowDir, follow: false) && !this.Fs.IsDirectory(OverflowDir, follow: false)))
+            {
+                return null;
+            }
+
+            while (this._overflowRing.Count >= options.Keep)
+            {
+                if (this._overflowRing.Count <= this._overflowThisCall)
+                {
+                    return null; // The ring holds only this call's other stream (Keep = 1): its note must stay true.
+                }
+
+                var oldest = this._overflowRing.Dequeue();
+                if (this.Fs.Exists(oldest, follow: false))
+                {
+                    this.Fs.Delete(oldest);
+                }
+            }
+
+            this.Fs.CreateDirectory(OverflowDir, parents: true);
+            string path;
+            do
+            {
+                path = $"{OverflowDir}/{++this._overflowNumber}.{suffix}";
+            }
+            while (this.Fs.Exists(path, follow: false));
+
+            using (this.Labels?.As(label))
+            {
+                this.Fs.WriteAllBytes(path, saved == bytes.Length ? bytes : bytes[..saved]);
+            }
+
+            this._overflowRing.Enqueue(path);
+            this._overflowThisCall++;
+            var size = saved == total ? $"all {total} bytes are" : $"the first {saved} of {total} bytes are";
+            return $"output truncated, {text.Length - shown} more characters; {size} in {path}: read it with head, grep or sed instead of running the command again";
+        }
+        catch (ShellException)
+        {
+            return null; // A full disk or a path the agent took over: the plain note, as without overflow.
+        }
+        finally
+        {
+            this.Fs.RunAs = previousUser;
+        }
+    }
+
+    /// <summary>
+    /// Removes the output overflow ring from a copy of the file system, for a snapshot or a fork.
+    /// </summary>
+    private VirtualFileSystem WithoutOverflow(VirtualFileSystem copy)
+    {
+        if (this.Options.OutputOverflow is not null)
+        {
+            using var _ = copy.AsRoot();
+            if (copy.Exists(OverflowDir, follow: false))
+            {
+                copy.Delete(OverflowDir, recursive: true);
+            }
+        }
+
+        return copy;
+    }
+
+    /// <summary>
+    /// Returns whether <paramref name="path"/> is in the output overflow ring's directory while overflow is on.
+    /// </summary>
+    internal bool IsOverflowPath(string path) =>
+        this.Options.OutputOverflow is not null && (path == OverflowDir || path.StartsWith(OverflowDir + "/", StringComparison.Ordinal));
 
     // ---------- limits ----------
 

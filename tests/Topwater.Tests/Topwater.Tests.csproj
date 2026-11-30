@@ -11,7 +11,7 @@
 
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
-    <NoWarn>$(NoWarn);TW001;TW003;TW004;TW005;TW006;TW007;TW008;TW009;TW013;TW015;MAAI001</NoWarn>
+    <NoWarn>$(NoWarn);TW001;TW003;TW004;TW005;TW006;TW007;TW008;TW009;TW010;TW013;TW015;MAAI001</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>

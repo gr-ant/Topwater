@@ -19,7 +19,7 @@ public sealed partial class Shell
     /// Taking a snapshot is cheap: file contents and arrays are shared, not copied. Call it between calls, not from inside a
     /// running command.
     /// </remarks>
-    public ShellSnapshot Snapshot() => new(this._mounts.Outside(this.Fs.Clone()), this.CaptureState(), this.Options.User, this.Options.Hostname, this.Now);
+    public ShellSnapshot Snapshot() => new(this.WithoutOverflow(this._mounts.Outside(this.Fs.Clone())), this.CaptureState(), this.Options.User, this.Options.Hostname, this.Now);
 
     /// <summary>
     /// Puts the machine back as <paramref name="snapshot"/> captured it.
@@ -36,6 +36,8 @@ public sealed partial class Shell
     {
         this._mounts.Check(snapshot.State.Mounts);
         this.Fs.ReplaceWith(snapshot.Fs);
+        this.WithoutOverflow(this.Fs); // The ring's notes were about calls this machine no longer remembers.
+        this._overflowRing.Clear();
         this._mounts.Restore(snapshot.State.Mounts);
         this.ApplyState(snapshot.State);
         this.SyncProgramFiles();
@@ -53,7 +55,8 @@ public sealed partial class Shell
     /// </remarks>
     public Shell Fork()
     {
-        var fork = new Shell(this.Options, this._mounts.Outside(this.Fs.Clone()));
+        var fork = new Shell(this.Options, this.WithoutOverflow(this._mounts.Outside(this.Fs.Clone())));
+        fork._overflowNumber = this._overflowNumber; // The fork's model may hold notes naming the parent's files: no name is reused.
         foreach (var (name, command) in this._commands)
         {
             if (command.Handler.Target is not HostCommand)
