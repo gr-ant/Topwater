@@ -15,6 +15,7 @@ Releases from `0.1.0-preview.3` on also carry a standalone binary that needs no 
 $ topwater                                  # an interactive shell on a fresh machine
 $ topwater run "seq 5 | paste -sd+ | bc"    # one command; its exit code is passed through
 $ topwater mcp                              # an MCP server over stdio
+$ topwater mount ~/proj:/mnt/proj           # add a folder to a running `topwater mcp --session NAME`
 $ topwater snapshot info machine.topwater
 $ topwater replay run.topwater              # re-run a recorded session, report what differs
 ```

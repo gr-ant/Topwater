@@ -102,6 +102,7 @@ internal sealed class MachineRegistry : IHostedService, IAsyncDisposable
         public DateTime LastUsed;
         public bool Evicting;
         public bool ResetNote;           // the next call's output starts with the reset line
+        public string? HostNotes;        // what the host changed since the last call (TopwaterMachines), under the gate
         public long Resident;            // Shell.AccountedBytes after the last call
         public long Worst;               // what its limits let it hold: files and strings, two bytes per character
         // Saving: the fields below change under the machine's gate, except the writer's, which change under the entry.
@@ -201,6 +202,12 @@ internal sealed class MachineRegistry : IHostedService, IAsyncDisposable
                     this.MarkDirty(entry);
                 }
 
+                if (entry.HostNotes is { } notes)
+                {
+                    entry.HostNotes = null;
+                    text = notes + text;
+                }
+
                 if (entry.ResetNote)
                 {
                     entry.ResetNote = false;
@@ -216,6 +223,50 @@ internal sealed class MachineRegistry : IHostedService, IAsyncDisposable
             {
                 entry.Active--;
                 entry.LastUsed = DateTime.UtcNow;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Runs host work on the principal's machine when it is loaded, under its call lock and audited, then notes
+    /// <paramref name="note"/> for its next call and schedules a save (see <see cref="TopwaterMachines"/>).
+    /// </summary>
+    /// <returns><see langword="false"/> when the principal has no loaded machine.</returns>
+    public async Task<bool> ChangeAsync(string principal, string action, string? note, Func<TopwaterMachine, CancellationToken, Task> change, CancellationToken cancellationToken)
+    {
+        Entry? entry;
+        lock (this._lock)
+        {
+            if (!this._entries.TryGetValue(principal, out entry) || entry.Machine is null || entry.Evicting)
+            {
+                return false;
+            }
+
+            entry.Active++;   // Kept from eviction while the change runs.
+        }
+
+        try
+        {
+            var machine = entry.Machine;
+            await machine.Shell.RunAuditedAsync("host_mount", action, async () =>
+            {
+                await change(machine, cancellationToken).ConfigureAwait(false);
+                if (!string.IsNullOrEmpty(note))
+                {
+                    entry.HostNotes += note.TrimEnd('\n') + "\n";
+                }
+
+                entry.Resident = machine.Shell.AccountedBytes;
+                this.MarkDirty(entry);
+                return "";
+            }, cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+        finally
+        {
+            lock (this._lock)
+            {
+                entry.Active--;
             }
         }
     }

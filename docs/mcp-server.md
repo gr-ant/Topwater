@@ -12,6 +12,7 @@ board's review are in [mcp-server-design.md](mcp-server-design.md).
 - [Who may connect](#who-may-connect)
 - [One machine per caller](#one-machine-per-caller)
 - [Setting up each machine](#setting-up-each-machine)
+- [Changing a machine while it runs](#changing-a-machine-while-it-runs)
 - [Limits and memory](#limits-and-memory)
 - [Saving machines](#saving-machines)
 - [What the model sees](#what-the-model-sees)
@@ -134,6 +135,31 @@ builder.Services.AddTopwaterMcpServer(o =>
 - Credentials are per machine. `ConfigureMachine` gets the user, so it can hand each machine a token for that user.
   A credential registered on every machine gives every user the same access.
 - Host programs (`RegisterHostCommand`) start real processes on the server's computer for every user who has them.
+
+## Changing a machine while it runs
+
+`TopwaterMachines` (experimental, `TW019`) changes one caller's machine between its calls: mount a folder, write files
+in, register a program. It is for your own admin endpoint or job, behind authentication of its own; the MCP endpoint
+never calls it, so a caller's model can't ask for a host folder.
+
+```csharp
+var machines = app.Services.GetRequiredService<TopwaterMachines>();
+app.MapPost("/admin/machines/{principal}/docs", async (string principal, CancellationToken ct) =>
+    await machines.ChangeAsync(principal, "mount team-docs /mnt/docs read-only",
+        "[the operator mounted the team's docs at /mnt/docs, read-only]",
+        (machine, token) => machine.Shell.MountAsync("/mnt/docs", DocsSource(), MountMode.ReadOnly, token), ct)
+        ? Results.Ok() : Results.NotFound())
+   .RequireAuthorization("operators");   // your own policy, not the MCP callers'
+```
+
+- The principal is `local`, `key:` and an API key's name, or `entra:TENANT:OBJECT`, as in [Who may connect](#who-may-connect).
+- It returns false when that caller has no loaded machine (no call yet, or dropped while idle).
+- The change waits for the running call and runs before the next, under the machine's call lock. With
+  `ShellOptions.Audit` on it is recorded as tool `host_mount` with your action text as its command line.
+- The model's next output starts with your note, so it learns what changed.
+- Files written in are saved with the machine. A mount source or program is not, so after the machine is dropped and
+  loaded again, only what `ConfigureMachine` sets up is there: add what must stay in `ConfigureMachine`, from your own
+  per-caller list.
 
 ## Limits and memory
 

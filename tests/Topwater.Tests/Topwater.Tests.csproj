@@ -62,6 +62,7 @@
   </ItemGroup>
   <ItemGroup Condition="'$(TargetFramework)' != 'net10.0'">
     <Compile Remove="CliTests.cs" />
+    <Compile Remove="CliMountTests.cs" />
     <Compile Remove="McpServerTests.cs" />
     <Compile Remove="McpServerMemoryTests.cs" />
   </ItemGroup>

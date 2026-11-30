@@ -7,6 +7,25 @@ Topwater is in preview: APIs and file formats may change between previews. The p
 
 ### Added (.NET)
 
+- **Add to a running session: `topwater mount`.** Start `topwater mcp` or `topwater shell` with `--session NAME`, then
+  from any of your terminals: `topwater mount ~/proj:/mnt/proj` (read-only, or `--staged`, `--live`, `--copy`),
+  `--url URL PATH` (a download) or `--url URL --live` (the site for the agent's curl and wget), `--program NAME` (a
+  host program in bubblewrap) and `--mcp NAME -- COMMAND` (a stdio MCP server; tools that may change things only with
+  `--trust-tools`). `topwater unmount`, `topwater mounts` and `topwater changes PATH --apply|--discard` go with it. The
+  agent's next output starts with a line saying what was added. The session listens on a Unix socket in a directory
+  only your user can open, and on Linux checks the caller's user id, so the agent and other users can't reach it;
+  `--allow-mount DIR` bounds the host paths. Programs run unsandboxed only with `--unsandboxed`. See
+  [docs/cli.md](docs/cli.md#adding-to-a-running-session).
+- **`TopwaterMachines` in `Topwater.Mcp.Server`** (`TW019`, experimental) changes one caller's machine between its
+  calls, for an operator endpoint with its own authentication: audited as tool `host_mount`, with a note for the
+  model's next output. See [docs/mcp-server.md](docs/mcp-server.md#changing-a-machine-while-it-runs).
+
+### Changed (.NET)
+
+- `--import` reads through `LocalFolderSource`: a FIFO or device in the folder is skipped instead of blocking the
+  start, and a copy is refused past 100,000 entries, 64 directories deep, or through a symbolic link already in the
+  machine (a state file the agent wrote may hold one).
+
 - **One machine per agent session, saved with the session** (`TW014`, experimental). `TopwaterSessionMachines` in
   `Topwater.Agents` gives each Agent Framework `AgentSession` its own Topwater machine:
   `var machines = new TopwaterSessionMachines("machines")` and `tools: [machines.AsAIFunction()]`. The tool finds the

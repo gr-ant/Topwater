@@ -45,6 +45,10 @@ internal static class Cli
         ["export"] = new("export FILE [options]", "write the machine (and its history, if it has one) to FILE as a .topwater file", ExportCommand),
         ["import"] = new("import FILE --state STATE", "check FILE and make its machine the --state file", ImportCommandAsync),
         ["replay"] = new("replay FILE [options]", "re-run a recorded session and report every call that prints something else", ReplayCommandAsync),
+        ["mount"] = new("mount [--session NAME] HOST:PATH | --url | ...", "add a folder, file, site, program or MCP server to a running session", ControlChannel.MountCommandAsync),
+        ["unmount"] = new("unmount [--session NAME] PATH|NAME|SITE", "take away something `mount` added", (a, io, ct) => ControlChannel.OtherCommandAsync("unmount", a, io, ct)),
+        ["mounts"] = new("mounts [--session NAME]", "list what `mount` added to a running session", (a, io, ct) => ControlChannel.OtherCommandAsync("mounts", a, io, ct)),
+        ["changes"] = new("changes [--session NAME] PATH [--apply|--discard]", "show, apply or discard the agent's changes in a staged mount", (a, io, ct) => ControlChannel.OtherCommandAsync("changes", a, io, ct)),
     };
 
     private const string OptionsHelp = """
@@ -55,8 +59,11 @@ internal static class Cli
           --export PATH:HOST  copy PATH out of the machine to the host path HOST when it exits
           --timeout SECONDS   time limit for one command (default 120)
           --disk MB           size of the simulated disk (default 128)
+          --session NAME      shell and mcp: let `topwater mount --session NAME` add to this machine while it runs
+          --allow-mount DIR   shell and mcp: `topwater mount` may only copy or mount host paths inside DIR (repeatable)
 
-        Without --import or --export nothing on this computer is read or written, except the --state and --from files.
+        Without --import, --export or `topwater mount` nothing on this computer is read or written, except the --state and
+        --from files. `topwater mount --help` explains adding to a running session.
         """;
 
     public static string Usage()
@@ -95,7 +102,8 @@ internal static class Cli
     /// <param name="stopAtCommand">Whether the first word that is not an option starts a command.</param>
     /// <returns>The options, the remaining words, and whether help was asked for.</returns>
     /// <exception cref="CliException">An option is unknown or has a missing or invalid value.</exception>
-    internal static (MachineOptions Options, List<string> Words, bool Help) Parse(string[] args, bool stopAtCommand = false)
+    /// <param name="serving">Whether the subcommand serves a machine (<c>shell</c>, <c>mcp</c>), where --session applies.</param>
+    internal static (MachineOptions Options, List<string> Words, bool Help) Parse(string[] args, bool stopAtCommand = false, bool serving = false)
     {
         var o = new MachineOptions();
         var rest = new List<string>();
@@ -140,6 +148,14 @@ internal static class Cli
                 case "--disk":
                     o.DiskMegabytes = long.TryParse(Value(), out var d) && d is > 0 and < 1L << 40 ? d : throw new CliException("--disk takes a number of megabytes");
                     break;
+                case "--session" or "--allow-mount" when !serving:
+                    throw new CliException($"{a} applies only to topwater shell and topwater mcp");
+                case "--session":
+                    o.Session = ControlChannel.CheckName(Value());
+                    break;
+                case "--allow-mount":
+                    o.AllowMount.Add(Value());
+                    break;
                 default:
                     if (a.StartsWith('-') && a.Length > 1 && rest.Count == 0 || a.StartsWith("--"))
                     {
@@ -169,7 +185,7 @@ internal static class Cli
 
     private static async Task<int> ShellCommandAsync(string[] args, Io io, CancellationToken ct, MachineOptions? preset = null)
     {
-        var (o, rest, help) = preset is null ? Parse(args) : (preset, [], false);
+        var (o, rest, help) = preset is null ? Parse(args, serving: true) : (preset, [], false);
         if (help) { io.Out.Write(Usage()); return 0; }
         if (rest.Count > 0)
         {
@@ -178,6 +194,7 @@ internal static class Cli
 
         var machine = Machine.Open(o, io.Err);
         var shell = machine.Shell;
+        await using var control = o.Session is null ? null : ControlServer.Start(o, machine, io.Err);
 
         // Piped input is a script: run it whole, so multi-line constructs work, and pass its exit code through.
         if (!io.Terminal)
@@ -186,7 +203,8 @@ internal static class Cli
             return await RunAndPrintAsync(machine, script, io, ct);
         }
 
-        io.Err.WriteLine($"Topwater {McpServerCommand.Version}: a simulated machine; nothing you type reaches this computer. `help` lists the programs, `exit` or Ctrl+D quits.");
+        io.Err.WriteLine($"Topwater {McpServerCommand.Version}: a simulated machine; nothing you type reaches this computer. `help` lists the programs, `exit` or Ctrl+D quits." +
+            (o.Session is null ? "" : $" Add files to it from another terminal with: topwater mount --session {o.Session} HOST:PATH"));
         var editor = new LineEditor([.. shell.History]);
         var exitCode = 0;
         while (editor.ReadLine(Prompt(shell)) is { } line)
@@ -206,12 +224,19 @@ internal static class Cli
             try { output = await BashTool.ExecuteAsync(shell, line, cancel.Token); }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { output = "^C\n"; }
             finally { Console.CancelKeyPress -= onCtrlC; }
+            // What the user mounted meanwhile; the agent of an MCP session gets the same lines.
+            var notes = machine.TakeNotes();
+            if (notes.Length > 0)
+            {
+                io.Err.Write(notes);
+            }
+
             if (output != "(no output)")
             {
                 io.Out.Write(output.EndsWith('\n') ? output : output + "\n");
             }
 
-            machine.Save();
+            await machine.SaveGatedAsync(ct);
         }
         if (!machine.Close() && exitCode == 0)
         {
@@ -253,7 +278,7 @@ internal static class Cli
 
     private static async Task<int> McpCommandAsync(string[] args, Io io, CancellationToken ct)
     {
-        var (o, rest, help) = Parse(args);
+        var (o, rest, help) = Parse(args, serving: true);
         if (help) { io.Out.Write(Usage()); return 0; }
         if (rest.Count > 0)
         {
@@ -261,10 +286,12 @@ internal static class Cli
         }
 
         var machine = Machine.Open(o, io.Err);
+        await using var control = o.Session is null ? null : ControlServer.Start(o, machine, io.Err);
         // Standard output carries the protocol, so everything for people goes to standard error (MCP clients show it in their logs).
         io.Err.WriteLine($"topwater mcp {McpServerCommand.Version}: serving one simulated machine over stdio. " +
             (o.Imports.Count + o.Exports.Count == 0 ? "No host files are copied in or out" : $"{o.Imports.Count} import(s), {o.Exports.Count} export(s) on exit") +
-            (o.State != null ? $"; the machine is saved to {o.State}." : "; the machine is discarded on exit."));
+            (o.State != null ? $"; the machine is saved to {o.State}." : "; the machine is discarded on exit.") +
+            (control is null ? "" : $" Add to it with: topwater mount --session {o.Session} HOST:PATH"));
 
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         // A client stopping the server sends SIGTERM (or closes stdin); either way the state is saved and the exports run.
