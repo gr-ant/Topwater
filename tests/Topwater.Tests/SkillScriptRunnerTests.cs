@@ -601,4 +601,61 @@ public sealed class SkillScriptRunnerTests : IDisposable
         Assert.False(shell.Fs.Exists("/tmp/ran"));
         Assert.Empty(shell.Mounts);
     }
+
+    // ---------- from the review ----------
+
+    [Fact]
+    public async Task AHostsOwnMountAtTheSkillsPathIsKeptAsync()
+    {
+        this.Skill("taken", ("scripts/t.sh", "touch /tmp/ran\n"));
+        var shell = new Shell();
+        var source = new MemorySource(new Dictionary<string, object?> { ["notes.md"] = "host's\n" });
+        await shell.MountAsync("/skills/taken", source, MountMode.Staged);
+        await shell.RunAsync("echo pending > /skills/taken/new.md");
+
+        string result = await this.CallAsync(new TopwaterSkillScriptRunner(shell), "taken", "scripts/t.sh");
+
+        Assert.Equal("Error: the skill can't be mounted: /skills/taken is already a mount point.", result);
+        Assert.Equal("memory", Assert.Single(shell.Mounts).Type);
+        Assert.Equal("pending\n", shell.Fs.ReadAllText("/skills/taken/new.md"));
+        Assert.False(shell.Fs.Exists("/tmp/ran"));
+    }
+
+    [Fact]
+    public async Task ACopyUnderAnotherLabelIsNotReusedAsync()
+    {
+        this.Skill("lab2", ("scripts/l.sh", "cat /skills/lab2/scripts/l.sh > /dev/null\n"));
+        var shell = new Shell(new ShellOptions { Labels = new LabelOptions { Mode = LabelMode.Enforce } });
+
+        await this.CallAsync(new TopwaterSkillScriptRunner(shell), "lab2", "scripts/l.sh");
+        await this.CallAsync(new TopwaterSkillScriptRunner(shell, new() { Label = DataLabel.Untrusted }), "lab2", "scripts/l.sh");
+
+        Assert.Equal(Integrity.Untrusted, shell.SessionLabel.Integrity);
+    }
+
+    [Fact]
+    public async Task AFileNameTheHostCantReadBackIsSkippedAsync()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        this.Skill("odd", ("scripts/o.sh", "ls /skills/odd\n"), ("a\\b.txt", "x"));
+
+        Assert.Equal(Ok("SKILL.md\nscripts\n"), await this.CallAsync(new TopwaterSkillScriptRunner(new Shell()), "odd", "scripts/o.sh"));
+    }
+
+    [Fact]
+    public async Task AMissingFolderDoesNotShowTheHostsPathAsync()
+    {
+        string dir = this.Skill("gone", ("scripts/g.sh", "echo\n"));
+        var skill = Make<AgentFileSkill>(new AgentSkillFrontmatter("gone", "d"), "x", dir, Array.Empty<AgentSkillResource>(), Array.Empty<AgentSkillScript>());
+        var script = Script(this._root, dir, Path.Combine(dir, "scripts", "g.sh"));
+        Directory.Delete(dir, recursive: true);
+
+        object? result = await new TopwaterSkillScriptRunner(new Shell()).RunAsync(skill, script, null, null, default);
+
+        Assert.Equal("Error: the skill's folder can't be copied into the machine: the folder can't be opened", result);
+    }
 }

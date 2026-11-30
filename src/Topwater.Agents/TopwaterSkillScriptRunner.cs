@@ -147,11 +147,6 @@ public sealed class TopwaterSkillScriptRunner
         {
             return $"Error: the skill's folder can't be copied into the machine: {e.Message}";
         }
-        catch (ArgumentException)
-        {
-            // Its message holds the host's path, which the model needn't see.
-            return "Error: the skill's folder can't be copied into the machine: it is gone.";
-        }
 
         if (!copy.Files.ContainsKey("/" + relative))
         {
@@ -162,7 +157,8 @@ public sealed class TopwaterSkillScriptRunner
         string command = string.Join(' ', [interpreter, Quote($"{mountPoint}/{relative}"), .. args.Select(Quote)]);
         return await this._shell.RunGatedAsync(async () =>
         {
-            if (await this.MountAsync(mountPoint, name, $"{name}@{copy.Hash}", copy.Files, cancellationToken).ConfigureAwait(false) is { } mountError)
+            // The label is part of the id, so a copy mounted under another label is never reused.
+            if (await this.MountAsync(mountPoint, name, $"{name}@{copy.Hash}.{this._options.Label.Bits}", copy.Files, cancellationToken).ConfigureAwait(false) is { } mountError)
             {
                 return mountError;
             }
@@ -218,7 +214,17 @@ public sealed class TopwaterSkillScriptRunner
     private async Task<SkillCopy> CopyAsync(string folder, CancellationToken cancellationToken)
     {
         // LocalFolderSource lists without links or devices and opens without following a link, so the walk stays in the folder.
-        var host = new LocalFolderSource(folder);
+        LocalFolderSource host;
+        try
+        {
+            host = new LocalFolderSource(folder);
+        }
+        catch (Exception e) when (e is ArgumentException or IOException or UnauthorizedAccessException)
+        {
+            // Not the exception's message: it names the host's path, which the model needn't see.
+            throw new MountSourceException("the folder can't be opened");
+        }
+
         var files = new Dictionary<string, byte[]?>(StringComparer.Ordinal) { ["/"] = null };
         long bytes = 0;
         var pending = new Stack<(string Path, int Depth)>([("/", 0)]);
@@ -227,6 +233,13 @@ public sealed class TopwaterSkillScriptRunner
             var (dir, depth) = pending.Pop();
             foreach (MountEntry entry in await host.ListAsync(dir, this._options.MaxEntries + 1, cancellationToken).ConfigureAwait(false))
             {
+                // shortcut: a name LocalFolderSource can't read back is skipped, as links are; on Windows names with ':' and
+                // reserved names still fail the copy instead.
+                if (entry.Name.Contains('\\'))
+                {
+                    continue;
+                }
+
                 string path = dir == "/" ? "/" + entry.Name : dir + "/" + entry.Name;
                 if (files.Count > this._options.MaxEntries)
                 {
@@ -253,6 +266,10 @@ public sealed class TopwaterSkillScriptRunner
                 // The read is bounded too, for a file that grew since it was listed.
                 byte[] data = await host.ReadAsync(path, this._options.MaxBytes - bytes, cancellationToken).ConfigureAwait(false);
                 bytes += data.Length;
+                if (bytes > this._options.MaxBytes)
+                {
+                    throw new IOException($"more than {this._options.MaxBytes} bytes");
+                }
 
                 files[path] = data;
             }
@@ -281,6 +298,12 @@ public sealed class TopwaterSkillScriptRunner
         {
             if (current is not null)
             {
+                // Only a skill's own copy is replaced; a mount the host put there stays, with its pending changes.
+                if (current.Type != SkillSource.SourceType)
+                {
+                    return $"Error: the skill can't be mounted: {mountPoint} is already a mount point.";
+                }
+
                 this._shell.Unmount(mountPoint);
             }
 
@@ -298,7 +321,7 @@ public sealed class TopwaterSkillScriptRunner
             await mount.FetchAsync(mount.StubsUnder(mountPoint)).ConfigureAwait(false);
             return null;
         }
-        catch (ArgumentException e)
+        catch (Exception e) when (e is ArgumentException or ShellException or MountSourceException)
         {
             return $"Error: the skill can't be mounted: {e.Message}";
         }
