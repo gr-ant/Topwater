@@ -34,7 +34,6 @@ internal sealed partial class Evaluator
     private readonly Scope _global = new(null);
     private Scope _scope;
     private readonly CallBudget _call;
-    private long _walkSteps;
     private int _depth;
     private int _tryDepth;
     private bool _ok = true;
@@ -95,6 +94,12 @@ internal sealed partial class Evaluator
             return null;
         }
 
+        if (Requirements(ast) is { } unmet)
+        {
+            this._ctx.Stderr.WriteLine(unmet);
+            return null;
+        }
+
         return ast;
     }
 
@@ -143,6 +148,48 @@ internal sealed partial class Evaluator
             {
                 return "'using module', 'using assembly' and 'using namespace' are not supported: PowerShell's parser resolves them against the host. (The words are refused anywhere in the script.)";
             }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The PowerShell version a script's <c>#requires -Version</c> is checked against: the language level of the parser
+    /// in use (7.4 on .NET 8, 7.6 on .NET 10).
+    /// </summary>
+    internal static readonly Version LanguageVersion = new(typeof(Parser).Assembly.GetName().Version!.Major, typeof(Parser).Assembly.GetName().Version!.Minor);
+
+    /// <summary>
+    /// Checks a script's <c>#requires</c> lines as pwsh does where they can be met here: a version no newer than
+    /// <see cref="LanguageVersion"/> and the Core edition. Snap-ins, assemblies, modules, other editions and elevation can't
+    /// be met, so the script doesn't run.
+    /// </summary>
+    /// <returns>Why the script can't run, or <see langword="null"/>.</returns>
+    internal static string? Requirements(ScriptBlockAst ast)
+    {
+        if (ast.ScriptRequirements is not { } r)
+        {
+            return null;
+        }
+
+        if (r.RequiredPSVersion is { } version && version > LanguageVersion)
+        {
+            return $"ScriptRequiresException: the script requires PowerShell {version}; this is Topwater's PowerShell {LanguageVersion}.";
+        }
+
+        if (r.RequiredAssemblies.Count > 0)
+        {
+            return "ScriptRequiresException: '#requires -Assembly' can't be met: there are no assemblies to load.";
+        }
+
+        if (r.RequiredPSEditions.Any(e => !e.Equals("Core", StringComparison.OrdinalIgnoreCase)))
+        {
+            return "ScriptRequiresException: the script requires a PowerShell edition other than Core.";
+        }
+
+        if (r.IsElevationRequired)
+        {
+            return "ScriptRequiresException: the script requires elevation, which the machine's agent doesn't have.";
         }
 
         return null;
@@ -471,7 +518,7 @@ internal sealed partial class Evaluator
                 break;
             case ForEachStatementAst f:
             {
-                var items = Enumerate(await this.ValueOfAsync(f.Condition).ConfigureAwait(false)).ToList();
+                var items = this.Enumerate(await this.ValueOfAsync(f.Condition).ConfigureAwait(false)).ToList();
                 int n = 0;
                 foreach (var item in items)
                 {
@@ -751,7 +798,7 @@ internal sealed partial class Evaluator
             return;
         }
 
-        foreach (var item in Enumerate(value))
+        foreach (var item in this.Enumerate(value))
         {
             this.Emit(output, item);
         }
@@ -778,7 +825,7 @@ internal sealed partial class Evaluator
                     }
                     else
                     {
-                        args.AddRange(Enumerate(splat).Select(x => new RawArg(null, x, true)));
+                        args.AddRange(this.Enumerate(splat).Select(x => new RawArg(null, x, true)));
                     }
 
                     break;
@@ -857,6 +904,11 @@ internal sealed partial class Evaluator
             throw new PsError("NotSupported", refusal) { Terminating = true };
         }
 
+        if (Requirements(ast) is { } unmet)
+        {
+            throw new PsError("ScriptRequiresException", unmet) { Terminating = true };
+        }
+
         await this.InvokeBodyAsync(ast, ast.ParamBlock?.Parameters, args, input, output, newScope: !dot).ConfigureAwait(false);
     }
 
@@ -889,7 +941,7 @@ internal sealed partial class Evaluator
                 continue;
             }
 
-            argv.AddRange(Enumerate(a.Value).Select(this.ToStr));
+            argv.AddRange(this.Enumerate(a.Value).Select(this.ToStr));
         }
 
         var stdinText = new StringBuilder();
@@ -929,6 +981,7 @@ internal sealed partial class Evaluator
         var text = this.Str(capture.ToString());
         if (text.Length > 0)
         {
+            this.Charge(2L * text.Length); // The lines are copies of the text.
             foreach (var line in text.TrimEnd('\n').Split('\n'))
             {
                 this.Emit(output, line);
@@ -1054,16 +1107,11 @@ internal sealed partial class Evaluator
     }
 
     /// <summary>
-    /// Counts one step of a walk through a value (its members, display, JSON) and checks the call's cancellation every
-    /// thousand steps: an array shared many times over is small in memory but can have more paths than any time allows.
+    /// Checks the call's cancellation at one step of a walk through values: each element an operator, cmdlet or
+    /// conversion visits (through <see cref="Enumerate"/>), and each step of a value's text, members, display or JSON.
+    /// One step can be costly (the text of a 4-million-character element), so every step checks; the check is one read.
     /// </summary>
-    internal void WalkStep()
-    {
-        if ((++this._walkSteps & 1023) == 0)
-        {
-            this._ct.ThrowIfCancellationRequested();
-        }
-    }
+    internal void WalkStep() => this._ct.ThrowIfCancellationRequested();
 
     internal void Emit(List<object?> output, object? item)
     {

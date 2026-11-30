@@ -104,6 +104,55 @@ once the script holds it, and a machine program
 that a script runs (`curl`, a registered API, an MCP tool) goes through `Shell` and its approvals and audit trail the way
 `xargs` runs one. The `pwsh` call itself is one command of the bash call, so the audit trail records it like any other.
 
+## Collections and new values
+
+Three review rounds each found an operator that walked an array without checking the call's time limit, or kept new
+strings without charging them. So every element walk goes through one iterator, `Evaluator.Enumerate`, which checks the
+call's cancellation at each element. The text of a value is built in one place (`JoinText`), which checks cancellation
+at each step and `MaxStringBytes` as the text grows. New strings go through `Str` (length limit and budget), and new
+arrays are charged per slot. The sweep below lists every operator, conversion, method and cmdlet that walks a
+collection or makes new strings or arrays, and how each is bounded. `PowerShellSweepTests` runs every row marked with
+a test over a 200,000-element array of 4M-character values under a 2-second limit (time), and over 300 copies of a
+1M-character value (memory: each copy is charged, so the 256 MB budget stops it).
+
+| Operator, conversion, method or cmdlet | Time: per element | Memory: what it keeps | Test |
+|---|---|---|---|
+| `-eq -ne -gt -ge -lt -le -like -notlike -match -notmatch` (array on the left) | `Enumerate` | result array, 8 bytes a slot | time |
+| `-contains -notcontains -in -notin` | `Enumerate` | nothing | time |
+| `-replace` | `Enumerate`; the regex has the call's timeout | each result `Str`; array slots | time, memory |
+| `-split`, unary `-split` | `Enumerate`; the regex has the call's timeout | each piece, 2 bytes a character and its slot | time, memory |
+| `-join`, unary `-join`, `[string]::Join`, `[string]::Concat` | `JoinText` steps | `Str`, length checked as it grows | time |
+| `-f` | `Enumerate` over the arguments; each format item | each argument's text `Str`; the result length-checked item by item | time, memory |
+| `+` on arrays and hashtables | one copy of a bounded size | charged before the copy | time |
+| `*` on strings and arrays | cancellation each repeat | size checked (no overflow) and charged before the copy | (`MemoryIsBounded`) |
+| `..` | one fill of a charged size | 16 bytes an element, before | (`MemoryIsBounded`) |
+| Casts: `[array]`, `[object[]]`, `[int[]]`, `[string[]]` | `Enumerate` | slots; `[string[]]` each text `Str` | time, memory |
+| Indexing with an array (slices) | `Enumerate` | slots | |
+| Member access on arrays (member enumeration) | a walk step each, at most 100 deep | each level's array, charged | (`ASharedNestedArray…`) |
+| Text of a value (`"$a"`, `[string]`, display of scalars) | `JoinText` steps, at most 100 deep; a one-element array is its element's text, without a copy | length checked as it grows | time, memory |
+| Truth of a value (`if ($a)`) | at most 100 levels | nothing | time |
+| `.Contains`, `.IndexOf` on arrays | `Enumerate` | nothing | time |
+| `.Split`, `.ToCharArray` on strings | one call over a bounded string | each piece / char and its slot | memory |
+| `.ToUpper`, `.ToLower`, `.Replace`, `.PadLeft`, `.PadRight`, `.Trim*`, `.Substring` | one call over a bounded string | `Str`; `Replace` and `Pad*` length-checked first | memory |
+| `.Keys`, `.Values` on hashtables | one copy | slots | |
+| String `+`, expandable strings | one append, length-checked | `Str` | memory |
+| Pipelines (any command's output) | `Enumerate` / `CountStep` per item | `Emit`: 8 bytes an item | |
+| `foreach`, `for`, `while`, `do` | `MaxLoopIterations`, cancellation each iteration | as their statements make | |
+| `Where-Object`, `ForEach-Object` (script block or member) | `CountStep` per item | output `Emit` | time, memory |
+| `Select-Object -First/-Last/-Skip/-Property/-ExpandProperty` | `CountStep` per item | `-Last`'s copy and new objects charged | time |
+| `Select-Object -Unique` | a walk step per item | each item's text `Str` | time, memory |
+| `Sort-Object` | a walk step per key; cancellation in every comparison | 24 bytes an item | time |
+| `Group-Object` | a walk step per item | each key's text `Str`; each group's array | time, memory |
+| `Measure-Object` | a walk step per item | one result | time |
+| `ConvertTo-Json` | a walk step per value, at most 100 deep | length checked as it grows | time |
+| `ConvertFrom-Json` | `JsonDocument`, 64 deep, over bounded text | 32 bytes a value; strings `Str` | |
+| `Out-String`, `Format-Table`, `Format-List`, display | a walk step per item, at most 100 deep | length checked as it grows; table cells `Str` | time, memory |
+| `Select-String` | `CountStep` per line | file text and its lines; each piped item's text `Str` | time, memory |
+| `Get-Content` | over a bounded file | the text and its lines | |
+| `Set-Content`, `Add-Content`, `Out-File`, `Write-Host`, `Write-Error` | `JoinText` steps | length checked as it grows | time |
+| `Get-ChildItem` | `CountStep` per entry | 256 bytes an item | |
+| Programs of the machine (stdin, output lines) | the stdin text length-checked per item | output `Str`, its lines charged | |
+
 ## Out of scope for now
 
 - PowerShell's engine semantics beyond the subset: providers and drives (`HKLM:`, `Env:` as a drive), modules, classes,
@@ -118,6 +167,8 @@ that a script runs (`curl`, a registered API, an MCP tool) goes through `Shell` 
 - The labels of a `pwsh` call are those of one command: once the script has read private data, everything it writes
   or runs after that carries the label, however the data flowed. Over-cautious rather than leaky, like bash's call
   floor.
+- `#requires`: `-Version` up to the parser's own (7.4 or 7.6) and `-PSEdition Core` are met; `-Assembly`,
+  `-Modules`, other editions and `-RunAsAdministrator` stop the script, as pwsh does when it can't meet them.
 - The cmdlet table is C# in this first slice. If PowerShell stays, its cmdlets should move to JSON under `spec/` with a
   C#-only generator target, as bash's built-ins are.
 - The trimmed and AOT CLI: the PowerShell package isn't trim-safe, so `topwater` (the CLI) doesn't carry it.

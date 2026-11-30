@@ -25,7 +25,7 @@ internal sealed partial class Evaluator
     /// <summary>
     /// Holds a cmdlet's bound parameters.
     /// </summary>
-    private sealed class Bound(string name)
+    private sealed class Bound(string name, Evaluator e)
     {
         public string Name { get; } = name;
 
@@ -39,14 +39,14 @@ internal sealed partial class Evaluator
 
         public bool Flag(string p) => this.Values.TryGetValue(p, out var v) && ToBool(v);
 
-        public IEnumerable<object?> List(string p) => this.Values.TryGetValue(p, out var v) ? Enumerate(v) : [];
+        public IEnumerable<object?> List(string p) => this.Values.TryGetValue(p, out var v) ? e.Enumerate(v) : [];
     }
 
     private static readonly string[] s_commonSwitches = ["Verbose", "Debug", "WhatIf", "Confirm"];
 
     private Bound Bind(Cmdlet cmdlet, List<RawArg> args)
     {
-        var bound = new Bound(cmdlet.Name);
+        var bound = new Bound(cmdlet.Name, this);
         var positional = new List<object?>();
         for (int i = 0; i < args.Count; i++)
         {
@@ -115,7 +115,7 @@ internal sealed partial class Evaluator
 
             if (p.Rest)
             {
-                bound.Values[p.Name] = positional.Skip(next).SelectMany(Enumerate).ToArray();
+                bound.Values[p.Name] = positional.Skip(next).SelectMany(this.Enumerate).ToArray();
                 next = positional.Count;
                 break;
             }
@@ -419,6 +419,7 @@ internal sealed partial class Evaluator
                 continue;
             }
 
+            e.Charge(2L * text.Length); // The lines are copies of the text.
             var lines = Lines(text);
             if (b.Has("TotalCount"))
             {
@@ -765,7 +766,7 @@ internal sealed partial class Evaluator
                 e.CountStep();
                 var value = e.GetMember(item, e.ToStr(b.Get("Property")));
                 keep = op == null ? ToBool(value)
-                    : op.Equals("Contains", StringComparison.OrdinalIgnoreCase) ? Enumerate(value).Any(x => e.PsEquals(x, b.Get("Value")))
+                    : op.Equals("Contains", StringComparison.OrdinalIgnoreCase) ? e.Enumerate(value).Any(x => e.PsEquals(x, b.Get("Value")))
                     : op.Equals("In", StringComparison.OrdinalIgnoreCase) ? b.List("Value").Any(x => e.PsEquals(x, value))
                     : e.Compare(op.ToLowerInvariant(), value, b.Get("Value"));
             }
@@ -791,7 +792,7 @@ internal sealed partial class Evaluator
             if (member != null)
             {
                 e.CountStep();
-                foreach (var x in Enumerate(e.GetMember(item, member)))
+                foreach (var x in e.Enumerate(e.GetMember(item, member)))
                 {
                     e.Emit(output, x);
                 }
@@ -856,7 +857,11 @@ internal sealed partial class Evaluator
         {
             // Items are the same when their text is: a set keeps this linear.
             var seen = new HashSet<string>(StringComparer.Ordinal);
-            items = items.Where(x => seen.Add(e.Str(e.ToStr(x)))).ToList();
+            items = items.Where(x =>
+            {
+                e.WalkStep();
+                return seen.Add(e.Str(e.ToStr(x)));
+            }).ToList();
         }
 
         if (b.Has("Skip"))
@@ -872,6 +877,7 @@ internal sealed partial class Evaluator
         if (b.Has("Last"))
         {
             var all = items.ToList();
+            e.Charge(8L * all.Count);
             items = all.Skip(Math.Max(0, all.Count - (int)ToLong(b.Get("Last"))));
         }
 
@@ -880,7 +886,7 @@ internal sealed partial class Evaluator
             e.CountStep();
             if (b.Get("ExpandProperty") is { } expand)
             {
-                foreach (var x in Enumerate(e.GetMember(item, e.ToStr(expand))))
+                foreach (var x in e.Enumerate(e.GetMember(item, e.ToStr(expand))))
                 {
                     e.Emit(output, x);
                 }
@@ -909,6 +915,7 @@ internal sealed partial class Evaluator
         var keyed = new List<(object? Item, object?[] Keys)>();
         foreach (var item in input ?? [])
         {
+            e.WalkStep();
             var keys = new object?[properties.Count];
             for (int i = 0; i < keys.Length; i++)
             {
@@ -963,7 +970,11 @@ internal sealed partial class Evaluator
 
     private static Task MeasureObjectAsync(Evaluator e, Bound b, List<object?>? input, List<object?> output)
     {
-        var values = (input ?? []).Select(x => b.Get("Property") is { } p ? e.GetMember(x, e.ToStr(p)) : x).Where(v => v != null).ToList();
+        var values = (input ?? []).Select(x =>
+        {
+            e.WalkStep();
+            return b.Get("Property") is { } p ? e.GetMember(x, e.ToStr(p)) : x;
+        }).Where(v => v != null).ToList();
         var o = new PsObject(false);
         o.Set("Count", values.Count);
         var numbers = b.Flag("Sum") || b.Flag("Average") || b.Flag("Maximum") || b.Flag("Minimum") ? values.Select(ToDouble).ToList() : [];
@@ -984,6 +995,7 @@ internal sealed partial class Evaluator
         var index = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         foreach (var item in input ?? [])
         {
+            e.WalkStep();
             var key = await e.KeyAsync(item, b.Get("Property")).ConfigureAwait(false);
             string text = e.Str(e.ToStr(key));
             if (index.TryGetValue(text, out int g))
@@ -1003,6 +1015,7 @@ internal sealed partial class Evaluator
             o.Set("Count", items.Count);
             o.Set("Name", e.ToStr(key));
             o.Set("Group", items.ToArray());
+            e.Charge(8L * items.Count + 128);
             e.Emit(output, o);
         }
     }
@@ -1019,7 +1032,8 @@ internal sealed partial class Evaluator
                 string text = "";
                 if (await e.TryAsync(b, () => text = e._shell.Fs.ReadAllText(p)).ConfigureAwait(false))
                 {
-                    sources.Add((p, Lines(e.Str(text))));
+                    sources.Add((p, Lines(e.Str(text)))); // The text, and below the lines copied from it.
+                    e.Charge(2L * text.Length);
                 }
             }
         }
@@ -1032,12 +1046,13 @@ internal sealed partial class Evaluator
                     string p = e.ToStr(file.Get("FullName")), text = "";
                     if (await e.TryAsync(b, () => text = e._shell.Fs.ReadAllText(p)).ConfigureAwait(false))
                     {
-                        sources.Add((p, Lines(e.Str(text))));
+                        sources.Add((p, Lines(e.Str(text)))); // The text, and below the lines copied from it.
+                        e.Charge(2L * text.Length);
                     }
                 }
                 else
                 {
-                    sources.Add((null, [e.ToStr(item)]));
+                    sources.Add((null, [e.Str(e.ToStr(item))]));
                 }
             }
         }
@@ -1073,7 +1088,7 @@ internal sealed partial class Evaluator
     private static Task ConvertToJsonAsync(Evaluator e, Bound b, List<object?>? input, List<object?> output)
     {
         var items = b.Has("InputObject") ? [b.Get("InputObject")] : input ?? [];
-        object? value = items.Count == 1 && !b.Flag("AsArray") ? items[0] : items.SelectMany(i => b.Has("InputObject") ? Enumerate(i) : [i]).ToArray();
+        object? value = items.Count == 1 && !b.Flag("AsArray") ? items[0] : items.SelectMany(i => b.Has("InputObject") ? e.Enumerate(i) : [i]).ToArray();
         int depth = b.Has("Depth") ? (int)Math.Clamp(ToLong(b.Get("Depth")), 0, 100) : 2;
         var sb = new System.Text.StringBuilder();
         bool truncated = false;
@@ -1209,7 +1224,7 @@ internal sealed partial class Evaluator
         using (doc)
         {
             var value = e.FromJson(doc.RootElement, b.Flag("AsHashtable"));
-            foreach (var item in doc.RootElement.ValueKind == JsonValueKind.Array ? Enumerate(value) : [value])
+            foreach (var item in doc.RootElement.ValueKind == JsonValueKind.Array ? e.Enumerate(value) : [value])
             {
                 e.Emit(output, item);
             }

@@ -472,7 +472,7 @@ internal sealed partial class Evaluator
                 grown = new PsList(list);
             }
 
-            foreach (var item in Enumerate(right))
+            foreach (var item in this.Enumerate(right))
             {
                 this.Charge(16);
                 grown.Add(item);
@@ -516,7 +516,7 @@ internal sealed partial class Evaluator
                 break;
             case ArrayLiteralAst many:
             {
-                var items = Enumerate(value).ToList();
+                var items = this.Enumerate(value).ToList();
                 for (int i = 0; i < many.Elements.Count; i++)
                 {
                     object? part = i == many.Elements.Count - 1 && items.Count > many.Elements.Count
@@ -636,16 +636,16 @@ internal sealed partial class Evaluator
                 return this.Replace(left, right, op == TokenKind.Creplace);
             case TokenKind.Icontains:
             case TokenKind.Ccontains:
-                return Enumerate(left).Any(x => this.PsEquals(x, right, op == TokenKind.Ccontains));
+                return this.Enumerate(left).Any(x => this.PsEquals(x, right, op == TokenKind.Ccontains));
             case TokenKind.Inotcontains:
             case TokenKind.Cnotcontains:
-                return !Enumerate(left).Any(x => this.PsEquals(x, right, op == TokenKind.Cnotcontains));
+                return !this.Enumerate(left).Any(x => this.PsEquals(x, right, op == TokenKind.Cnotcontains));
             case TokenKind.Iin:
             case TokenKind.Cin:
-                return Enumerate(right).Any(x => this.PsEquals(x, left, op == TokenKind.Cin));
+                return this.Enumerate(right).Any(x => this.PsEquals(x, left, op == TokenKind.Cin));
             case TokenKind.Inotin:
             case TokenKind.Cnotin:
-                return !Enumerate(right).Any(x => this.PsEquals(x, left, op == TokenKind.Cnotin));
+                return !this.Enumerate(right).Any(x => this.PsEquals(x, left, op == TokenKind.Cnotin));
             case TokenKind.Is:
                 return this.IsType(left, this.TypeOperand(right));
             case TokenKind.IsNot:
@@ -669,7 +669,9 @@ internal sealed partial class Evaluator
             if (left is IList<object?> list)
             {
                 // A comparison with an array on the left filters it.
-                return list.Where(x => this.Compare(cmp.Name, x, right, cmp.CaseSensitive)).ToArray();
+                var kept = this.Enumerate(list).Where(x => this.Compare(cmp.Name, x, right, cmp.CaseSensitive)).ToArray();
+                this.Charge(8L * kept.Length);
+                return kept;
             }
 
             return this.Compare(cmp.Name, left, right, cmp.CaseSensitive);
@@ -994,7 +996,7 @@ internal sealed partial class Evaluator
 
     private string FormatOperator(string format, object? args)
     {
-        var values = Enumerate(args).Select(v => v is PsObject or IList<object?> or ScriptBlockValue ? this.Str(this.ToStr(v)) : v).ToArray();
+        var values = this.Enumerate(args).Select(v => v is PsObject or IList<object?> or ScriptBlockValue ? this.Str(this.ToStr(v)) : v).ToArray();
 
         // Each item is formatted on its own and appended to a builder that checks the length as it grows, so neither a
         // wide alignment nor a long number format ({0:N} of 1e308) can grow the result past the limit inside one call.
@@ -1065,20 +1067,20 @@ internal sealed partial class Evaluator
 
     private string Join(object? items, string separator)
     {
-        return this.Str(this.JoinText(Enumerate(items), separator, ""));
+        return this.Str(this.JoinText(this.Enumerate(items), separator, ""));
     }
 
     private object?[] Split(object? input, object? pattern, bool caseSensitive)
     {
-        var re = this.Pattern(this.ToStr(Enumerate(pattern).FirstOrDefault()), caseSensitive);
-        var result = Enumerate(input).SelectMany(x => re.Split(this.ToStr(x))).Cast<object?>().ToArray();
+        var re = this.Pattern(this.ToStr(this.Enumerate(pattern).FirstOrDefault()), caseSensitive);
+        var result = this.Enumerate(input).SelectMany(x => re.Split(this.ToStr(x))).Select(p => (object?)this.Piece(p)).ToArray();
         this.Charge(8L * result.Length);
         return result;
     }
 
     private object? Replace(object? input, object? operands, bool caseSensitive)
     {
-        var ops = Enumerate(operands).ToList();
+        var ops = this.Enumerate(operands).ToList();
         var re = this.Pattern(this.ToStr(ops.FirstOrDefault()), caseSensitive);
         string replacement = ops.Count > 1 ? this.ToStr(ops[1]) : "";
         string One(object? x)
@@ -1095,7 +1097,13 @@ internal sealed partial class Evaluator
             return this.Str(result);
         }
 
-        return input is IList<object?> list ? list.Select(One).Cast<object?>().ToArray() : One(input);
+        if (input is IList<object?> list)
+        {
+            this.Charge(8L * list.Count);
+            return this.Enumerate(list).Select(One).Cast<object?>().ToArray();
+        }
+
+        return One(input);
     }
 
     private async Task<object?> UnaryAsync(UnaryExpressionAst u)
@@ -1117,18 +1125,31 @@ internal sealed partial class Evaluator
             TokenKind.Comma => new object?[] { value },
             TokenKind.Bnot => Bitwise(TokenKind.Bxor, ToLong(value), -1),
             TokenKind.Join => this.Join(value, ""),
-            TokenKind.Isplit or TokenKind.Csplit => Enumerate(value).SelectMany(x => this.ToStr(x).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Cast<object?>().ToArray(),
+            TokenKind.Isplit or TokenKind.Csplit => this.Enumerate(value).SelectMany(x => this.ToStr(x).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Select(p => (object?)this.Piece(p)).ToArray(),
             _ => throw new PsError("NotSupported", $"The operator {u.TokenKind} is not supported."),
         };
     }
 
     // ---------- conversions ----------
 
-    internal static IEnumerable<object?> Enumerate(object? value) => value switch
+    /// <summary>
+    /// Gives a value's items: an array's elements, or the value itself. Every operator, cmdlet and conversion walks
+    /// collections through this, and each element checks the call's cancellation (<see cref="WalkStep"/>).
+    /// </summary>
+    internal IEnumerable<object?> Enumerate(object? value)
     {
-        IList<object?> list => list,
-        _ => [value],
-    };
+        if (value is not IList<object?> list)
+        {
+            yield return value;
+            yield break;
+        }
+
+        for (int i = 0; i < list.Count; i++)
+        {
+            this.WalkStep();
+            yield return list[i];
+        }
+    }
 
     internal static bool ToBool(object? v)
     {
@@ -1245,13 +1266,27 @@ internal sealed partial class Evaluator
     /// Converts a value to text as PowerShell does: arrays joined with spaces, booleans as True and False, numbers in the
     /// invariant culture.
     /// </summary>
-    internal string ToStr(object? v) => v switch
+    internal string ToStr(object? v)
     {
-        null => "",
-        string s => s,
-        IList<object?> or PsObject { Text: null, IsHashtable: false } => this.JoinText([v], "", ""),
-        _ => Scalar(v),
-    };
+        // The text of a one-element array is its element's text: unwrapped without a copy (bounded, as ToBool is).
+        for (int depth = 0; v is IList<object?> { Count: 1 } one; depth++)
+        {
+            if (depth > MaxValueDepth)
+            {
+                throw TooDeep();
+            }
+
+            v = one[0];
+        }
+
+        return v switch
+        {
+            null => "",
+            string s => s,
+            IList<object?> or PsObject { Text: null, IsHashtable: false } => this.JoinText([v], "", ""),
+            _ => Scalar(v),
+        };
+    }
 
     /// <summary>
     /// Converts a value that holds no other values to text. Doubles show 15 significant digits, as PowerShell shows them
@@ -1276,7 +1311,6 @@ internal sealed partial class Evaluator
     internal string JoinText(IEnumerable<object?> items, string separator, string suffix)
     {
         var sb = new StringBuilder();
-        long steps = 0;
         bool first = true;
         foreach (var item in items)
         {
@@ -1286,7 +1320,7 @@ internal sealed partial class Evaluator
             }
 
             first = false;
-            this.AppendText(sb, item, 0, ref steps);
+            this.AppendText(sb, item, 0);
             sb.Append(suffix);
             this.CheckLength(sb.Length);
         }
@@ -1294,17 +1328,14 @@ internal sealed partial class Evaluator
         return sb.ToString();
     }
 
-    private void AppendText(StringBuilder sb, object? v, int depth, ref long steps)
+    private void AppendText(StringBuilder sb, object? v, int depth)
     {
         if (depth > MaxValueDepth)
         {
             throw TooDeep();
         }
 
-        if ((++steps & 1023) == 0)
-        {
-            this._ct.ThrowIfCancellationRequested();
-        }
+        this.WalkStep();
 
         switch (v)
         {
@@ -1321,7 +1352,7 @@ internal sealed partial class Evaluator
                         sb.Append(' ');
                     }
 
-                    this.AppendText(sb, list[i], depth + 1, ref steps);
+                    this.AppendText(sb, list[i], depth + 1);
                 }
 
                 break;
@@ -1331,7 +1362,7 @@ internal sealed partial class Evaluator
                 foreach (var (key, value) in o.Pairs)
                 {
                     sb.Append(n++ > 0 ? "; " : "").Append(key).Append('=');
-                    this.AppendText(sb, value, depth + 1, ref steps);
+                    this.AppendText(sb, value, depth + 1);
                 }
 
                 sb.Append('}');
@@ -1406,11 +1437,11 @@ internal sealed partial class Evaluator
                 }
                 case "array":
                 case "object[]":
-                    return Enumerate(value).ToArray();
+                    return this.Counted(this.Enumerate(value).ToArray());
                 case "string[]":
-                    return Enumerate(value).Select(v => (object?)this.Str(this.ToStr(v))).ToArray();
+                    return this.Enumerate(value).Select(v => (object?)this.Str(this.ToStr(v))).ToArray();
                 case "int[]":
-                    return Enumerate(value).Select(v => (object?)(int)ToLong(v)).ToArray();
+                    return this.Counted(this.Enumerate(value).Select(v => (object?)(int)ToLong(v)).ToArray());
                 case "hashtable":
                 case "ordered":
                     return value is PsObject h ? h.Clone(true) : throw new PsError("RuntimeException", "Cannot convert the value to a hashtable.");
@@ -1456,8 +1487,8 @@ internal sealed partial class Evaluator
                 return name.ToLowerInvariant() switch
                 {
                     "count" => o.Count,
-                    "keys" => o.Names.Cast<object?>().ToArray(),
-                    "values" => o.Pairs.Select(kv => kv.Value).ToArray(),
+                    "keys" => this.Counted(o.Names.Cast<object?>().ToArray()),
+                    "values" => this.Counted(o.Pairs.Select(kv => kv.Value).ToArray()),
                     _ => null,
                 };
             case PsObject o:
@@ -1497,7 +1528,7 @@ internal sealed partial class Evaluator
         if (index is IList<object?> many)
         {
             // A slice: each index is one value (an array inside the index is not an index).
-            return many.Select(i => i is IList<object?> ? throw new PsError("RuntimeException", "An array can't be used as one index.") : this.Index(target, i)).ToArray();
+            return this.Counted(this.Enumerate(many).Select(i => i is IList<object?> ? throw new PsError("RuntimeException", "An array can't be used as one index.") : this.Index(target, i)).ToArray());
         }
 
         switch (target)
@@ -1554,7 +1585,7 @@ internal sealed partial class Evaluator
                         "padright" => this.Pad(s, Int(0), args.Count > 1 ? Arg(1)[0] : ' ', left: false),
                         "tostring" => s,
                         "equals" => s.Equals(Arg(0), StringComparison.Ordinal),
-                        "tochararray" => s.Select(c => (object?)c).ToArray(),
+                        "tochararray" => this.Counted(s.Select(c => (object?)c).ToArray(), 32),
                         _ => throw this.NoMethod(target, method),
                     };
                 case PsObject { IsHashtable: true } h:
@@ -1584,8 +1615,8 @@ internal sealed partial class Evaluator
                 case IList<object?> list:
                     return m switch
                     {
-                        "contains" => list.Any(x => this.PsEquals(x, args.FirstOrDefault(), true)),
-                        "indexof" => list.ToList().FindIndex(x => this.PsEquals(x, args.FirstOrDefault(), true)),
+                        "contains" => this.Enumerate(list).Any(x => this.PsEquals(x, args.FirstOrDefault(), true)),
+                        "indexof" => this.Enumerate(list).Select((x, i) => (x, i)).FirstOrDefault(p => this.PsEquals(p.x, args.FirstOrDefault(), true), (null, -1)).Item2,
                         _ => throw this.NoMethod(target, method),
                     };
                 case DateTime t when m == "tostring":
@@ -1632,8 +1663,7 @@ internal sealed partial class Evaluator
             : args[0] is IList<object?> seps
                 ? s.Split(seps.Select(this.ToStr).ToArray(), count, StringSplitOptions.None)
                 : s.Split(this.ToStr(args[0]).ToCharArray(), count);
-        this.Charge(8L * parts.Length);
-        return parts.Cast<object?>().ToArray();
+        return this.Counted(parts.Select(p => (object?)this.Piece(p)).ToArray(), 0);
     }
 
     private PsError NoMethod(object? target, string method) => new("NotSupported", $"The method \"{method}\" is not available on a {KindOf(target)} value in Topwater's PowerShell.");
@@ -1747,6 +1777,24 @@ internal sealed partial class Evaluator
         }
 
         return this.Pattern(sb.Append('$').ToString(), caseSensitive);
+    }
+
+    /// <summary>
+    /// Charges a new string a split made (its characters and its slot in the result) and returns it.
+    /// </summary>
+    /// <summary>
+    /// Charges a new array (each slot, plus <paramref name="each"/> bytes per element for what it boxes) and returns it.
+    /// </summary>
+    private object?[] Counted(object?[] items, long each = 0)
+    {
+        this.Charge((8 + each) * items.Length);
+        return items;
+    }
+
+    private string Piece(string s)
+    {
+        this.Charge(2L * s.Length + 8);
+        return s;
     }
 
     internal static bool HasWildcard(string s) => s.IndexOfAny(['*', '?', '[']) >= 0;
