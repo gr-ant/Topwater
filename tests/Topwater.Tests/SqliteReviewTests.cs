@@ -152,4 +152,46 @@ public class SqliteReviewTests
             File.Delete(host);
         }
     }
+
+    // ---- second round, against 07913ce ----
+
+    /// <summary>
+    /// Fails on 07913ce: RecordReader collects every field of a record before anything is checked, and with no table
+    /// the header becomes a CREATE TABLE of all of them. One 10 MB line of commas allocates gigabytes and can't be
+    /// cancelled (a 60 MB one: 12.8 GB allocated, 37 s against a 2 s limit; 110 MB: 16.5 GB peak RSS, 94 s).
+    /// </summary>
+    [Fact]
+    public async Task ImportOfOneHugeRecordStaysWithinBoundsAsync()
+    {
+        var sh = await MakeAsync(new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(2) });
+        sh.Fs.WriteAllText("/tmp/w/wide.csv", new string(',', 10_000_000));
+        long before = GC.GetTotalAllocatedBytes(true);
+        var (r, took) = await TestHost.Timed(() => sh.RunAsync("sqlite3 d.db '.import --csv wide.csv t'"));
+        long allocatedMb = (GC.GetTotalAllocatedBytes(true) - before) >> 20;
+        Assert.NotEqual(0, r.ExitCode);
+        Assert.True(allocatedMb < 300, $"a 10 MB one-line CSV allocated {allocatedMb} MB (took {took})");
+    }
+
+    /// <summary>
+    /// Fails on 07913ce: the budget subtracts each loaded file's original size from the connection's count, so a loaded
+    /// image that shrinks (DELETE, VACUUM) leaves a credit, and attaching one file several times multiplies it. Here four
+    /// copies of a 60 MB file give about 240 MB of credit: a temporary table grows to the 1 GB backstop instead of
+    /// stopping at 256 MB. (memdb also keeps the shrunk image's allocation, which the count no longer sees.)
+    /// </summary>
+    [Fact]
+    public async Task AShrunkLoadedFileLeavesNoCreditInTheBudgetAsync()
+    {
+        var sh = await MakeAsync();
+        var r = await sh.RunAsync("sqlite3 big.db 'create table t(x)' "
+            + "'insert into t select randomblob(1000) from (with recursive c(i) as (select 1 union all select i+1 from c where i<60000) select i from c)'");
+        Assert.Equal("", r.Stderr);
+        string attach = string.Concat(Enumerable.Range(1, 4).Select(i => $" \"attach 'big.db' as a{i}\" 'delete from a{i}.t' 'vacuum a{i}'"));
+        raw.sqlite3_memory_highwater(1);
+        long start = raw.sqlite3_memory_used();
+        r = await sh.RunAsync("sqlite3 :memory:" + attach + " 'create temp table h(x)' "
+            + "'insert into h select randomblob(1000) from (with recursive c(i) as (select 1 union all select i+1 from c where i<900000) select i from c)'");
+        long grewMb = (raw.sqlite3_memory_highwater(0) - start) >> 20;
+        Assert.Contains("used more than 256 MB", r.Stderr);
+        Assert.True(grewMb < 240 + 256 + 150, $"SQLite grew by {grewMb} MB: 240 MB loaded, 256 MB budget");
+    }
 }
