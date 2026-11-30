@@ -4,7 +4,7 @@ A live map of a virtual Topwater machine. The directory tree is drawn as a map, 
 current directory, and every command lights up what it touched as it runs. This is a toy, not an official example: it
 isn't in `Topwater.sln` and nothing depends on it.
 
-![Commands typed into the box: a copy arc and two new nodes](screenshots/commands.png)
+![Replaying a saved agent run: the pin on the current directory, the command it is running, and the activity list](screenshots/replay.png)
 
 **Try it in your browser: <https://gr-ant.github.io/Topwater/visualizer/>**. That copy needs no server: the
 TypeScript port of the shell runs in your tab (see [The static version](#the-static-version)).
@@ -25,12 +25,12 @@ files it reads are this repo's benchmark fixtures and transcripts, used for repl
 - **The map.** Working areas (`/home`, `/tmp`, `/work`, the current directory and anything the agent touched) are open.
   System folders (`/usr`, `/etc`, `/var`, `/bin`...), `.git` and any folder with more than 120 entries start closed,
   with an item count. Click a folder to open or close it, and a file to preview its first 4 KB. A folder shows at
-  most 40 children until you click "+N more". Drag to pan, scroll to zoom, and press **Fit** to see the whole tree.
-- **The marker** glides to the new directory on `cd`. A speech bubble shows the command it is running.
+  most 40 children until you click "+N more". Drag to pan, scroll to zoom, and press **Fit to view** to see the whole tree.
+- **The marker** glides to the new directory on `cd`. A tooltip shows the command it is running.
 - **Actions**, animated in order after each command: blue pulse = read, purple arc = copy / move / archive (source to
   destination), green pulse = created, orange = written, red = deleted (the node fades out). New nodes appear on the
-  map. **Follow the agent** pans to wherever the action is.
-- **The log** on the right lists each command with its output (cut at 4,000 characters) and chips for what changed;
+  map. **Follow** pans to wherever the action is, and fits the whole tree when a run finishes.
+- **Activity** on the right lists each command, its output folded away (cut at 4,000 characters), and tags for what changed;
   hover over a chip to see the paths.
 
 ## Three ways to drive it
@@ -48,9 +48,7 @@ files it reads are this repo's benchmark fixtures and transcripts, used for repl
 3. **Live agent**: start the server with `OPENROUTER_API_KEY` set (and `MODEL` if you want something other than the
    default) and type a task. Each tool call is pushed to the page as it happens. Runs cost money on your key.
 
-![Replaying a benchmark transcript: reads of sales_2026.csv and the new ~/out/region_totals.csv](screenshots/replay.png)
-
-![The demo tour in dark mode: a tar arc into /tmp/project.tgz](screenshots/tour-dark.png)
+![Dark mode, after the replay finished](screenshots/dark.png)
 
 ## How it works
 
@@ -103,4 +101,4 @@ What works there: the map, typed commands, every replay, file previews and **New
 
 The tour's commands are listed twice, in `Program.cs` and `web/episodes.mjs`; change both together.
 
-![The static page on GitHub Pages, after replaying a benchmark transcript](screenshots/pages.png)
+![The static page on GitHub Pages, after the autoplayed replay](screenshots/pages.png)
