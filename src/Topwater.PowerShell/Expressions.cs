@@ -990,46 +990,77 @@ internal sealed partial class Evaluator
         return items;
     }
 
-    private static readonly Regex s_formatItem = new(@"\{[^{}]*\}", RegexOptions.CultureInvariant);
-    private static readonly Regex s_formatParts = new(@"^\{\s*(\d{1,5})\s*(?:,\s*(-?\d{1,5})\s*)?(?::([^}]*))?\}$", RegexOptions.CultureInvariant);
+    private static readonly Regex s_formatParts = new(@"\G\{\s*(\d{1,5})\s*(?:,\s*(-?\d{1,5})\s*)?(?::([^{}]*))?\}", RegexOptions.CultureInvariant);
 
     private string FormatOperator(string format, object? args)
     {
         var values = Enumerate(args).Select(v => v is PsObject or IList<object?> or ScriptBlockValue ? this.Str(this.ToStr(v)) : v).ToArray();
 
-        // Alignments and precisions such as {0,99999} or {0:D99999} would allocate inside string.Format before any check
-        // saw the result, so the result's size is bounded first: the format, plus for each item its alignment or the
-        // value's text with its precision, whichever is larger.
-        long estimate = format.Length;
-        foreach (Match m in s_formatItem.Matches(format))
+        // Each item is formatted on its own and appended to a builder that checks the length as it grows, so neither a
+        // wide alignment nor a long number format ({0:N} of 1e308) can grow the result past the limit inside one call.
+        var sb = new StringBuilder();
+        var oneItem = new Dictionary<string, CompositeFormat>(StringComparer.Ordinal);
+        for (int i = 0; i < format.Length; i++)
         {
-            if (Regex.IsMatch(m.Value, @"\d{6,}"))
+            char c = format[i];
+            if ((c == '{' || c == '}') && i + 1 < format.Length && format[i + 1] == c)
+            {
+                sb.Append(c);
+                i++;
+                continue;
+            }
+
+            if (c == '}')
+            {
+                throw new PsError("FormatException", "Input string was not in a correct format.");
+            }
+
+            if (c != '{')
+            {
+                sb.Append(c);
+                continue;
+            }
+
+            int close = format.IndexOf('}', i);
+            if (close > 0 && Regex.IsMatch(format.AsSpan(i, close - i + 1), @"\d{6,}"))
             {
                 throw new PsError("FormatException", "A number in a format item is too large.");
             }
 
-            var item = s_formatParts.Match(m.Value);
+            var item = close < 0 ? Match.Empty : s_formatParts.Match(format, i, close - i + 1);
             if (!item.Success)
             {
-                continue; // string.Format reports it.
+                throw new PsError("FormatException", "Input string was not in a correct format.");
             }
 
             int index = int.Parse(item.Groups[1].Value, CultureInfo.InvariantCulture);
-            long text = index < values.Length && values[index] is string str ? str.Length : 64;
-            long align = item.Groups[2].Success ? Math.Abs(long.Parse(item.Groups[2].Value, CultureInfo.InvariantCulture)) : 0;
-            long precision = Regex.Matches(item.Groups[3].Value, @"\d+").Select(d => long.Parse(d.Value, CultureInfo.InvariantCulture)).DefaultIfEmpty(0).Max();
-            estimate += Math.Max(align, text + precision + 64);
-            this.CheckLength(estimate);
+            if (index >= values.Length)
+            {
+                throw new PsError("FormatException", "Index (zero based) must be greater than or equal to zero and less than the size of the argument list.");
+            }
+
+            // Formatted straight into the builder; the one-item format is parsed once per distinct item.
+            string spec = (item.Groups[2].Success ? "," + item.Groups[2].Value : "") + (item.Groups[3].Success ? ":" + item.Groups[3].Value : "") + "}";
+            if (!oneItem.TryGetValue(spec, out var one))
+            {
+                one = CompositeFormat.Parse("{0" + spec);
+                oneItem[spec] = one;
+            }
+
+            try
+            {
+                sb.AppendFormat(CultureInfo.InvariantCulture, one, values[index]);
+            }
+            catch (FormatException e)
+            {
+                throw new PsError("FormatException", e.Message);
+            }
+
+            this.CheckLength(sb.Length);
+            i = close;
         }
 
-        try
-        {
-            return this.Str(string.Format(CultureInfo.InvariantCulture, format, values));
-        }
-        catch (FormatException e)
-        {
-            throw new PsError("FormatException", e.Message);
-        }
+        return this.Str(sb.ToString());
     }
 
     private string Join(object? items, string separator)
@@ -1413,6 +1444,7 @@ internal sealed partial class Evaluator
             throw TooDeep();
         }
 
+        this.WalkStep();
         switch (target)
         {
             case PsObject o when o.IsHashtable:
@@ -1440,6 +1472,7 @@ internal sealed partial class Evaluator
 
                 // Member access on an array reads the member of each element.
                 var values = list.Select(x => this.GetMember(x, name, depth + 1)).Where(x => x != null).ToArray();
+                this.Charge(8L * values.Length); // Each level is a new array, even over shared elements.
                 return values.Length == 1 ? values[0] : values;
             case null:
                 return name.Equals("Count", StringComparison.OrdinalIgnoreCase) || name.Equals("Length", StringComparison.OrdinalIgnoreCase) ? 0 : null;

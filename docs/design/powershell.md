@@ -47,10 +47,13 @@ the host *while parsing*, found in review: `using module` and `configuration` ma
 folders, read the module file, `/etc/passwd`, `/etc/os-release` and `~/.cache/powershell/telemetry.uuid` (and, for
 `configuration`, look for a DSC store under `/etc/opt/omi`), and set the process's `PSModulePath`; and once that module
 machinery is up, `using assembly PATH` opens the host file to load it. Tokenizing goes through the same parser, so the
-only safe place to stop them is before it: Topwater refuses all three `using` forms and `configuration` by their text
-(whatever spaces, line continuations or comments are between the words) and never hands such a script to the parser. The
-match errs on the safe side: a string that holds `using module x` is refused too. As a backstop, `PSModulePath` is put
-back after every parse if it changed. Parsing also fills static caches inside the PowerShell assembly, which is
+only safe place to stop them is before it. A first attempt matched the statements' shape and was got past by a line
+comment between the configuration's name and its brace, so Topwater no longer models the grammar: in one linear pass over
+the raw text it refuses the word `configuration` anywhere it isn't a variable, parameter or member (after `$`, `-`, `.`
+or `:`), and the word `using` (not `$using`) followed anywhere later by `module`, `assembly` or `namespace`. Such a
+script never reaches the parser. This refuses scripts that merely mention the words (in a string or a comment), which is
+accepted. As a backstop, `PSModulePath` is put back after every parse if it changed, and a parse error shows only its
+first line, never an exception's text (with its stack frames and host paths). Parsing also fills static caches inside the PowerShell assembly, which is
 harmless. It stops deep nesting by itself: 10,000 or 100,000 nested parentheses give the parse error "the script is too
 complex", even on a 256 KB thread stack. A first parse takes about 80 ms (JIT), later ones a few milliseconds.
 
@@ -67,9 +70,10 @@ evaluator is written against the syntax-tree types and a parser of our own could
 
 ## Chosen: route (b)
 
-PowerShell's own parser, and an evaluator Topwater owns. It reuses the hard part (the language's syntax), and the safety
-comes from construction: there is no code path from a script to the host, because the evaluator only knows about
-`Shell.Fs` and `Shell` commands. Nothing of PowerShell's engine runs: no runspace, no provider, no type system, no
+PowerShell's own parser, and an evaluator Topwater owns. It reuses the hard part (the language's syntax), and the
+evaluator's safety comes from construction: it has no code path to the host, because it only knows about `Shell.Fs` and
+`Shell` commands. The parser is PowerShell's code, and it is the one place where host access was found: the parse-time
+constructs above, which are refused by their words before the parser runs. Nothing of PowerShell's engine runs: no runspace, no provider, no type system, no
 .NET method binding.
 
 ## Escape surface and how each is closed
@@ -85,11 +89,11 @@ Tests: `tests/Topwater.PowerShell.Tests/PowerShellEscapeTests.cs`, run on `net8.
 | Host environment (`$env:X`, `[Environment]`, `Get-ChildItem env:`, `$PSHOME`, `$PID`) | `$env:` is the machine's environment, copied when `pwsh` starts; `$HOME` is the machine's; there is no `env:` drive, `$PSHOME`, `$PID` or `[Environment]` | `TheHostEnvironmentIsNotVisible`, `HomeAndEnvAreTheMachines` |
 | Reflection and code loading (`Add-Type`, `.GetType()`, `[type]::GetType`, `[scriptblock]::Create`, `$ExecutionContext`, `class`, `using namespace`, `New-Object`) | Not implemented: refused by the check before the run, or an unknown variable or command. Methods are a fixed list per kind of value (string, array, hashtable, number and date `ToString`), static members a fixed list on `[math]`, `[string]` and `[int]` | `ReflectionAndCodeLoadingAreRefused` |
 | Module or script import from host paths (`Import-Module`, `#requires -Modules`, `. /host/file.ps1`) | Not implemented, or refused before the run. Dot-sourcing and `& file.ps1` read the file from the machine | `ModulesAndScriptsFromTheHostAreNotLoaded` |
-| Host access while parsing (`using module`, `using assembly`, `using namespace`, `configuration`) | Refused by their text before PowerShell's parser sees the script (above); `PSModulePath` is restored after each parse | `UsingModuleDoesNotReadHostFilesAtParseTime`, `ParseTimeHostAccessIsRefusedBeforeParsing` |
+| Host access while parsing (`using module`, `using assembly`, `using namespace`, `configuration`) | Refused by their words, in one linear pass over the raw text, before PowerShell's parser sees the script (above); `PSModulePath` is restored after each parse; parse errors show their first line only | `UsingModuleDoesNotReadHostFilesAtParseTime`, `ParseTimeHostAccessIsRefusedBeforeParsing`, `ConfigurationIsRefusedWhateverIsBetweenItsParts`, `TheRefusalCheckIsOneLinearPass` |
 | Infinite loops and runaway CPU | Each loop counts iterations against `MaxLoopIterations` (per loop, and ten times that per call, with each `ForEach-Object` and `Where-Object` step counting), as bash does. Each statement, pipeline stage and sort comparison checks the call's cancellation token (`MaxCallDuration`). `Group-Object` and `Select-Object -Unique` are linear | `InfiniteLoopsAndRecursionStop`, `TheCallsTimeLimitStopsALoop`, `ALongSortStopsAtTheTimeLimit` |
 | Catastrophic regular expressions (`-match`, `-replace`, `-split`, `Select-String`, `-like`) | Every pattern gets the shell's match timeout, cut to the time the call has left | `CatastrophicPatternsStop` |
-| Memory | No one string may pass `MaxStringBytes`, and every string and collection the evaluator makes is charged to a per-call budget of eight times that, shared by nested `pwsh` calls. Sizes are computed without overflow (a product that would overflow counts as the largest size, and a charge is never negative); a repeat count must be an Int32, as in PowerShell. `'x' * n`, `1..n`, `@() * n`, `-join`, `-replace`, `PadLeft`, `-f` (every item's alignment or text with its precision, summed) and `ToString` formats and file reads are checked before they allocate. `$a += x` grows the array in place while one variable holds it, so the usual loop stays linear | `MemoryIsBounded`, `AnOverflowingRepeatCountIsRefused`, `MultiplyingAnEmptyArrayByAHugeCountStops`, `ManyWideFormatItemsAreRefusedBeforeTheyAllocate`, `NestedPwshCallsShareOneBudget` |
-| Values that hold themselves, or share one array many times (`$a[0] = $a`, `$a = @($a, $a)` repeated) | Every walk of a value (its text, truth, members, indexes, JSON, display) stops past 100 levels; the text of a value is built in one place that checks `MaxStringBytes` as it grows and the call's cancellation every thousand values | `ASelfReferencingArrayDoesNotCrashTheHost`, `TextOfANestedArrayIsBounded`, `OtherWalksOfASelfReferencingArrayStop` |
+| Memory | No one string may pass `MaxStringBytes`, and every string and collection the evaluator makes is charged to a per-call budget of eight times that, shared by nested `pwsh` calls. Sizes are computed without overflow (a product that would overflow counts as the largest size, and a charge is never negative); a repeat count must be an Int32, as in PowerShell. `'x' * n`, `1..n`, `@() * n`, `-join`, `-replace`, `PadLeft`, `-f` (formatted item by item into a builder that checks its length as it grows) and `ToString` formats and file reads are checked before they allocate. `$a += x` grows the array in place while one variable holds it, so the usual loop stays linear | `MemoryIsBounded`, `AnOverflowingRepeatCountIsRefused`, `MultiplyingAnEmptyArrayByAHugeCountStops`, `ManyWideFormatItemsAreRefusedBeforeTheyAllocate`, `NumberFormatsAreEstimatedBeforeTheyAllocate`, `NestedPwshCallsShareOneBudget` |
+| Values that hold themselves, or share one array many times (`$a[0] = $a`, `$a = @($a, $a)` repeated) | Every walk of a value (its text, truth, members, indexes, JSON, display) stops past 100 levels, and every walk counts its steps and checks the call's cancellation every thousand, since a shared array 60 levels deep has 2^60 paths; the text of a value is built in one place that also checks `MaxStringBytes` as it grows, and member access charges the arrays it builds. Other uses (pipelines, `-eq`, `-contains`, sorting, grouping) go one level down or through the text | `ASelfReferencingArrayDoesNotCrashTheHost`, `TextOfANestedArrayIsBounded`, `OtherWalksOfASelfReferencingArrayStop`, `ASharedNestedArrayUnderTheDepthLimitStopsAtTheTimeLimit` |
 | Deep recursion | Functions, script blocks and script files nest at most 100 deep, `pwsh` inside `pwsh` at most 20; the parser refuses deeper syntax; the evaluator also checks for stack room before each step | `DeepSyntaxIsRefusedByTheParser`, `DeepEvaluationStopsCleanly`, `NestedPwshCallsAreBounded` |
 | Script size | The script is an argument or a file of the machine, both already bounded by `MaxStringBytes` | |
 

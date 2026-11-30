@@ -42,7 +42,7 @@ public sealed class PowerShellReviewFixTests : IDisposable
         string? before = Environment.GetEnvironmentVariable("PSModulePath");
         var r = await RunAsync(script.Replace("PATH", Path.Combine(this._dir, "m.psm1"), StringComparison.Ordinal) + $"\nclass K {{ [{Secret}]$x }}");
         Assert.Equal(1, r.ExitCode);
-        Assert.Contains("PowerShell's parser resolves them against the host", r.Stderr, StringComparison.Ordinal);
+        Assert.Contains("PowerShell's parser resolves", r.Stderr, StringComparison.Ordinal);
         Assert.Equal(before, Environment.GetEnvironmentVariable("PSModulePath"));
     }
 
@@ -52,6 +52,23 @@ public sealed class PowerShellReviewFixTests : IDisposable
     public async Task OrdinaryWordsAreNotRefusedAsync(string script, string expected)
     {
         Assert.Equal(expected, (await RunAsync(script)).Stdout);
+    }
+
+    [Fact]
+    public async Task TheRefusalCheckIsOneLinearPassAsync()
+    {
+        // The regex this replaced backtracked on block comments for seconds, then refused a harmless script.
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var r = await RunAsync("'using " + string.Concat(System.Linq.Enumerable.Repeat("<#a#>", 40)) + " x'");
+        Assert.Equal(0, r.ExitCode);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), $"took {watch.Elapsed}");
+    }
+
+    [Fact]
+    public async Task FormatItemsAreFormattedOneByOneAsync()
+    {
+        var r = await RunAsync("'{0,5}|{1,-3}|{{x}}|{0:N2}|{ 1 }' -f 1234.5, 2; try { '{2}' -f 1 } catch { 'bad index' }; try { '{0' -f 1 } catch { 'bad format' }");
+        Assert.Equal(("1234.5|2  |{x}|1,234.50|2\nbad index\nbad format\n", ""), (r.Stdout, r.Stderr));
     }
 
     [Fact]

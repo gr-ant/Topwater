@@ -27,6 +27,7 @@ internal sealed partial class Evaluator
         int i = 0;
         while (i < items.Count)
         {
+            this.WalkStep();
             this.CheckLength(sb.Length);
             var item = items[i];
             if (item is PsObject { Kind: "File" or "Directory" } && layout == null)

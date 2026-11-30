@@ -7,7 +7,6 @@ using System.Linq;
 using System.Management.Automation.Language;
 using System.Runtime.CompilerServices;
 using System.Text;
-using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -35,6 +34,7 @@ internal sealed partial class Evaluator
     private readonly Scope _global = new(null);
     private Scope _scope;
     private readonly CallBudget _call;
+    private long _walkSteps;
     private int _depth;
     private int _tryDepth;
     private bool _ok = true;
@@ -70,11 +70,22 @@ internal sealed partial class Evaluator
             return null;
         }
 
-        var ast = ParseInput(text, path, out ParseError[] errors);
+        ScriptBlockAst ast;
+        ParseError[] errors;
+        try
+        {
+            ast = ParseInput(text, path, out errors);
+        }
+        catch (PsError e)
+        {
+            this._ctx.Stderr.WriteLine($"{e.Command}: {e.Message}");
+            return null;
+        }
+
         if (errors.Length > 0)
         {
             var e = errors[0];
-            this._ctx.Stderr.WriteLine($"ParserError: line {e.Extent.StartLineNumber}: {e.Message}");
+            this._ctx.Stderr.WriteLine($"ParserError: line {e.Extent.StartLineNumber}: {CleanParseMessage(e.Message)}");
             return null;
         }
 
@@ -90,30 +101,66 @@ internal sealed partial class Evaluator
     /// <summary>
     /// Finds what PowerShell's parser would resolve against the host while parsing. <c>using module</c> and
     /// <c>configuration</c> make it list the host's module folders, read module files, /etc/passwd and PowerShell's
-    /// telemetry id, and set the process's PSModulePath; <c>using assembly</c> can make it open a host DLL. All three
-    /// <c>using</c> forms and <c>configuration</c> are refused by their text, before the parser runs, whatever is between
-    /// the words (spaces, line continuations, comments). The text match can refuse a string or comment that merely holds
-    /// such words; that errs on the safe side.
+    /// telemetry id, and set the process's PSModulePath; <c>using assembly</c> can make it open a host DLL. Rather than
+    /// model the grammar, this looks at words in the raw text: the word <c>configuration</c> anywhere (unless it is a
+    /// variable, parameter or member: after <c>$</c>, <c>-</c>, <c>.</c> or <c>:</c>), and the word <c>using</c> (not
+    /// <c>$using</c>) followed anywhere later by <c>module</c>, <c>assembly</c> or <c>namespace</c>. It refuses scripts
+    /// that merely mention those words, which errs on the safe side, and it is one linear pass with no pattern to
+    /// backtrack.
     /// </summary>
     /// <returns>Why the script is refused, or <see langword="null"/>.</returns>
     internal static string? ParseTimeHostAccess(string text)
     {
-        try
+        bool sawUsing = false;
+        int i = 0;
+        while (i < text.Length)
         {
-            return s_parseTimeHostAccess.IsMatch(text)
-                ? "'using module', 'using assembly', 'using namespace' and 'configuration' are not supported: PowerShell's parser resolves them against the host."
-                : null;
+            if (!IsWordChar(text[i]))
+            {
+                i++;
+                continue;
+            }
+
+            int start = i;
+            while (i < text.Length && IsWordChar(text[i]))
+            {
+                i++;
+            }
+
+            var word = text.AsSpan(start, i - start);
+            char before = start > 0 ? text[start - 1] : ' ';
+            bool plain = before is not ('$' or '-' or '.' or ':');
+            if (plain && word.Equals("configuration", StringComparison.OrdinalIgnoreCase))
+            {
+                return "'configuration' is not supported: PowerShell's parser resolves it against the host. (The word is refused anywhere in the script.)";
+            }
+
+            if (before != '$' && word.Equals("using", StringComparison.OrdinalIgnoreCase))
+            {
+                sawUsing = true;
+            }
+            else if (sawUsing && plain && (word.Equals("module", StringComparison.OrdinalIgnoreCase) || word.Equals("assembly", StringComparison.OrdinalIgnoreCase) || word.Equals("namespace", StringComparison.OrdinalIgnoreCase)))
+            {
+                return "'using module', 'using assembly' and 'using namespace' are not supported: PowerShell's parser resolves them against the host. (The words are refused anywhere in the script.)";
+            }
         }
-        catch (RegexMatchTimeoutException)
-        {
-            return "the script is too complex to check for 'using' and 'configuration' statements.";
-        }
+
+        return null;
     }
 
-    private static readonly Regex s_parseTimeHostAccess = new(
-        @"(?<![\w$\-.:])(?:using(?:[\s`]|<\#.*?\#>)+(?:module|assembly|namespace)(?![\w-])|configuration(?:[\s`]|<\#.*?\#>)+[^\s{(]+(?:[\s`]|<\#.*?\#>)*\{)",
-        RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant,
-        TimeSpan.FromSeconds(2));
+    private static bool IsWordChar(char c) => char.IsLetterOrDigit(c) || c == '_';
+
+    /// <summary>
+    /// Gives a parse error's message without anything about the host: its first line only, and a plain sentence instead
+    /// of a .NET exception (whose text can hold stack frames and host paths).
+    /// </summary>
+    internal static string CleanParseMessage(string message)
+    {
+        string first = message.Split('\n')[0].Trim();
+        return first.Contains("Exception", StringComparison.Ordinal) || first.Contains(" at ", StringComparison.Ordinal) || first.Contains('/') || first.Contains('\\')
+            ? "PowerShell's parser could not read this script."
+            : first;
+    }
 
     /// <summary>
     /// Calls PowerShell's parser. Plain parsing touches no host file, socket or environment variable (traced with strace);
@@ -126,6 +173,11 @@ internal sealed partial class Evaluator
         try
         {
             return Parser.ParseInput(text, path, out _, out errors);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // The parser's own failure (its exceptions carry host stack traces): the script's error, in plain words.
+            throw new PsError("ParserError", "PowerShell's parser could not read this script.") { Terminating = true };
         }
         finally
         {
@@ -797,7 +849,7 @@ internal sealed partial class Evaluator
         var ast = ParseInput(text, path, out ParseError[] errors);
         if (errors.Length > 0)
         {
-            throw new PsError("ParserError", $"{path}: line {errors[0].Extent.StartLineNumber}: {errors[0].Message}") { Terminating = true };
+            throw new PsError("ParserError", $"{path}: line {errors[0].Extent.StartLineNumber}: {CleanParseMessage(errors[0].Message)}") { Terminating = true };
         }
 
         if (Check(ast) is { } refusal)
@@ -999,6 +1051,18 @@ internal sealed partial class Evaluator
         this.CheckLength(s.Length);
         this.Charge(2L * s.Length);
         return s;
+    }
+
+    /// <summary>
+    /// Counts one step of a walk through a value (its members, display, JSON) and checks the call's cancellation every
+    /// thousand steps: an array shared many times over is small in memory but can have more paths than any time allows.
+    /// </summary>
+    internal void WalkStep()
+    {
+        if ((++this._walkSteps & 1023) == 0)
+        {
+            this._ct.ThrowIfCancellationRequested();
+        }
     }
 
     internal void Emit(List<object?> output, object? item)

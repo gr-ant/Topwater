@@ -1090,6 +1090,7 @@ internal sealed partial class Evaluator
     private void Json(System.Text.StringBuilder sb, object? v, int level, int depth, bool compress, ref bool truncated)
     {
         this.CheckLength(sb.Length);
+        this.WalkStep();
         if (level > MaxValueDepth)
         {
             throw TooDeep();
