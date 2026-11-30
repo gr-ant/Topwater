@@ -18,11 +18,12 @@ namespace Topwater.PowerShell;
 /// a subset of the language and cmdlets exists, and it reaches nothing but the machine: files are the shell's file
 /// system (with its mounts, labels and limits), and any other command is a program of the machine, run through the shell
 /// with its approvals and audit trail. There are no .NET types beyond basic ones, no modules, no <c>Add-Type</c> and no
-/// host processes. See docs/design/powershell.md.
+/// host processes. <c>using</c> statements and <c>configuration</c> are refused before parsing, since PowerShell's
+/// parser resolves them against the host. See docs/design/powershell.md.
 /// </para>
 /// <para>
 /// Every string and collection a script makes is counted against eight times <see cref="ShellOptions.MaxStringBytes"/>
-/// for the call, loops against <see cref="ShellOptions.MaxLoopIterations"/>, regular expressions get the shell's match
+/// for the call (nested <c>pwsh</c> calls included), loops against <see cref="ShellOptions.MaxLoopIterations"/>, regular expressions get the shell's match
 /// timeout, and the call's time limit and cancellation stop the script between statements.
 /// </para>
 /// </remarks>
@@ -53,6 +54,9 @@ public static class PowerShellExtensions
         """;
 
     private static readonly AsyncLocal<int> s_nesting = new();
+
+    // Nested pwsh calls in one tool call share the outer one's memory budget and loop steps.
+    private static readonly AsyncLocal<CallBudget?> s_budget = new();
 
     /// <summary>
     /// Gives the shell a <c>pwsh</c> program that runs PowerShell scripts inside the machine.
@@ -108,7 +112,10 @@ public static class PowerShellExtensions
             throw new LimitExceeded($"pwsh: maximum nesting of pwsh calls exceeded ({MaxNesting})", "nesting");
         }
 
-        var evaluator = new Evaluator(ctx);
+        var budget = s_budget.Value;
+        bool outermost = budget == null;
+        budget ??= new CallBudget();
+        var evaluator = new Evaluator(ctx, budget);
         string? path = null;
         if (file == "-")
         {
@@ -135,6 +142,7 @@ public static class PowerShellExtensions
         }
 
         s_nesting.Value++;
+        s_budget.Value = budget;
         try
         {
             return await evaluator.RunAsync(ast, args, path).ConfigureAwait(false);
@@ -142,6 +150,10 @@ public static class PowerShellExtensions
         finally
         {
             s_nesting.Value--;
+            if (outermost)
+            {
+                s_budget.Value = null;
+            }
         }
     }
 }

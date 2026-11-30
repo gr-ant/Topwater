@@ -16,8 +16,13 @@ internal sealed partial class Evaluator
     /// </summary>
     /// <param name="items">The output.</param>
     /// <param name="layout"><c>table</c> or <c>list</c> to force a layout for objects, or <see langword="null"/>.</param>
-    internal string FormatText(IReadOnlyList<object?> items, string? layout = null)
+    internal string FormatText(IReadOnlyList<object?> items, string? layout = null, int depth = 0)
     {
+        if (depth > MaxValueDepth)
+        {
+            throw TooDeep();
+        }
+
         var sb = new StringBuilder();
         int i = 0;
         while (i < items.Count)
@@ -80,7 +85,7 @@ internal sealed partial class Evaluator
             i++;
             if (item is IList<object?> nested)
             {
-                sb.Append(this.FormatText(nested.ToList(), layout));
+                sb.Append(this.FormatText(nested.ToList(), layout, depth + 1));
             }
             else if (item != null)
             {
@@ -117,7 +122,7 @@ internal sealed partial class Evaluator
     /// </summary>
     private void Table(StringBuilder sb, List<string> headers, List<object?[]> rows, bool[]? rightAlign = null, int[]? minWidths = null, bool leadingBlank = true)
     {
-        var cells = rows.Select(r => r.Select(this.Cell).ToArray()).ToList();
+        var cells = rows.Select(r => r.Select(v => this.Str(this.Cell(v))).ToArray()).ToList();
         int n = headers.Count;
         var right = rightAlign ?? Enumerable.Range(0, n).Select(c => rows.Any(r => r[c] != null) && rows.All(r => r[c] == null || IsNumber(r[c]))).ToArray();
         var widths = Enumerable.Range(0, n).Select(c => Math.Max(Math.Max(headers[c].Length, minWidths?[c] ?? 0), cells.Count == 0 ? 0 : cells.Max(r => r[c].Length))).ToArray();

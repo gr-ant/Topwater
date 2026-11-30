@@ -24,7 +24,8 @@ pwsh ./report.ps1 -Year 2026
 ```
 
 PowerShell's own parser reads the script (the `System.Management.Automation` package); Topwater runs a subset of the
-language and about thirty common cmdlets itself. No PowerShell runspace is opened, so there are no .NET types beyond
+language and about thirty common cmdlets itself. `using module`, `using assembly`, `using namespace` and `configuration`
+are refused before the parser sees the script, since PowerShell's parser resolves them against the host while parsing. No PowerShell runspace is opened, so there are no .NET types beyond
 basic ones, no modules and no `Add-Type`; any other command name runs a program of the machine. With the bash tool,
 `TopwaterSkillScriptRunner` (Topwater.Agents) then runs `.ps1` skill scripts too.
 

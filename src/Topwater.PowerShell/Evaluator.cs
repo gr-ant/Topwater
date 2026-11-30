@@ -6,6 +6,8 @@ using System.IO;
 using System.Linq;
 using System.Management.Automation.Language;
 using System.Runtime.CompilerServices;
+using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -32,8 +34,7 @@ internal sealed partial class Evaluator
     private readonly Dictionary<string, string> _env;
     private readonly Scope _global = new(null);
     private Scope _scope;
-    private long _charged;
-    private long _totalIterations;
+    private readonly CallBudget _call;
     private int _depth;
     private int _tryDepth;
     private bool _ok = true;
@@ -41,13 +42,14 @@ internal sealed partial class Evaluator
     private TextWriter _err;
     private List<object?>? _errorsToOutput;
 
-    internal Evaluator(CommandContext ctx)
+    internal Evaluator(CommandContext ctx, CallBudget call)
     {
+        this._call = call;
         this._ctx = ctx;
         this._shell = ctx.Shell;
         this._ct = ctx.CancellationToken;
         this._maxString = ctx.Shell.Options.MaxStringBytes;
-        this._budget = ctx.Shell.Options.MaxStringBytes * 8;
+        this._budget = SafeMultiply(ctx.Shell.Options.MaxStringBytes, 8);
         this._scope = this._global;
         this._location = ctx.Shell.Cwd;
         this._err = ctx.Stderr;
@@ -62,7 +64,13 @@ internal sealed partial class Evaluator
     /// <returns>The syntax tree, or <see langword="null"/> after writing the error.</returns>
     internal ScriptBlockAst? Parse(string text, string? path)
     {
-        var ast = Parser.ParseInput(text, path, out _, out ParseError[] errors);
+        if (ParseTimeHostAccess(text) is { } refused)
+        {
+            this._ctx.Stderr.WriteLine($"pwsh: {refused}");
+            return null;
+        }
+
+        var ast = ParseInput(text, path, out ParseError[] errors);
         if (errors.Length > 0)
         {
             var e = errors[0];
@@ -77,6 +85,55 @@ internal sealed partial class Evaluator
         }
 
         return ast;
+    }
+
+    /// <summary>
+    /// Finds what PowerShell's parser would resolve against the host while parsing. <c>using module</c> and
+    /// <c>configuration</c> make it list the host's module folders, read module files, /etc/passwd and PowerShell's
+    /// telemetry id, and set the process's PSModulePath; <c>using assembly</c> can make it open a host DLL. All three
+    /// <c>using</c> forms and <c>configuration</c> are refused by their text, before the parser runs, whatever is between
+    /// the words (spaces, line continuations, comments). The text match can refuse a string or comment that merely holds
+    /// such words; that errs on the safe side.
+    /// </summary>
+    /// <returns>Why the script is refused, or <see langword="null"/>.</returns>
+    internal static string? ParseTimeHostAccess(string text)
+    {
+        try
+        {
+            return s_parseTimeHostAccess.IsMatch(text)
+                ? "'using module', 'using assembly', 'using namespace' and 'configuration' are not supported: PowerShell's parser resolves them against the host."
+                : null;
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return "the script is too complex to check for 'using' and 'configuration' statements.";
+        }
+    }
+
+    private static readonly Regex s_parseTimeHostAccess = new(
+        @"(?<![\w$\-.:])(?:using(?:[\s`]|<\#.*?\#>)+(?:module|assembly|namespace)(?![\w-])|configuration(?:[\s`]|<\#.*?\#>)+[^\s{(]+(?:[\s`]|<\#.*?\#>)*\{)",
+        RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant,
+        TimeSpan.FromSeconds(2));
+
+    /// <summary>
+    /// Calls PowerShell's parser. Plain parsing touches no host file, socket or environment variable (traced with strace);
+    /// should a construct that does ever get past <see cref="ParseTimeHostAccess"/>, the process's PSModulePath is put
+    /// back as it was.
+    /// </summary>
+    private static ScriptBlockAst ParseInput(string text, string? path, out ParseError[] errors)
+    {
+        string? modulePath = Environment.GetEnvironmentVariable("PSModulePath");
+        try
+        {
+            return Parser.ParseInput(text, path, out _, out errors);
+        }
+        finally
+        {
+            if (Environment.GetEnvironmentVariable("PSModulePath") != modulePath)
+            {
+                Environment.SetEnvironmentVariable("PSModulePath", modulePath);
+            }
+        }
     }
 
     /// <summary>
@@ -312,6 +369,19 @@ internal sealed partial class Evaluator
     private async Task ExecAsync(StatementAst s, List<object?> o)
     {
         this.Tick();
+        try
+        {
+            await this.ExecStatementAsync(s, o).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is ArithmeticException or InvalidCastException or FormatException or ArgumentException or IndexOutOfRangeException)
+        {
+            // An overflow or a bad argument in a .NET call is the script's error, which try/catch can handle, as in PowerShell.
+            throw new PsError("RuntimeException", e.Message);
+        }
+    }
+
+    private async Task ExecStatementAsync(StatementAst s, List<object?> o)
+    {
         switch (s)
         {
             case PipelineAst p:
@@ -719,7 +789,12 @@ internal sealed partial class Evaluator
         }
 
         this.CheckLength(text.Length);
-        var ast = Parser.ParseInput(text, path, out _, out ParseError[] errors);
+        if (ParseTimeHostAccess(text) is { } refused)
+        {
+            throw new PsError("NotSupported", refused) { Terminating = true };
+        }
+
+        var ast = ParseInput(text, path, out ParseError[] errors);
         if (errors.Length > 0)
         {
             throw new PsError("ParserError", $"{path}: line {errors[0].Extent.StartLineNumber}: {errors[0].Message}") { Terminating = true };
@@ -765,7 +840,14 @@ internal sealed partial class Evaluator
             argv.AddRange(Enumerate(a.Value).Select(this.ToStr));
         }
 
-        string stdin = input == null ? "" : string.Concat(input.Select(x => this.FormatText([x])));
+        var stdinText = new StringBuilder();
+        foreach (var x in input ?? [])
+        {
+            stdinText.Append(this.FormatText([x]));
+            this.CheckLength(stdinText.Length);
+        }
+
+        string stdin = stdinText.ToString();
         var capture = new Shell.CappedWriter(this._shell);
         string cwd = this._shell.Cwd;
         int code;
@@ -873,7 +955,7 @@ internal sealed partial class Evaluator
     internal void CountStep()
     {
         this._ct.ThrowIfCancellationRequested();
-        if (++this._totalIterations > this._shell.Options.MaxLoopIterations * 10L)
+        if (++this._call.Steps > this._shell.Options.MaxLoopIterations * 10L)
         {
             throw new LimitExceeded($"pwsh: loop aborted after {this._shell.Options.MaxLoopIterations * 10L} iterations in this call (the limit for all loops in one call)", "loop_iterations");
         }
@@ -885,12 +967,18 @@ internal sealed partial class Evaluator
     /// </summary>
     internal void Charge(long bytes)
     {
-        this._charged += bytes;
-        if (this._charged > this._budget)
+        // A negative or overflowing amount comes from a size computed wrong: it counts as everything, never as a refund.
+        this._call.Charged = bytes < 0 || bytes > long.MaxValue - this._call.Charged ? long.MaxValue : this._call.Charged + bytes;
+        if (this._call.Charged > this._budget)
         {
             throw new LimitExceeded($"pwsh: the script made more than {this._budget >> 20} MB of strings and collections (the limit for one call); filter earlier or write to a file in pieces", "string_size");
         }
     }
+
+    /// <summary>
+    /// Multiplies two sizes that are not negative, giving <see cref="long.MaxValue"/> instead of overflowing.
+    /// </summary>
+    internal static long SafeMultiply(long a, long b) => a == 0 || b == 0 ? 0 : a > long.MaxValue / b ? long.MaxValue : a * b;
 
     /// <summary>
     /// Refuses a string longer than <see cref="ShellOptions.MaxStringBytes"/> before it is made.

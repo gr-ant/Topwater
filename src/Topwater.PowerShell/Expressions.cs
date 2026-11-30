@@ -596,7 +596,9 @@ internal sealed partial class Evaluator
         }
 
         var left = await this.EvalAsync(b.Left).ConfigureAwait(false);
-        var right = await this.EvalAsync(b.Right).ConfigureAwait(false);
+        var right = b.Operator is TokenKind.Is or TokenKind.IsNot or TokenKind.As && b.Right is TypeExpressionAst type
+            ? type.TypeName.FullName
+            : await this.EvalAsync(b.Right).ConfigureAwait(false);
         return this.Binary(b.Operator, left, right);
     }
 
@@ -612,6 +614,12 @@ internal sealed partial class Evaluator
             case TokenKind.Divide:
             case TokenKind.Rem:
                 return this.Arith(left, right, op);
+            case TokenKind.Band:
+            case TokenKind.Bor:
+            case TokenKind.Bxor:
+            case TokenKind.Shl:
+            case TokenKind.Shr:
+                return Bitwise(op, ToLong(left), ToLong(right));
             case TokenKind.Xor:
                 return ToBool(left) ^ ToBool(right);
             case TokenKind.DotDot:
@@ -668,6 +676,19 @@ internal sealed partial class Evaluator
         }
 
         throw new PsError("NotSupported", $"The operator {op} is not supported.");
+    }
+
+    private static object Bitwise(TokenKind op, long x, long y)
+    {
+        long r = op switch
+        {
+            TokenKind.Band => x & y,
+            TokenKind.Bor => x | y,
+            TokenKind.Bxor => x ^ y,
+            TokenKind.Shl => x << (int)(y & 63),
+            _ => x >> (int)(y & 63),
+        };
+        return r is >= int.MinValue and <= int.MaxValue ? (int)r : r;
     }
 
     private static (string Name, bool CaseSensitive)? Comparison(TokenKind op) => op switch
@@ -846,31 +867,48 @@ internal sealed partial class Evaluator
 
     private object? Multiply(object? a, object? b)
     {
+        // As in PowerShell, the repeat count of a string or array must be an Int32.
+        long Count()
+        {
+            long n = ToLong(b);
+            return n <= int.MaxValue ? n : throw new PsError("RuntimeException", $"Cannot convert value \"{this.ToStr(b)}\" to type \"System.Int32\".");
+        }
+
         if (a is string s)
         {
             long n = ToLong(b);
-            if (n <= 0)
+            if (n <= 0 || s.Length == 0)
             {
                 return "";
             }
 
-            this.CheckLength(s.Length * n);
-            this.Charge(2L * s.Length * n);
-            return new StringBuilder(s.Length * (int)n).Insert(0, s, (int)n).ToString();
+            // The size limit first: a count that overflows the length is a string far past it, which ends the call.
+            long length = SafeMultiply(s.Length, n);
+            this.CheckLength(length > int.MaxValue ? long.MaxValue : length);
+            n = Count();
+            this.Charge(SafeMultiply(2, length));
+            return new StringBuilder((int)length).Insert(0, s, (int)n).ToString();
         }
 
         if (a is IList<object?> list)
         {
-            long n = ToLong(b);
-            if (n <= 0)
+            long n = Count();
+            if (n <= 0 || list.Count == 0)
             {
                 return Array.Empty<object?>();
             }
 
-            this.Charge(8L * list.Count * n);
-            var result = new List<object?>();
+            long count = SafeMultiply(list.Count, n);
+            if (count > Array.MaxLength)
+            {
+                throw Shell.TooLarge("pwsh: array", Array.MaxLength, "build smaller arrays");
+            }
+
+            this.Charge(SafeMultiply(8, count));
+            var result = new List<object?>((int)count);
             for (long i = 0; i < n; i++)
             {
+                this._ct.ThrowIfCancellationRequested();
                 result.AddRange(list);
             }
 
@@ -926,8 +964,22 @@ internal sealed partial class Evaluator
     private object?[] Range(object? from, object? to)
     {
         long a = ToLong(from), b = ToLong(to);
-        long count = Math.Abs(b - a) + 1;
-        this.Charge(16 * count);
+        long count;
+        try
+        {
+            count = checked(Math.Abs(checked(b - a)) + 1);
+        }
+        catch (OverflowException)
+        {
+            count = long.MaxValue;
+        }
+
+        if (count > Array.MaxLength)
+        {
+            throw Shell.TooLarge("pwsh: range", Array.MaxLength, "use a smaller range or a loop");
+        }
+
+        this.Charge(SafeMultiply(16, count));
         var items = new object?[count];
         for (long i = 0; i < count; i++)
         {
@@ -939,19 +991,37 @@ internal sealed partial class Evaluator
     }
 
     private static readonly Regex s_formatItem = new(@"\{[^{}]*\}", RegexOptions.CultureInvariant);
+    private static readonly Regex s_formatParts = new(@"^\{\s*(\d{1,5})\s*(?:,\s*(-?\d{1,5})\s*)?(?::([^}]*))?\}$", RegexOptions.CultureInvariant);
 
     private string FormatOperator(string format, object? args)
     {
-        // An alignment or precision such as {0,100000000} would allocate before any check could see the result.
+        var values = Enumerate(args).Select(v => v is PsObject or IList<object?> or ScriptBlockValue ? this.Str(this.ToStr(v)) : v).ToArray();
+
+        // Alignments and precisions such as {0,99999} or {0:D99999} would allocate inside string.Format before any check
+        // saw the result, so the result's size is bounded first: the format, plus for each item its alignment or the
+        // value's text with its precision, whichever is larger.
+        long estimate = format.Length;
         foreach (Match m in s_formatItem.Matches(format))
         {
             if (Regex.IsMatch(m.Value, @"\d{6,}"))
             {
                 throw new PsError("FormatException", "A number in a format item is too large.");
             }
+
+            var item = s_formatParts.Match(m.Value);
+            if (!item.Success)
+            {
+                continue; // string.Format reports it.
+            }
+
+            int index = int.Parse(item.Groups[1].Value, CultureInfo.InvariantCulture);
+            long text = index < values.Length && values[index] is string str ? str.Length : 64;
+            long align = item.Groups[2].Success ? Math.Abs(long.Parse(item.Groups[2].Value, CultureInfo.InvariantCulture)) : 0;
+            long precision = Regex.Matches(item.Groups[3].Value, @"\d+").Select(d => long.Parse(d.Value, CultureInfo.InvariantCulture)).DefaultIfEmpty(0).Max();
+            estimate += Math.Max(align, text + precision + 64);
+            this.CheckLength(estimate);
         }
 
-        var values = Enumerate(args).Select(v => v is PsObject or IList<object?> or ScriptBlockValue ? this.ToStr(v) : v).ToArray();
         try
         {
             return this.Str(string.Format(CultureInfo.InvariantCulture, format, values));
@@ -964,9 +1034,7 @@ internal sealed partial class Evaluator
 
     private string Join(object? items, string separator)
     {
-        var parts = Enumerate(items).Select(this.ToStr).ToList();
-        this.CheckLength(parts.Sum(p => (long)p.Length) + ((long)separator.Length * Math.Max(0, parts.Count - 1)));
-        return this.Str(string.Join(separator, parts));
+        return this.Str(this.JoinText(Enumerate(items), separator, ""));
     }
 
     private object?[] Split(object? input, object? pattern, bool caseSensitive)
@@ -1016,6 +1084,7 @@ internal sealed partial class Evaluator
             TokenKind.Minus => this.Arith(0, value, TokenKind.Minus),
             TokenKind.Plus => this.Arith(0, value, TokenKind.Plus),
             TokenKind.Comma => new object?[] { value },
+            TokenKind.Bnot => Bitwise(TokenKind.Bxor, ToLong(value), -1),
             TokenKind.Join => this.Join(value, ""),
             TokenKind.Isplit or TokenKind.Csplit => Enumerate(value).SelectMany(x => this.ToStr(x).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Cast<object?>().ToArray(),
             _ => throw new PsError("NotSupported", $"The operator {u.TokenKind} is not supported."),
@@ -1030,17 +1099,38 @@ internal sealed partial class Evaluator
         _ => [value],
     };
 
-    internal static bool ToBool(object? v) => v switch
+    internal static bool ToBool(object? v)
     {
-        null => false,
-        bool b => b,
-        string s => s.Length > 0,
-        IList<object?> { Count: 0 } => false,
-        IList<object?> { Count: 1 } one => ToBool(one[0]),
-        IList<object?> => true,
-        _ when IsNumber(v) => ToDouble(v) != 0,
-        _ => true,
-    };
+        // A one-element array is as true as its element; an array that holds itself would loop, so the walk is bounded.
+        for (int depth = 0; v is IList<object?> { Count: 1 } one; depth++)
+        {
+            if (depth > MaxValueDepth)
+            {
+                throw TooDeep();
+            }
+
+            v = one[0];
+        }
+
+        return v switch
+        {
+            null => false,
+            bool b => b,
+            string s => s.Length > 0,
+            IList<object?> { Count: 0 } => false,
+            IList<object?> => true,
+            _ when IsNumber(v) => ToDouble(v) != 0,
+            _ => true,
+        };
+    }
+
+    /// <summary>
+    /// The deepest that arrays and objects are walked (100): deeper, the value holds itself or nearly so.
+    /// </summary>
+    internal const int MaxValueDepth = 100;
+
+    internal static LimitExceeded TooDeep() =>
+        new($"pwsh: a value nests more than {MaxValueDepth} levels deep (an array or object may contain itself)", "nesting");
 
     internal static bool IsNumber(object? v) => v is int or long or double or float or decimal or byte or short;
 
@@ -1049,7 +1139,7 @@ internal sealed partial class Evaluator
         switch (v)
         {
             case null:
-                number = 0;
+                number = 0L;
                 return true;
             case int or long or byte or short:
                 number = System.Convert.ToInt64(v, CultureInfo.InvariantCulture);
@@ -1094,7 +1184,7 @@ internal sealed partial class Evaluator
                 break;
         }
 
-        number = 0;
+        number = 0L;
         return false;
     }
 
@@ -1128,14 +1218,100 @@ internal sealed partial class Evaluator
     {
         null => "",
         string s => s,
+        IList<object?> or PsObject { Text: null, IsHashtable: false } => this.JoinText([v], "", ""),
+        _ => Scalar(v),
+    };
+
+    /// <summary>
+    /// Converts a value that holds no other values to text. Doubles show 15 significant digits, as PowerShell shows them
+    /// (<c>0.1 + 0.2</c> is 0.3).
+    /// </summary>
+    private static string Scalar(object v) => v switch
+    {
         bool b => b ? "True" : "False",
-        double d => d.ToString(CultureInfo.InvariantCulture),
+        double d => d.ToString("G15", CultureInfo.InvariantCulture),
         DateTime t => t.ToString("MM/dd/yyyy HH:mm:ss", CultureInfo.InvariantCulture),
-        IList<object?> list => string.Join(" ", list.Select(this.ToStr)),
-        PsObject o => o.Text ?? (o.IsHashtable ? "System.Collections.Hashtable" : "@{" + string.Join("; ", o.Pairs.Select(kv => $"{kv.Key}={this.ToStr(kv.Value)}")) + "}"),
+        PsObject o => o.Text ?? "System.Collections.Hashtable",
         IFormattable f => f.ToString(null, CultureInfo.InvariantCulture),
         _ => v.ToString() ?? "",
     };
+
+    /// <summary>
+    /// Builds the text of values, each followed by <paramref name="suffix"/> and separated by <paramref name="separator"/>.
+    /// Arrays and objects inside are walked at most <see cref="MaxValueDepth"/> deep; the text is checked against
+    /// <see cref="ShellOptions.MaxStringBytes"/> as it grows and the call's cancellation every thousand values, so a value
+    /// that holds itself, or shares one array many times over, stops at a limit instead of running away.
+    /// </summary>
+    internal string JoinText(IEnumerable<object?> items, string separator, string suffix)
+    {
+        var sb = new StringBuilder();
+        long steps = 0;
+        bool first = true;
+        foreach (var item in items)
+        {
+            if (!first)
+            {
+                sb.Append(separator);
+            }
+
+            first = false;
+            this.AppendText(sb, item, 0, ref steps);
+            sb.Append(suffix);
+            this.CheckLength(sb.Length);
+        }
+
+        return sb.ToString();
+    }
+
+    private void AppendText(StringBuilder sb, object? v, int depth, ref long steps)
+    {
+        if (depth > MaxValueDepth)
+        {
+            throw TooDeep();
+        }
+
+        if ((++steps & 1023) == 0)
+        {
+            this._ct.ThrowIfCancellationRequested();
+        }
+
+        switch (v)
+        {
+            case null:
+                return;
+            case string s:
+                sb.Append(s);
+                break;
+            case IList<object?> list:
+                for (int i = 0; i < list.Count; i++)
+                {
+                    if (i > 0)
+                    {
+                        sb.Append(' ');
+                    }
+
+                    this.AppendText(sb, list[i], depth + 1, ref steps);
+                }
+
+                break;
+            case PsObject { Text: null, IsHashtable: false } o:
+                sb.Append("@{");
+                int n = 0;
+                foreach (var (key, value) in o.Pairs)
+                {
+                    sb.Append(n++ > 0 ? "; " : "").Append(key).Append('=');
+                    this.AppendText(sb, value, depth + 1, ref steps);
+                }
+
+                sb.Append('}');
+                break;
+            default:
+                sb.Append(Scalar(v));
+                break;
+        }
+
+        this.CheckLength(sb.Length);
+    }
 
     private string TypeOperand(object? right) => right is string s ? s.Trim('[', ']') : this.ToStr(right);
 
@@ -1186,12 +1362,22 @@ internal sealed partial class Evaluator
                 case "switch":
                     return ToBool(value);
                 case "char":
-                    return value is string { Length: 1 } one ? one[0] : value is char c ? c : (char)ToLong(value);
+                {
+                    if (value is string { Length: 1 } one)
+                    {
+                        return one[0];
+                    }
+
+                    long code = value is char c ? c : ToLong(value);
+                    return code is >= char.MinValue and <= char.MaxValue
+                        ? (char)code
+                        : throw new PsError("RuntimeException", $"Cannot convert value \"{this.ToStr(value)}\" to type \"System.Char\".");
+                }
                 case "array":
                 case "object[]":
                     return Enumerate(value).ToArray();
                 case "string[]":
-                    return Enumerate(value).Select(this.ToStr).Cast<object?>().ToArray();
+                    return Enumerate(value).Select(v => (object?)this.Str(this.ToStr(v))).ToArray();
                 case "int[]":
                     return Enumerate(value).Select(v => (object?)(int)ToLong(v)).ToArray();
                 case "hashtable":
@@ -1220,8 +1406,13 @@ internal sealed partial class Evaluator
 
     // ---------- members and methods ----------
 
-    internal object? GetMember(object? target, string name)
+    internal object? GetMember(object? target, string name, int depth = 0)
     {
+        if (depth > MaxValueDepth)
+        {
+            throw TooDeep();
+        }
+
         switch (target)
         {
             case PsObject o when o.IsHashtable:
@@ -1248,7 +1439,7 @@ internal sealed partial class Evaluator
                 }
 
                 // Member access on an array reads the member of each element.
-                var values = list.Select(x => this.GetMember(x, name)).Where(x => x != null).ToArray();
+                var values = list.Select(x => this.GetMember(x, name, depth + 1)).Where(x => x != null).ToArray();
                 return values.Length == 1 ? values[0] : values;
             case null:
                 return name.Equals("Count", StringComparison.OrdinalIgnoreCase) || name.Equals("Length", StringComparison.OrdinalIgnoreCase) ? 0 : null;
@@ -1272,7 +1463,8 @@ internal sealed partial class Evaluator
     {
         if (index is IList<object?> many)
         {
-            return many.Select(i => this.Index(target, i)).ToArray();
+            // A slice: each index is one value (an array inside the index is not an index).
+            return many.Select(i => i is IList<object?> ? throw new PsError("RuntimeException", "An array can't be used as one index.") : this.Index(target, i)).ToArray();
         }
 
         switch (target)
@@ -1401,11 +1593,12 @@ internal sealed partial class Evaluator
 
     private object?[] SplitMethod(string s, List<object?> args)
     {
+        int count = args.Count > 1 && IsNumber(args[1]) ? (int)Math.Clamp(ToLong(args[1]), 0, int.MaxValue) : int.MaxValue;
         string[] parts = args.Count == 0
             ? s.Split((char[]?)null)
             : args[0] is IList<object?> seps
-                ? s.Split(seps.Select(this.ToStr).ToArray(), StringSplitOptions.None)
-                : s.Split(this.ToStr(args[0]).ToCharArray());
+                ? s.Split(seps.Select(this.ToStr).ToArray(), count, StringSplitOptions.None)
+                : s.Split(this.ToStr(args[0]).ToCharArray(), count);
         this.Charge(8L * parts.Length);
         return parts.Cast<object?>().ToArray();
     }

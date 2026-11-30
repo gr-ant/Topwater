@@ -380,7 +380,6 @@ internal sealed partial class Evaluator
                 }
             }
         }
-
     }
 
     private static Task GetItemAsync(Evaluator e, Bound b, List<object?>? input, List<object?> output)
@@ -452,7 +451,7 @@ internal sealed partial class Evaluator
     private async Task SetContentAsync(Bound b, List<object?>? input, bool append)
     {
         var values = b.Has("Value") ? b.List("Value").ToList() : input ?? [];
-        string text = b.Flag("NoNewline") ? string.Concat(values.Select(this.ToStr)) : string.Concat(values.Select(v => this.ToStr(v) + "\n"));
+        string text = this.JoinText(values, "", b.Flag("NoNewline") ? "" : "\n");
         this.Str(text);
         foreach (var p in b.List("Path"))
         {
@@ -659,14 +658,14 @@ internal sealed partial class Evaluator
     {
         string sep = b.Get("Separator") is { } s ? e.ToStr(s) : " ";
         var items = b.Has("Object") ? b.List("Object") : input ?? [];
-        string text = string.Join(sep, items.Select(e.ToStr));
+        string text = e.JoinText(items, sep, "");
         e._ctx.Stdout.Write(b.Flag("NoNewline") ? text : text + "\n");
         return Task.CompletedTask;
     }
 
     private static Task WriteErrorAsync(Evaluator e, Bound b, List<object?>? input, List<object?> output)
     {
-        e.WriteError(b.Name, string.Join(" ", b.List("Message").Select(e.ToStr)), b.ErrorAction);
+        e.WriteError(b.Name, e.JoinText(b.List("Message"), " ", ""), b.ErrorAction);
         return Task.CompletedTask;
     }
 
@@ -857,7 +856,7 @@ internal sealed partial class Evaluator
         {
             // Items are the same when their text is: a set keeps this linear.
             var seen = new HashSet<string>(StringComparer.Ordinal);
-            items = items.Where(x => seen.Add(e.ToStr(x))).ToList();
+            items = items.Where(x => seen.Add(e.Str(e.ToStr(x)))).ToList();
         }
 
         if (b.Has("Skip"))
@@ -948,6 +947,7 @@ internal sealed partial class Evaluator
         {
             throw ex.InnerException;
         }
+
         (object? Item, object?[] Keys)? last = null;
         foreach (var (k, _) in sorted)
         {
@@ -985,7 +985,7 @@ internal sealed partial class Evaluator
         foreach (var item in input ?? [])
         {
             var key = await e.KeyAsync(item, b.Get("Property")).ConfigureAwait(false);
-            string text = e.ToStr(key);
+            string text = e.Str(e.ToStr(key));
             if (index.TryGetValue(text, out int g))
             {
                 groups[g].Items.Add(item);
@@ -1090,6 +1090,11 @@ internal sealed partial class Evaluator
     private void Json(System.Text.StringBuilder sb, object? v, int level, int depth, bool compress, ref bool truncated)
     {
         this.CheckLength(sb.Length);
+        if (level > MaxValueDepth)
+        {
+            throw TooDeep();
+        }
+
         string pad = compress ? "" : new string(' ', 2 * (level + 1)), end = compress ? "" : new string(' ', 2 * level), nl = compress ? "" : "\n";
         switch (v)
         {
@@ -1109,6 +1114,13 @@ internal sealed partial class Evaluator
                 if (list.Count == 0)
                 {
                     sb.Append("[]");
+                    break;
+                }
+
+                if (level >= depth)
+                {
+                    truncated = true;
+                    JsonString(sb, this.ToStr(list));
                     break;
                 }
 
