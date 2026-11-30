@@ -296,6 +296,11 @@ internal sealed class SqliteDatabase : IDisposable
             return "memory accounting";
         }
 
+        if (CompileOptionProblem() is { } option)
+        {
+            return option;
+        }
+
         if (raw.sqlite3_set_authorizer(db, this.Authorize, null) != raw.SQLITE_OK)
         {
             return "authorizer";
@@ -303,6 +308,25 @@ internal sealed class SqliteDatabase : IDisposable
 
         raw.sqlite3_progress_handler(db, ProgressInterval, this.Progress, null);
         return null;
+    }
+
+    /// <summary>
+    /// Checks how the library was built: a library named e_sqlite3 may still be a host's own build.
+    /// </summary>
+    /// <returns>The option that defeats the lockdown, or <see langword="null"/>.</returns>
+    private static string? CompileOptionProblem()
+    {
+        for (int i = 0; raw.sqlite3_compileoption_get(i).utf8_to_string() is { } option; i++)
+        {
+            // TEMP_STORE=0 puts temporary data in files whatever the pragma says; the OMIT_ options remove the
+            // authorizer, the progress handler or memdb, which the lockdown relies on
+            if (option is "TEMP_STORE=0" or "OMIT_AUTHORIZATION" or "OMIT_PROGRESS_CALLBACK" or "OMIT_DESERIALIZE")
+            {
+                return "built with SQLITE_" + option;
+            }
+        }
+
+        return raw.sqlite3_compileoption_get(0).utf8_to_string() is null ? "no compile options to check" : null;
     }
 
     private long? ScalarInt(string sql)
@@ -334,11 +358,14 @@ internal sealed class SqliteDatabase : IDisposable
             }
         }
 
-        // every one of these schemas is a memdb image, so this reads its size without running SQL
+        // every one of these schemas is a memdb image, so this reads its size without running SQL. A loaded file counts
+        // only for what it grew beyond its original size: memdb keeps the original allocation when the image shrinks,
+        // so shrinking it frees nothing to spend elsewhere
         foreach (string schema in this._files.Select(f => f.Schema).Append("main").Distinct(StringComparer.OrdinalIgnoreCase))
         {
             raw.sqlite3_serialize(this._db, schema, out long size, raw.SQLITE_SERIALIZE_NOCOPY);
-            sum += Math.Max(0, size);
+            long loaded = this._files.Where(f => string.Equals(f.Schema, schema, StringComparison.OrdinalIgnoreCase)).Sum(f => (long)(f.Original?.Length ?? 0));
+            sum += Math.Max(0, size - loaded);
         }
 
         return sum;
@@ -367,13 +394,19 @@ internal sealed class SqliteDatabase : IDisposable
         {
             if (run.Db is { } db && !db._db.IsInvalid)
             {
-                used += db.OwnMemory() - db._files.Sum(f => (long)(f.Original?.Length ?? 0));
+                used += db.OwnMemory();
             }
         }
 
-        if (used > (long)MemoryBudgetMb << 20 || raw.sqlite3_memory_used() > this._owner.GlobalCeiling)
+        if (used > (long)MemoryBudgetMb << 20)
         {
             this.StopReason = CommandSpec.Message("sqlite3", "memoryLimit", ("limit", MemoryBudgetMb.ToString(CultureInfo.InvariantCulture)));
+            return false;
+        }
+
+        if (raw.sqlite3_memory_used() > this._owner.GlobalCeiling)
+        {
+            this.StopReason = CommandSpec.Message("sqlite3", "backstopLimit", ("limit", BackstopMb.ToString(CultureInfo.InvariantCulture)));
             return false;
         }
 
@@ -714,7 +747,7 @@ internal sealed class SqliteDatabase : IDisposable
 
         return pragma.ToLowerInvariant() switch
         {
-            "cache_size" => long.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long n) && n is >= -262_144 and <= 65_536,
+            "cache_size" => long.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long n) && n is >= -262_144 and <= 4_096,
             "journal_mode" => s_journalModes.Contains(value),
             _ => true,
         };

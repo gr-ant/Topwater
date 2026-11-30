@@ -6,6 +6,7 @@ using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using SQLitePCL;
 
@@ -583,7 +584,7 @@ internal sealed partial class SqliteCommand
         }
 
         csv |= !ascii && this._out.Mode == "csv";
-        var reader = new RecordReader(text, csv, ascii ? "\x1f" : this._out.ColumnSeparator, ascii ? "\x1e" : "\n");
+        var reader = new RecordReader(text, csv, ascii ? "\x1f" : this._out.ColumnSeparator, ascii ? "\x1e" : "\n", this._ctx.CancellationToken) { MaxFields = 1 };
         for (int k = 0; k < skip && reader.Next(); k++)
         {
         }
@@ -599,6 +600,8 @@ internal sealed partial class SqliteCommand
         probe.Dispose();
         if (columns == 0)
         {
+            // one more than a table may have: enough to report the header as too wide without holding all of it
+            reader.MaxFields = raw.sqlite3_limit(db, raw.SQLITE_LIMIT_COLUMN, -1) + 1;
             if (!reader.Next())
             {
                 return true;
@@ -614,6 +617,7 @@ internal sealed partial class SqliteCommand
             columns = names.Count;
         }
 
+        reader.MaxFields = columns + 1;
         string insert = $"INSERT INTO {target} VALUES({string.Join(",", Enumerable.Repeat("?", columns))})";
         if (raw.sqlite3_prepare_v2(db, insert, out var stmt) != raw.SQLITE_OK)
         {
@@ -639,10 +643,10 @@ internal sealed partial class SqliteCommand
                 }
 
                 var fields = reader.Fields;
-                if (fields.Count != columns)
+                if (reader.Count != columns)
                 {
-                    string at = reader.Line.ToString(CultureInfo.InvariantCulture), expected = columns.ToString(CultureInfo.InvariantCulture), found = fields.Count.ToString(CultureInfo.InvariantCulture);
-                    this.Error(Msg(fields.Count > columns ? "importExtra" : "importShort", ("file", file), ("line", at), ("expected", expected), ("found", found)));
+                    string at = reader.Line.ToString(CultureInfo.InvariantCulture), expected = columns.ToString(CultureInfo.InvariantCulture), found = reader.Count.ToString(CultureInfo.InvariantCulture);
+                    this.Error(Msg(reader.Count > columns ? "importExtra" : "importShort", ("file", file), ("line", at), ("expected", expected), ("found", found)));
                 }
 
                 raw.sqlite3_clear_bindings(stmt);
@@ -683,9 +687,19 @@ internal sealed partial class SqliteCommand
     /// Reads .import's input one record at a time, without copying unquoted fields: CSV (commas, double quotes around a
     /// field that holds commas, quotes or line breaks, a CR before the line feed dropped), or text split by separators.
     /// </summary>
-    private sealed class RecordReader(string text, bool csv, string columnSeparator, string rowSeparator)
+    private sealed class RecordReader(string text, bool csv, string columnSeparator, string rowSeparator, CancellationToken cancellationToken)
     {
         private int _pos, _line = 1;
+
+        /// <summary>
+        /// Gets or sets how many fields of a record are kept; the rest are only counted, so one huge record costs nothing.
+        /// </summary>
+        internal int MaxFields { get; set; } = int.MaxValue;
+
+        /// <summary>
+        /// Gets how many fields the current record has, kept or not.
+        /// </summary>
+        internal int Count { get; private set; }
 
         /// <summary>
         /// Gets the fields of the current record: a range of the input, or the text of a quoted field with "" inside.
@@ -701,9 +715,26 @@ internal sealed partial class SqliteCommand
 
         internal string Text((int Start, int Length, string? Text) f) => f.Text ?? text.Substring(f.Start, f.Length);
 
+        private void Add((int Start, int Length, string? Text) field)
+        {
+            if (this.Fields.Count < this.MaxFields)
+            {
+                this.Fields.Add(field);
+            }
+
+            if ((++this.Count & 0xffff) == 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+        }
+
+        private bool Keeping => this.Fields.Count < this.MaxFields;
+
         internal bool Next()
         {
+            cancellationToken.ThrowIfCancellationRequested();
             this.Fields.Clear();
+            this.Count = 0;
             if (this._pos >= text.Length)
             {
                 return false;
@@ -722,11 +753,11 @@ internal sealed partial class SqliteCommand
                 int sep = columnSeparator.Length == 0 ? -1 : text.IndexOf(columnSeparator, start, stop - start, StringComparison.Ordinal);
                 if (sep < 0)
                 {
-                    this.Fields.Add((start, stop - start, null));
+                    this.Add((start, stop - start, null));
                     break;
                 }
 
-                this.Fields.Add((start, sep - start, null));
+                this.Add((start, sep - start, null));
                 start = sep + columnSeparator.Length;
             }
 
@@ -748,7 +779,11 @@ internal sealed partial class SqliteCommand
                     {
                         if (text[i] == '"')
                         {
-                            (escaped ??= new StringBuilder()).Append(text, start, i - start + 1);
+                            if (this.Keeping)
+                            {
+                                (escaped ??= new StringBuilder()).Append(text, start, i - start + 1);
+                            }
+
                             start = i += 2;
                             continue;
                         }
@@ -761,7 +796,7 @@ internal sealed partial class SqliteCommand
                         i++;
                     }
 
-                    this.Fields.Add(escaped is null ? (start, i - start, null) : (0, 0, escaped.Append(text, start, i - start).ToString()));
+                    this.Add(escaped is null ? (start, i - start, null) : (0, 0, escaped.Append(text, start, i - start).ToString()));
                     while (i < n && text[i] != ',' && text[i] != '\n')
                     {
                         i++; // the closing quote, and anything after it up to the next separator
@@ -776,7 +811,7 @@ internal sealed partial class SqliteCommand
                     }
 
                     int end = i < n && i > start && text[i - 1] == '\r' ? i - 1 : i;
-                    this.Fields.Add((start, end - start, null));
+                    this.Add((start, end - start, null));
                 }
 
                 if (i < n && text[i] == ',')

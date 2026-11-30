@@ -285,6 +285,7 @@ public class SqliteTests
     [InlineData("pragma cipher_default_kdf_iter=1")]
     [InlineData("pragma journal_mode=WAL")]
     [InlineData("pragma cache_size=100000000")]
+    [InlineData("pragma cache_size=65536")]
     [InlineData("pragma no_such_pragma")]
     public async Task PragmasThatReachOutsideTheConnectionAreRefusedAsync(string sql)
     {

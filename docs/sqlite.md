@@ -112,8 +112,8 @@ Everything that could reach the host is either routed through the machine or ref
 `case_sensitive_like`, `defer_foreign_keys`, `ignore_check_constraints`, `legacy_alter_table`,
 `reverse_unordered_selects`, `automatic_index`, `query_only`, `synchronous`, `auto_vacuum`, `busy_timeout`,
 `analysis_limit`, `user_version`, `application_id`, `page_size`, `secure_delete`, `max_page_count`, `encoding`,
-`count_changes`, `full_column_names`, `short_column_names`, `locking_mode`, `cache_spill`, `cache_size` (from
--262144 to 65536, at most 256 MB) and `journal_mode` (`delete`, `truncate`, `persist`, `memory` or `off`; the database
+`count_changes`, `full_column_names`, `short_column_names`, `locking_mode`, `cache_spill`, `cache_size` (at most 4096 pages, or
+-262144 KB: 256 MB whatever the page size) and `journal_mode` (`delete`, `truncate`, `persist`, `memory` or `off`; the database
 stays in memory either way). Every other pragma, including a provider's own (SQLCipher's `cipher_*`) and those that
 change process-wide state, is refused; SQLite ignores an unknown pragma, `sqlite3` here refuses it.
 
@@ -122,7 +122,9 @@ its lockdown was checked on. If your process set another SQLitePCLRaw provider (
 refuses to run and names it: another library can add pragmas and functions that reach the host (SQLCipher's
 `cipher_profile` writes a host file) or change your own connections' defaults. Each connection's lockdown is read
 back after it is set (every `db_config` setting, the limits, `temp_store`, `trusted_schema`, `cell_size_check`, the
-memory counters); if any of it doesn't hold, `sqlite3` refuses to run. SQLitePCLRaw has one provider per process:
+memory counters) and the library's compile options are checked (no `SQLITE_TEMP_STORE=0`, which puts temporary
+data in files whatever the pragma says, and none of `SQLITE_OMIT_AUTHORIZATION`, `OMIT_PROGRESS_CALLBACK`,
+`OMIT_DESERIALIZE`); if any of it doesn't hold, `sqlite3` refuses to run. SQLitePCLRaw has one provider per process:
 set yours before shells start and don't change it while a `sqlite3` command runs (a provider swapped under a running
 command would be called with the other library's connection).
 
@@ -134,7 +136,8 @@ and the limits below.
 | Limit | Value | What the agent sees |
 |---|---|---|
 | Time | the call's (`MaxCallDuration`, 120 s), and the caller's cancellation, checked every 100 SQLite instructions | the call's `[stopped: ...]` trailer; with a cancelled call, `query stopped: the call's time limit passed` |
-| Memory | 256 MB of SQLite memory for one tool call's `sqlite3` runs together, beyond the database files they loaded; a 1 GB process-wide backstop | `query stopped: it used more than 256 MB of memory; work on less data at a time`, exit 1 |
+| Memory | 256 MB of SQLite memory for one tool call's `sqlite3` runs together, beyond the database files they loaded | `query stopped: it used more than 256 MB of memory; work on less data at a time`, exit 1 |
+| Memory, backstop | SQLite in the whole process may grow by 1 GB during the call | `query stopped: SQLite in this whole process grew by more than 1024 MB during this call (the limit for all SQLite in the process); ...`, exit 1 |
 | One string or blob, one statement | `MaxStringBytes` (32 MB) | `string or blob too big`, `statement too long` |
 | Expression depth, trigger depth, attached databases, worker threads | 200, 100, 10, 0 | SQLite's own errors |
 | A database file | the machine's disk (`MaxFileSystemBytes`) | `Error: could not save /path: ... No space left on device`; the old file stays |
@@ -145,16 +148,25 @@ and the limits below.
 there), schemas and prepared statements (`sqlite3_db_status`), plus the size of every database file image loaded into
 it. The budget is that count, over the `sqlite3` commands of one tool call together (a `sqlite3` that `.shell` runs
 inside another counts with it), minus the bytes of the files they loaded: loading a big file doesn't use the budget,
-growing it does. The ceiling is never moved to "now plus 256 MB", so attaching, detaching or reloading doesn't reset
-it. It is checked every 1,000 SQLite instructions, before each statement and every 1,000 rows of `.import`, so one
+growing it does, and shrinking it (DELETE, VACUUM) frees nothing to spend elsewhere, since SQLite keeps the loaded
+image's memory: a file counts only for what it grows past its loaded size. The ceiling is never moved to "now plus 256 MB", so attaching, detaching or reloading doesn't reset
+it. It is checked every 1,000 SQLite instructions, before each statement and every 1,000 rows of `.import` (which keeps
+at most one field more than the table has of any record, and only counts the rest), so one
 statement can overshoot by a few values of at most `MaxStringBytes`. Another shell's use, and your app's own SQLite,
 don't count against it.
 
 What a connection can't see is memory SQLite takes while it works: a sort's buffers, a value being built. For that
-there is a backstop on the process-wide counter (`sqlite3_memory_used()`): SQLite may not gain more than 1 GB in the
-process while a tool call's `sqlite3` runs. That counter includes other shells and your app, so a sort that grows to
-nearly a gigabyte can be stopped by them, or stop late. A process-wide `sqlite3_hard_heap_limit64` would be firmer,
-but it would also apply to your app's own SQLite use, so Topwater doesn't set it.
+there is a backstop on SQLite's process-wide counter (`sqlite3_memory_used()`), taken when the call's first `sqlite3`
+starts: if SQLite in the whole process grows by more than 1 GB after that, every query of this call stops, with a
+message that names this limit. Exactly because the counter is process-wide:
+
+- any SQLite memory in the process counts: other shells' `sqlite3` runs and your app's own SQLite use. While another
+  call holds close to a gigabyte, this call's queries stop even if they are small;
+- each call measures from its own start, so several calls running at once can together take more than 1 GB;
+- memory this call frees (another call finishing) gives room back.
+
+A process-wide `sqlite3_hard_heap_limit64` would be firmer, but it would also apply to your app's own SQLite use, so
+Topwater doesn't set it. Set it yourself if `sqlite3` is the only SQLite user in the process.
 
 ## Hostile database files
 

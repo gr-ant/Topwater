@@ -84,6 +84,7 @@
     "readTooDeep": "Error: .read is nested more than {depth} deep",
     "denied": "{what} is not available in this machine{hint}",
     "timeLimit": "query stopped: the call's time limit passed",
+    "backstopLimit": "query stopped: SQLite in this whole process grew by more than {limit} MB during this call (the limit for all SQLite in the process); work on less data at a time",
     "memoryLimit": "query stopped: it used more than {limit} MB of memory; work on less data at a time",
     "changedMeanwhile": "Error: {file} changed while sqlite3 was running, so its changes were not saved (database is locked)",
     "systemReturns": "System command returns {code}",
