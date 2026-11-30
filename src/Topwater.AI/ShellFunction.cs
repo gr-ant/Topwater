@@ -25,7 +25,7 @@ public static partial class AIExtensions
     /// <para>
     /// A <see cref="Shell"/> is not thread-safe, and a model can ask for several tool calls at once. Calls through any function made
     /// from the same shell therefore run one at a time, in the order they arrive, together with the calls that
-    /// <see cref="BashTool.ExecuteAsync"/> and Topwater.Agents make on it. Calls made with <see cref="Shell.RunAsync"/> directly are
+    /// <see cref="BashTool.ExecuteAsync"/> and Topwater.Agents make on it. Calls made with <see cref="Shell.RunAsync(string, CancellationToken)"/> directly are
     /// not serialized.
     /// </para>
     /// </remarks>

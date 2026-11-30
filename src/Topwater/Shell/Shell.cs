@@ -18,7 +18,7 @@ using Topwater.Parsing;
 namespace Topwater;
 
 /// <summary>
-/// A simulated bash session. Give the model a single "bash" tool and pass each of its commands to <see cref="RunAsync"/>.
+/// A simulated bash session. Give the model a single "bash" tool and pass each of its commands to <see cref="RunAsync(string, CancellationToken)"/>.
 /// </summary>
 /// <remarks>
 /// The shell's state (working directory, environment, aliases, functions and files) persists from one call to the next.
@@ -354,7 +354,7 @@ public sealed partial class Shell
     internal Dictionary<string, string> Traps { get; private set; } = [];
 
     /// <summary>
-    /// Gets the recording in progress (<see cref="StartRecording"/>), to which every <see cref="RunAsync"/> call is added.
+    /// Gets the recording in progress (<see cref="StartRecording"/>), to which every <see cref="RunAsync(string, CancellationToken)"/> call is added.
     /// </summary>
     public ShellRecorder? Recorder { get; internal set; }
 
@@ -974,6 +974,44 @@ public sealed partial class Shell
         OffContext.Run(() => TelemetryEnabled ? this.RunObservedAsync(commandLine, cancellationToken) : this.RunRecordedAsync(commandLine, cancellationToken));
 
     /// <summary>
+    /// Runs one command line with <paramref name="stdin"/> as its standard input, as <c>printf ... | bash -c</c> would.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The bytes may be anything, binary included; commands read them as they read a pipe or a file. They come from the host,
+    /// so they are trusted and public data. The audit trail records the command line, not the input.
+    /// </para>
+    /// <para>
+    /// The cancellation token has no default, so that <c>RunAsync(commandLine, default)</c> still means the overload
+    /// without input.
+    /// </para>
+    /// </remarks>
+    /// <param name="commandLine">The command line to run.</param>
+    /// <param name="stdin">The call's standard input, at most <see cref="ShellOptions.MaxStringBytes"/> bytes.</param>
+    /// <param name="cancellationToken">A token that cancels the call.</param>
+    /// <returns>The call's standard output, standard error and exit code.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="stdin"/> is longer than <see cref="ShellOptions.MaxStringBytes"/>.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The shell is recording (<see cref="StartRecording"/>): a recording holds command lines only, so the call could not be replayed.
+    /// </exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
+    public Task<ShellResult> RunAsync(string commandLine, ReadOnlyMemory<byte> stdin, CancellationToken cancellationToken)
+    {
+        if (stdin.Length > this.Options.MaxStringBytes)
+        {
+            throw new ArgumentOutOfRangeException(nameof(stdin), $"The input is {stdin.Length} bytes; the limit is {this.Options.MaxStringBytes} (ShellOptions.MaxStringBytes).");
+        }
+
+        if (this.Recorder is not null && !stdin.IsEmpty)
+        {
+            throw new InvalidOperationException("A recording holds command lines only, so a call with standard input can't be recorded.");
+        }
+
+        var text = ByteText.Decode(stdin.ToArray());
+        return OffContext.Run(() => TelemetryEnabled ? this.RunObservedAsync(commandLine, cancellationToken, text) : this.RunRecordedAsync(commandLine, cancellationToken, text));
+    }
+
+    /// <summary>
     /// Gets whether anyone listens; this check is all that telemetry costs a call when nobody does.
     /// </summary>
     internal static bool TelemetryEnabled => s_activitySource.HasListeners() || s_callDuration.Enabled || s_limitHits.Enabled;
@@ -1008,7 +1046,7 @@ public sealed partial class Shell
     /// </summary>
     private string? _callFault;
 
-    private async Task<ShellResult> RunObservedAsync(string commandLine, CancellationToken cancellationToken)
+    private async Task<ShellResult> RunObservedAsync(string commandLine, CancellationToken cancellationToken, string stdin = "")
     {
         long started = Stopwatch.GetTimestamp();
         using var activity = s_activitySource.StartActivity(ActivityKind.Internal, tags: s_spanTags, name: "execute_tool " + BashTool.Name);
@@ -1017,7 +1055,7 @@ public sealed partial class Shell
         string? errorType = null;
         try
         {
-            var result = await this.RunRecordedAsync(commandLine, cancellationToken).ConfigureAwait(false);
+            var result = await this.RunRecordedAsync(commandLine, cancellationToken, stdin).ConfigureAwait(false);
             errorType = this._callLimit ?? this._callFault;
             if (activity is { IsAllDataRequested: true })
             {
@@ -1101,7 +1139,7 @@ public sealed partial class Shell
         }
     }
 
-    private async Task<ShellResult> RunRecordedAsync(string commandLine, CancellationToken cancellationToken)
+    private async Task<ShellResult> RunRecordedAsync(string commandLine, CancellationToken cancellationToken, string stdin = "")
     {
         // A call run inside a running one (an approver or command handler re-entering the shell) must leave the outer
         // call's time limit, request count and refusals as they were.
@@ -1129,13 +1167,13 @@ public sealed partial class Shell
 
             if (this.Recorder is not { } recorder)
             {
-                result = await this.RunCallAsync(commandLine, cancellationToken).ConfigureAwait(false);
+                result = await this.RunCallAsync(commandLine, cancellationToken, stdin).ConfigureAwait(false);
                 return result;
             }
 
             var started = this.NowUtc;
             var watch = System.Diagnostics.Stopwatch.StartNew();
-            result = await this.RunCallAsync(commandLine, cancellationToken).ConfigureAwait(false);
+            result = await this.RunCallAsync(commandLine, cancellationToken, stdin).ConfigureAwait(false);
             web = audit is null ? null : this.Web?.SaveCall().Log; // Before the recorder takes the log.
             recorder.Add(commandLine, result, watch.Elapsed, started, this.Web?.TakeLog(), this._mounts.TakeLog());
             return result;
@@ -1170,7 +1208,7 @@ public sealed partial class Shell
 
     private sealed record OuterCall(CancellationTokenSource Budget, DateTime Deadline, (int, List<WebExchange>)? Web, Dictionary<string, string?> Refused);
 
-    private async Task<ShellResult> RunCallAsync(string commandLine, CancellationToken cancellationToken)
+    private async Task<ShellResult> RunCallAsync(string commandLine, CancellationToken cancellationToken, string stdin = "")
     {
         this.AddHistory(commandLine);
         var stdout = new CappedWriter(this);
@@ -1189,7 +1227,7 @@ public sealed partial class Shell
         this._callDeadline = this.Options.MaxCallDuration < TimeSpan.FromDays(365) ? DateTime.UtcNow + this.Options.MaxCallDuration : DateTime.MaxValue;
         var callToken = budget.Token; // Everything below, built-ins included, sees the call's time limit.
         this.Fs.RunAs = this.Options.User; // The agent's commands run as a regular user.
-        var io = new Io(new StdinBuffer(""), new SwitchWriter(stdout), new SwitchWriter(stderr));
+        var io = new Io(new StdinBuffer(stdin), new SwitchWriter(stdout), new SwitchWriter(stderr));
         try
         {
             // shortcut: EXIT traps fire when the tool call ends (like `set -e`, they last one call), not at logout.

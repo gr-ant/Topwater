@@ -15,7 +15,7 @@ using System.Text.Json;
 namespace Topwater;
 
 /// <summary>
-/// Configures the audit trail: one tamper-evident record per <see cref="Shell.RunAsync"/> call, written to a sink the host
+/// Configures the audit trail: one tamper-evident record per <see cref="Shell.RunAsync(string, System.Threading.CancellationToken)"/> call, written to a sink the host
 /// owns. See docs/audit.md.
 /// </summary>
 /// <remarks>
