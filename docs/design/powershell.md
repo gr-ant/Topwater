@@ -108,13 +108,30 @@ that a script runs (`curl`, a registered API, an MCP tool) goes through `Shell` 
 
 ## Cost
 
-- Package: `Topwater.PowerShell` depends on `System.Management.Automation` (7.4.x for `net8.0`, 7.6.x for `net10.0`,
-  both MIT). Only its parser is called, but the package brings its whole dependency set: about 23 MB on disk for a
-  console app (the engine assembly is 7 MB), including `Newtonsoft.Json`, `Microsoft.ApplicationInsights` and
-  PowerShell's native library. None of it is loaded until a script is parsed, and none of it runs except the parser.
-  The core `Topwater` package takes no new dependency.
+- Package: PowerShell's own package graph is private to `Topwater.PowerShell` (`PrivateAssets="all"`); referencing it
+  normally would make every consumer restore 21 to 25 packages (19 to 24 MB, including `Newtonsoft.Json`,
+  `Microsoft.ApplicationInsights` and PowerShell's native library) that the parser never loads. Instead the package
+  carries the files the parser does load, in `runtimes/<os>/lib/<tfm>`: `System.Management.Automation.dll` (7.4.x for
+  `net8.0`, 7.6.x for `net10.0`, Unix and Windows builds), and for Windows `System.DirectoryServices.dll` and
+  `System.Management.dll`, all MIT. `Microsoft.Management.Infrastructure` stays a NuGet dependency (two small runtime
+  packages) because the license of its Windows build forbids redistributing it. Why these files: after parsing,
+  the parser resolves type names, which builds PowerShell's table of type shortcuts, and that table names types from
+  those assemblies (`[ciminstance]`, and on Windows `[adsi]` and `[wmi]`). `PackagedRuntimeTests` parses such a
+  script in a load context that sees only these files, and fails if one goes missing.
+- Measured with a throwaway console app on Linux (`dotnet publish`, framework-dependent):
+
+  | | before | after |
+  |---|---|---|
+  | no RID | 25 MB, 70 files | 19 MB, 23 files |
+  | `-r linux-x64` | 13 MB, 24 files | 9.5 MB, 9 files |
+  | restore | 21 packages, 19.3 MB (`net10.0`); 25, 24.2 MB (`net8.0`) | 4 packages, 12.2 MB |
+
+  About 2 MB of each publish is `Topwater.dll` itself. The `Topwater.PowerShell` nupkg grows from 0.2 MB to 10 MB,
+  since it now holds four builds of PowerShell's engine assembly.
+- Not checked: Windows and macOS at run time. On Linux, the Windows file set was loaded with the parser to confirm
+  the assembly closure; macOS uses the Unix files.
 - Start-up: about 80 ms for the first parse in a process (JIT), then milliseconds per call. No runspace is opened.
-- AOT and trimming: not supported by the PowerShell package; hosts that publish trimmed should leave this package out.
+- AOT and trimming: not supported by the PowerShell assembly; hosts that publish trimmed should leave this package out.
 
 ## Public API
 

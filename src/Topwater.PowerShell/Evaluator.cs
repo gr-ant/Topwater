@@ -196,7 +196,8 @@ internal sealed partial class Evaluator
         var bound = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var list = parameters ?? [];
         string Name(ParameterAst p) => p.Name.VariablePath.UserPath;
-        bool IsSwitch(ParameterAst p) => p.StaticType == typeof(System.Management.Automation.SwitchParameter) || p.Attributes.OfType<TypeConstraintAst>().Any(t => t.TypeName.Name.Equals("switch", StringComparison.OrdinalIgnoreCase));
+        // By name only: resolving the type (ParameterAst.StaticType) would load PowerShell's type table and its dependencies.
+        bool IsSwitch(ParameterAst p) => p.Attributes.OfType<TypeConstraintAst>().Any(t => t.TypeName.Name.Equals("switch", StringComparison.OrdinalIgnoreCase) || t.TypeName.Name.EndsWith("SwitchParameter", StringComparison.OrdinalIgnoreCase));
 
         var positional = new List<object?>();
         for (int i = 0; i < args.Count; i++)
