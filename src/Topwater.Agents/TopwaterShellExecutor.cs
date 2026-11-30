@@ -80,8 +80,9 @@ public sealed class TopwaterShellExecutor : ShellExecutor
         Topwater.ShellResult result = await this._shell.RunAsync(command, cancellationToken).ConfigureAwait(false);
         stopwatch.Stop();
 
-        bool truncated = Clip(result.Stdout, this._maxOutputLength, out string stdout);
-        truncated |= Clip(result.Stderr, this._maxOutputLength / 6, out string stderr);
+        // With output overflow on, a stream the shell saved to a file is cut with the shell's note, which names the file.
+        bool truncated = Clip(result.Stdout, this._maxOutputLength, result.OverflowNotes.Stdout, out string stdout);
+        truncated |= Clip(result.Stderr, this._maxOutputLength / 6, result.OverflowNotes.Stderr, out string stderr);
 
         // The limit note is appended after the cut, so it is never lost.
         if (result.Trailer is not null)
@@ -129,7 +130,7 @@ public sealed class TopwaterShellExecutor : ShellExecutor
     /// <inheritdoc />
     public override ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
-    private static bool Clip(string text, int maxLength, out string clipped)
+    private static bool Clip(string text, int maxLength, string? note, out string clipped)
     {
         if (text.Length <= maxLength)
         {
@@ -137,7 +138,7 @@ public sealed class TopwaterShellExecutor : ShellExecutor
             return false;
         }
 
-        clipped = text[..maxLength] + $"\n... [output truncated, {text.Length - maxLength} more characters]\n";
+        clipped = text[..maxLength] + "\n... [" + (note ?? $"output truncated, {text.Length - maxLength} more characters") + "]\n";
         return true;
     }
 }

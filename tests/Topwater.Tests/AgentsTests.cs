@@ -88,6 +88,22 @@ public class AgentsTests
     }
 
     [Fact]
+    public async Task TheExecutorNamesTheOverflowFileAsync()
+    {
+        var shell = new Shell(new ShellOptions { OutputOverflow = new OutputOverflowOptions() });
+        await using var executor = new TopwaterShellExecutor(shell);
+
+        var result = await executor.RunAsync("seq 1 20000");
+        Assert.True(result.Truncated);
+        Assert.EndsWith("all 108894 bytes are in /tmp/.output/1.out: read it with head, grep or sed instead of running the command again]\n", result.Stdout);
+        Assert.Equal((await new Shell().RunAsync("seq 1 20000")).Stdout, shell.Fs.ReadAllText("/tmp/.output/1.out"));
+
+        // Off, the executor's own note is unchanged.
+        await using var plain = new TopwaterShellExecutor(new Shell());
+        Assert.EndsWith("[output truncated, 78894 more characters]\n", (await plain.RunAsync("seq 1 20000")).Stdout);
+    }
+
+    [Fact]
     public async Task ApprovalGoesThroughTheFrameworksToolApprovalAgentAsync()
     {
         var shell = new Shell();

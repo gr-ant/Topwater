@@ -52,9 +52,10 @@ want it there.
 - Each saved file gets the label of the stream it holds ([labels](labels.md)): reading it is reading that output, so
   data a private source printed can't leave the machine through the file either.
 - Only the call the model made saves anything; a call a command handler or an approver makes from inside it does not.
-- The note appears in the text that `BashTool.ExecuteAsync`, `AsAIFunction` and the HTTP MCP server return.
-  `ShellResult.ToToolOutput` is unchanged and never shows it; a host that formats results itself (such as the Agent
-  Framework executor, which has its own cut) still gets the files but not the note.
+- The note appears in the text that `BashTool.ExecuteAsync`, `AsAIFunction`, the HTTP MCP server and the Agent
+  Framework executor (`TopwaterShellExecutor`, when its cut is the default 30,000) return.
+  `ShellResult.ToToolOutput` is unchanged and never shows it; a host that formats results itself still gets the files
+  but not the note.
 
 ## Snapshots, forks and recordings
 
