@@ -48,6 +48,11 @@ Topwater is in preview: APIs and file formats may change between previews. The p
   `Restore` empties it. The audit record's `tool_output_sha256` covers the note. Off, nothing changes, and
   `ShellResult.ToToolOutput` is unchanged. No claim yet that models do better with it. See
   [docs/output-overflow.md](docs/output-overflow.md).
+
+## 0.1.0-preview.9 (2026-11-30)
+
+### Added (.NET)
+
 - **Mirage mount** (`TW009`, experimental). `MirageSource` mounts a folder of a Mirage server you run (Notion, Slack,
   Gmail, S3, Postgres and its other integrations) as an ordinary folder, read-only, staged or live, with approvals,
   labels and the audit trail applying as for any mount. It is tested with `mirage-ai` 0.1.0 (API version `0.1`) and

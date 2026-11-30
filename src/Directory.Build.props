@@ -3,7 +3,7 @@
   <PropertyGroup>
     <!-- one version for all of them; clear the suffix (-p:VersionSuffix=) for a stable release -->
     <VersionPrefix>0.1.0</VersionPrefix>
-    <VersionSuffix>preview.8</VersionSuffix>
+    <VersionSuffix>preview.9</VersionSuffix>
 
     <Authors>Grant Miller</Authors>
     <Copyright>Copyright (c) 2026 Grant Miller</Copyright>
@@ -27,7 +27,7 @@
     <EmbedUntrackedSources>true</EmbedUntrackedSources>
     <!-- each package is checked against the last release: a break needs an entry in its CompatibilitySuppressions.xml -->
     <EnablePackageValidation>true</EnablePackageValidation>
-    <PackageValidationBaselineVersion>0.1.0-preview.7</PackageValidationBaselineVersion>
+    <PackageValidationBaselineVersion>0.1.0-preview.8</PackageValidationBaselineVersion>
     <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>
   </PropertyGroup>
 
