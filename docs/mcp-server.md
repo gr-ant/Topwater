@@ -5,7 +5,7 @@ client that cannot start a local process (Copilot Studio, a hosted agent, a team
 model a sandboxed `bash` tool. Each caller gets one private machine, which lasts across calls. It is the HTTP twin of
 [`topwater mcp`](cli.md#mcp-server), which serves one machine over stdio.
 
-The package is experimental (`TW004`), .NET 8 and .NET 10, and not yet published on NuGet. The design and the
+The package is experimental (`TW004`), .NET 8 and .NET 10: `dotnet add package Topwater.Mcp.Server --prerelease`. The design and the
 board's review are in [mcp-server-design.md](mcp-server-design.md), and the security review in
 [design/mcp-server-security-review.md](design/mcp-server-security-review.md).
 

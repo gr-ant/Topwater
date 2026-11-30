@@ -7,6 +7,12 @@ Topwater is in preview: APIs and file formats may change between previews. The p
 
 ### Added (.NET)
 
+- **`Topwater.Mcp.Server` is published on NuGet** (`TW004`, experimental): its security review is in
+  [docs/design/mcp-server-security-review.md](docs/design/mcp-server-security-review.md). From that review: calls waiting
+  for an effect approval hold at most half the call slots, and past that the effect is refused without asking; a store
+  that cannot be read now fails the call instead of replacing the saved machine with a fresh one; with Entra ID the
+  tenant and object ids must come from one signed-in identity; setup that runs out of time gives the documented
+  "could not be prepared" refusal. Copilot Studio is a target but has not been tried yet.
 - **One machine per agent session, saved with the session** (`TW014`, experimental). `TopwaterSessionMachines` in
   `Topwater.Agents` gives each Agent Framework `AgentSession` its own Topwater machine:
   `var machines = new TopwaterSessionMachines("machines")` and `tools: [machines.AsAIFunction()]`. The tool finds the
