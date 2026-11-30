@@ -1318,7 +1318,9 @@ public sealed partial class Shell
         try
         {
             // The agent may have put something else at the path, and a mount there would send the bytes outside.
-            if (this._mounts.Find(OverflowDir) is not null || (this.Fs.Exists(OverflowDir, follow: false) && !this.Fs.IsDirectory(OverflowDir, follow: false)))
+            // /tmp is checked too: a root agent could make it a link into a mount, which a path comparison wouldn't see.
+            if (this._mounts.Find(OverflowDir) is not null || !this.Fs.IsDirectory("/tmp", follow: false)
+                || (this.Fs.Exists(OverflowDir, follow: false) && !this.Fs.IsDirectory(OverflowDir, follow: false)))
             {
                 return null;
             }

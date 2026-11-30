@@ -39,11 +39,14 @@ want it there.
 ## The ring
 
 - Saved streams go to `/tmp/.output/N.out` (standard output) and `/tmp/.output/N.err` (standard error), with `N`
-  counting up for the life of the shell. A call whose output isn't cut saves nothing.
+  counting up for the life of the shell (a fork goes on from its parent's number). A call whose output isn't cut
+  saves nothing.
+- A file holds the stream as the tool shows it, as UTF-8 text: bytes that aren't valid UTF-8 are saved as U+FFFD, as
+  they are shown, so binary output isn't kept byte for byte.
 - The files are written as the agent's user, as the agent would write them: they count against
   `MaxFileSystemBytes` like any other file, so the ring takes at most `Keep` × `MaxBytes` of the disk. When the disk is
-  full, the agent has put a file or a symbolic link at `/tmp/.output`, or a mount covers it, nothing is saved and the call shows
-  the plain note, with no error.
+  full, the agent has put a file or a symbolic link at `/tmp` or `/tmp/.output`, or a mount covers it, nothing is
+  saved and the call shows the plain note, with no error.
 - Only the ring's own files are deleted when it is full. A file the agent made in `/tmp/.output` is left alone, and its
   name is skipped.
 - Each saved file gets the label of the stream it holds ([labels](labels.md)): reading it is reading that output, so
@@ -60,6 +63,15 @@ not the agent's work, so `Snapshot()`, `Save`, `Fork()` and recordings (their sn
 files) leave the whole directory out; don't keep anything else there. `Restore` empties the ring and removes the
 directory, so a restored machine never has notes pointing at files it doesn't hold. With overflow off, `/tmp/.output`
 is an ordinary directory.
+
+What this leaves for you to handle:
+
+- A new shell made with `Shell.Load` numbers from 1 again. If you go on with a conversation whose earlier notes named
+  ring files, those names can come back with other output in them; restore into the same `Shell` instead, which keeps
+  counting.
+- A recording doesn't store `OutputOverflow`, and its snapshots hold no ring, so a recorded call that read a ring
+  file fails that read on replay, and a viewer that jumps to a turn shows no ring.
+- The call that first creates `/tmp/.output` lists `/tmp` among the recording's changed files.
 
 ## Audit
 

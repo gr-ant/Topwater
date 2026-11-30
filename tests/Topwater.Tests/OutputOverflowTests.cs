@@ -277,6 +277,26 @@ public class OutputOverflowTests
     }
 
     [Fact]
+    public async Task ARootAgentCantLinkTmpIntoAMountAsync()
+    {
+        var sh = On(more: o => new ShellOptions { OutputOverflow = o.OutputOverflow, User = "root" });
+        await sh.MountAsync("/mnt/m", new MemorySource(id: "m"), MountMode.Live);
+        await sh.RunAsync("rm -rf /tmp && ln -s /mnt/m /tmp");
+        var r = await sh.RunAsync(Big);
+        Assert.Equal(r.ToToolOutput(), r.ToShownText());
+        Assert.Equal("", (await sh.RunAsync("ls -A /mnt/m")).Stdout);
+    }
+
+    [Fact]
+    public async Task AForkNeverReusesTheParentsNamesAsync()
+    {
+        var sh = On();
+        await sh.RunAsync(Big);
+        var fork = sh.Fork();
+        Assert.Contains("/tmp/.output/2.out", await BashTool.ExecuteAsync(fork, Big));
+    }
+
+    [Fact]
     public async Task TheAgentsOwnFilesAreNotOverwrittenAsync()
     {
         var sh = On(new OutputOverflowOptions { Keep = 1 });

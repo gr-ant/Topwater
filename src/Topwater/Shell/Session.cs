@@ -56,6 +56,7 @@ public sealed partial class Shell
     public Shell Fork()
     {
         var fork = new Shell(this.Options, this.WithoutOverflow(this._mounts.Outside(this.Fs.Clone())));
+        fork._overflowNumber = this._overflowNumber; // The fork's model may hold notes naming the parent's files: no name is reused.
         foreach (var (name, command) in this._commands)
         {
             if (command.Handler.Target is not HostCommand)
