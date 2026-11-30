@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Threading;
@@ -222,6 +223,154 @@ public sealed class CliMountReviewTests : IAsyncLifetime
         finally
         {
             local.Stop();
+        }
+    }
+
+    private static bool HasPasta => HasBwrap && HostCommand.FindOnPath("pasta") != null;
+
+    [Fact]
+    public async Task ANetworkedProgramCannotReachHostServicesThroughTheHostsOtherAddressesAsync()
+    {
+        if (!HasPasta)
+        {
+            return;
+        }
+
+        // A service on 0.0.0.0 (a database, a Docker-published port). pasta gives the namespace a copy of one host
+        // address, so that one stays inside; any other address of the host (docker0, a VPN, a second NIC) is reached
+        // through pasta's own socket on the host.
+        var service = new TcpListener(IPAddress.Any, 0);
+        service.Start();
+        var port = ((IPEndPoint)service.LocalEndpoint).Port;
+        var addresses = System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
+            .SelectMany(n => n.GetIPProperties().UnicastAddresses)
+            .Select(u => u.Address)
+            .Where(a => a.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(a))
+            .ToList();
+        try
+        {
+            var (machine, _) = this.Start();
+            Assert.Equal(0, (await CliAsync("mount", "--program", "py=/usr/bin/python3", "--network")).Code);
+            var script = "import socket\n" +
+                $"for a in [{string.Join(", ", addresses.Select(a => $"\"{a}\""))}]:\n" +
+                "  s = socket.socket(); s.settimeout(3)\n" +
+                $"  try:\n    s.connect((a, {port})); print(\"reached\", a)\n" +
+                "  except OSError:\n    print(\"refused\", a)\n";
+            machine.Shell.Fs.WriteAllBytes("/home/agent/probe.py", System.Text.Encoding.UTF8.GetBytes(script));
+            var output = await AgentAsync(machine, "cd ~ && py probe.py");
+            Assert.DoesNotContain("reached", output);
+        }
+        finally
+        {
+            service.Stop();
+        }
+    }
+
+    [Fact]
+    public async Task ANetworkedProgramCanResolveNamesAsync()
+    {
+        if (!HasPasta)
+        {
+            return;
+        }
+
+        try
+        {
+            await Dns.GetHostAddressesAsync("example.com");
+        }
+        catch (SocketException)
+        {
+            return;   // The host itself has no DNS.
+        }
+
+        var (machine, _) = this.Start();
+        Assert.Equal(0, (await CliAsync("mount", "--program", "py=/usr/bin/python3", "--network")).Code);
+        machine.Shell.Fs.WriteAllBytes("/home/agent/dns.py", "import socket\nprint(socket.getaddrinfo('example.com', 443)[0][4][0])\n"u8.ToArray());
+        var output = await AgentAsync(machine, "cd ~ && py dns.py");
+        // On a host whose resolver is systemd-resolved (nameserver 127.0.0.53), the sandbox's bound resolv.conf points
+        // at its own empty loopback, and pasta finds no nameserver to forward to.
+        Assert.DoesNotContain("Name or service not known", output);
+        Assert.DoesNotContain("Temporary failure", output);
+    }
+
+    [Fact]
+    public async Task ATypedNameThatResolvesToLoopbackIsNotDownloadedAsync()
+    {
+        IPAddress[] resolved;
+        try
+        {
+            resolved = await Dns.GetHostAddressesAsync("127.0.0.1.nip.io");   // Public DNS that answers 127.0.0.1.
+        }
+        catch (SocketException)
+        {
+            return;
+        }
+
+        if (!resolved.Any(IPAddress.IsLoopback))
+        {
+            return;
+        }
+
+        this.Start();
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var serving = Task.Run(async () =>
+        {
+            using var client = await listener.AcceptTcpClientAsync();
+            var stream = client.GetStream();
+            _ = await stream.ReadAsync(new byte[4096]);
+            await stream.WriteAsync("HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\nsecret\n"u8.ToArray());
+        });
+        try
+        {
+            // A name that looks public, from a chat message or a page, stands for 127.0.0.1 or 169.254.169.254.
+            var (code, _, _) = await CliAsync("mount", "--url", $"http://127.0.0.1.nip.io:{port}/latest/meta-data", "/home/agent/");
+            Assert.Equal(1, code);
+        }
+        finally
+        {
+            listener.Stop();
+        }
+    }
+
+    [Fact]
+    public async Task ARedirectToAnotherPortOfTheTypedLocalHostIsRefusedAsync()
+    {
+        this.Start();
+        var first = new TcpListener(IPAddress.Loopback, 0);
+        var second = new TcpListener(IPAddress.Loopback, 0);
+        first.Start();
+        second.Start();
+        var other = ((IPEndPoint)second.LocalEndpoint).Port;
+        var redirecting = Task.Run(async () =>
+        {
+            using var client = await first.AcceptTcpClientAsync();
+            var stream = client.GetStream();
+            _ = await stream.ReadAsync(new byte[4096]);
+            await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes($"HTTP/1.1 302 Found\r\nLocation: http://localhost:{other}/admin\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"));
+        });
+        var reached = false;
+        var admin = Task.Run(async () =>
+        {
+            using var client = await second.AcceptTcpClientAsync();
+            reached = true;
+            var stream = client.GetStream();
+            _ = await stream.ReadAsync(new byte[4096]);
+            await stream.WriteAsync("HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nadmin\n"u8.ToArray());
+        });
+        try
+        {
+            // The user typed localhost:FIRST (a dev server); its redirect picks another local port (an admin API).
+            await CliAsync("mount", "--url", $"http://localhost:{((IPEndPoint)first.LocalEndpoint).Port}/report", "/home/agent/");
+            await redirecting;
+            await Task.WhenAny(admin, Task.Delay(2000));
+            Assert.False(reached, "the redirect reached another port on the user's loopback");
+        }
+        finally
+        {
+            first.Stop();
+            second.Stop();
         }
     }
 
