@@ -47,6 +47,9 @@ program that runs offline, with a scripted chat client and no API key.
   its first call checks the id's signature and loads the saved machine.
 - **Workflows.** A workflow checkpoint serializes each agent's session, so the id rides along. Restored from a
   checkpoint, in this process or another, the agent's next call loads its machine.
+- **Only the latest machine is kept.** The store holds one machine per session, as the last call left it. An older
+  copy of the session's JSON, or a workflow restored to an earlier checkpoint than its latest, gets that latest
+  machine, not the machine as it was at that point.
 
 ## The template
 
@@ -85,8 +88,13 @@ Owner = () => httpContextAccessor.HttpContext!.User.FindFirst("oid")!.Value,
 
 `Owner` returns who the current call is for, from your own context, never from the session. The id's signature
 covers the owner, and the store key is derived from both, so a session's JSON taken to another user's call opens a
-fresh machine for that user, never the first user's. By default every session has the same owner, which is right for
-one user or a single trust domain.
+fresh machine for that user, never the first user's. A live session object kept in memory and brought to another
+user's call is refused (`InvalidOperationException`). By default every session has the same owner, which is right
+for one user or a single trust domain.
+
+`Owner` is called on every call, and also when you call `GetShellAsync` or `SaveAsync`, so it must give the session's
+owner there too (in a background job, say); otherwise the session starts a fresh machine. Returning `null` fails the
+call rather than falling back to the shared default owner.
 
 ## When an id is bad
 
@@ -94,7 +102,10 @@ The session's JSON is a trust boundary you may not control (a client may hold it
 An id that is edited, made up, signed with another key or for another owner, or not a string at all never loads
 anything: the session gets a fresh machine with a new id, and a warning goes to `Logger`. The same happens, with a
 warning, when the id is good but the store has nothing under it (never saved, or deleted after `Retention`), or what
-it has can't be loaded (corrupt, or larger than the limits allow). Nothing of anyone else's is ever loaded.
+it has can't be loaded (corrupt, larger than the limits allow, or attached to mounts the template no longer has):
+then the saved machine is set aside, renamed `<key>.topwater.bad` in a `FileShellStore`, and the fresh machine gets a
+new id, so it never overwrites the old one. A store that can't be read at all (an I/O error, a timeout) fails the call
+instead, and the next call tries again. Nothing of anyone else's is ever loaded.
 
 ## The store and the key
 
@@ -119,13 +130,15 @@ read every machine and sign ids.
 
 ## Failures
 
-- **A failed save** is logged as an error, and the call's result ends with a line telling the model the machine could
-  not be saved, so neither you nor the model is left thinking it was. `SaveAsync(session)` saves on demand and throws
-  the store's exception.
+- **A failed save** (including a store timeout) is logged as an error to `Logger`, and the call's result ends with a
+  line telling the model the machine could not be saved. Set `Logger`: without one, only the model hears of it.
+  `SaveAsync(session)` saves on demand and throws the store's exception.
 - **Outside an agent run** the tool has no session to find, and throws `InvalidOperationException`. It finds the
   session through the framework's `AIAgent.CurrentRunContext`, which `ChatClientAgent` and workflow agents set for
   every run.
 - **Two copies of one session** deserialized side by side each get their own machine; the one saved last wins.
+- **Calling back into the same session** from a registered program or from `Configure` waits forever: calls on one
+  session run one at a time.
 
 ## Reaching a machine yourself
 

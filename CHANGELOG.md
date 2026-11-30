@@ -16,7 +16,8 @@ Topwater is in preview: APIs and file formats may change between previews. The p
   workflow checkpoint restore, with its files, working directory, variables, history, labels and staged mount changes.
   Live mounts are attached again from the template (`Configure`), never saved. An edited, made-up, foreign-owner or
   other-key id, a missing store entry or a snapshot that fails the limits gives a fresh machine and a logged warning,
-  never someone else's machine. A failed save is logged as an error and the call's result says so.
+  never someone else's machine; a saved machine that fails to load is set aside, not overwritten. The store keeps
+  the latest machine only, not one per checkpoint. A failed save is logged as an error and the call's result says so.
   `examples/SessionMachines` runs offline. See [docs/session-machines.md](docs/session-machines.md).
 - `IShellStore` and `FileShellStore` (`TW004`) moved from `Topwater.Mcp.Server` to `Topwater` (namespace `Topwater`),
   so the HTTP MCP server and session machines share one store. The MCP server is unreleased; code that used them only

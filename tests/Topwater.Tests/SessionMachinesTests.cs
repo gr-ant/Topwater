@@ -301,6 +301,90 @@ public sealed class SessionMachinesTests : IDisposable
         var restored = await RoundTripAsync(agent, session, fresh);
         Assert.Equal("0", Out(await RunAsync(fresh, restored, "ls ~ | wc -l")).Trim());
         Assert.Equal(1, this.Warnings);
+
+        // The bad file is set aside, not overwritten: the fresh machine saved under a new id.
+        var bad = Assert.Single(Directory.EnumerateFiles(this._dir, "*.topwater.bad"));
+        Assert.Equal(file + ".bad", bad);
+        Assert.NotEqual(file, Assert.Single(Directory.EnumerateFiles(this._dir, "*.topwater")));
+    }
+
+    [Fact]
+    public async Task S5AMachineSavedWithAnotherTemplatesMountsIsSetAsideNotOverwrittenAsync()
+    {
+        var source = new MemorySource(new Dictionary<string, object?> { ["a.md"] = "x" });
+        var agent = Agent(this.Machines((shell, ct) => shell.MountAsync("/mnt/docs", source, MountMode.Staged, ct)));
+        var session = await agent.CreateSessionAsync();
+        await RunAsync(agent, session, "echo kept > ~/f");
+        var file = Assert.Single(Directory.EnumerateFiles(this._dir, "*.topwater"));
+
+        // The host moved the mount: the saved machine names a path the template no longer mounts.
+        var fresh = Agent(this.Machines((shell, ct) => shell.MountAsync("/mnt/other", source, MountMode.Staged, ct)));
+        var restored = await RoundTripAsync(agent, session, fresh);
+        Assert.Equal("0", Out(await RunAsync(fresh, restored, "ls ~ | wc -l")).Trim());
+        Assert.Equal(1, this.Warnings);
+        Assert.True(File.Exists(file + ".bad"));
+    }
+
+    /// <summary>
+    /// A file store whose reads can be made to fail, and that calls each write twice, as a retrying store might.
+    /// </summary>
+    private sealed class FlakyStore(string directory) : IShellStore
+    {
+        private readonly FileShellStore _inner = new(directory);
+
+        public bool FailReads { get; set; }
+
+        public int Writes { get; private set; }
+
+        public ValueTask<Stream?> OpenReadAsync(string key, CancellationToken cancellationToken) =>
+            this.FailReads ? throw new IOException("connection reset") : this._inner.OpenReadAsync(key, cancellationToken);
+
+        public async ValueTask WriteAsync(string key, Func<Stream, CancellationToken, ValueTask> write, CancellationToken cancellationToken)
+        {
+            this.Writes++;
+            await write(new MemoryStream(), cancellationToken);
+            await this._inner.WriteAsync(key, write, cancellationToken);
+        }
+
+        public ValueTask DeleteAsync(string key, CancellationToken cancellationToken) => this._inner.DeleteAsync(key, cancellationToken);
+    }
+
+    [Fact]
+    public async Task AStoreThatCannotBeReadFailsTheCallAndOverwritesNothingAsync()
+    {
+        var store = new FlakyStore(this._dir);
+        var key = new byte[32];
+        var agent = Agent(new TopwaterSessionMachines(store, key, new TopwaterSessionMachinesOptions { Logger = this._log }));
+        var session = await agent.CreateSessionAsync();
+        await RunAsync(agent, session, "echo kept > ~/f");
+
+        // A retried write (the store called write twice) still saved the whole machine.
+        var machines = new TopwaterSessionMachines(store, key, new TopwaterSessionMachinesOptions { Logger = this._log });
+        var restored = await RoundTripAsync(agent, session, Agent(machines));
+        store.FailReads = true;
+        int writes = store.Writes;
+        await Assert.ThrowsAsync<IOException>(() => machines.GetShellAsync(restored));
+        Assert.Equal(writes, store.Writes);
+
+        store.FailReads = false;
+        Assert.Equal("kept", (await machines.GetShellAsync(restored)).Fs.ReadAllText("/home/agent/f").Trim());
+        Assert.Equal(0, this.Warnings);
+    }
+
+    [Fact]
+    public async Task ALiveSessionIsRefusedToAnotherOwnerAsync()
+    {
+        var machines = this.Machines();
+        var agent = Agent(machines);
+        var session = await agent.CreateSessionAsync();
+        await RunAsync(agent, session, "echo alice > ~/f");
+
+        this._owner = "mallory";
+        await Assert.ThrowsAsync<InvalidOperationException>(() => machines.GetShellAsync(session));
+        Assert.DoesNotContain("alice", await RunAsync(agent, session, "cat ~/f"), StringComparison.Ordinal);
+
+        var nullOwner = new TopwaterSessionMachines(this._dir, new TopwaterSessionMachinesOptions { Owner = () => null! });
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await nullOwner.GetShellAsync(await agent.CreateSessionAsync()));
     }
 
     [Fact]

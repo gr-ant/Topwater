@@ -36,10 +36,17 @@ namespace Topwater.Agents;
 /// loads the saved machine, under the template's limits, into a new shell made from the template, so live mounts are
 /// attached again from the template and their staged changes come back as pending changes. An id that is missing from the
 /// store, not signed with this key, or signed for another owner never loads anything: the session gets a fresh machine
-/// and a warning is logged.
+/// and a warning is logged. A saved machine that is there but can't be loaded is set aside (a <see cref="FileShellStore"/>
+/// renames it <c>.topwater.bad</c>) and the session gets a fresh machine under a new id; a store that can't be read at all
+/// fails the call. A live session object asked for by another owner than its own is refused.
 /// </para>
 /// <para>
-/// Calls on one session object run one at a time. Two objects deserialized from the same session JSON have a machine
+/// The store keeps one machine per session, the latest: an older copy of the session's JSON, or a workflow restored to
+/// an earlier checkpoint, gets the machine as the last call left it, not as it was then.
+/// </para>
+/// <para>
+/// Calls on one session object run one at a time; a program or <see cref="TopwaterSessionMachinesOptions.Configure"/> that
+/// calls back into the same session waits forever. Two objects deserialized from the same session JSON have a machine
 /// each, and the one saved last is what the store keeps.
 /// </para>
 /// </remarks>
@@ -59,6 +66,9 @@ public sealed partial class TopwaterSessionMachines
 
     private const int KeyLength = 32;
 
+    // Strict, so two owners differing only in broken UTF-16 can't encode to the same bytes.
+    private static readonly UTF8Encoding s_strictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
     private readonly IShellStore _store;
     private readonly byte[] _key;
     private readonly TopwaterSessionMachinesOptions _options;
@@ -76,7 +86,7 @@ public sealed partial class TopwaterSessionMachines
     /// </param>
     /// <param name="options">The machines' template and owner, or <see langword="null"/> for the defaults.</param>
     /// <exception cref="InvalidOperationException">
-    /// The directory cannot be written, others may write it, or its key file is not a key this class wrote.
+    /// The directory cannot be written, others may write it, or its key file is not 32 bytes long.
     /// </exception>
     public TopwaterSessionMachines(string directory, TopwaterSessionMachinesOptions? options = null)
         : this(new FileShellStore(directory), options)
@@ -212,7 +222,7 @@ public sealed partial class TopwaterSessionMachines
             {
                 await this.SaveCoreAsync(machine, cancellationToken).ConfigureAwait(false);
             }
-            catch (Exception e) when (e is not OperationCanceledException)
+            catch (Exception e) when (!cancellationToken.IsCancellationRequested)
             {
                 this._logger.LogError(e, "Topwater could not save a session's machine; the changes of this call may be lost");
                 text += "\nwarning: the machine could not be saved after this command, so its changes may be lost if the session is resumed elsewhere";
@@ -232,12 +242,21 @@ public sealed partial class TopwaterSessionMachines
     /// </summary>
     private async Task<Shell> ResolveAsync(Machine machine, AgentSession session, CancellationToken cancellationToken)
     {
+        string owner = this._options.Owner is { } getOwner
+            ? getOwner() ?? throw new InvalidOperationException("TopwaterSessionMachinesOptions.Owner returned null; it must name who the call is for")
+            : string.Empty;
         if (machine.Shell is { } live)
         {
+            if (machine.Owner != owner)
+            {
+                // A live session object brought to another owner's call: never hand over its machine.
+                this._logger.LogWarning("A session's Topwater machine was asked for by another owner than the one it belongs to; the call is refused");
+                throw new InvalidOperationException("this session's machine belongs to another owner");
+            }
+
             return live;
         }
 
-        string owner = this._options.Owner?.Invoke() ?? string.Empty;
         Shell shell = await this.CreateAsync(cancellationToken).ConfigureAwait(false);
         string? id = null;
         if (ReadState(session) is { } value)
@@ -251,21 +270,29 @@ public sealed partial class TopwaterSessionMachines
 
         if (id is not null)
         {
+            // A store that can't be read now (an I/O error, a timeout) fails the call, to be tried again; only a saved
+            // machine that is there but can't be loaded is set aside for a fresh one.
+            string key = StoreKey(id, owner);
+            ShellSnapshot? snapshot = null;
             try
             {
-                if (await ShellStoreReader.ReadAsync(this._store, StoreKey(id, owner), shell.Options, cancellationToken).ConfigureAwait(false) is { } snapshot)
+                snapshot = await ShellStoreReader.ReadAsync(this._store, key, shell.Options, cancellationToken).ConfigureAwait(false);
+                if (snapshot is null)
+                {
+                    this._logger.LogWarning("A session's Topwater machine is not in the store (never saved, or deleted); the session gets a fresh machine");
+                }
+                else
                 {
                     shell.Restore(snapshot);
                     await this.PendStagedChangesAsync(shell, cancellationToken).ConfigureAwait(false);
                 }
-                else
-                {
-                    this._logger.LogWarning("A session's Topwater machine is not in the store (never saved, or deleted); the session gets a fresh machine");
-                }
             }
-            catch (Exception e) when (e is not OperationCanceledException)
+            catch (Exception e) when (e is InvalidDataException || (snapshot is not null && e is ShellException or IOException))
             {
-                this._logger.LogWarning(e, "A session's saved Topwater machine could not be loaded; the session gets a fresh machine");
+                // A new id, so the next save never writes over what was saved; the file store keeps it as .topwater.bad.
+                this._logger.LogWarning(e, "A session's saved Topwater machine could not be loaded; it is set aside and the session gets a fresh machine");
+                (this._store as FileShellStore)?.MoveAside(key);
+                id = null;
                 shell = await this.CreateAsync(cancellationToken).ConfigureAwait(false);
             }
         }
@@ -273,6 +300,7 @@ public sealed partial class TopwaterSessionMachines
         id ??= Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
         session.StateBag.SetValue(StateKey, $"{id}.{this.Sign(id, owner)}");
         machine.Key = StoreKey(id, owner);
+        machine.Owner = owner;
         machine.Shell = shell;
         return shell;
     }
@@ -319,8 +347,8 @@ public sealed partial class TopwaterSessionMachines
         ShellSnapshot snapshot = await shell.RunGatedAsync(() => Task.FromResult(shell.Snapshot()), cancellationToken).ConfigureAwait(false);
         var buffer = new MemoryStream();
         await Task.Run(() => snapshot.Save(buffer), cancellationToken).ConfigureAwait(false);
-        buffer.Position = 0;
-        await this._store.WriteAsync(machine.Key!, (s, ct) => new ValueTask(buffer.CopyToAsync(s, ct)), cancellationToken).ConfigureAwait(false);
+        ReadOnlyMemory<byte> bytes = buffer.GetBuffer().AsMemory(0, (int)buffer.Length); // a store may call write more than once
+        await this._store.WriteAsync(machine.Key!, (s, ct) => s.WriteAsync(bytes, ct), cancellationToken).ConfigureAwait(false);
 
         long now = DateTime.UtcNow.Ticks, last = Interlocked.Read(ref this._lastPrune);
         if (this._store is FileShellStore files && now - last >= TimeSpan.TicksPerHour && Interlocked.CompareExchange(ref this._lastPrune, now, last) == last)
@@ -377,7 +405,7 @@ public sealed partial class TopwaterSessionMachines
         Span<byte> length = stackalloc byte[4];
         foreach (var field in fields)
         {
-            var bytes = Encoding.UTF8.GetBytes(field);
+            var bytes = s_strictUtf8.GetBytes(field);
             BinaryPrimitives.WriteInt32BigEndian(length, bytes.Length);
             data.Write(length);
             data.Write(bytes);
@@ -389,25 +417,37 @@ public sealed partial class TopwaterSessionMachines
     private static byte[] LoadOrCreateKey(string directory)
     {
         var path = Path.Combine(directory, KeyFileName);
-        try
+        if (!File.Exists(path))
         {
-            var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
-            if (!OperatingSystem.IsWindows())
+            // Written whole to a temporary file, then moved into place without replacing: another process starting at the
+            // same time, or a crash, never leaves a short key behind.
+            var temp = Path.Combine(directory, $".{KeyFileName}.{Guid.NewGuid():N}.tmp");
+            try
             {
-                options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-            }
+                var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+                if (!OperatingSystem.IsWindows())
+                {
+                    options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+                }
 
-            byte[] key = RandomNumberGenerator.GetBytes(KeyLength);
-            using (var file = new FileStream(path, options))
+                byte[] key = RandomNumberGenerator.GetBytes(KeyLength);
+                using (var file = new FileStream(path: temp, options))
+                {
+                    file.Write(key);
+                    file.Flush(flushToDisk: true);
+                }
+
+                File.Move(temp, path, overwrite: false);
+                return key;
+            }
+            catch (IOException) when (File.Exists(path))
             {
-                file.Write(key);
+                // Another process made it just now: use its key.
             }
-
-            return key;
-        }
-        catch (IOException) when (File.Exists(path))
-        {
-            // Made before, or by another process just now.
+            finally
+            {
+                File.Delete(temp);
+            }
         }
 
         byte[] existing = File.ReadAllBytes(path);
@@ -426,6 +466,8 @@ public sealed partial class TopwaterSessionMachines
         public Shell? Shell { get; set; }
 
         public string? Key { get; set; }
+
+        public string? Owner { get; set; }
     }
 }
 
@@ -451,12 +493,16 @@ public sealed class TopwaterSessionMachinesOptions
     /// <summary>
     /// Gets or sets a function that returns who the current call is for, such as the signed-in user's id, read from your
     /// own context; by default every session has the same owner. A session's machine id is signed for its owner, so a
-    /// session's JSON brought to another owner's call opens a fresh machine, never the first owner's.
+    /// session's JSON brought to another owner's call opens a fresh machine, never the first owner's, and a live session
+    /// object brought to another owner's call is refused. It is called on every call, and also from
+    /// <see cref="TopwaterSessionMachines.GetShellAsync"/> and <see cref="TopwaterSessionMachines.SaveAsync"/>, so it must
+    /// name the session's owner there too. Returning <see langword="null"/> fails the call.
     /// </summary>
     public Func<string>? Owner { get; set; }
 
     /// <summary>
-    /// Gets or sets the logger for bad or missing machine ids, failed loads and failed saves; by default nothing is logged.
+    /// Gets or sets the logger for bad or missing machine ids, failed loads and failed saves. Set one: it is how a failed
+    /// save after a call reaches you (the model is told in the call's result). By default nothing is logged.
     /// </summary>
     public ILogger? Logger { get; set; }
 }
