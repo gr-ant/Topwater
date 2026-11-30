@@ -1,0 +1,487 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Topwater Machine Map</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js"></script>
+<style>
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --ink: #1d2330; --muted: #6b7385; --line: #d9dde5; --grid: #e6e9ef;
+  --node: #8a93a6; --dir: #4b5565; --accent: #5b5bd6; --badge-bg: #eceff4;
+  --created: #1f9d55; --written: #e8820c; --deleted: #d93636; --read: #2f7ae5; --copy: #9b4dd6;
+  --code-bg: #f1f3f6;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #12151b; --panel: #1a1e26; --ink: #e5e8ee; --muted: #8b93a5; --line: #2c323d; --grid: #1e232c;
+    --node: #6e778a; --dir: #b5bdcc; --accent: #8c8cf5; --badge-bg: #262b36;
+    --created: #3fcf7d; --written: #ffa23a; --deleted: #ff5d5d; --read: #5aa2ff; --copy: #c084fc;
+    --code-bg: #10131a;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #12151b; --panel: #1a1e26; --ink: #e5e8ee; --muted: #8b93a5; --line: #2c323d; --grid: #1e232c;
+  --node: #6e778a; --dir: #b5bdcc; --accent: #8c8cf5; --badge-bg: #262b36;
+  --created: #3fcf7d; --written: #ffa23a; --deleted: #ff5d5d; --read: #5aa2ff; --copy: #c084fc;
+  --code-bg: #10131a;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--bg); color: var(--ink); font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; display: grid; grid-template-rows: auto 1fr; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
+header h1 { font-size: 15px; margin: 0; font-weight: 650; letter-spacing: .2px; }
+header h1 span { color: var(--muted); font-weight: 450; }
+.legend { display: flex; gap: 12px; flex-wrap: wrap; color: var(--muted); font-size: 12px; }
+.legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
+.spacer { flex: 1; }
+button, select, input, textarea { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 9px; }
+button { cursor: pointer; background: var(--panel); }
+button:hover { border-color: var(--accent); }
+button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+button:disabled { opacity: .5; cursor: default; }
+label.check { display: inline-flex; gap: 5px; align-items: center; color: var(--muted); font-size: 12px; }
+main { display: grid; grid-template-columns: 1fr 400px; min-height: 0; }
+#map { position: relative; min-height: 0; overflow: hidden; background-image: radial-gradient(var(--grid) 1px, transparent 1px); background-size: 18px 18px; }
+#map svg { width: 100%; height: 100%; display: block; cursor: grab; }
+#map svg:active { cursor: grabbing; }
+#cwdbar { position: absolute; left: 12px; bottom: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; box-shadow: 0 2px 8px rgba(0,0,0,.08); max-width: calc(100% - 24px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#cwdbar b { color: var(--accent); }
+aside { background: var(--panel); border-left: 1px solid var(--line); display: grid; grid-template-rows: auto auto 1fr; grid-template-columns: minmax(0, 1fr); min-height: 0; min-width: 0; overflow: hidden; }
+aside select { width: 100%; }
+.tabs { display: flex; border-bottom: 1px solid var(--line); }
+.tabs button { flex: 1; border: 0; border-radius: 0; background: none; padding: 9px; color: var(--muted); border-bottom: 2px solid transparent; }
+.tabs button.on { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
+.pane { padding: 12px 14px; display: none; gap: 8px; flex-direction: column; border-bottom: 1px solid var(--line); }
+.pane.on { display: flex; }
+.row { display: flex; gap: 6px; align-items: center; }
+.row > input[type=text], .row > select { flex: 1; min-width: 0; }
+#cmd { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+textarea { resize: vertical; min-height: 56px; }
+.hint { color: var(--muted); font-size: 12px; }
+#preview { display: none; border-bottom: 1px solid var(--line); padding: 10px 14px; }
+#preview.on { display: block; }
+#preview .row { justify-content: space-between; font: 12px ui-monospace, monospace; }
+#preview pre { max-height: 180px; }
+#log { overflow-y: auto; padding: 8px 10px 40px; }
+.entry { border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; margin: 0 0 8px; background: var(--panel); transition: border-color .4s; }
+.entry.live { border-color: var(--accent); }
+.entry .head { display: flex; gap: 6px; align-items: baseline; }
+.entry code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; word-break: break-word; flex: 1; }
+.src { font-size: 10px; text-transform: uppercase; letter-spacing: .5px; padding: 1px 5px; border-radius: 4px; background: var(--badge-bg); color: var(--muted); flex: none; }
+.src.agent { color: var(--accent); }
+.exit { font-size: 11px; color: var(--deleted); flex: none; }
+.chips { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 5px; }
+.chip { font-size: 11px; padding: 1px 6px; border-radius: 10px; border: 1px solid currentColor; cursor: default; }
+.c-created { color: var(--created); } .c-written { color: var(--written); } .c-deleted { color: var(--deleted); } .c-read { color: var(--read); } .c-copy { color: var(--copy); }
+pre { margin: 6px 0 0; background: var(--code-bg); border-radius: 6px; padding: 6px 8px; font: 11.5px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace; max-height: 140px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
+.note { color: var(--muted); font-size: 12px; white-space: pre-wrap; margin: 0 2px 8px; border-left: 3px solid var(--line); padding-left: 8px; }
+svg text { font: 11px system-ui, -apple-system, "Segoe UI", sans-serif; fill: var(--ink); paint-order: stroke; stroke: var(--bg); stroke-width: 3px; stroke-linejoin: round; }
+.link { fill: none; stroke: var(--line); stroke-width: 1.2px; }
+.node { cursor: pointer; }
+.node .shape { stroke-width: 1.5px; }
+.node.file .shape { fill: var(--node); stroke: none; }
+.node.dir .shape { fill: var(--bg); stroke: var(--dir); }
+.node.dir.collapsed .shape { fill: var(--dir); }
+.node.more text { fill: var(--muted); font-style: italic; }
+.node .badge rect { fill: var(--badge-bg); stroke: var(--line); }
+.node .badge text { font-size: 10px; fill: var(--muted); stroke: none; }
+.node.dir text.label { font-weight: 600; }
+.node:hover text.label { fill: var(--accent); }
+.bubble rect { fill: var(--panel); stroke: var(--accent); }
+.bubble text { font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; stroke: none; }
+@media (max-width: 860px) {
+  main { grid-template-columns: 1fr; grid-template-rows: 55vh auto; }
+  aside { border-left: 0; border-top: 1px solid var(--line); }
+  body { height: auto; }
+  header { padding: 8px 16px; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>Topwater <span>machine map</span></h1>
+  <div class="legend">
+    <span><i style="background:var(--created)"></i>created</span>
+    <span><i style="background:var(--written)"></i>written</span>
+    <span><i style="background:var(--deleted)"></i>deleted</span>
+    <span><i style="background:var(--read)"></i>read</span>
+    <span><i style="background:var(--copy)"></i>copy / move</span>
+  </div>
+  <div class="spacer"></div>
+  <label class="check"><input type="checkbox" id="follow" checked> follow the agent</label>
+  <button id="fit">Fit</button>
+  <button id="reset" title="Throw the machine away and start a fresh demo machine">New machine</button>
+</header>
+<main>
+  <div id="map"><svg id="svg" aria-label="Directory map of the virtual machine"></svg><div id="cwdbar">cwd <b id="cwd">/</b></div></div>
+  <aside>
+    <div>
+      <div class="tabs" role="tablist">
+        <button class="on" data-tab="type">Command</button>
+        <button data-tab="replay">Replay</button>
+        <button data-tab="agent">Live agent</button>
+      </div>
+      <form class="pane on" id="p-type">
+        <div class="row"><input type="text" id="cmd" autocomplete="off" spellcheck="false" placeholder="type a command, then Enter"><button class="primary">Run</button></div>
+        <div class="hint">Runs in the virtual machine, as the agent would. Click a folder to open or close it, a file to preview it.</div>
+      </form>
+      <div class="pane" id="p-replay">
+        <div class="row"><select id="episode"></select></div>
+        <div class="hint" id="eprompt"></div>
+        <div class="row"><span class="hint">Pause</span><input type="range" id="speed" min="200" max="4000" step="100" value="1400" style="flex:1"><span class="hint" id="speedv"></span></div>
+        <div class="row"><button class="primary" id="play">Replay</button><button id="stop1">Stop</button></div>
+      </div>
+      <div class="pane" id="p-agent">
+        <textarea id="prompt" placeholder="Organise the files in ~/project: move docs into ~/project/docs and write a summary to ~/SUMMARY.md">Look around ~/project, then write a one-paragraph summary of it to ~/SUMMARY.md and make a backup of the project in /tmp/backup.</textarea>
+        <div class="row"><button class="primary" id="go">Run agent</button><button id="stop2">Stop</button><span class="hint" id="model"></span></div>
+        <div class="hint" id="agenthint"></div>
+      </div>
+    </div>
+    <div id="preview"><div class="row"><span id="pvpath"></span><button id="pvclose">Close</button></div><pre id="pvtext"></pre></div>
+    <div id="log" aria-live="polite"></div>
+  </aside>
+</main>
+<script>
+"use strict";
+const SYSTEM = new Set(["usr", "etc", "var", "lib", "lib32", "lib64", "libx32", "bin", "sbin", "boot", "opt", "srv", "root", "run", "media", "snap"]);
+const HEAVY = new Set([".git", "node_modules", "__pycache__", ".cache"]);
+const MAX_CHILDREN = 40, MAX_LOG = 200, ROW = 20, COL = 175;
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const $ = id => document.getElementById(id);
+
+// ---- the model: every path on the machine ----
+let nodes = new Map(), cwd = "/", treeSeq = 0;
+const override = new Map();         // dir -> true/false set by clicks or by the agent touching it
+const limits = new Map();           // dir -> how many children to show
+const parentOf = p => p === "/" ? null : (p.lastIndexOf("/") === 0 ? "/" : p.slice(0, p.lastIndexOf("/")));
+const nameOf = p => p === "/" ? "/" : p.slice(p.lastIndexOf("/") + 1);
+
+function addNode(path, dir, size) {
+  if (nodes.has(path)) { const n = nodes.get(path); n.size = size; return n; }
+  const par = parentOf(path);
+  if (par !== null && !nodes.has(par)) addNode(par, true, 0);
+  const n = { path, name: nameOf(path), dir: !!dir, size, children: new Set() };
+  nodes.set(path, n);
+  if (par !== null) nodes.get(par).children.add(path);
+  return n;
+}
+function removeNode(path) {
+  const n = nodes.get(path); if (!n) return;
+  for (const c of [...n.children]) removeNode(c);
+  nodes.delete(path);
+  const par = parentOf(path); if (par && nodes.has(par)) nodes.get(par).children.delete(path);
+}
+function isOpen(p) {
+  if (override.has(p)) return override.get(p);
+  if (p === "/") return true;
+  const parts = p.split("/");
+  if (parts.length === 2 && SYSTEM.has(parts[1])) return false;
+  if (HEAVY.has(nameOf(p))) return false;
+  return (nodes.get(p)?.children.size ?? 0) <= 120;
+}
+function openAncestors(p) { for (let a = parentOf(p); a; a = parentOf(a)) override.set(a, true); }
+
+async function loadTree() {
+  const t = await (await fetch("/tree")).json();
+  nodes = new Map(); override.clear(); limits.clear();
+  addNode("/", true, 0);
+  for (const [p, d, s] of t.nodes) addNode(p, d, s);
+  treeSeq = t.seq; cwd = t.cwd; openAncestors(cwd + "/x");
+  render(0); placeMarker(0);
+  requestAnimationFrame(() => requestAnimationFrame(() => fit(0)));
+}
+
+// ---- drawing ----
+const svg = d3.select("#svg"), root = svg.append("g");
+const gLinks = root.append("g"), gNodes = root.append("g"), gFx = root.append("g");
+const marker = root.append("g").attr("class", "marker").style("pointer-events", "none");
+const zoom = d3.zoom().scaleExtent([0.08, 3]).on("zoom", e => root.attr("transform", e.transform));
+svg.call(zoom).on("dblclick.zoom", null);
+let pos = new Map();   // visible path -> {x, y}
+
+// The marker: a little agent with a pin, and a speech bubble for the command it is running.
+marker.append("path").attr("d", "M0,-6 L-6,-15 A9,9 0 1,1 6,-15 Z").attr("fill", "var(--accent)").attr("transform", "translate(0,-4)");
+marker.append("circle").attr("cx", 0).attr("cy", -26).attr("r", 9.5).attr("fill", "var(--accent)");
+marker.append("rect").attr("x", -6).attr("y", -30).attr("width", 12).attr("height", 7).attr("rx", 3).attr("fill", "#fff");
+marker.append("circle").attr("cx", -2.8).attr("cy", -26.5).attr("r", 1.6).attr("fill", "#222");
+marker.append("circle").attr("cx", 2.8).attr("cy", -26.5).attr("r", 1.6).attr("fill", "#222");
+marker.append("line").attr("x1", 0).attr("x2", 0).attr("y1", -35.5).attr("y2", -40).attr("stroke", "var(--accent)").attr("stroke-width", 1.5);
+marker.append("circle").attr("cx", 0).attr("cy", -41).attr("r", 2).attr("fill", "var(--accent)");
+const bubble = marker.append("g").attr("class", "bubble").attr("transform", "translate(14,-44)").style("opacity", 0);
+bubble.append("rect").attr("rx", 6).attr("height", 20);
+bubble.append("text").attr("x", 8).attr("y", 14);
+
+function visibleTree() {
+  const build = p => {
+    const n = nodes.get(p);
+    const o = { path: p, name: n.name, dir: n.dir, size: n.size };
+    if (n.dir && isOpen(p) && n.children.size) {
+      const kids = [...n.children].map(c => nodes.get(c)).sort((a, b) => (b.dir - a.dir) || a.name.localeCompare(b.name));
+      const lim = limits.get(p) ?? MAX_CHILDREN;
+      // Keep what the agent is on or touched in view even past the limit.
+      const shown = kids.filter((k, i) => i < lim || cwd === k.path || cwd.startsWith(k.path + "/") || recent.has(k.path));
+      o.children = shown.map(k => build(k.path));
+      if (kids.length > shown.length) o.children.push({ path: p + "/…more", more: kids.length - shown.length, owner: p, name: `+${kids.length - shown.length} more` });
+    }
+    return o;
+  };
+  return build("/");
+}
+const countCache = new Map();
+function fileCount(p) {
+  if (countCache.has(p)) return countCache.get(p);
+  let c = 0; for (const k of nodes.get(p)?.children ?? []) c += 1 + (nodes.get(k).dir ? fileCount(k) : 0);
+  countCache.set(p, c); return c;
+}
+function fmtSize(b) { return b < 1024 ? b + " B" : b < 1048576 ? (b / 1024).toFixed(1) + " KB" : (b / 1048576).toFixed(1) + " MB"; }
+
+function render(ms = 450) {
+  countCache.clear();
+  const h = d3.hierarchy(visibleTree());
+  d3.tree().nodeSize([ROW, COL]).separation((a, b) => a.parent === b.parent ? 1 : 1.3)(h);
+  const old = pos; pos = new Map();
+  h.each(d => pos.set(d.data.path, { x: d.y, y: d.x }));
+  const from = d => { for (let p = d.data.owner ?? parentOf(d.data.path); p; p = parentOf(p)) if (old.has(p)) return old.get(p); return { x: 0, y: 0 }; };
+  const t = svg.transition().duration(ms).ease(d3.easeCubicInOut);
+
+  const link = d3.linkHorizontal().x(d => d.x).y(d => d.y);
+  gLinks.selectAll("path").data(h.links(), d => d.target.data.path).join(
+    enter => enter.append("path").attr("class", "link").attr("d", d => { const f = from(d.target); return link({ source: f, target: f }); }),
+    update => update,
+    exit => exit.transition(t).style("opacity", 0).remove()
+  ).transition(t).attr("d", d => link({ source: pos.get(d.source.data.path), target: pos.get(d.target.data.path) }));
+
+  const sel = gNodes.selectAll("g.node").data(h.descendants(), d => d.data.path).join(enter => {
+    const g = enter.append("g").attr("transform", d => { const f = from(d); return `translate(${f.x},${f.y})`; }).style("opacity", 0);
+    g.append("title");
+    g.each(function (d) {
+      const s = d3.select(this);
+      if (d.data.more) s.append("circle").attr("class", "shape").attr("r", 2).attr("fill", "var(--muted)");
+      else if (d.data.dir) s.append("circle").attr("class", "shape").attr("r", 5);
+      else s.append("rect").attr("class", "shape").attr("x", -3.5).attr("y", -3.5).attr("width", 7).attr("height", 7).attr("rx", 1.5);
+      s.append("text").attr("class", "label").attr("x", 9).attr("dy", "0.35em");
+      const b = s.append("g").attr("class", "badge").style("display", "none");
+      b.append("rect").attr("height", 14).attr("rx", 7).attr("y", -7);
+      b.append("text").attr("dy", "0.35em");
+    });
+    g.on("click", (e, d) => clickNode(d.data));
+    return g;
+  }, update => update, exit => exit.transition(t).style("opacity", 0).remove());
+
+  sel.attr("class", d => "node " + (d.data.more ? "more" : d.data.dir ? "dir" + (!isOpen(d.data.path) && nodes.get(d.data.path).children.size ? " collapsed" : "") : "file"))
+    .transition(t).style("opacity", 1).attr("transform", d => `translate(${pos.get(d.data.path).x},${pos.get(d.data.path).y})`);
+  sel.select("text.label").text(d => d.data.name);
+  sel.select("title").text(d => d.data.more ? "Show more" : d.data.dir ? `${d.data.path}  (${fileCount(d.data.path)} items inside)` : `${d.data.path}  ${fmtSize(d.data.size)}`);
+  sel.select(".badge").each(function (d) {
+    const b = d3.select(this), n = nodes.get(d.data.path);
+    const show = d.data.dir && !isOpen(d.data.path) && n.children.size > 0;
+    b.style("display", show ? null : "none"); if (!show) return;
+    const n2 = fileCount(d.data.path), label = n2.toLocaleString() + (n2 === 1 ? " item" : " items");
+    const x = 14 + d.data.name.length * 6.3;
+    b.select("text").attr("x", x + 6).text(label);
+    b.select("rect").attr("x", x).attr("width", label.length * 5.7 + 12);
+  });
+}
+
+function clickNode(d) {
+  if (d.more) { limits.set(d.owner, (limits.get(d.owner) ?? MAX_CHILDREN) + 200); render(); return; }
+  if (d.dir) { override.set(d.path, !isOpen(d.path)); render(); return; }
+  showPreview(d.path);
+}
+async function showPreview(path) {
+  const r = await (await fetch("/file?path=" + encodeURIComponent(path))).json();
+  $("pvpath").textContent = path; $("pvtext").textContent = r.text; $("preview").classList.add("on");
+}
+$("pvclose").onclick = () => $("preview").classList.remove("on");
+
+// Where to draw an effect for a path: the path itself, or the nearest visible ancestor when it is inside a closed folder.
+function where(p) { for (let a = p; a; a = parentOf(a)) if (pos.has(a)) return pos.get(a); return pos.get("/") ?? { x: 0, y: 0 }; }
+
+function placeMarker(ms) {
+  const p = where(cwd);
+  marker.transition().duration(ms).ease(d3.easeCubicInOut).attr("transform", `translate(${p.x},${p.y})`);
+  $("cwd").textContent = cwd;
+}
+function fit(ms = 600) {
+  const b = root.node().getBBox(), w = svg.node().clientWidth, hgt = svg.node().clientHeight;
+  if (!b.width) return;
+  const k = Math.min(1.2, 0.9 / Math.max(b.width / w, b.height / hgt));
+  svg.transition().duration(ms).call(zoom.transform, d3.zoomIdentity.translate(w / 2 - k * (b.x + b.width / 2), hgt / 2 - k * (b.y + b.height / 2)).scale(k));
+}
+function follow(points, ms) {
+  if (!$("follow").checked || !points.length) return;
+  const tr = d3.zoomTransform(svg.node()), w = svg.node().clientWidth, hgt = svg.node().clientHeight, m = 60;
+  const off = points.some(p => { const [x, y] = tr.apply([p.x, p.y]); return x < m || y < m || x > w - m || y > hgt - m; });
+  if (!off) return;
+  const k = Math.max(tr.k, 0.6), c = points[points.length - 1];
+  svg.transition().duration(ms).call(zoom.transform, d3.zoomIdentity.translate(w / 2 - k * c.x, hgt / 2 - k * c.y).scale(k));
+}
+
+// ---- effects ----
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let speed = 1;
+const recent = new Set();
+function pulse(path, color, big = false) {
+  const p = where(path);
+  for (const [delay, r] of [[0, big ? 26 : 20], [180, big ? 16 : 12]]) {
+    gFx.append("circle").attr("cx", p.x).attr("cy", p.y).attr("r", 4).attr("fill", "none").attr("stroke", color).attr("stroke-width", 2.5)
+      .transition().delay(delay / speed).duration(900 / speed).ease(d3.easeCubicOut).attr("r", r).style("opacity", 0).remove();
+  }
+  gNodes.selectAll("g.node").filter(d => d.data.path === path).select(".shape")
+    .interrupt().style("fill", color).style("stroke", color).transition().delay(1400 / speed).duration(2500).style("fill", null).style("stroke", null);
+}
+function arc(fromPath, toPath, color, label) {
+  const a = where(fromPath), b = where(toPath);
+  const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1;
+  const bend = Math.min(140, 40 + len * 0.25);
+  const cx = (a.x + b.x) / 2 - dy / len * bend, cy = (a.y + b.y) / 2 + dx / len * bend;
+  const d = len < 2 ? `M${a.x},${a.y} c 40,-60 80,0 0,0` : `M${a.x},${a.y} Q${cx},${cy} ${b.x},${b.y}`;
+  const g = gFx.append("g");
+  const path = g.append("path").attr("d", d).attr("fill", "none").attr("stroke", color).attr("stroke-width", 2.2).attr("stroke-linecap", "round");
+  const L = path.node().getTotalLength();
+  path.attr("stroke-dasharray", `${L} ${L}`).attr("stroke-dashoffset", L)
+    .transition().duration(900 / speed).ease(d3.easeCubicInOut).attr("stroke-dashoffset", 0);
+  const dot = g.append("circle").attr("r", 4.5).attr("fill", color);
+  dot.transition().duration(900 / speed).ease(d3.easeCubicInOut).attrTween("transform", () => t => { const q = path.node().getPointAtLength(t * L); return `translate(${q.x},${q.y})`; });
+  const mid = path.node().getPointAtLength(L / 2);
+  g.append("text").attr("x", mid.x).attr("y", mid.y - 6).attr("text-anchor", "middle").style("fill", color).style("font-weight", 600).text(label);
+  g.transition().delay(2400 / speed).duration(800).style("opacity", 0).remove();
+}
+function say(text) {
+  if (!text) { bubble.transition().duration(300).style("opacity", 0); return; }
+  const t = text.length > 46 ? text.slice(0, 45) + "…" : text;
+  bubble.select("text").text("$ " + t);
+  bubble.select("rect").attr("width", (t.length + 2) * 6.7 + 16);
+  bubble.interrupt().style("opacity", 1);
+}
+
+// ---- the event queue: each command animates in order ----
+const queue = [];
+let busy = false;
+function enqueue(e) { queue.push(e); if (!busy) drain(); }
+async function drain() {
+  busy = true;
+  while (queue.length) {
+    const e = queue.shift();
+    speed = queue.length > 6 ? 4 : queue.length > 2 ? 2 : 1;   // Catch up when events arrive faster than they animate.
+    try { await handle(e); } catch (err) { console.error(err); }
+  }
+  busy = false;
+  say("");
+}
+async function handle(e) {
+  if (e.kind === "reset") { $("log").replaceChildren(); recent.clear(); await loadTree(); return; }
+  if (e.kind === "note") { logNote(e); return; }
+  if (e.kind !== "command") return;
+  const entry = logCommand(e);
+  if (e.seq <= treeSeq) return;   // History from before the page loaded: already in the tree.
+  entry.classList.add("live");
+  const step = 650 / speed;
+  say(e.command.split("\n")[0]);
+  for (const c of e.created) { addNode(c.path, c.dir, c.size); recent.add(c.path); }
+  for (const p of [...e.modified, ...e.arcs.map(a => a.to)]) recent.add(p);
+  for (const p of [...e.created.map(c => c.path), ...e.modified, ...e.arcs.map(a => a.to)]) openAncestors(p);
+  const moved = e.cwd !== cwd;
+  cwd = e.cwd; openAncestors(cwd + "/x");
+  render(step);
+  await sleep(step);
+  if (moved) { placeMarker(800 / speed); follow([where(cwd)], 600 / speed); await sleep(850 / speed); }
+  else placeMarker(step);
+  if (e.reads.length) {
+    follow(e.reads.map(where), 500 / speed);
+    for (const p of e.reads) { pulse(p, css("--read")); await sleep(120 / speed); }
+    await sleep(step);
+  }
+  for (const a of e.arcs) {
+    follow([where(a.from), where(a.to)], 500 / speed);
+    arc(a.from, a.to, css("--copy"), a.op);
+    await sleep(1000 / speed);
+  }
+  if (e.created.length) {
+    follow(e.created.slice(0, 20).map(c => where(c.path)), 500 / speed);
+    for (const c of e.created.slice(0, 60)) { pulse(c.path, css("--created"), true); await sleep(Math.max(15, 90 / speed)); }
+    await sleep(step);
+  }
+  if (e.modified.length) {
+    follow(e.modified.map(where), 500 / speed);
+    for (const p of e.modified.slice(0, 60)) { pulse(p, css("--written"), true); await sleep(90 / speed); }
+    await sleep(step);
+  }
+  if (e.deleted.length) {
+    follow(e.deleted.slice(0, 20).map(where), 500 / speed);
+    for (const p of e.deleted.slice(0, 60)) { pulse(p, css("--deleted"), true); await sleep(60 / speed); }
+    gNodes.selectAll("g.node").filter(d => e.deleted.includes(d.data.path)).select(".shape").interrupt().style("fill", css("--deleted")).style("stroke", css("--deleted"));
+    await sleep(step * 1.4);
+    for (const p of e.deleted) { removeNode(p); recent.delete(p); }
+    render(step);
+    await sleep(step);
+  }
+  entry.classList.remove("live");
+}
+
+// ---- the log panel ----
+function trim() { const log = $("log"); while (log.children.length > MAX_LOG) log.lastChild.remove(); }
+function logNote(e) {
+  const d = document.createElement("div"); d.className = "note"; d.textContent = e.text;
+  $("log").prepend(d); trim();
+}
+function logCommand(e) {
+  const d = document.createElement("div"); d.className = "entry";
+  const head = d.appendChild(document.createElement("div")); head.className = "head";
+  const src = head.appendChild(document.createElement("span")); src.className = "src " + e.source; src.textContent = e.source;
+  head.appendChild(document.createElement("code")).textContent = "$ " + e.command;
+  if (e.exit) { const x = head.appendChild(document.createElement("span")); x.className = "exit"; x.textContent = "exit " + e.exit; }
+  const chips = d.appendChild(document.createElement("div")); chips.className = "chips";
+  const chip = (cls, text, list) => { const c = chips.appendChild(document.createElement("span")); c.className = "chip " + cls; c.textContent = text; c.title = list.slice(0, 30).join("\n"); };
+  if (e.created.length) chip("c-created", `+${e.created.length + e.createdMore} created`, e.created.map(c => c.path));
+  if (e.modified.length) chip("c-written", `${e.modified.length} written`, e.modified);
+  if (e.deleted.length) chip("c-deleted", `${e.deleted.length} deleted`, e.deleted);
+  if (e.reads.length) chip("c-read", `${e.reads.length} read`, e.reads);
+  if (e.arcs.length) chip("c-copy", `${e.arcs.length} ${[...new Set(e.arcs.map(a => a.op))].join("/")}`, e.arcs.map(a => `${a.from} → ${a.to}`));
+  if (e.output && e.output !== "(no output)") { d.appendChild(document.createElement("pre")).textContent = e.output; }
+  $("log").prepend(d); trim();
+  return d;
+}
+
+// ---- controls ----
+for (const b of document.querySelectorAll(".tabs button")) b.onclick = () => {
+  document.querySelectorAll(".tabs button").forEach(x => x.classList.toggle("on", x === b));
+  document.querySelectorAll(".pane").forEach(p => p.classList.toggle("on", p.id === "p-" + b.dataset.tab));
+};
+const post = (url, body) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) });
+$("p-type").onsubmit = async ev => {
+  ev.preventDefault();
+  const c = $("cmd").value; if (!c.trim()) return;
+  $("cmd").value = "";
+  await post("/run", { command: c });
+};
+$("fit").onclick = () => fit();
+$("reset").onclick = () => post("/reset");
+$("speed").oninput = () => $("speedv").textContent = ($("speed").value / 1000).toFixed(1) + " s";
+$("speed").oninput();
+$("play").onclick = () => post("/replay", { id: +$("episode").value, delayMs: +$("speed").value });
+$("stop1").onclick = $("stop2").onclick = () => post("/stop");
+$("go").onclick = async () => {
+  const r = await post("/agent", { prompt: $("prompt").value });
+  if (!r.ok) $("agenthint").textContent = await r.text();
+};
+
+let episodes = [];
+(async () => {
+  const info = await (await fetch("/info")).json();
+  episodes = info.episodes;
+  $("episode").replaceChildren(...episodes.map(e => { const o = document.createElement("option"); o.value = e.id; o.textContent = `${e.title} (${e.steps} commands)`; return o; }));
+  const showPrompt = () => $("eprompt").textContent = episodes[+$("episode").value]?.prompt ?? "";
+  $("episode").onchange = showPrompt; showPrompt();
+  $("model").textContent = info.model;
+  if (!info.agent) { $("go").disabled = true; $("agenthint").textContent = "Start the server with OPENROUTER_API_KEY set to drive the map with a real model. Each tool call shows up as it happens."; }
+  else $("agenthint").textContent = "Each tool call the model makes appears on the map as it happens. Runs cost money on your OpenRouter key.";
+  await loadTree();
+  const es = new EventSource("/events");
+  es.onmessage = m => enqueue(JSON.parse(m.data));
+})();
+window.addEventListener("resize", () => placeMarker(0));
+</script>
+</body>
+</html>
