@@ -69,7 +69,7 @@ export async function create() {
   await serial('reset', null);
   return {
     info: async () => ({
-      episodes: episodes.map((e, i) => ({ id: i, title: e.title, prompt: e.prompt, steps: e.commands.length })),
+      episodes: episodes.map((e, i) => ({ id: i, title: e.title, prompt: e.prompt, steps: e.commands.length, autoplay: !!e.autoplay })),
       agent: false, model: '', static: true,
     }),
     tree: () => serial('tree'),

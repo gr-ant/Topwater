@@ -497,6 +497,9 @@ let episodes = [];
   else $("agenthint").textContent = "Each tool call the model makes appears on the map as it happens. Runs cost money on your OpenRouter key.";
   await loadTree();
   api.listen(enqueue);
+  // On the static site, a saved run marked autoplay starts as soon as the page opens.
+  const auto = info.static && episodes.find(e => e.autoplay);
+  if (auto) { document.querySelector('[data-tab="replay"]').click(); $("episode").value = auto.id; showPrompt(); $("play").click(); }
 })();
 window.addEventListener("resize", () => placeMarker(0));
 </script>
