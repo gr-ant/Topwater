@@ -40,8 +40,28 @@ Console.WriteLine(await agent.RunAsync("How many lines are in notes.txt?"));
   to the framework's `AgentSkillsProvider` (below). The skill's folder is copied read-only to `/skills/<name>/`, and
   the scripts run under the shell's limits, approvals, labels and audit trail. `.sh` runs in Topwater's bash; Python
   runs only through a `python3` you register, otherwise it fails with `command not found` (127).
+- `TopwaterSessionMachines` (experimental, `TW014`) gives each `AgentSession` its own machine, saved after every
+  call and back after `SerializeSessionAsync`/`DeserializeSessionAsync` or a workflow checkpoint (below). The session
+  holds only a signed machine id; the machine goes to a store you own.
 - Calls through every executor, file store, `TopwaterMountChanges` and skill script over the same shell run one at a
   time, together with the shell's `AsAIFunction()` and `BashTool.ExecuteAsync`.
+
+One machine per session, saved with it:
+
+```csharp
+#pragma warning disable TW014 // experimental
+var machines = new TopwaterSessionMachines("machines");   // saved machines and their signing key live here
+AIAgent agent = chatClient.AsAIAgent(tools: [machines.AsAIFunction(requireApproval: false)]);
+
+AgentSession session = await agent.CreateSessionAsync();
+await agent.RunAsync("Write hello to notes.txt", session);
+JsonElement saved = await agent.SerializeSessionAsync(session);         // keep it wherever you keep sessions
+AgentSession resumed = await agent.DeserializeSessionAsync(saved);      // later, even in another process
+await agent.RunAsync("What is in notes.txt?", resumed);                 // the file is still there
+```
+
+See [docs/session-machines.md](https://github.com/gr-ant/Topwater/blob/main/docs/session-machines.md) for owners,
+the template (mounts, programs, limits), bad ids and the store.
 
 Agent Skills, with their scripts in the shell:
 

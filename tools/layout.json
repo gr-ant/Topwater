@@ -32,6 +32,8 @@
     { "name": "labels", "cs": "Labels.cs", "py": null, "ts": null, "note": "C# only: information-flow labels, step 1 (decision 052, I-2)" },
     { "name": "agentvfs", "cs": "AgentVfs.cs", "py": null, "ts": null, "note": "C# only: VFS.md and SKILL.md in the AgentVFS format" },
     { "name": "audit", "cs": "Audit.cs", "py": null, "ts": null, "note": "C# only: the audit trail (decision 056)" },
+    { "name": "shellstore", "cs": "IShellStore.cs", "py": null, "ts": null, "note": "C# only: the saved-machine store the MCP server and session machines share (decision 061)" },
+    { "name": "fileshellstore", "cs": "FileShellStore.cs", "py": null, "ts": null, "note": "C# only: the file store for saved machines (decision 061)" },
     { "name": "mounts", "cs": "Mounts.cs", "py": "mounts.py", "ts": "mounts.ts", "sections": ["sources", "changes", "mounts"] },
     { "name": "connectors.common", "cs": "Connectors/ConnectorCommon.cs", "py": null, "ts": null, "note": "C# only: the connectors are C#-first (docs/connectors/README.md)" },
     { "name": "connectors.graph", "cs": "Connectors/GraphSource.cs", "py": null, "ts": null, "note": "C# only: Microsoft Graph (docs/connectors/graph-design.md)" },

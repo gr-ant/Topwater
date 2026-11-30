@@ -3,8 +3,8 @@
   <PropertyGroup>
     <!-- effect approvals are experimental (TW005); the package's own code uses them -->
     <!-- information-flow labels are experimental (TW006); the package's own code uses them -->
-    <!-- the audit trail is experimental (TW007) -->
-    <NoWarn>$(NoWarn);TW005;TW006;TW007;TW008;TW009;TW010;TW015</NoWarn>
+    <!-- the audit trail is experimental (TW007); so is the saved-machine store (TW004) -->
+    <NoWarn>$(NoWarn);TW004;TW005;TW006;TW007;TW008;TW009;TW010;TW015</NoWarn>
     <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
     <ImplicitUsings>disable</ImplicitUsings>
     <Nullable>enable</Nullable>

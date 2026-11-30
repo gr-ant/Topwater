@@ -14,6 +14,7 @@
 // It registers no commands, mounts or web access, so its machines reach nothing outside the process.
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
+using Topwater;
 using Topwater.Mcp.Server;
 
 var builder = WebApplication.CreateBuilder(args);

@@ -158,6 +158,20 @@ host Python in bubblewrap; without one a `.py` script fails with `python3: comma
 Topwater is not a Python sandbox. See [Agent Skills scripts](agent-skills.md) for the setup, the framework's
 approvals, and the limits.
 
+### One machine per session
+
+`TopwaterShellExecutor` is bound to one shell. For an agent that serves many sessions, `TopwaterSessionMachines`
+(experimental, `TW014`) gives each `AgentSession` its own machine and saves it with the session:
+
+```csharp
+var machines = new TopwaterSessionMachines("machines");
+AIAgent agent = chatClient.AsAIAgent(tools: [machines.AsAIFunction(requireApproval: false)]);
+```
+
+The session's `StateBag` holds only a random machine id signed for its owner; the machine is saved to a store after
+every call and loaded again when a serialized session or a workflow checkpoint comes back. An edited or foreign id
+gets a fresh machine and a warning, never someone else's. See [Session machines](session-machines.md).
+
 ## Claude Agent SDK
 
 The Claude Agent SDK comes with Claude Code's own tools, and its `Bash` runs on the host. Adding a Topwater tool

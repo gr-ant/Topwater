@@ -6,7 +6,7 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Topwater.Mcp.Server;
+namespace Topwater;
 
 /// <summary>
 /// Stores saved machines between evictions and restarts.
@@ -48,4 +48,44 @@ public interface IShellStore
     /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
     /// <returns>A task that completes when the machine is deleted.</returns>
     ValueTask DeleteAsync(string key, CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// Reads saved machines back from an <see cref="IShellStore"/> under a machine's limits.
+/// </summary>
+[Experimental("TW004")]
+internal static class ShellStoreReader
+{
+    /// <summary>
+    /// Reads a saved machine through a buffer of at most the size the limits allow, then loads it on the thread pool with
+    /// the machine's limits, never the file's.
+    /// </summary>
+    internal static async Task<ShellSnapshot?> ReadAsync(IShellStore store, string key, ShellOptions options, CancellationToken cancellationToken)
+    {
+        var stream = await store.OpenReadAsync(key, cancellationToken).ConfigureAwait(false);
+        if (stream is null)
+        {
+            return null;
+        }
+
+        var buffer = new MemoryStream();
+        await using (stream.ConfigureAwait(false))
+        {
+            long max = ShellSnapshot.MaxArchiveBytes(options);
+            var chunk = new byte[81920];
+            int n;
+            while ((n = await stream.ReadAsync(chunk, cancellationToken).ConfigureAwait(false)) > 0)
+            {
+                if (buffer.Length + n > max)
+                {
+                    throw new InvalidDataException($"the saved machine is larger than this machine's limits allow ({max} bytes)");
+                }
+
+                buffer.Write(chunk, 0, n);
+            }
+        }
+
+        buffer.Position = 0;
+        return await Task.Run(() => ShellSnapshot.Load(buffer, options), cancellationToken).ConfigureAwait(false);
+    }
 }
