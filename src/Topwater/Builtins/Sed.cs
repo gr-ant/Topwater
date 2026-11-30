@@ -182,6 +182,7 @@ internal static class Sed
                 }
 
                 ctx.Fs.WriteAllText(path, output.ToString());
+                ctx.Fs.SetModified(VirtualFileSystem.GetParent(path), ctx.Fs.Clock()); // GNU sed -i renames a new file into place, a change to the directory.
                 if (quitCode is { } q)
                 {
                     return q;

@@ -2479,7 +2479,10 @@ internal sealed class MountManager(Shell shell)
         {
             if (copy.Exists(m.Path, follow: false))
             {
+                var parent = VirtualFileSystem.GetParent(m.Path);
+                var when = copy.Stat(parent).Modified;
                 copy.Delete(m.Path, recursive: true); // A copy's directories are all listed.
+                copy.SetModified(parent, when); // Taking the mount out of the copy is not a change to the machine.
             }
         }
 

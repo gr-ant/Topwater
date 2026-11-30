@@ -79,6 +79,13 @@ Topwater is in preview: APIs and file formats may change between previews. The p
   100,000 entries, 64 directories deep, or through a symbolic link already in the machine (a state file the agent wrote
   may hold one).
 
+### Fixed (all ports)
+
+- Adding or removing a name in a directory now changes the directory's modification time, as on Linux: `mv` (both
+  directories), `rm`, `rmdir`, `cp` making a new file, `sed -i`, and git checking out, resetting or removing files.
+  Writing into an existing file (`>`, `>>`, `cp` onto a file) no longer does. A snapshot of a machine with mounts no
+  longer changes the time of the mount's parent.
+
 ## 0.1.0-preview.9 (2026-11-30)
 
 ### Added (.NET)
