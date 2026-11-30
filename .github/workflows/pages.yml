@@ -1,11 +1,12 @@
 name: Pages
 
-# Builds the browser demo (terminal and recording viewer, with its samples) and publishes it to GitHub Pages.
+# Builds the browser demo (terminal and recording viewer, with its samples) and the machine visualizer (fun/visualizer,
+# with the benchmark episodes it replays) and publishes them to GitHub Pages.
 # The site is static files with relative paths only, so it works under the project sub-path (/Topwater/).
 on:
   push:
     branches: [main]
-    paths: ['typescript/**', 'assets/brand/**', '.github/workflows/pages.yml']
+    paths: ['typescript/**', 'assets/brand/**', 'fun/visualizer/**', 'benchmarks/fixtures/**', 'benchmarks/results/examples/**', '.github/workflows/pages.yml']
   workflow_dispatch:
 
 permissions:
@@ -29,7 +30,7 @@ jobs:
           cache: npm
           cache-dependency-path: typescript/package-lock.json
       - run: npm ci
-      - run: npm run build:browser   # writes browser/dist: the pages, scripts, samples and brand files
+      - run: npm run build:browser   # writes browser/dist: the pages, scripts, samples, brand files and visualizer/
       - run: cp ../install/install.sh ../install/install.ps1 browser/dist/   # curl .../install.sh | sh, irm .../install.ps1 | iex
       - uses: actions/upload-pages-artifact@v3
         with:

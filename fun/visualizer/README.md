@@ -6,6 +6,9 @@ isn't in `Topwater.sln` and nothing depends on it.
 
 ![Commands typed into the box: a copy arc and two new nodes](screenshots/commands.png)
 
+**Try it in your browser: <https://gr-ant.github.io/Topwater/visualizer/>**. That copy needs no server: the
+TypeScript port of the shell runs in your tab (see [The static version](#the-static-version)).
+
 ## Run it
 
 ```sh
@@ -72,3 +75,30 @@ And a file changed in place with the same size within one clock tick could be mi
 Bounded on purpose: commands stop after 20 seconds; output is cut at 4,000 characters, previews at 4 KB; the server
 keeps the last 300 events for pages that connect late; a walk stops at 20,000 paths; each event lists at most 500
 created and deleted paths and 200 written ones; the page keeps 200 log entries.
+
+## The static version
+
+The GitHub Pages site serves the same `index.html` in a static mode. `typescript/scripts/build-browser.mjs` copies it to
+`visualizer/` with a `<meta name="topwater-mode" content="static">` tag, and the page then talks to `web/static.js`
+instead of the server. That runs a Topwater shell from `topwater.js` (the TypeScript port, built by the same script) in
+a Web Worker, and `web/machine.js` does what `Program.cs` does there: the tree walk and diff, the read and copy guesses,
+the demo machine and the benchmark machine. The tour, the benchmark transcripts and the fixture with `setup_repo.sh` are
+exported to `episodes.json` at build time by `web/episodes.mjs`. To build and check it:
+
+```sh
+cd typescript && npm ci && npm run build:browser      # writes browser/dist, with browser/dist/visualizer
+node ../fun/visualizer/web/selftest.mjs               # SelfTest.cs's checks against the static machine
+```
+
+What works there: the map, typed commands, every replay, file previews and **New machine**. What doesn't:
+
+- **No live agent.** The page has no model and asks for no key; run the server locally for that tab.
+- **The TypeScript port instead of C#.** Outputs can differ a little between the ports. A command that runs too long is
+  stopped by the shell's own limits (20 seconds, or the loop limit), which print their own message instead of
+  `[stopped after 20 seconds]`. Stop ends a replay after its current command, not during it. If the worker ever fails
+  to answer within 30 seconds, the page replaces it with a fresh machine and says so.
+- **Your own machine.** Each tab has its own machine, kept only in memory; a reload starts over. Nothing is sent to a server.
+
+The tour's commands are listed twice, in `Program.cs` and `web/episodes.mjs`; change both together.
+
+![The static page on GitHub Pages, after replaying a benchmark transcript](screenshots/pages.png)
