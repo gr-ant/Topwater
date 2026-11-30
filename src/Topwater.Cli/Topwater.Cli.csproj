@@ -24,6 +24,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Topwater\Topwater.csproj" />
     <ProjectReference Include="..\Topwater.AI\Topwater.AI.csproj" />
+    <ProjectReference Include="..\Topwater.Mcp\Topwater.Mcp.csproj" />
   </ItemGroup>
 
   <ItemGroup>

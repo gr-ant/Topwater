@@ -24,6 +24,8 @@ app.Run();
 - Caps on machines, calls and memory; idle machines are saved and dropped; refusals come back as tool results the
   model can act on.
 - `ConfigureMachine` registers your commands, mounts and web access on each machine, with the user who called.
+- `TopwaterMachines` (experimental, `TW019`) changes one caller's running machine from your own operator endpoint:
+  mount a folder or copy files in between its calls, audited, with a note for the model.
 
 See [docs/mcp-server.md](https://github.com/gr-ant/Topwater/blob/main/docs/mcp-server.md) for the modes, limits,
 memory budget, store and what the model sees.

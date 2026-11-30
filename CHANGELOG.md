@@ -13,6 +13,22 @@ Topwater is in preview: APIs and file formats may change between previews. The p
   that cannot be read now fails the call instead of replacing the saved machine with a fresh one; with Entra ID the
   tenant and object ids must come from one signed-in identity; setup that runs out of time gives the documented
   "could not be prepared" refusal. Copilot Studio is a target but has not been tried yet.
+- **Add to a running session: `topwater mount`** (experimental). Start `topwater mcp` or `topwater shell` with `--session NAME`, then
+  from any of your terminals: `topwater mount ~/proj:/mnt/proj` (read-only, or `--staged`, `--live`, `--copy`),
+  `--url URL PATH` (a download) or `--url URL --live` (the site for the agent's curl and wget), `--program NAME` (a
+  host program in bubblewrap) and `--mcp NAME -- COMMAND` (a stdio MCP server with a minimal environment; tools not
+  marked read-only only with `--trust-tools`). Programs have no network unless `--network` (the public internet only:
+  a network namespace of their own made by pasta, with nftables rules that refuse this computer's addresses and every
+  private, loopback and link-local range) or `--host-network` (your network namespace, localhost and X11 included); `--env VAR` passes one variable, `--replace` lets a program take a
+  command's place, `--unsandboxed` drops bubblewrap. `topwater unmount`, `topwater mounts` and `topwater changes PATH
+  --apply|--discard` go with it. The agent's next output starts with a line saying what was added. The session
+  listens on a Unix socket in a directory that must be yours alone; both sides check the other's user id
+  (`SO_PEERCRED`, `getpeereid`), so the agent and other users can't reach it, and `--allow-mount DIR` bounds the host
+  paths. Names from the machine are escaped before they reach your terminal. See
+  [docs/cli.md](docs/cli.md#adding-to-a-running-session).
+- **`TopwaterMachines` in `Topwater.Mcp.Server`** (`TW019`, experimental) changes one caller's machine between its
+  calls, for an operator endpoint with its own authentication: audited as tool `host_mount`, with a note for the
+  model's next output. See [docs/mcp-server.md](docs/mcp-server.md#changing-a-machine-while-it-runs).
 - **One machine per agent session, saved with the session** (`TW014`, experimental). `TopwaterSessionMachines` in
   `Topwater.Agents` gives each Agent Framework `AgentSession` its own Topwater machine:
   `var machines = new TopwaterSessionMachines("machines")` and `tools: [machines.AsAIFunction()]`. The tool finds the
@@ -54,6 +70,14 @@ Topwater is in preview: APIs and file formats may change between previews. The p
   `Restore` empties it. The audit record's `tool_output_sha256` covers the note. Off, nothing changes, and
   `ShellResult.ToToolOutput` is unchanged. No claim yet that models do better with it. See
   [docs/output-overflow.md](docs/output-overflow.md).
+
+### Changed (.NET)
+
+- `--import` reads through `LocalFolderSource`. A FIFO or device in the folder is skipped instead of blocking the
+  start. A file or folder inside whose name has a `\` (on Windows also a reserved name, a `:` or a trailing dot or
+  space) is skipped with a warning on standard error; before, a `\` name was copied. A copy is now refused past
+  100,000 entries, 64 directories deep, or through a symbolic link already in the machine (a state file the agent wrote
+  may hold one).
 
 ## 0.1.0-preview.9 (2026-11-30)
 
