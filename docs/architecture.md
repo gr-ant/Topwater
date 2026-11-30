@@ -118,6 +118,7 @@ A dash means the port has no such module; §8 records why.
 | `regex.ts`, `md5.ts`, `sha1.ts`, `compress.ts`, `inflate.ts` | TS | The platform has no POSIX regex, hashes or zlib built in |
 | `integrations/*` | Python, TS | Per-framework adapters; each list has its own frameworks |
 | `Bc.cs` | C# | Not ported yet |
+| `python3` (`src/Topwater.Python/`: `PythonCommand.cs`, `Wasi.cs`) | C# | Its own package, so the core never references Wasmtime; `tools/layout.json` lists the command with no file in the core. Python and TS are frozen |
 
 ## 3. The shell split
 

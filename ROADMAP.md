@@ -24,20 +24,12 @@ the Notion source, in Python only; a C# port would run against `tests/connectors
 Next steps for Graph in C#: the live write tests (scratch folders and list items) and the source's `Note()` shown to the
 host before a change set applies.
 
-### `parked/python3`: an opt-in `python3`
+### `parked/python3`: the Python and TypeScript ports of `python3`
 
-CPython 3.14 compiled to WebAssembly, from [bashkit](https://github.com/everruns/bashkit)'s build, as an opt-in
-add-on in all three ports (`Topwater.Python`, `topwater[python]`, `topwater-python`). It reads and writes the
-machine's files, reaches only the sites a web policy allows, and has its own corpus area recorded from `python3` on
-Ubuntu. Without the add-on, `python3` stays `command not found`.
-
-The findings of its last review are fixed. Remaining before it could ship:
-
-- CI passed on the branch's last commit. Rebase it on `main` first (it forks before `0.1.0-preview.5`, so `README.md` and
-  `CHANGELOG.md` will conflict), run all three suites again, and do a last review.
-- Create the `topwater-python` projects on PyPI and npm (trusted publishers, or a token for the first publish);
-  NuGet creates `Topwater.Python` on the first push. The release jobs are written but have never run.
-- Known gap: two hard-link names of one file opened at once get separate buffers.
+`python3` is on `main` for .NET (`Topwater.Python`, [docs/python.md](docs/python.md)), without network access. The
+branch also holds the frozen ports' versions (`topwater[python]`, `topwater-python`) and an HTTP bridge through the
+shell's web policy; neither is planned while those ports are frozen. Known gap, on both: two hard-link names of one
+file opened at once get separate buffers.
 
 ## Ideas not started
 

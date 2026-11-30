@@ -7,6 +7,16 @@ Topwater is in preview: APIs and file formats may change between previews. The p
 
 ### Added (.NET)
 
+- **Python in the machine** (`TW018`, experimental), in the new `Topwater.Python` package:
+  `new Shell().RegisterPython()` adds `python3`, real CPython 3.14.8 compiled to WebAssembly (bashkit's build, pinned
+  by SHA-256) and run in-process with Wasmtime 50 over Topwater's own WASI implementation. `python3 -c`, scripts,
+  `-m`, stdin and the standard library work on the machine's files as the agent's user, under the call's time limit,
+  cancellation, a memory cap (`PythonOptions.MaxMemory`, 256 MB), the disk cap, the output limit, labels and the audit
+  trail. No host file, socket, process or thread is reachable, and there is no network: `urllib` and friends fail
+  with a connection error. `TopwaterSkillScriptRunner` runs `.py` skill scripts through it. The first registration in
+  a process compiles the interpreter (seconds; `PythonOptions.CacheDirectory` keeps it between processes); each call
+  then takes a few milliseconds. The package is 10 MB and depends on `Wasmtime` (native libraries per platform). A new
+  corpus area, `python`, records 82 cases from `python3` on Ubuntu 24.04. See [docs/python.md](docs/python.md).
 - **One machine per agent session, saved with the session** (`TW014`, experimental). `TopwaterSessionMachines` in
   `Topwater.Agents` gives each Agent Framework `AgentSession` its own Topwater machine:
   `var machines = new TopwaterSessionMachines("machines")` and `tools: [machines.AsAIFunction()]`. The tool finds the

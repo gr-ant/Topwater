@@ -18,10 +18,13 @@ public class CommandSpecTests
 {
     private static readonly string s_dir = Path.Combine(AppContext.BaseDirectory, "spec");
 
-    private static readonly Dictionary<string, JsonElement> s_spec = Directory.GetFiles(Path.Combine(s_dir, "commands"), "*.json")
+    private static readonly Dictionary<string, JsonElement> s_all = Directory.GetFiles(Path.Combine(s_dir, "commands"), "*.json")
         .Select(f => JsonDocument.Parse(File.ReadAllText(f)).RootElement)
         .Where(c => !c.TryGetProperty("ports", out var p) || p.EnumerateArray().Any(x => x.GetString() == "cs"))
         .ToDictionary(c => c.GetProperty("name").GetString()!);
+
+    // What every shell has; the rest exist once the host turns them on (enabledBy: python3's RegisterPython).
+    private static readonly Dictionary<string, JsonElement> s_spec = s_all.Where(c => !c.Value.TryGetProperty("enabledBy", out _)).ToDictionary();
 
     private static readonly JsonElement s_defaults = JsonDocument.Parse(File.ReadAllText(Path.Combine(s_dir, "shell.json"))).RootElement.GetProperty("defaults");
 
@@ -75,6 +78,20 @@ public class CommandSpecTests
         var registered = new Shell().Commands.Keys.ToHashSet();
         Assert.Empty(s_spec.Keys.Where(n => !registered.Contains(n)));   // In the spec, but not registered.
         Assert.Empty(registered.Where(n => !s_spec.ContainsKey(n)));     // Registered, but not in the spec: add it, or mark the port missing.
+    }
+
+    [Fact]
+    public async Task OptInCommandsExistOnlyOnceEnabledAsync()
+    {
+        var optIn = s_all.Keys.Where(n => !s_spec.ContainsKey(n)).Order(StringComparer.Ordinal).ToList();
+        Assert.Equal(["python3"], optIn); // a new one needs its enabling call here
+        Assert.DoesNotContain("python3", new Shell().Commands.Keys);
+        var sh = Python.PythonShellExtensions.RegisterPython(new Shell());
+        var c = s_all["python3"];
+        var help = Lines(c.GetProperty("help"), "python3", Str(c, "summary")!);
+        Assert.Equal(Str(c, "summary"), sh.Commands["python3"].Description);
+        Assert.Equal(help, (await sh.RunAsync("python3 --help")).Stdout);
+        Assert.Equal(Str(c, "version") + "\n", (await sh.RunAsync("python3 --version")).Stdout);
     }
 
     [Theory]

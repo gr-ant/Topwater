@@ -15,6 +15,7 @@ and say where each implementation differs.
 | [A web page as files](browser.md) | A live page in a real browser, mounted like a device under `/sys` (.NET): the tree, actions, safety |
 | [Connect to a model](integrations.md) | The tool definition, and the adapters for agent frameworks |
 | [Agent Skills scripts](agent-skills.md) | A skill's scripts run in the shell through Agent Framework's `AgentSkillsProvider` (.NET, experimental) |
+| [Python](python.md) | `python3`: real CPython in WebAssembly over the machine's files, no host access or network (.NET, `Topwater.Python`, experimental) |
 | [Session machines](session-machines.md) | One machine per Agent Framework session, saved with the session and its workflow checkpoints (.NET, experimental) |
 | [Command line and MCP server](cli.md) | The `topwater` command: install, commands, options, MCP clients |
 | [HTTP MCP server](mcp-server.md) | `Topwater.Mcp.Server`: one machine per caller over HTTP, for Copilot Studio and hosted agents |

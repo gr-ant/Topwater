@@ -1,3 +1,4 @@
 {
-  "bc": "bc is not ported to Python yet"
+  "bc": "bc is not ported to Python yet",
+  "python": "python3 is C# only (Topwater.Python)"
 }

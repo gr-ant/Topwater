@@ -1,2 +1,3 @@
 {
+  "python-077": "sys.executable is empty in the WebAssembly build (docs/python.md, differences)"
 }
