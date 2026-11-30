@@ -11,6 +11,8 @@ using System.Threading.Tasks;
 
 namespace Topwater.Cli;
 
+#pragma warning disable TW006 // a copy can carry an information-flow label (experimental)
+
 /// <summary>
 /// Holds the options every subcommand accepts: limits, a state file, and copies in from and out to the host.
 /// </summary>
@@ -95,7 +97,7 @@ internal sealed class Machine
 
         foreach (var (host, vfs) in options.Imports)
         {
-            Import(shell, host, vfs);
+            Import(shell, host, vfs, warn: log.WriteLine);
         }
 
         return new Machine(options, shell, log);
@@ -248,8 +250,12 @@ internal sealed class Machine
     /// <param name="vfs">The destination path in the virtual file system.</param>
     /// <param name="label">The label to give what is copied, or <see langword="null"/> to leave the default.</param>
     /// <param name="what">The word error messages start with.</param>
-    /// <exception cref="CliException">The copy is refused, or a host file can't be read.</exception>
-    public static void Import(Shell shell, string host, string vfs, DataLabel? label = null, string what = "--import")
+    /// <param name="warn">
+    /// Receives a line for each file or folder inside that is skipped because it can't be read or its name can't be used
+    /// (a <c>\</c> anywhere; on Windows also reserved names), or <see langword="null"/> to skip them silently.
+    /// </param>
+    /// <exception cref="CliException">The copy is refused, or the file or folder named can't be read.</exception>
+    public static void Import(Shell shell, string host, string vfs, DataLabel? label = null, string what = "--import", Action<string>? warn = null)
     {
         var fs = shell.Fs;
         vfs = shell.ResolvePath(vfs);
@@ -303,8 +309,24 @@ internal sealed class Machine
                     throw new CliException($"{what}: {host}: more than {MaxDepth} directories deep");
                 }
 
+                IReadOnlyList<MountEntry> list;
+                try
+                {
+                    list = source.ListAsync(dir, cap - entries + 1, CancellationToken.None).GetAwaiter().GetResult();
+                }
+                catch (MountSourceException e)
+                {
+                    if (dir == top)
+                    {
+                        throw new CliException($"{what}: {host}: {e.Message}");
+                    }
+
+                    warn?.Invoke($"{what}: skipped {dir[1..]}: {e.Message}");
+                    return;
+                }
+
                 dirs.Add(target);
-                foreach (var e in Sync(ct => source.ListAsync(dir, cap - entries + 1, ct)))
+                foreach (var e in list)
                 {
                     if (++entries > cap)
                     {
@@ -362,7 +384,23 @@ internal sealed class Machine
                     fs.CreateDirectory(parent, parents: true);
                 }
 
-                WriteFile(fs, v, Sync(ct => source.ReadAsync(s, Math.Max(0, fs.Capacity - fs.UsedBytes), ct)));
+                byte[] data;
+                try
+                {
+                    data = source.ReadAsync(s, Math.Max(0, fs.Capacity - fs.UsedBytes), CancellationToken.None).GetAwaiter().GetResult();
+                }
+                catch (MountSourceException e)
+                {
+                    if (s == top)
+                    {
+                        throw new CliException($"{what}: {host}: {e.Message}");
+                    }
+
+                    warn?.Invoke($"{what}: skipped {s[1..]}: {e.Message}");
+                    continue;
+                }
+
+                WriteFile(fs, v, data);
                 if (!OperatingSystem.IsWindows() && (File.GetUnixFileMode(Path.Combine(hostRoot, s[1..])) & UnixFileMode.UserExecute) != 0)
                 {
                     fs.Chmod(v, fs.Stat(v).Mode | 0b001_001_001);

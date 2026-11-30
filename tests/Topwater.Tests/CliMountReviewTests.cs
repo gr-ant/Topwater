@@ -198,7 +198,17 @@ public sealed class CliMountReviewTests : IAsyncLifetime
         var port = ((IPEndPoint)local.LocalEndpoint).Port;
         try
         {
-            Assert.Equal(0, (await CliAsync("mount", "--program", "py=/usr/bin/python3", "--network")).Code);
+            var (code, _, stderr) = await CliAsync("mount", "--program", "py=/usr/bin/python3", "--network");
+            if (HostCommand.FindOnPath("pasta") == null)
+            {
+                // Without pasta there is no network of its own to give, so --network is refused, not quietly the host's.
+                Assert.Equal(1, code);
+                Assert.Contains("needs pasta", stderr);
+                Assert.Contains("--host-network", stderr);
+                return;
+            }
+
+            Assert.Equal(0, code);
             var script = "import socket\n" +
                 $"for a in ((socket.AF_UNIX, chr(0) + \"{name}\"), (socket.AF_INET, (\"127.0.0.1\", {port}))):\n" +
                 "  s = socket.socket(a[0])\n" +

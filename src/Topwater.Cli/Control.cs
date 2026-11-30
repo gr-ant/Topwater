@@ -6,7 +6,6 @@ using System.IO;
 using System.Linq;
 using System.Net.Http;
 using System.Net.Sockets;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -16,6 +15,8 @@ using ModelContextProtocol.Client;
 using Topwater.Mcp;
 
 namespace Topwater.Cli;
+
+#pragma warning disable TW005, TW006 // MCP tools mounted without approvals; labels on what is mounted (both experimental)
 
 /// <summary>
 /// A request from <c>topwater mount</c>, <c>unmount</c>, <c>mounts</c> or <c>changes</c> to a running session. Host paths in
@@ -35,8 +36,14 @@ internal sealed class ControlRequest
     public string? Mode { get; init; }
     /// <summary>Gets the label of what is mounted, or <see langword="null"/> for the kind's default.</summary>
     public string? Label { get; init; }
-    /// <summary>Gets a value indicating whether a sandboxed program may use the network.</summary>
+    /// <summary>Gets a value indicating whether a sandboxed program gets internet access in a network namespace of its own (pasta).</summary>
     public bool Network { get; init; }
+    /// <summary>Gets a value indicating whether a sandboxed program shares the host's network namespace: loopback services and abstract sockets included.</summary>
+    public bool HostNetwork { get; init; }
+    /// <summary>Gets a value indicating whether a program may take the place of a command the machine already has.</summary>
+    public bool Replace { get; init; }
+    /// <summary>Gets the environment variables the user passes to a program or MCP server, from their own terminal.</summary>
+    public Dictionary<string, string> Env { get; init; } = new(StringComparer.Ordinal);
     /// <summary>Gets a value indicating whether a program runs without bubblewrap.</summary>
     public bool Unsandboxed { get; init; }
     /// <summary>Gets a value indicating whether an MCP server's tools that may change things are mounted too.</summary>
@@ -104,7 +111,6 @@ internal static class ControlChannel
         var dir = RunDirectory();
         if (OperatingSystem.IsWindows())
         {
-            // shortcut: on Windows the folder relies on the profile's ACL (only its user); set an explicit ACL if that ever isn't enough.
             Directory.CreateDirectory(dir);
             return dir;
         }
@@ -115,18 +121,37 @@ internal static class ControlChannel
             File.SetUnixFileMode(dir, OwnerOnly);
         }
 
+        CheckPrivate(dir);
+        return dir;
+    }
+
+    /// <summary>
+    /// Checks that the sessions' directory is a real directory, owned by this user, that no other user can open. The
+    /// session checks it before it listens and <c>topwater mount</c> before it connects.
+    /// </summary>
+    /// <exception cref="CliException">It is a link, belongs to someone else, or others can open it.</exception>
+    public static void CheckPrivate(string dir)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;   // shortcut: Windows relies on %LOCALAPPDATA%'s ACL (its user alone); set an explicit ACL if that ever isn't enough.
+        }
+
         var info = new DirectoryInfo(dir);
         if (info.LinkTarget != null)
         {
-            throw new CliException($"--session: {dir} is a symbolic link; the sessions need a real directory that only you can open");
+            throw new CliException($"{dir} is a symbolic link; the sessions need a real directory that only you can open");
         }
 
         if ((info.UnixFileMode & Others) != 0)
         {
-            throw new CliException($"--session: other users can open {dir}; make it yours alone with: chmod 700 {dir}");
+            throw new CliException($"other users can open {dir}; make it yours alone with: chmod 700 {dir}");
         }
 
-        return dir;
+        if (HostPosix.Owner(dir) is { } owner && owner != HostPosix.EffectiveUserId)
+        {
+            throw new CliException($"{dir} belongs to another user (uid {owner}); the sessions need a directory of your own");
+        }
     }
 
     /// <summary>
@@ -142,6 +167,11 @@ internal static class ControlChannel
     public static string Find(string? name)
     {
         var dir = RunDirectory();
+        if (Directory.Exists(dir))
+        {
+            CheckPrivate(dir);
+        }
+
         if (name != null)
         {
             var path = Path.Combine(dir, CheckName(name) + ".sock");
@@ -173,11 +203,68 @@ internal static class ControlChannel
             throw new CliException($"session {Path.GetFileNameWithoutExtension(socketPath)} is not running ({e.Message})");
         }
 
+        if (!OperatingSystem.IsWindows() && HostPosix.PeerUid(socket) != HostPosix.EffectiveUserId)
+        {
+            throw new CliException($"{socketPath} is not served by your own user; nothing was sent");
+        }
+
         await using var stream = new NetworkStream(socket, ownsSocket: false);
-        await stream.WriteAsync(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(request) + "\n"), cancellationToken);
-        var line = await ReadLineAsync(stream, cancellationToken) ?? throw new CliException("the session closed the connection without an answer");
-        return JsonSerializer.Deserialize<ControlResponse>(line) ?? throw new CliException("the session's answer was empty");
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        wait.CancelAfter(ResponseTimeout);
+        try
+        {
+            await stream.WriteAsync(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(request) + "\n"), wait.Token);
+            var line = await ReadLineAsync(stream, wait.Token) ?? throw new CliException("the session closed the connection without an answer");
+            return JsonSerializer.Deserialize<ControlResponse>(line) ?? throw new CliException("the session's answer was empty");
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new CliException($"no answer from the session within {ResponseTimeout.TotalMinutes:0} minutes; it may still be carrying out the request (see topwater mounts)");
+        }
+        catch (Exception e) when (e is IOException or JsonException or InvalidDataException)
+        {
+            throw new CliException($"the session's answer could not be read: {e.Message}");
+        }
     }
+
+    /// <summary>
+    /// Gets or sets how long <c>topwater mount</c> waits for an answer: the agent's running command, then the mount itself.
+    /// </summary>
+    internal static TimeSpan ResponseTimeout { get; set; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// Shows text from the machine, a source or a server safely on the user's terminal: as it is when it has no control,
+    /// zero-width or bidirectional characters, else quoted the way bash's <c>$'...'</c> would write it.
+    /// </summary>
+    internal static string Escape(string text)
+    {
+        if (!text.Any(IsControl))
+        {
+            return text;
+        }
+
+        var sb = new StringBuilder("$'");
+        foreach (var c in text)
+        {
+            sb.Append(c switch
+            {
+                '\n' => "\\n",
+                '\r' => "\\r",
+                '\t' => "\\t",
+                '\x1b' => "\\e",
+                '\\' => "\\\\",
+                '\'' => "\\'",
+                _ when IsControl(c) => $"\\u{(int)c:x4}",
+                _ => c.ToString(),
+            });
+        }
+
+        return sb.Append('\'').ToString();
+    }
+
+    private static bool IsControl(char c) =>
+        char.IsControl(c) || c is '\u200b' or '\u200c' or '\u200d' or '\u200e' or '\u200f' or '\u2028' or '\u2029' or '\ufeff'
+            or (>= '\u202a' and <= '\u202e') or (>= '\u2066' and <= '\u2069');
 
     /// <summary>
     /// Reads one line of at most <see cref="MaxMessageBytes"/>, or <see langword="null"/> when the stream ends first.
@@ -215,15 +302,26 @@ internal static class ControlChannel
           topwater mount [--session NAME] HOST:PATH [--copy|--read-only|--staged|--live] [--label LABEL]
           topwater mount [--session NAME] --url URL PATH [--label LABEL]      download a copy to PATH
           topwater mount [--session NAME] --url URL --live                    let curl and wget GET from that site
-          topwater mount [--session NAME] --program NAME[=PROGRAM] [--network] [--unsandboxed]
-          topwater mount [--session NAME] --mcp NAME [--network] [--unsandboxed] [--trust-tools] -- COMMAND [ARGS...]
+          topwater mount [--session NAME] --program NAME[=PROGRAM] [SANDBOX] [--env VAR]... [--replace]
+          topwater mount [--session NAME] --mcp NAME [SANDBOX] [--env VAR]... [--trust-tools] -- COMMAND [ARGS...]
           topwater unmount [--session NAME] PATH|NAME|SITE
           topwater mounts [--session NAME]
           topwater changes [--session NAME] PATH [--apply|--discard]
 
         A folder is mounted read-only by default; --copy copies it in, --staged keeps the agent's changes for you to apply
-        with `topwater changes`, and --live writes them to your folder. Programs and MCP servers run under bubblewrap
-        unless you pass --unsandboxed. LABEL is public, private, untrusted or untrusted-private.
+        with `topwater changes`, and --live writes them to your folder. LABEL is public, private, untrusted or
+        untrusted-private.
+
+        Programs and MCP servers run under bubblewrap with no network. SANDBOX changes that:
+          --network        internet access in a network namespace of their own (needs pasta, from the passt package);
+                           your loopback services and desktop session (X11, Wayland, D-Bus) stay out of reach
+          --host-network   YOUR network namespace: every service on localhost and abstract sockets such as the X11
+                           display, so the program can talk to your desktop session. Only for programs you trust
+          --unsandboxed    no sandbox: the program runs with all your permissions
+        A program or server gets a minimal environment; --env VAR passes VAR's value from this terminal.
+        --trust-tools mounts an MCP server's tools that aren't marked read-only; no one approves their calls.
+
+        Experimental.
 
         """;
 
@@ -233,7 +331,8 @@ internal static class ControlChannel
     public static async Task<int> MountCommandAsync(string[] args, Io io, CancellationToken ct)
     {
         string? session = null, label = null, mode = null, kind = null, name = null, url = null;
-        bool network = false, unsandboxed = false, trust = false;
+        bool network = false, hostNetwork = false, unsandboxed = false, trust = false, replace = false;
+        var env = new Dictionary<string, string>(StringComparer.Ordinal);
         var words = new List<string>();
         var command = new List<string>();
         for (int i = 0; i < args.Length; i++)
@@ -250,6 +349,14 @@ internal static class ControlChannel
                 case "--program": kind = "program"; name = Value(); break;
                 case "--mcp": kind = "mcp"; name = Value(); break;
                 case "--network": network = true; break;
+                case "--host-network": hostNetwork = true; break;
+                case "--replace": replace = true; break;
+                case "--env":
+                {
+                    var variable = Value();
+                    env[variable] = Environment.GetEnvironmentVariable(variable) ?? throw new CliException($"mount: --env {variable}: not set in this terminal");
+                    break;
+                }
                 case "--unsandboxed": unsandboxed = true; break;
                 case "--trust-tools": trust = true; break;
                 case "--": command.AddRange(args[(i + 1)..]); i = args.Length; break;
@@ -262,6 +369,16 @@ internal static class ControlChannel
                     words.Add(a);
                     break;
             }
+        }
+
+        if ((network || hostNetwork || unsandboxed || env.Count > 0) && kind is not ("program" or "mcp") || replace && kind != "program")
+        {
+            throw new CliException("mount: --network, --host-network, --unsandboxed and --env go with --program or --mcp, and --replace with --program");
+        }
+
+        if (new[] { network, hostNetwork, unsandboxed }.Count(b => b) > 1)
+        {
+            throw new CliException("mount: give at most one of --network, --host-network and --unsandboxed");
         }
 
         ControlRequest request;
@@ -289,22 +406,22 @@ internal static class ControlChannel
             {
                 if (words.Count > 0 || mode != null || label != null)
                 {
-                    throw new CliException("mount: expected --program NAME[=PROGRAM] [--network] [--unsandboxed]");
+                    throw new CliException("mount: expected --program NAME[=PROGRAM] (see topwater mount --help)");
                 }
 
                 var eq = name!.IndexOf('=');
                 var (program, host) = eq < 0 ? (name, name) : (name[..eq], name[(eq + 1)..]);
-                request = new() { Op = "mount", Kind = "program", Path = program, Host = HostProgram(host), Network = network, Unsandboxed = unsandboxed };
+                request = new() { Op = "mount", Kind = "program", Path = program, Host = HostProgram(host), Network = network, HostNetwork = hostNetwork, Unsandboxed = unsandboxed, Env = env, Replace = replace };
                 break;
             }
             default:
                 if (words.Count > 0 || mode != null || label != null || command.Count == 0)
                 {
-                    throw new CliException("mount: expected --mcp NAME [--network] [--unsandboxed] [--trust-tools] -- COMMAND [ARGS...]");
+                    throw new CliException("mount: expected --mcp NAME [options] -- COMMAND [ARGS...] (see topwater mount --help)");
                 }
 
                 command[0] = HostProgram(command[0]);
-                request = new() { Op = "mount", Kind = "mcp", Path = name, Args = command, Network = network, Unsandboxed = unsandboxed, TrustTools = trust };
+                request = new() { Op = "mount", Kind = "mcp", Path = name, Args = command, Network = network, HostNetwork = hostNetwork, Unsandboxed = unsandboxed, Env = env, TrustTools = trust };
                 break;
         }
 
@@ -361,8 +478,10 @@ internal static class ControlChannel
     private static async Task<int> SendAndPrintAsync(string? session, ControlRequest request, Io io, CancellationToken ct)
     {
         var response = await SendAsync(Find(session), request, ct);
-        (response.Ok ? io.Out : io.Err).Write(response.Ok ? response.Text : $"topwater {(request.Op == "list" ? "mounts" : request.Op)}: {response.Text}");
-        if (!response.Text.EndsWith('\n'))
+        // The session escapes what it shows; this catches anything it missed, keeping only line breaks and tabs.
+        var text = string.Concat(response.Text.Select(c => c is '\n' or '\t' || !IsControl(c) ? c.ToString() : Escape(c.ToString())));
+        (response.Ok ? io.Out : io.Err).Write(response.Ok ? text : $"topwater {(request.Op == "list" ? "mounts" : request.Op)}: {text}");
+        if (!text.EndsWith('\n'))
         {
             (response.Ok ? io.Out : io.Err).WriteLine();
         }
@@ -388,7 +507,7 @@ internal sealed class ControlServer : IAsyncDisposable
     private readonly CancellationTokenSource _stop = new();
     private readonly Task _loop;
     private readonly Dictionary<string, Added> _added = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, (bool Http, DataLabel Label)> _web = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, DataLabel> _web = new(StringComparer.Ordinal);
 
     /// <summary>
     /// The time a client has to send its request.
@@ -470,24 +589,38 @@ internal sealed class ControlServer : IAsyncDisposable
     /// </summary>
     public async ValueTask DisposeAsync()
     {
+        if (this._stop.IsCancellationRequested)
+        {
+            return;
+        }
+
         this._stop.Cancel();
         this._listener.Dispose();
         try
         {
             await this._loop;
         }
-        catch (OperationCanceledException)
+        catch (Exception e) when (e is not OutOfMemoryException)
         {
+            this._log.WriteLine($"topwater: control channel: {e.Message}");
         }
 
-        File.Delete(this._path);
-        foreach (var added in this._added.Values.Where(a => a.Kind is "program" or "mcp"))
+        try
+        {
+            File.Delete(this._path);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            this._log.WriteLine($"topwater: {e.Message}");
+        }
+
+        foreach (var added in this._added.Values.Where(a => a.Kind is "program" or "mcp").ToList())
         {
             try
             {
                 await added.Remove();
             }
-            catch (Exception e) when (e is IOException or InvalidOperationException or UnauthorizedAccessException)
+            catch (Exception e) when (e is not OutOfMemoryException)
             {
                 this._log.WriteLine($"topwater: {e.Message}");
             }
@@ -512,8 +645,9 @@ internal sealed class ControlServer : IAsyncDisposable
             {
                 await this.HandleAsync(client);
             }
-            catch (Exception e) when (e is IOException or SocketException or JsonException or InvalidDataException or OperationCanceledException or ObjectDisposedException)
+            catch (Exception e) when (e is not OutOfMemoryException)
             {
+                // One request's failure (a client that went away, a stream that broke) never stops the channel.
                 this._log.WriteLine($"topwater: control request failed: {e.Message}");
             }
             finally
@@ -527,53 +661,47 @@ internal sealed class ControlServer : IAsyncDisposable
     {
         await using var stream = new NetworkStream(client, ownsSocket: false);
         ControlResponse response;
-        if (OperatingSystem.IsLinux() && PeerUid(client) is { } uid && uid != GetEffectiveUserId())
+        // Fails closed: a peer whose user id can't be read is refused like another user's (Windows relies on the folder's ACL).
+        if (!OperatingSystem.IsWindows() && HostPosix.PeerUid(client) != HostPosix.EffectiveUserId)
         {
             response = new(false, "this session belongs to another user");
         }
         else
         {
-            using var read = CancellationTokenSource.CreateLinkedTokenSource(this._stop.Token);
-            read.CancelAfter(ReadTimeout);
-            var line = await ControlChannel.ReadLineAsync(stream, read.Token);
-            var request = line == null ? null : JsonSerializer.Deserialize<ControlRequest>(line);
-            if (request == null)
+            ControlRequest? request;
+            using (var read = CancellationTokenSource.CreateLinkedTokenSource(this._stop.Token))
             {
-                return;
+                read.CancelAfter(ReadTimeout);
+                var line = await ControlChannel.ReadLineAsync(stream, read.Token);
+                if (line == null)
+                {
+                    return;
+                }
+
+                try
+                {
+                    request = JsonSerializer.Deserialize<ControlRequest>(line);
+                }
+                catch (JsonException)
+                {
+                    request = null;
+                }
             }
 
             try
             {
-                response = new(true, await this.RunAsync(request, this._stop.Token));
+                response = request == null ? new(false, "the request could not be read") : new(true, await this.RunAsync(request, this._stop.Token));
             }
-            catch (Exception e) when (e is CliException or ShellException or IOException or InvalidOperationException or ArgumentException
-                or UnauthorizedAccessException or HttpRequestException or MountSourceException or TaskCanceledException)
+            catch (Exception e) when (e is not OutOfMemoryException && !this._stop.IsCancellationRequested)
             {
-                response = new(false, e is TaskCanceledException && !this._stop.IsCancellationRequested ? "timed out" : e.Message);
+                // Anything a mount throws (an MCP server's protocol error, a JSON error, a timeout) is the answer to this
+                // request, never the end of the channel.
+                response = new(false, ControlChannel.Escape(e is OperationCanceledException ? "timed out" : e.Message));
             }
         }
 
         await stream.WriteAsync(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(response) + "\n"), this._stop.Token);
     }
-
-    /// <summary>
-    /// Gets the user id of the process on the other end (Linux, <c>SO_PEERCRED</c>), or <see langword="null"/>.
-    /// </summary>
-    private static uint? PeerUid(Socket socket)
-    {
-        var credentials = new byte[12];   // struct ucred: pid, uid, gid
-        try
-        {
-            return socket.GetRawSocketOption(1, 17, credentials) == 12 ? BitConverter.ToUInt32(credentials, 4) : null;   // SOL_SOCKET, SO_PEERCRED
-        }
-        catch (SocketException)
-        {
-            return null;
-        }
-    }
-
-    [DllImport("libc", EntryPoint = "geteuid")]
-    private static extern uint GetEffectiveUserId();
 
     // ---------- requests ----------
 
@@ -614,13 +742,15 @@ internal sealed class ControlServer : IAsyncDisposable
         foreach (var (key, added) in this._added)
         {
             int pending = added.Kind == "folder" ? this._machine.Shell.PendingChanges(key).Count : 0;
-            sb.Append(CultureInvariant($"{key}\t{added.What}{(pending > 0 ? $" ({pending} pending changes)" : "")}\n"));
+            sb.Append(CultureInvariant($"{E(key)}\t{E(added.What)}{(pending > 0 ? $" ({pending} pending changes)" : "")}\n"));
         }
 
         return sb.ToString();
     }
 
     private static string CultureInvariant(FormattableString s) => FormattableString.Invariant(s);
+
+    private static string E(string text) => ControlChannel.Escape(text);
 
     private Task<string> MountAsync(ControlRequest r, CancellationToken ct) => r.Kind switch
     {
@@ -640,10 +770,11 @@ internal sealed class ControlServer : IAsyncDisposable
         bool folder = Directory.Exists(host);
         if (r.Mode == "copy")
         {
-            Machine.Import(shell, host, path, label, "mount");
+            var skipped = new List<string>();
+            Machine.Import(shell, host, path, label, "mount", skipped.Add);
             this._added[path] = new("copy", $"a copy of {host}", () => this.Delete(path));
-            this._machine.Note($"[the user copied a {(folder ? "folder" : "file")} from their computer to {path}; it is yours to change]");
-            return $"copied {host} to {path}\n";
+            this._machine.Note($"[the user copied a {(folder ? "folder" : "file")} from their computer to {E(path)}; it is yours to change]");
+            return $"copied {E(host)} to {E(path)}\n" + string.Concat(skipped.Select(w => E(w) + "\n"));
         }
 
         var mode = r.Mode switch
@@ -670,11 +801,11 @@ internal sealed class ControlServer : IAsyncDisposable
         this._added[path] = new("folder", $"{host}, {modeName}", () => Task.FromResult(this.Unmount(path)));
         this._machine.Note(mode switch
         {
-            MountMode.ReadOnly => $"[the user mounted a folder from their computer at {path}, read-only]",
-            MountMode.Staged => $"[the user mounted a folder from their computer at {path}; your changes there wait for the user to review them]",
-            _ => $"[the user mounted a folder from their computer at {path}; your changes there are written to the user's computer]",
+            MountMode.ReadOnly => $"[the user mounted a folder from their computer at {E(path)}, read-only]",
+            MountMode.Staged => $"[the user mounted a folder from their computer at {E(path)}; your changes there wait for the user to review them]",
+            _ => $"[the user mounted a folder from their computer at {E(path)}; your changes there are written to the user's computer]",
         });
-        return $"mounted {host} at {path} ({modeName})\n";
+        return $"mounted {E(host)} at {E(path)} ({modeName})\n";
     }
 
     private string Unmount(string path)
@@ -682,11 +813,11 @@ internal sealed class ControlServer : IAsyncDisposable
         var shell = this._machine.Shell;
         if (shell.PendingChanges(path).Count is var n and > 0)
         {
-            throw new CliException($"{path} has {n} pending changes; apply or discard them first: topwater changes {path} --apply (or --discard)");
+            throw new CliException($"{E(path)} has {n} pending changes; apply or discard them first: topwater changes {E(path)} --apply (or --discard)");
         }
 
         shell.Unmount(path);
-        return $"[the user unmounted {path}]";
+        return $"[the user unmounted {E(path)}]";
     }
 
     private Task<string> Delete(string path)
@@ -697,7 +828,7 @@ internal sealed class ControlServer : IAsyncDisposable
             fs.Delete(path, recursive: true);
         }
 
-        return Task.FromResult($"[the user removed {path}]");
+        return Task.FromResult($"[the user removed {E(path)}]");
     }
 
     private async Task<string> MountUrlAsync(ControlRequest r, CancellationToken ct)
@@ -710,17 +841,23 @@ internal sealed class ControlServer : IAsyncDisposable
 
         if (r.Mode == "live")
         {
+            if (uri.Scheme != "https")
+            {
+                // The web policy's AllowHttp would cover every site, so plain http is not offered for one.
+                throw new CliException($"{uri}: only https sites can be live; download an http page with --url URL PATH");
+            }
+
             var site = uri.IsDefaultPort ? uri.IdnHost.ToLowerInvariant() : $"{uri.IdnHost.ToLowerInvariant()}:{uri.Port}";
             this.Free(site);
-            this._web[site] = (uri.Scheme == "http", Label(r.Label, DataLabel.Untrusted));
+            this._web[site] = Label(r.Label, DataLabel.Untrusted);
             this.ApplyWeb();
             this._added[site] = new("web", "curl and wget may GET from this site", () =>
             {
                 this._web.Remove(site);
                 this.ApplyWeb();
-                return Task.FromResult($"[the user took away curl and wget access to {site}]");
+                return Task.FromResult($"[the user took away curl and wget access to {E(site)}]");
             });
-            this._machine.Note($"[the user let curl and wget reach {site} (GET only)]");
+            this._machine.Note($"[the user let curl and wget reach {E(site)} (GET only)]");
             return $"curl and wget in the machine may now GET from {site}\n";
         }
 
@@ -728,19 +865,28 @@ internal sealed class ControlServer : IAsyncDisposable
         var path = this.Target(r.Path ?? "");
         if ((r.Path ?? "").EndsWith('/') || fs.IsDirectory(path))
         {
+            // The name comes from the URL, which a page or a message may have chosen: a name with a control character (a
+            // line break that would forge a note to the agent) or a path separator is not used.
             var name = Uri.UnescapeDataString(uri.Segments[^1]).Trim('/');
-            path = VirtualFileSystem.Normalize(path, name is "" or "." or ".." || name.Contains('/') || name.Contains('\0') || name.Length > 255 ? "download" : name);
+            bool plain = name is not ("" or "." or "..") && !name.Contains('/') && name.Length <= 255 && ControlChannel.Escape(name) == name;
+            path = VirtualFileSystem.Normalize(path, plain ? name : "download");
             path = this.Target(path);
         }
 
         this.Free(path);
         long free = fs.Capacity - fs.UsedBytes;
         // shortcut: the download holds the agent's next call for up to a minute; download before taking the lock if that hurts.
-        using var http = new HttpClient(new SocketsHttpHandler { MaxAutomaticRedirections = 10 }) { Timeout = TimeSpan.FromSeconds(60) };
+        using var http = new HttpClient(new SocketsHttpHandler
+        {
+            MaxAutomaticRedirections = 10,
+            UseProxy = false,
+            ConnectCallback = (context, token) => ConnectCheckedAsync(context, uri.IdnHost, token),
+        })
+        { Timeout = TimeSpan.FromSeconds(60) };
         using var response = await http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, ct);
         if (!response.IsSuccessStatusCode)
         {
-            throw new CliException($"{uri}: HTTP {(int)response.StatusCode} {response.ReasonPhrase}");
+            throw new CliException($"{uri}: HTTP {(int)response.StatusCode} {E(response.ReasonPhrase ?? "")}");
         }
 
         var data = new MemoryStream();
@@ -768,8 +914,33 @@ internal sealed class ControlServer : IAsyncDisposable
         fs.SetOwner(path, shell.Options.User);
         fs.SetLabel(path, Label(r.Label, DataLabel.Untrusted));
         this._added[path] = new("copy", $"a download of {uri}", () => this.Delete(path));
-        this._machine.Note($"[the user downloaded {uri} to {path}; it is yours to change]");
-        return $"downloaded {data.Length} bytes to {path}\n";
+        this._machine.Note($"[the user downloaded {E(uri.AbsoluteUri)} to {E(path)}; it is yours to change]");
+        return $"downloaded {data.Length} bytes to {E(path)}\n";
+    }
+
+    /// <summary>
+    /// Connects a download, refusing a loopback, private or link-local address (169.254.169.254 among them) for any host but
+    /// the one the user typed, so a redirect can't send the request into the user's network. The address checked is the one
+    /// connected to.
+    /// </summary>
+    private static async ValueTask<Stream> ConnectCheckedAsync(SocketsHttpConnectionContext context, string userHost, CancellationToken ct)
+    {
+        var host = context.DnsEndPoint.Host;
+        var addresses = await System.Net.Dns.GetHostAddressesAsync(host, ct);
+        bool typed = string.Equals(host, userHost, StringComparison.OrdinalIgnoreCase);
+        var address = addresses.FirstOrDefault(a => typed || !WebAddresses.IsBlocked((a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : a).GetAddressBytes()))
+            ?? throw new HttpRequestException($"{host}: a redirect to a private or local address is refused");
+        var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+        try
+        {
+            await socket.ConnectAsync(address, context.DnsEndPoint.Port, ct);
+            return new NetworkStream(socket, ownsSocket: true);
+        }
+        catch
+        {
+            socket.Dispose();
+            throw;
+        }
     }
 
     private void ApplyWeb()
@@ -777,8 +948,7 @@ internal sealed class ControlServer : IAsyncDisposable
         this._machine.Shell.AllowWeb(this._web.Count == 0 ? WebSession.NoNetwork : new WebPolicy
         {
             Domains = [.. this._web.Keys],
-            AllowHttp = this._web.Values.Any(w => w.Http),
-            Label = this._web.Values.Aggregate(DataLabel.Untrusted, (l, w) => l.Join(w.Label)),
+            Label = this._web.Values.Aggregate(DataLabel.Untrusted, (l, w) => l.Join(w)),   // A site is never less than untrusted.
         });
     }
 
@@ -795,36 +965,87 @@ internal sealed class ControlServer : IAsyncDisposable
         return name;
     }
 
-    private static Func<IReadOnlyList<string>, string, IReadOnlyList<string>> Sandbox(bool network)
+    /// <summary>
+    /// Builds the launcher for a program or MCP server: bubblewrap with no network; with <c>--network</c>, bubblewrap in a
+    /// network namespace of its own that pasta connects to the internet; with <c>--host-network</c>, bubblewrap sharing the
+    /// host's network namespace. <paramref name="env"/>, when given, replaces the whole environment.
+    /// </summary>
+    private static Func<IReadOnlyList<string>, string, IReadOnlyList<string>> Sandbox(ControlRequest r, IReadOnlyDictionary<string, string>? env)
     {
+        Func<IReadOnlyList<string>, string, IReadOnlyList<string>> bwrap;
         try
         {
-            return HostSandbox.Bubblewrap(network);
+            bwrap = HostSandbox.Bubblewrap(network: r.Network || r.HostNetwork);
         }
         catch (Exception e) when (e is FileNotFoundException or InvalidOperationException)
         {
-            throw new CliException($"{e.Message}. Programs run under bubblewrap; to run one with your own permissions instead, pass --unsandboxed");
+            throw new CliException($"{e.Message}. Programs run under bubblewrap; to run one with all your permissions instead, pass --unsandboxed");
         }
+
+        string? pasta = null;
+        if (r.Network)
+        {
+            pasta = HostCommand.FindOnPath("pasta") ?? throw new CliException(
+                "--network needs pasta (the passt package), which gives the program a network of its own that reaches the internet " +
+                "but not your localhost services or desktop session; install it, or see --host-network in topwater mount --help");
+        }
+
+        return (argv, root) =>
+        {
+            var line = bwrap(argv, root).ToList();
+            if (env != null)
+            {
+                var options = new List<string> { "--clearenv" };
+                foreach (var (k, v) in env)
+                {
+                    options.AddRange(["--setenv", k, v]);
+                }
+
+                line.InsertRange(1, options);
+            }
+
+            // pasta makes the network namespace (with its own loopback and abstract sockets) and bubblewrap shares it.
+            // Nothing is forwarded in or out, and the host's loopback is not mapped to the gateway; DNS goes through pasta.
+            return pasta == null ? line
+                : [pasta, "--config-net", "--quiet", "--no-map-gw", "-t", "none", "-u", "none", "-T", "none", "-U", "none", "--", .. line];
+        };
     }
+
+    private static string How(ControlRequest r) =>
+        r.Unsandboxed ? "unsandboxed, with all your permissions"
+            : r.HostNetwork ? "in bubblewrap, on YOUR network: localhost services and the desktop session"
+            : r.Network ? "in bubblewrap, internet only"
+            : "in bubblewrap, no network";
 
     private string MountProgram(ControlRequest r)
     {
         var name = this.ProgramName(r.Path);
+        if (this._machine.Shell.Commands.ContainsKey(name) && !r.Replace)
+        {
+            throw new CliException($"{name}: the machine already has a command of that name; --replace puts the program in its place until you unmount it");
+        }
+
         HostCommand command;
         try
         {
-            command = this._machine.Shell.RegisterHostCommand(name, r.Host, new HostCommandOptions
+            var options = new HostCommandOptions
             {
-                Launcher = r.Unsandboxed ? null : Sandbox(r.Network),
+                Launcher = r.Unsandboxed ? null : Sandbox(r, null),   // HostCommand sets the environment itself.
                 Description = $"{name}: a program on the user's computer",
-            });
+            };
+            foreach (var (k, v) in r.Env)
+            {
+                options.Environment[k] = v;
+            }
+
+            command = this._machine.Shell.RegisterHostCommand(name, r.Host, options);
         }
         catch (FileNotFoundException e)
         {
             throw new CliException(e.Message);
         }
 
-        var how = r.Unsandboxed ? "unsandboxed, with your permissions" : r.Network ? "in bubblewrap, with network" : "in bubblewrap, no network";
+        var how = How(r);
         this._added[name] = new("program", $"{r.Host} ({how})", () =>
         {
             command.Dispose();
@@ -852,9 +1073,21 @@ internal sealed class ControlServer : IAsyncDisposable
         IReadOnlyList<string> argv = r.Args;
         if (!r.Unsandboxed)
         {
-            var launch = Sandbox(r.Network);
             root = Directory.CreateTempSubdirectory("topwater-mcp-").FullName;   // The server's only writable folder.
-            argv = launch(r.Args, root);
+            var env = new Dictionary<string, string>(r.Env, StringComparer.Ordinal)
+            {
+                ["PATH"] = "/usr/local/bin:/usr/bin:/bin",
+                ["HOME"] = root,
+                ["TMPDIR"] = "/tmp",
+                ["LANG"] = "C.UTF-8",
+            };
+            argv = Sandbox(r, env)(r.Args, root);
+        }
+        else if (!OperatingSystem.IsWindows())
+        {
+            // Not the session's whole environment (API keys, tokens): PATH and HOME to find its runtime, and what --env named.
+            argv = ["/usr/bin/env", "-i", .. new[] { "PATH", "HOME", "LANG" }.Select(k => $"{k}={Environment.GetEnvironmentVariable(k)}"),
+                .. r.Env.Select(e => $"{e.Key}={e.Value}"), .. r.Args];
         }
 
         McpClient? client = null;
@@ -865,19 +1098,20 @@ internal sealed class ControlServer : IAsyncDisposable
             start.CancelAfter(TimeSpan.FromSeconds(60));
             client = await McpClient.CreateAsync(transport, cancellationToken: start.Token);
             var tools = await client.ListToolsAsync(cancellationToken: start.Token);
-            // MCP: readOnlyHint defaults to false and destructiveHint to true, so an unannotated tool may change things.
-            var safe = tools.Where(t => t.ProtocolTool.Annotations?.ReadOnlyHint == true || t.ProtocolTool.Annotations?.DestructiveHint == false).Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
+            // Only a tool the server marks read-only changes nothing. destructiveHint: false still allows additive changes
+            // (send an email, open an issue), and with no one to approve each call those need --trust-tools.
+            var safe = tools.Where(t => t.ProtocolTool.Annotations?.ReadOnlyHint == true).Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
             var included = r.TrustTools ? tools.Select(t => t.Name).ToHashSet(StringComparer.Ordinal) : safe;
             var left = tools.Select(t => t.Name).Where(t => !included.Contains(t)).ToList();
             if (included.Count == 0)
             {
-                throw new CliException($"every tool of {name} may change things ({string.Join(", ", left.Take(20))}); with no one to approve each call, pass --trust-tools to mount them anyway");
+                throw new CliException($"no tool of {name} is marked read-only ({string.Join(", ", left.Take(20).Select(E))}); with no one to approve each call, pass --trust-tools to mount them anyway");
             }
 
             // The tools that need approval were left out above, or the user trusted them all with --trust-tools.
             await shell.MountMcpAsync(name, client, new McpMountOptions { Include = included.Contains, RequiresApproval = _ => false }, ct);
             var (mounted, folder) = (client, root);
-            this._added[name] = new("mcp", $"MCP server {string.Join(' ', r.Args)} ({included.Count} tools, {(r.Unsandboxed ? "unsandboxed" : "in bubblewrap")})", async () =>
+            this._added[name] = new("mcp", $"MCP server {string.Join(' ', r.Args)} ({included.Count} tools, {How(r)})", async () =>
             {
                 shell.Unregister(name);
                 await mounted.DisposeAsync();
@@ -891,7 +1125,7 @@ internal sealed class ControlServer : IAsyncDisposable
             client = null;
             root = null;
             this._machine.Note($"[the user added the program `{name}` (tools of an MCP server); run `{name}` to list them]");
-            return $"mounted {name}: {included.Count} tools" + (left.Count > 0 ? $"; left out {left.Count} that may change things ({string.Join(", ", left.Take(20))}); --trust-tools mounts them" : "") + "\n";
+            return $"mounted {name}: {included.Count} tools" + (left.Count > 0 ? $"; left out {left.Count} not marked read-only ({string.Join(", ", left.Take(20).Select(E))}); --trust-tools mounts them" : "") + "\n";
         }
         finally
         {
@@ -914,13 +1148,13 @@ internal sealed class ControlServer : IAsyncDisposable
             : what;
         if (!this._added.TryGetValue(key, out var added))
         {
-            throw new CliException($"{what}: not something added in this session (see topwater mounts)");
+            throw new CliException($"{E(what)}: not something added in this session (see topwater mounts)");
         }
 
         var note = await added.Remove();
         this._added.Remove(key);
         this._machine.Note(note);
-        return $"removed {key}\n";
+        return $"removed {E(key)}\n";
     }
 
     private async Task<string> ChangesAsync(ControlRequest r, CancellationToken ct)
@@ -929,26 +1163,27 @@ internal sealed class ControlServer : IAsyncDisposable
         var path = VirtualFileSystem.Normalize("/", r.Path ?? "");
         if (!shell.Mounts.Any(m => m.Path == path))
         {
-            throw new CliException($"{path}: not a mount");
+            throw new CliException($"{E(path)}: not a mount");
         }
 
         var pending = shell.PendingChanges(path);
         switch (r.Mode)
         {
             case null:
-                return pending.Count == 0 ? $"{path}: no pending changes\n"
-                    : string.Concat(pending.Select(c => $"{c.KindName} {VirtualFileSystem.Normalize(path, "." + c.Path)}{(c.To is { } to ? " -> " + VirtualFileSystem.Normalize(path, "." + to) : "")}\n"));
+                // The names are the agent's: escaped, so one can't move the cursor, clear the screen or fake a line.
+                return pending.Count == 0 ? $"{E(path)}: no pending changes\n"
+                    : string.Concat(pending.Select(c => $"{c.KindName} {E(VirtualFileSystem.Normalize(path, "." + c.Path))}{(c.To is { } to ? " -> " + E(VirtualFileSystem.Normalize(path, "." + to)) : "")}\n"));
             case "apply":
             {
                 var result = await shell.ApplyChangesAsync(path, null, ct);
-                this._machine.Note($"[the user applied {result.Applied.Count} of your changes in {path} to their computer]");
+                this._machine.Note($"[the user applied {result.Applied.Count} of your changes in {E(path)} to their computer]");
                 return result.Failed is { } failed
-                    ? $"applied {result.Applied.Count}; stopped at {failed.KindName} {failed.Path}: {(result.Conflict ? "changed on your side meanwhile" : result.Error)}\n"
+                    ? $"applied {result.Applied.Count}; stopped at {failed.KindName} {E(failed.Path)}: {(result.Conflict ? "changed on your side meanwhile" : E(result.Error ?? ""))}\n"
                     : $"applied {result.Applied.Count} changes\n";
             }
             default:
                 shell.DiscardChanges(path);
-                this._machine.Note($"[the user discarded your changes in {path}; its files are theirs again]");
+                this._machine.Note($"[the user discarded your changes in {E(path)}; its files are theirs again]");
                 return $"discarded {pending.Count} changes\n";
         }
     }
@@ -964,6 +1199,11 @@ internal sealed class ControlServer : IAsyncDisposable
     private string Target(string path)
     {
         var fs = this._machine.Shell.Fs;
+        if (path.Any(c => ControlChannel.Escape(c.ToString()) != c.ToString()))
+        {
+            throw new CliException($"{E(path)}: a machine path can't hold control characters");
+        }
+
         if (!path.StartsWith('/'))
         {
             throw new CliException($"{path}: give the machine path in full, such as /home/{this._machine.Shell.Options.User}/{path}");
@@ -972,7 +1212,7 @@ internal sealed class ControlServer : IAsyncDisposable
         var full = VirtualFileSystem.Normalize("/", path);
         if (full == "/" || s_systemFolders.Any(d => full == d || full.StartsWith(d + "/", StringComparison.Ordinal)))
         {
-            throw new CliException($"{full}: the machine's system folders can't be mounted over or copied into");
+            throw new CliException($"{E(full)}: the machine's system folders can't be mounted over or copied into");
         }
 
         var at = "";
@@ -981,7 +1221,7 @@ internal sealed class ControlServer : IAsyncDisposable
             at += "/" + part;
             if (fs.IsSymlink(at))
             {
-                throw new CliException($"{full}: {at} is a symbolic link in the machine; pick a path without one");
+                throw new CliException($"{E(full)}: {E(at)} is a symbolic link in the machine; pick a path without one");
             }
 
             if (!fs.Exists(at))

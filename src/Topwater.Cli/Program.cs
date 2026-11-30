@@ -200,7 +200,7 @@ internal static class Cli
         if (!io.Terminal)
         {
             var script = await io.In.ReadToEndAsync(ct);
-            return await RunAndPrintAsync(machine, script, io, ct);
+            return await RunAndPrintAsync(machine, script, io, ct, control);
         }
 
         io.Err.WriteLine($"Topwater {McpServerCommand.Version}: a simulated machine; nothing you type reaches this computer. `help` lists the programs, `exit` or Ctrl+D quits." +
@@ -238,6 +238,11 @@ internal static class Cli
 
             await machine.SaveGatedAsync(ct);
         }
+        if (control != null)
+        {
+            await control.DisposeAsync();   // No mount may change the machine after its last save.
+        }
+
         if (!machine.Close() && exitCode == 0)
         {
             exitCode = 1; // A save or an export failed.
@@ -246,9 +251,14 @@ internal static class Cli
         return exitCode;
     }
 
-    private static async Task<int> RunAndPrintAsync(Machine machine, string command, Io io, CancellationToken ct)
+    private static async Task<int> RunAndPrintAsync(Machine machine, string command, Io io, CancellationToken ct, ControlServer? control = null)
     {
         var result = await machine.Shell.RunAsync(command, ct);
+        if (control != null)
+        {
+            await control.DisposeAsync();
+        }
+
         io.Out.Write(result.Stdout);
         io.Err.Write(result.Stderr);
         if (result.Trailer != null)
@@ -304,7 +314,15 @@ internal static class Cli
             await server.RunAsync(stop.Token);
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
-        finally { ok = machine.Close(); }
+        finally
+        {
+            if (control != null)
+            {
+                await control.DisposeAsync();   // No mount may change the machine after its last save.
+            }
+
+            ok = machine.Close();
+        }
         return ok ? 0 : 1;   // 1 means a state file or an export could not be written.
     }
 

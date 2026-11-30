@@ -7,8 +7,6 @@
     <Nullable>enable</Nullable>
     <!-- a global tool built for net10.0 also runs on newer runtimes -->
     <RollForward>Major</RollForward>
-    <!-- topwater mount labels what it adds (labels, TW006) and mounts MCP tools without approvals (TW005) -->
-    <NoWarn>$(NoWarn);TW005;TW006</NoWarn>
 
     <PackAsTool>true</PackAsTool>
     <!-- the tool moved to .NET 10 only; a tool has no API for others to build on -->

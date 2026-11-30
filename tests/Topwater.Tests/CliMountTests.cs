@@ -381,7 +381,7 @@ public sealed class CliMountTests : IAsyncLifetime
         var cli = typeof(Machine).Assembly.Location;
         var request = new ControlRequest { Op = "mount", Kind = "mcp", Path = "inner", Args = [dotnet, cli, "mcp"], Unsandboxed = true };
         var refused = await Assert.ThrowsAsync<CliException>(() => server.RunAsync(request, CancellationToken.None));
-        Assert.Contains("every tool of inner may change things (bash)", refused.Message);
+        Assert.Contains("no tool of inner is marked read-only (bash)", refused.Message);
         Assert.False(machine.Shell.Commands.ContainsKey("inner"));
 
         var text = await server.RunAsync(new ControlRequest { Op = "mount", Kind = "mcp", Path = "inner", Args = [dotnet, cli, "mcp"], Unsandboxed = true, TrustTools = true }, CancellationToken.None);
@@ -458,5 +458,57 @@ public sealed class CliMountTests : IAsyncLifetime
         Assert.Equal("# A\n", McpServerTests.Text(await McpServerTests.RunAsync(client, "cat /mnt/docs/a.md")));
         Assert.Contains(audit, line => line.Contains("\"host_mount\"") && line.Contains("mount docs /mnt/docs"));
         Assert.Equal(["bash"], (await client.ListToolsAsync()).Select(t => t.Name));   // The model has no way to ask for one.
+    }
+
+    [Fact]
+    public async Task ReviewFollowUpsAsync()
+    {
+        var (machine, _) = this.Start();
+
+        // A program never takes a command's place unless the user says so.
+        var (code, _, stderr) = await CliAsync("mount", "--program", "ls=ls", "--unsandboxed");
+        Assert.Equal(1, code);
+        Assert.Contains("--replace", stderr);
+
+        // A live site is https only: the web policy's AllowHttp would open plain http for every site.
+        (code, _, stderr) = await CliAsync("mount", "--url", "http://example.com/", "--live");
+        Assert.Equal(1, code);
+        Assert.Contains("only https sites can be live", stderr);
+
+        // A sandbox option without a program, and two of them together, are refused before anything is sent.
+        Assert.Equal(2, (await CliAsync("mount", $"{this.Tree()}:/mnt/x", "--network")).Code);
+        Assert.Equal(2, (await CliAsync("mount", "--program", "x=ls", "--network", "--unsandboxed")).Code);
+        Assert.Equal(2, (await CliAsync("mount", "--mcp", "x", "--env", "TW_NOT_SET_ANYWHERE", "--", "ls")).Code);
+
+        // A download that the user's host redirects to another, local address is refused.
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var serving = Task.Run(async () =>
+        {
+            using var client = await listener.AcceptTcpClientAsync();
+            var stream = client.GetStream();
+            _ = await stream.ReadAsync(new byte[4096]);   // One read holds the short request.
+            await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes($"HTTP/1.1 302 Found\r\nLocation: http://localhost:{port}/meta\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"));
+        });
+        (code, _, stderr) = await CliAsync("mount", "--url", $"http://127.0.0.1:{port}/a", "/home/agent/a");
+        await serving;
+        listener.Stop();
+        Assert.Equal(1, code);
+        Assert.Contains("private or local address is refused", stderr);
+        Assert.False(machine.Shell.Fs.Exists("/home/agent/a"));
+
+        // The client checks the folder too, before it connects: one other users can open is not trusted.
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(this.Run, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+            (code, _, stderr) = await CliAsync("mounts");
+            Assert.Equal(2, code);
+            Assert.Contains("other users can open", stderr);
+            File.SetUnixFileMode(this.Run, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        Assert.Equal("$'a\\nb\\e[2J'", ControlChannel.Escape("a\nb\u001b[2J"));
+        Assert.Equal("plain name.txt", ControlChannel.Escape("plain name.txt"));
     }
 }
