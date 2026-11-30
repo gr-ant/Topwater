@@ -251,7 +251,7 @@ public sealed partial class GraphSource : IMountSource, ILabeledSource
     private readonly ConcurrentDictionary<string, SiteNames> _containers = new(StringComparer.Ordinal); // A site's mount path to its names.
     private readonly ConcurrentDictionary<string, ListData> _lists = new(StringComparer.Ordinal); // A list id to its columns and item names.
     private readonly Dictionary<Guid, DataLabel>? _labels; // The host's sensitivity label map, by id.
-    private readonly ConcurrentDictionary<string, DataLabel> _labelCache = new(StringComparer.Ordinal); // "path\nversion" to the file's label.
+    private readonly ConcurrentDictionary<string, DataLabel> _labelCache = new(StringComparer.Ordinal); // "path\ncontent hash" to the file's label.
 
     /// <summary>
     /// The time one sensitivity label lookup may take before the file is private. Tests lower it.
@@ -928,24 +928,26 @@ public sealed partial class GraphSource : IMountSource, ILabeledSource
     /// Without a map, and for folders, list items and file types that carry no sensitivity label, it is <c>default</c> without
     /// a request. Otherwise it is one <c>extractSensitivityLabels</c> request, kept per file version. It throws when the label
     /// can't be known (a failed, refused, malformed or slow answer, or a label id the map lacks), which makes the file
-    /// <see cref="LabelOptions.DefaultLabel"/>.
+    /// <see cref="LabelOptions.DefaultLabel"/>. A file whose content is a Word, Excel, PowerPoint or PDF document is looked
+    /// up whatever its name, since a rename keeps the label inside it. The answer is kept per path and content.
     /// </remarks>
     /// <param name="path">The file's canonical path within the source.</param>
-    /// <param name="entry">The file's entry, whose version keys the cache.</param>
+    /// <param name="entry">The file's entry.</param>
+    /// <param name="content">The content just read.</param>
     /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
     /// <returns>The join of the mapped labels of the file's sensitivity labels.</returns>
     [System.Diagnostics.CodeAnalysis.Experimental("TW015")]
-    public async Task<DataLabel> LabelAsync(string path, MountEntry entry, CancellationToken cancellationToken)
+    public async Task<DataLabel> LabelAsync(string path, MountEntry entry, ReadOnlyMemory<byte> content, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(path);
         ArgumentNullException.ThrowIfNull(entry);
-        if (this._labels is null || entry.IsDir || !s_labelled.Contains(System.IO.Path.GetExtension(path)))
+        if (this._labels is null || entry.IsDir || !(s_labelled.Contains(System.IO.Path.GetExtension(path)) || LooksLabelled(content.Span)))
         {
             return default;
         }
 
-        var key = entry.Version.Length > 0 ? path + "\n" + entry.Version : null;
-        if (key is not null && this._labelCache.TryGetValue(key, out var known))
+        var key = path + "\n" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(content.Span));
+        if (this._labelCache.TryGetValue(key, out var known))
         {
             return known;
         }
@@ -989,18 +991,23 @@ public sealed partial class GraphSource : IMountSource, ILabeledSource
             label = label.Join(mapped);
         }
 
-        if (key is not null)
+        if (this._labelCache.Count >= MaxLabelCache)
         {
-            if (this._labelCache.Count >= MaxLabelCache)
-            {
-                this._labelCache.Clear();
-            }
-
-            this._labelCache[key] = label;
+            this._labelCache.Clear();
         }
 
+        this._labelCache[key] = label;
         return label;
     }
+
+    private static readonly byte[] s_ole = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]; // An OLE compound file: .doc, .xls, .ppt.
+
+    /// <summary>
+    /// Says whether content is an Office Open XML package, an older Office (OLE) file or a PDF, whatever its name.
+    /// </summary>
+    internal static bool LooksLabelled(ReadOnlySpan<byte> content) =>
+        content.StartsWith("%PDF-"u8) || content.StartsWith(s_ole)
+        || (content.StartsWith("PK\u0003\u0004"u8) && content[..Math.Min(content.Length, 4096)].IndexOf("[Content_Types].xml"u8) >= 0);
 
     /// <inheritdoc/>
     public Task<string> WriteAsync(string path, byte[] data, string? expectedVersion, CancellationToken cancellationToken) => GuardAsync(path, async () =>

@@ -1557,14 +1557,14 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
             throw new SourceFailure(Msg("tooLarge"), Msg("tooLarge"));
         }
 
-        var label = await this.LabelOfAsync(p, b.Entry).ConfigureAwait(false);
         var data = await this.ReadAsync(p, room).ConfigureAwait(false);
         if (data.Length > room)
         {
             throw new SourceFailure(Msg("tooLarge"), Msg("tooLarge"));
         }
 
-        return (data, label);
+        // Asked after the read, about the bytes it got; they reach the machine only with the label (FetchAsync).
+        return (data, await this.LabelOfAsync(p, b.Entry, data).ConfigureAwait(false));
     }
 
     /// <summary>
@@ -1574,7 +1574,7 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
     /// <remarks>
     /// Bounded by the call's time limit, and not kept in a recording: a replay gives files the mount's label only.
     /// </remarks>
-    private async Task<byte> LabelOfAsync(string p, MountEntry entry)
+    private async Task<byte> LabelOfAsync(string p, MountEntry entry, byte[] content)
     {
         var shell = this.Mounts.Shell;
         if (shell.Labels is not { } flow || this.Source is not ILabeledSource source)
@@ -1592,7 +1592,7 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
                 cts.CancelAfter(left > TimeSpan.Zero ? left : TimeSpan.Zero);
             }
 
-            return (await source.LabelAsync(p, entry, cts.Token).WaitAsync(cts.Token).ConfigureAwait(false)).Bits;
+            return (await source.LabelAsync(p, entry, content, cts.Token).WaitAsync(cts.Token).ConfigureAwait(false)).Bits;
         }
         catch (OperationCanceledException) when (host.IsCancellationRequested) { throw new OperationCanceledException(host); }
         catch (ControlFlow) { throw; }

@@ -41,11 +41,14 @@ The ids are experimental API: add `TW001;TW006;TW015` to `<NoWarn>` in your proj
 - **When.** Only when the shell tracks labels (`LabelMode.Enforce` or `DryRun`) and `SensitivityLabels` is set. The first
   time a file's content is read, Graph is asked for its labels with one `POST .../extractSensitivityLabels`
   ([driveItem: extractSensitivityLabels](https://learn.microsoft.com/graph/api/driveitem-extractsensitivitylabels),
-  Graph v1.0, permission `Files.Read.All`), before the content is downloaded. Listing a folder asks nothing.
+  Graph v1.0, permission `Files.Read.All`), right after the content is downloaded and before the content reaches the
+  machine. Listing a folder asks nothing.
 - **Which files.** Files in a document library with the extensions SharePoint extracts labels from: Word (`.doc`,
   `.docx`, `.docm`, `.dot`, `.dotx`, `.dotm`), Excel (`.xls`, `.xlt`, `.xla`, `.xlc`, `.xlm`, `.xlw`, `.xlsx`, `.xltx`,
   `.xlsm`, `.xltm`, `.xlam`, `.xlsb`), PowerPoint (`.ppt`, `.pot`, `.pps`, `.ppa`, `.pptx`, `.ppsx`, `.ppsxm`, `.potx`,
-  `.ppam`, `.pptm`, `.potm`, `.ppsm`) and `.pdf`. Other files and list items keep the mount's label without a request.
+  `.ppam`, `.pptm`, `.potm`, `.ppsm`) and `.pdf`, and any file whose content is one of these (an Office Open XML
+  package, an older Office file or a PDF), since a renamed document keeps its label inside it. Other files and list
+  items keep the mount's label without a request.
 - **The label.** The join of the mapped labels of every label Graph names, joined with the mount's `MountOptions.Label`:
   it can raise a file's label, never lower it. A file with no sensitivity label keeps the mount's label; mount with
   `Label = DataLabel.Private` if unlabelled files should be private too.
@@ -53,8 +56,9 @@ The ids are experimental API: add `TW001;TW006;TW015` to `<NoWarn>` in your proj
   encrypted files), an answer that isn't the documented shape, an answer over 64 KB, or no answer within 10 seconds
   gives the file `LabelOptions.DefaultLabel` (private unless you change it). The file stays readable. Why is reported
   to `ShellOptions.OnHostError` (an unmapped label by its id, so you can add it); the agent sees nothing of it.
-- **Cached** per file version (its cTag, which changes with the content), so reading the file again after a refresh or
-  in a fork asks again only if the file changed.
+- **Cached** per path and content (a SHA-256 of the bytes just read), so reading the file again after a refresh or in a
+  fork asks again only if its content changed. Office and PDF files keep their sensitivity label inside them, so a
+  relabel changes the content.
 - **Where it goes.** The label is the file's like any other: copies, pipes, archives, snapshots and forks carry it, and
   every sink checks it ([labels](../labels.md#how-labels-move)). Editing a private file inside a staged mount that
   accepts only public data is refused, as for any private data; set `MountOptions.Accepts = DataLabel.Private` to let
@@ -66,14 +70,14 @@ The ids are experimental API: add `TW001;TW006;TW015` to `<NoWarn>` in your proj
   Topwater labels; it doesn't apply, change or remove labels in SharePoint, and it doesn't run Purview DLP.
 - Names, sizes and times of labelled files keep the mount's label, so `ls` shows them. Only content is labelled.
 - A recording keeps the content it read but not the label lookups: a replay gives files the mount's label only.
-- The label and the content are two requests. If someone relabels the file between them, the content can carry the
-  label from just before.
+- The content and the label are two requests. If someone relabels the file between them, the content gets the newer
+  label (the lookup comes second).
 - Tested against the request and answer shapes Microsoft Learn documents (`{"value": {"labels": [{"sensitivityLabelId":
   ...}]}}`, a bare `{"labels": [...]}` is taken too), through a fake Graph (`tests/Topwater.Tests/SensitivityLabelTests.cs`).
   It has not been run against a real tenant yet.
 
 ## Other sources
 
-Any mount source can label its files the same way by implementing `ILabeledSource` (`LabelAsync(path, entry, ct)`),
-asked for each file's label before its content is fetched; throwing makes the file `LabelOptions.DefaultLabel`. See
-[labels](../labels.md#sources).
+Any mount source can label its files the same way by implementing `ILabeledSource`
+(`LabelAsync(path, entry, content, ct)`), asked for each file's label with the content just read, before the content
+reaches the machine; throwing makes the file `LabelOptions.DefaultLabel`. See [labels](../labels.md#sources).

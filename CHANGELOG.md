@@ -10,7 +10,7 @@ Topwater is in preview: APIs and file formats may change between previews. The p
 - **Purview sensitivity labels as Topwater labels** (`TW015`, experimental). `GraphOptions.SensitivityLabels` maps
   your tenant's Microsoft Purview sensitivity label ids to `DataLabel`s: with labels on, the first read of a Word,
   Excel, PowerPoint or PDF file in a Graph mount asks Graph for its labels (`extractSensitivityLabels`, cached per file
-  version) before downloading it, and the file gets the mapped label joined with the mount's. An unmapped label, an
+  content) as it downloads it, and the file gets the mapped label joined with the mount's. An unmapped label, an
   error, a 423, a malformed or oversized answer or a lookup over 10 seconds makes the file `LabelOptions.DefaultLabel`
   (private). Built on per-file labels for any mount source (`ILabeledSource`); mounts whose source labels nothing are
   unchanged. Tested against the answer shapes Microsoft Learn documents, not yet against a real tenant; not a

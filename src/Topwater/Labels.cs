@@ -229,8 +229,8 @@ public sealed class MountOptions
 /// </summary>
 /// <remarks>
 /// <para>
-/// When the shell tracks labels, the mount asks for a file's label each time it fetches the file's content, before the content
-/// reaches the machine, and the file gets the mount's label joined with this one: a source can raise a file's label, never
+/// When the shell tracks labels, the mount asks for a file's label each time it fetches the file's content, after reading it
+/// from the source and before it reaches the machine, and the file gets the mount's label joined with this one: a source can raise a file's label, never
 /// lower it. Names, sizes and times keep the mount's label. With labels off, the mount never asks.
 /// </para>
 /// <para>
@@ -245,10 +245,11 @@ public interface ILabeledSource : IMountSource
     /// Gets the label of a file's content.
     /// </summary>
     /// <param name="path">The file's canonical path within the source.</param>
-    /// <param name="entry">The file's entry as the source listed it; its <see cref="MountEntry.Version"/> can key a cache.</param>
+    /// <param name="entry">The file's entry as the source listed it.</param>
+    /// <param name="content">The content just read, which the label is for; it may be newer than <paramref name="entry"/>.</param>
     /// <param name="cancellationToken">The token to monitor for cancellation requests; it is canceled at the call's time limit.</param>
     /// <returns>The file's own label; <c>default</c> (trusted, public) adds nothing to the mount's.</returns>
-    Task<DataLabel> LabelAsync(string path, MountEntry entry, CancellationToken cancellationToken);
+    Task<DataLabel> LabelAsync(string path, MountEntry entry, ReadOnlyMemory<byte> content, CancellationToken cancellationToken);
 }
 
 /// <summary>
