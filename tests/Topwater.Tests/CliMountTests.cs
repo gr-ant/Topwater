@@ -23,6 +23,7 @@ namespace Topwater.Tests;
 /// Tests <c>topwater mount</c>: adding host files, folders, sites, programs and MCP servers to a running session through its
 /// control channel, and that only the user, never the agent, can.
 /// </summary>
+[Collection("CliMount")]
 public sealed class CliMountTests : IAsyncLifetime
 {
     private readonly string _dir = Directory.CreateTempSubdirectory("topwater-mount-").FullName;
