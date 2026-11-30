@@ -100,6 +100,7 @@
     { "name": "commands.jq-ops", "cs": null, "py": null, "ts": "commands/jq-ops.ts", "note": "split out in TS only; §7" },
     { "name": "commands.jq-values", "cs": null, "py": null, "ts": "commands/jq-values.ts", "note": "split out in TS only; §7" },
     { "name": "commands.bc", "cs": "Builtins/Bc.cs", "py": null, "ts": null, "note": "not ported yet", "commands": ["bc"] },
+    { "name": "commands.yes", "cs": "Builtins/Yes.cs", "py": null, "ts": null, "note": "C# only: new commands go into C# (AGENTS.md)", "commands": ["yes"] },
     { "name": "commands.binary", "cs": "Builtins/BinaryCommands.cs", "py": "commands/binary.py", "ts": "commands/binary.ts",
       "commands": ["cmp", "xxd", "hexdump", "od", "strings", "base64", "md5sum", "sha1sum", "sha256sum", "sha512sum"] },
     { "name": "commands.archive", "cs": "Builtins/ArchiveCommands.cs", "py": "commands/archive.py", "ts": "commands/archive.ts",

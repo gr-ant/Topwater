@@ -90,6 +90,7 @@ A dash means the port has no such module; §8 records why.
 | awk | `Awk.cs` | `awk.py` | `awk.ts` |
 | jq | `Jq.cs` | `jq.py` | `jq.ts` (+ `jq-parse.ts`, `jq-ops.ts`, `jq-values.ts`; §7) |
 | bc | `Bc.cs` | - | - |
+| yes | `Yes.cs` | - | - |
 | Binary and checksums | `BinaryCommands.cs` | `binary.py` | `binary.ts` |
 | Archives | `ArchiveCommands.cs` | `archive.py` | `archive.ts` (+ `zipfile.ts`, `../compress.ts`, `../inflate.ts`) |
 | Documents (`to-markdown`) | `DocumentCommands.cs` | `documents.py` | `documents.ts` (its XML reader is `xml.ts`, next to `convert.ts`) |
@@ -118,6 +119,7 @@ A dash means the port has no such module; §8 records why.
 | `regex.ts`, `md5.ts`, `sha1.ts`, `compress.ts`, `inflate.ts` | TS | The platform has no POSIX regex, hashes or zlib built in |
 | `integrations/*` | Python, TS | Per-framework adapters; each list has its own frameworks |
 | `Bc.cs` | C# | Not ported yet |
+| `Yes.cs` | C# | New commands go into C# only (AGENTS.md) |
 
 ## 3. The shell split
 
@@ -389,7 +391,7 @@ Where each block comes from:
 | Web | already `WebCommands.cs` | rename `net.py` → `web.py` | already `web.ts` |
 
 The registrars are called in one order in all three ports (today each port has its own): scripting, variables,
-process, system, paths, files, text, awk, jq, bc, binary, archive, documents, web, git; the order of the rows with
+process, system, paths, files, text, awk, jq, bc, yes, binary, archive, documents, web, git; the order of the rows with
 `commands` in `layout.json`. No command is registered twice in any port, so the order changes no winner; only the
 order in which a host enumerating `Shell.Commands` sees them. §9 has the check. C# names the registrars
 `RegisterScriptingCommands`, `RegisterVariableCommands`, `RegisterProcessCommands`, `RegisterSystemCommands`,
@@ -467,6 +469,7 @@ conflict for the lead at merge. Ports are explicit paths, never derived from a n
     { "name": "commands.process", "cs": "Builtins/ProcessCommands.cs", "py": "commands/process.py", "ts": "commands/process.ts",
       "commands": ["ps", "wait", "jobs", "disown", "kill", "ulimit", "times", "umask", "sleep", "timeout", "time"] },
     { "name": "commands.bc", "cs": "Builtins/Bc.cs", "py": null, "ts": null, "note": "not ported yet", "commands": ["bc"] },
+    { "name": "commands.yes", "cs": "Builtins/Yes.cs", "py": null, "ts": null, "note": "C# only: new commands go into C# (AGENTS.md)", "commands": ["yes"] },
     { "name": "regex", "cs": null, "py": null, "ts": "regex.ts", "note": "the platform has no POSIX regex" }
   ]
 }

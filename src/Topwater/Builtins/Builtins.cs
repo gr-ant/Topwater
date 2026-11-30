@@ -144,6 +144,7 @@ internal static partial class Builtins
         Awk.Register(shell);
         Jq.Register(shell);
         Bc.Register(shell);
+        Yes.Register(shell);
         RegisterBinaryCommands(shell);
         RegisterArchiveCommands(shell);
         RegisterDocumentCommands(shell);

@@ -65,6 +65,17 @@ public class PipelineTests
     }
 
     [Fact]
+    public async Task YesEndsAtThePipeTheTimeLimitOrTheOutputLimitAsync()
+    {
+        var sh = new Shell(new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(1), MaxStringBytes = 1L << 20 });
+        Assert.Equal("ok\nok\n141 0\n", (await sh.RunAsync("yes ok | head -2; echo ${PIPESTATUS[*]}")).Stdout);
+        Assert.Equal(124, (await sh.RunAsync("yes > /dev/null")).ExitCode);
+        var r = await sh.RunAsync("yes");
+        Assert.Equal(1, r.ExitCode);
+        Assert.Contains("output too large (limit 1 MB)", r.Trailer);
+    }
+
+    [Fact]
     public async Task StagesTakeTurnsTheSameWayEveryTimeAsync()
     {
         // 64-character lines, so the 4,000 of them fill the pipe four times over.
