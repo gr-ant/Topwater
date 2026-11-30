@@ -148,10 +148,12 @@ and the limits below.
 there), schemas and prepared statements (`sqlite3_db_status`), plus the size of every database file image loaded into
 it. The budget is that count, over the `sqlite3` commands of one tool call together (a `sqlite3` that `.shell` runs
 inside another counts with it), minus the bytes of the files they loaded: loading a big file doesn't use the budget,
-growing it does, and shrinking it (DELETE, VACUUM) frees nothing to spend elsewhere, since SQLite keeps the loaded
-image's memory: a file counts only for what it grows past its loaded size. The ceiling is never moved to "now plus 256 MB", so attaching, detaching or reloading doesn't reset
+growing it does, and shrinking it (DELETE, VACUUM) frees nothing to spend elsewhere, since SQLite keeps an image's
+largest allocation: each database image counts at the largest size it has reached, minus its loaded size, until it is
+detached. The ceiling is never moved to "now plus 256 MB", so attaching, detaching or reloading doesn't reset
 it. It is checked every 1,000 SQLite instructions, before each statement and every 1,000 rows of `.import` (which keeps
-at most one field more than the table has of any record, and only counts the rest), so one
+at most one field more than the table has of any record, and only counts the rest). `.import` refuses a header row
+with a column name over 4,096 characters, and reports a row whose field is over `MaxStringBytes` and leaves it out, so one
 statement can overshoot by a few values of at most `MaxStringBytes`. Another shell's use, and your app's own SQLite,
 don't count against it.
 

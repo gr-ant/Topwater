@@ -82,6 +82,7 @@ internal sealed class SqliteDatabase : IDisposable
     private readonly bool _readOnly;
     private readonly List<DbFile> _files = [];
     private readonly HashSet<string> _detaching = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, long> _peak = new(StringComparer.OrdinalIgnoreCase); // largest image size seen
     private int _progressCalls;
     private bool _deserializing; // sqlite3_deserialize runs an ATTACH of its own
 
@@ -365,7 +366,9 @@ internal sealed class SqliteDatabase : IDisposable
         {
             raw.sqlite3_serialize(this._db, schema, out long size, raw.SQLITE_SERIALIZE_NOCOPY);
             long loaded = this._files.Where(f => string.Equals(f.Schema, schema, StringComparison.OrdinalIgnoreCase)).Sum(f => (long)(f.Original?.Length ?? 0));
-            sum += Math.Max(0, size - loaded);
+            long peak = Math.Max(size, this._peak.GetValueOrDefault(schema));
+            this._peak[schema] = peak; // memdb keeps its largest allocation, so the image counts at the most it has held
+            sum += Math.Max(0, peak - loaded);
         }
 
         return sum;
@@ -436,6 +439,10 @@ internal sealed class SqliteDatabase : IDisposable
         {
             var attached = this.Schemas().ToHashSet(StringComparer.OrdinalIgnoreCase);
             this._files.RemoveAll(f => !attached.Contains(f.Schema));
+            foreach (var gone in this._peak.Keys.Where(k => !attached.Contains(k)).ToList())
+            {
+                this._peak.Remove(gone); // detaching frees the image
+            }
             this._detaching.Clear();
         }
     }
@@ -547,6 +554,7 @@ internal sealed class SqliteDatabase : IDisposable
         }
 
         this._files.Add(new DbFile(schema, path, bytes, readOnly));
+        this._peak[schema] = bytes?.Length ?? 0; // a new image: the old allocation was freed
         return true;
     }
 

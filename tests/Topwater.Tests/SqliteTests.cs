@@ -465,6 +465,21 @@ public class SqliteTests
     }
 
     [Fact]
+    public async Task ImportRefusesAHugeHeaderNameAndReportsAnOversizedFieldAsync()
+    {
+        var sh = await MakeAsync(new ShellOptions { MaxStringBytes = 1 << 20 });
+        sh.Fs.WriteAllText("/tmp/w/head.csv", "\"" + new string('h', 10_000) + "\"\n1\n");
+        var r = await sh.RunAsync("sqlite3 d.db '.import --csv head.csv t'");
+        Assert.Equal(1, r.ExitCode);
+        Assert.Contains("longer than 4096 characters", r.Stderr);
+
+        sh.Fs.WriteAllText("/tmp/w/big.csv", "a\nsmall\n" + new string('x', 2 << 20) + "\nafter\n");
+        r = await sh.RunAsync("sqlite3 d.db '.import --csv big.csv u' 'select a from u'");
+        Assert.Contains("big.csv:3: INSERT failed: string or blob too big", r.Stderr);
+        Assert.Equal("small\nafter\n", r.Stdout);
+    }
+
+    [Fact]
     public async Task ARecursiveReadStopsAsync()
     {
         var sh = await MakeAsync();

@@ -607,6 +607,12 @@ internal sealed partial class SqliteCommand
                 return true;
             }
 
+            if (reader.Fields.Any(f => reader.Span(f).Length > MaxColumnName))
+            {
+                this.Error(Msg("importLongName", ("file", file), ("limit", MaxColumnName.ToString(CultureInfo.InvariantCulture))));
+                return false;
+            }
+
             var names = reader.Fields.Select(reader.Text).ToList();
             string create = $"CREATE TABLE {target}(\n{string.Join(", ", names.Select(n => SqliteText.QuoteIdentifier(n) + " TEXT"))})";
             if (!this.RunSql(create, 0, argument: true))
@@ -650,12 +656,20 @@ internal sealed partial class SqliteCommand
                 }
 
                 raw.sqlite3_clear_bindings(stmt);
-                for (int i = 0; i < Math.Min(columns, fields.Count); i++)
+                int rc = raw.SQLITE_OK;
+                for (int i = 0; i < Math.Min(columns, fields.Count) && rc == raw.SQLITE_OK; i++)
                 {
-                    raw.sqlite3_bind_text16(stmt, i + 1, reader.Span(fields[i]));
+                    rc = raw.sqlite3_bind_text16(stmt, i + 1, reader.Span(fields[i]));
                 }
 
-                int rc = raw.sqlite3_step(stmt);
+                if (rc != raw.SQLITE_OK)
+                {
+                    // a field over SQLite's length limit: the row is left out, and said so
+                    this.Error(Msg("importFailed", ("file", file), ("line", reader.Line.ToString(CultureInfo.InvariantCulture)), ("message", raw.sqlite3_errstr(rc).utf8_to_string())));
+                    continue;
+                }
+
+                rc = raw.sqlite3_step(stmt);
                 if (rc != raw.SQLITE_DONE)
                 {
                     if (this._db.StopReason is { } stop)
@@ -680,6 +694,9 @@ internal sealed partial class SqliteCommand
 
         return ok;
     }
+
+    // a header field longer than this is not a column name; it would be copied several times over to make the table
+    private const int MaxColumnName = 4096;
 
     private const string ImportUsage = ".import ?--csv? ?--skip N? ?--schema S? FILE TABLE";
 
