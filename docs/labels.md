@@ -41,6 +41,12 @@ your own data and the agent's command text start there. `DataLabel.Private` and 
 | What a `RegisterApi` endpoint returns | `ApiEndpoint.Label` (untrusted by default) | the endpoint |
 | What a registered program prints | `LabelOptions.Programs[name]` (nothing by default) | the label options |
 | A file your app writes | trusted, public | `shell.Fs.SetLabel(path, label)` |
+| One file of a mount, from its source (`TW015`) | the mount's label joined with the file's own | an `ILabeledSource`, such as `GraphSource` with [Purview sensitivity labels](connectors/purview-labels.md) |
+
+A source that implements `ILabeledSource` is asked for each file's own label when the file's content is fetched, before
+the content reaches the machine; the file gets that label joined with the mount's, so it can only rise. If the source
+throws, the file gets `LabelOptions.DefaultLabel`. Names, sizes and times keep the mount's label. With labels off, the
+source is never asked, and a source that labels nothing leaves the machine exactly as a plain one does.
 
 ## How labels move
 

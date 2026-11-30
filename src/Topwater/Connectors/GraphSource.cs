@@ -65,6 +65,23 @@ public sealed class GraphOptions
     /// Gets the most requests a second, or <see langword="null"/> for no spacing.
     /// </summary>
     public double? Rate { get; init; }
+    /// <summary>
+    /// Gets the Topwater label of each Microsoft Purview sensitivity label, by the label's id (a GUID), or
+    /// <see langword="null"/> (the default) to look up no labels.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// When it is set and the shell tracks labels, the first read of a Word, Excel, PowerPoint or PDF file in a library asks
+    /// Graph for the file's sensitivity labels (<c>extractSensitivityLabels</c>) and gives the file the mapped label joined
+    /// with the mount's. A file with no sensitivity label keeps the mount's label. A label id missing from the map, a failed,
+    /// refused (423), malformed or slow answer gives the file <see cref="LabelOptions.DefaultLabel"/> (private by default).
+    /// </para>
+    /// <para>
+    /// The answer is kept per file version. See docs/connectors/graph.md.
+    /// </para>
+    /// </remarks>
+    [System.Diagnostics.CodeAnalysis.Experimental("TW015")]
+    public IReadOnlyDictionary<string, DataLabel>? SensitivityLabels { get; init; }
 }
 
 /// <summary>
@@ -81,7 +98,7 @@ public sealed class GraphOptions
 /// </code>
 /// </example>
 [System.Diagnostics.CodeAnalysis.Experimental("TW001")]
-public sealed partial class GraphSource : IMountSource
+public sealed partial class GraphSource : IMountSource, ILabeledSource
 {
     /// <summary>
     /// The Microsoft Graph v1.0 endpoint, which is the default <see cref="GraphOptions.ApiUrl"/>.
@@ -98,6 +115,17 @@ public sealed partial class GraphSource : IMountSource
     internal const int MaxItemBytes = 1_000_000; // The size of a list item file.
     internal const int MaxVersion = 1024;
     private const string Select = "id,name,size,eTag,cTag,lastModifiedDateTime,folder,file";
+    internal const int MaxLabelResponse = 64 * 1024; // The bytes of a sensitivity label answer; a few labels take a few hundred.
+    internal const int MaxLabelCache = 10_000;
+    // The extensions SharePoint extracts sensitivity labels from (Microsoft Learn, "Enable sensitivity labels for files in
+    // SharePoint and OneDrive", checked 2026-11-30): Word, Excel and PowerPoint, and PDF.
+    private static readonly HashSet<string> s_labelled = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".doc", ".docx", ".docm", ".dot", ".dotx", ".dotm",
+        ".xls", ".xlt", ".xla", ".xlc", ".xlm", ".xlw", ".xlsx", ".xltx", ".xlsm", ".xltm", ".xlam", ".xlsb",
+        ".ppt", ".pot", ".pps", ".ppa", ".pptx", ".ppsx", ".ppsxm", ".potx", ".ppam", ".pptm", ".potm", ".ppsm",
+        ".pdf",
+    };
 
     [GeneratedRegex("^[A-Za-z0-9!_.,:-]{1,400}$")]
     private static partial Regex IdPattern();
@@ -222,6 +250,13 @@ public sealed partial class GraphSource : IMountSource
     private Loc? _root;
     private readonly ConcurrentDictionary<string, SiteNames> _containers = new(StringComparer.Ordinal); // A site's mount path to its names.
     private readonly ConcurrentDictionary<string, ListData> _lists = new(StringComparer.Ordinal); // A list id to its columns and item names.
+    private readonly Dictionary<Guid, DataLabel>? _labels; // The host's sensitivity label map, by id.
+    private readonly ConcurrentDictionary<string, DataLabel> _labelCache = new(StringComparer.Ordinal); // "path\ncontent hash" to the file's label.
+
+    /// <summary>
+    /// The time one sensitivity label lookup may take before the file is private. Tests lower it.
+    /// </summary>
+    internal TimeSpan LabelTimeout = TimeSpan.FromSeconds(10);
 
     internal ConnectorApi Api { get; }
 
@@ -256,6 +291,19 @@ public sealed partial class GraphSource : IMountSource
         this.Id = options.Id ?? options.Site ?? options.Drive ?? "";
         this._apiUrl = options.ApiUrl.TrimEnd('/');
         this.Api = new ConnectorApi("Microsoft Graph", token, options.Transport, options.Timeout, options.Rate);
+        if (options.SensitivityLabels is { } map)
+        {
+            this._labels = [];
+            foreach (var (id, label) in map)
+            {
+                if (!Guid.TryParse(id, out var g))
+                {
+                    throw new ArgumentException($"SensitivityLabels: {id}: a sensitivity label id is a GUID", nameof(options));
+                }
+
+                this._labels[g] = label;
+            }
+        }
     }
 
     /// <inheritdoc/>
@@ -872,6 +920,94 @@ public sealed partial class GraphSource : IMountSource
 
         return raw;
     });
+
+    /// <summary>
+    /// Gets a file's label from its Microsoft Purview sensitivity labels and <see cref="GraphOptions.SensitivityLabels"/>.
+    /// </summary>
+    /// <remarks>
+    /// Without a map, and for folders, list items and file types that carry no sensitivity label, it is <c>default</c> without
+    /// a request. Otherwise it is one <c>extractSensitivityLabels</c> request, kept per file version. It throws when the label
+    /// can't be known (a failed, refused, malformed or slow answer, or a label id the map lacks), which makes the file
+    /// <see cref="LabelOptions.DefaultLabel"/>. A file whose content is a Word, Excel, PowerPoint or PDF document is looked
+    /// up whatever its name, since a rename keeps the label inside it. The answer is kept per path and content.
+    /// </remarks>
+    /// <param name="path">The file's canonical path within the source.</param>
+    /// <param name="entry">The file's entry.</param>
+    /// <param name="content">The content just read.</param>
+    /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
+    /// <returns>The join of the mapped labels of the file's sensitivity labels.</returns>
+    [System.Diagnostics.CodeAnalysis.Experimental("TW015")]
+    public async Task<DataLabel> LabelAsync(string path, MountEntry entry, ReadOnlyMemory<byte> content, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        ArgumentNullException.ThrowIfNull(entry);
+        if (this._labels is null || entry.IsDir || !(s_labelled.Contains(System.IO.Path.GetExtension(path)) || LooksLabelled(content.Span)))
+        {
+            return default;
+        }
+
+        var key = path + "\n" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(content.Span));
+        if (this._labelCache.TryGetValue(key, out var known))
+        {
+            return known;
+        }
+
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        cts.CancelAfter(this.LabelTimeout);
+        var loc = await this.WhereAsync(path, cts.Token).ConfigureAwait(false);
+        if (loc.Kind != "drive" || loc.Rel == "/")
+        {
+            return default; // A list item holds columns, not a document.
+        }
+
+        var (status, _, raw) = await this.Api.SendAsync("POST", this._apiUrl + Dp(loc, tail: "/extractSensitivityLabels"), [], null, cts.Token,
+            limit: MaxLabelResponse, idempotent: true).ConfigureAwait(false);
+        if (status != 200 || raw.Length > MaxLabelResponse)
+        {
+            throw new MountSourceException($"sensitivity labels: Microsoft Graph answered HTTP {status.ToString(CultureInfo.InvariantCulture)}"
+                + (raw.Length > MaxLabelResponse ? $" with over {MaxLabelResponse.ToString(CultureInfo.InvariantCulture)} bytes" : ""));
+        }
+
+        // Learn's example wraps the result in "value"; take the bare object too.
+        if (!TryParse(Encoding.UTF8.GetString(raw), out var answer) || answer is not JsonObject top
+            || (top["value"] as JsonObject ?? top)["labels"] is not JsonArray labels)
+        {
+            throw new MountSourceException("sensitivity labels: Microsoft Graph sent an answer without a labels array");
+        }
+
+        DataLabel label = default;
+        foreach (var row in labels)
+        {
+            if (Str((row as JsonObject)?["sensitivityLabelId"]) is not { Length: <= 64 } id || !Guid.TryParse(id, out var g))
+            {
+                throw new MountSourceException("sensitivity labels: Microsoft Graph sent a label without a usable id");
+            }
+
+            if (!this._labels.TryGetValue(g, out var mapped))
+            {
+                throw new MountSourceException($"sensitivity labels: {g:D} is not in GraphOptions.SensitivityLabels");
+            }
+
+            label = label.Join(mapped);
+        }
+
+        if (this._labelCache.Count >= MaxLabelCache)
+        {
+            this._labelCache.Clear();
+        }
+
+        this._labelCache[key] = label;
+        return label;
+    }
+
+    private static readonly byte[] s_ole = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]; // An OLE compound file: .doc, .xls, .ppt.
+
+    /// <summary>
+    /// Says whether content is an Office Open XML package, an older Office (OLE) file or a PDF, whatever its name.
+    /// </summary>
+    internal static bool LooksLabelled(ReadOnlySpan<byte> content) =>
+        content.StartsWith("%PDF-"u8) || content.StartsWith(s_ole)
+        || (content.StartsWith("PK\u0003\u0004"u8) && content[..Math.Min(content.Length, 4096)].IndexOf("[Content_Types].xml"u8) >= 0);
 
     /// <inheritdoc/>
     public Task<string> WriteAsync(string path, byte[] data, string? expectedVersion, CancellationToken cancellationToken) => GuardAsync(path, async () =>

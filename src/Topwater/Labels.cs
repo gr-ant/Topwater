@@ -6,6 +6,8 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Topwater;
 
@@ -219,6 +221,35 @@ public sealed class MountOptions
     /// </remarks>
     [Experimental("TW009")]
     public string? Description { get; init; }
+}
+
+/// <summary>
+/// Represents a mount source that can give each file a label of its own, on top of the mount's
+/// (<see cref="MountOptions.Label"/>).
+/// </summary>
+/// <remarks>
+/// <para>
+/// When the shell tracks labels, the mount asks for a file's label each time it fetches the file's content, after reading it
+/// from the source and before it reaches the machine, and the file gets the mount's label joined with this one: a source can raise a file's label, never
+/// lower it. Names, sizes and times keep the mount's label. With labels off, the mount never asks.
+/// </para>
+/// <para>
+/// When the label can't be known, throw: the file then gets <see cref="LabelOptions.DefaultLabel"/> (private by default) and
+/// the exception goes to <see cref="ShellOptions.OnHostError"/>, never to the agent. See docs/labels.md.
+/// </para>
+/// </remarks>
+[Experimental("TW015")]
+public interface ILabeledSource : IMountSource
+{
+    /// <summary>
+    /// Gets the label of a file's content.
+    /// </summary>
+    /// <param name="path">The file's canonical path within the source.</param>
+    /// <param name="entry">The file's entry as the source listed it.</param>
+    /// <param name="content">The content just read, which the label is for; it may be newer than <paramref name="entry"/>.</param>
+    /// <param name="cancellationToken">The token to monitor for cancellation requests; it is canceled at the call's time limit.</param>
+    /// <returns>The file's own label; <c>default</c> (trusted, public) adds nothing to the mount's.</returns>
+    Task<DataLabel> LabelAsync(string path, MountEntry entry, ReadOnlyMemory<byte> content, CancellationToken cancellationToken);
 }
 
 /// <summary>

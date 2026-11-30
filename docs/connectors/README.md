@@ -9,7 +9,7 @@ Connectors are in the .NET package only, namespace `Topwater.Connectors`:
 
 | Connector | User guide | Design | .NET |
 |---|---|---|---|
-| OneDrive and SharePoint | [graph.md](graph.md) | [graph-design.md](graph-design.md) | `GraphSource` |
+| OneDrive and SharePoint | [graph.md](graph.md), with [Purview sensitivity labels](purview-labels.md) | [graph-design.md](graph-design.md) | `GraphSource` |
 | A Mirage server you run (Notion, Slack, S3, ...) | [mirage.md](mirage.md) | in the user guide | `MirageSource` |
 | Notion | not in .NET | | a Python version and its design are on the `parked/connectors` branch, not ported |
 

@@ -11,7 +11,7 @@ and say where each implementation differs.
 | [Web access](web.md) | `curl` and `wget` to the sites you allow: the policy, the guarantees, recordings |
 | [Mounted sources](mounts.md) | Outside files as a folder: modes, change sets, writing a source, safety |
 | [Information-flow labels](labels.md) | Where data came from decides where it may go (.NET, experimental): sources, sinks, the call floor, the session label, and what labels can't see |
-| [Connectors](connectors/README.md) | OneDrive and SharePoint through Microsoft Graph, and a Mirage server's integrations ([mirage.md](connectors/mirage.md)) (.NET) |
+| [Connectors](connectors/README.md) | OneDrive and SharePoint through Microsoft Graph, with its [Purview sensitivity labels](connectors/purview-labels.md), and a Mirage server's integrations ([mirage.md](connectors/mirage.md)) (.NET) |
 | [A web page as files](browser.md) | A live page in a real browser, mounted like a device under `/sys` (.NET): the tree, actions, safety |
 | [Connect to a model](integrations.md) | The tool definition, and the adapters for agent frameworks |
 | [Command line and MCP server](cli.md) | The `topwater` command: install, commands, options, MCP clients |
