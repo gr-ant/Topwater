@@ -36,7 +36,9 @@ check(words.length === 4 && same(words[0], ['a', 'b c', 'd"e', '>', 'f', '2>&1']
 
 // The static extras: the exported episodes and the benchmark machine built from them.
 const data = exportEpisodes(new URL('../../..', import.meta.url).pathname);
-check(data.episodes.length === 5 && data.episodes.slice(1).every(x => x.fixture && x.commands.length), 'the tour and four benchmark episodes export');
+const saved = data.episodes.filter(x => !x.fixture), bench = data.episodes.filter(x => x.fixture);
+check(bench.length === 4 && bench.every(x => x.commands.length), 'four benchmark episodes export');
+check(saved[0].title.startsWith('Demo tour') && saved.filter(x => x.autoplay).length === 1, 'the tour and one autoplayed saved run export');
 await machine.reset(data.fixture);
 e = await machine.run('git -C ~/repo log --oneline | wc -l; ls ~/logs', 'test');
 check(e.output.startsWith('9\napp.log'), 'the benchmark machine has its repository and fixtures');
