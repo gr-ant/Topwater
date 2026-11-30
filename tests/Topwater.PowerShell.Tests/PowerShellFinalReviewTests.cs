@@ -11,6 +11,7 @@ namespace Topwater.PowerShell.Tests;
 /// <summary>
 /// Hostile scripts from the third review round (after commit 3312380).
 /// </summary>
+[Collection("Measured")]
 public sealed class PowerShellFinalReviewTests
 {
     private static async Task<(ShellResult Result, TimeSpan Took)> RunAsync(string script, ShellOptions? options = null, int giveUpSeconds = 30)

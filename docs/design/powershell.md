@@ -110,7 +110,23 @@ Three review rounds each found an operator that walked an array without checking
 strings without charging them. So every element walk goes through one iterator, `Evaluator.Enumerate`, which checks the
 call's cancellation at each element. The text of a value is built in one place (`JoinText`), which checks cancellation
 at each step and `MaxStringBytes` as the text grows. New strings go through `Str` (length limit and budget), and new
-arrays are charged per slot. The sweep below lists every operator, conversion, method and cmdlet that walks a
+arrays are charged per slot.
+
+A fourth review round found strings made outside `Str` (`.Trim()`, `.Substring()`, `[string]` of an array, hashtable
+keys made from values, a program's arguments) and kept in a loop, the same shape a fourth time. So the budget no longer
+depends on every producer remembering `Str`: it also charges on retention. `Evaluator.Retain` runs wherever a value
+becomes reachable after its expression ends: a variable (assignment, `+=`, parameters, `$args`, `foreach`'s variable),
+an array element, a hashtable key or value (literal, `[key] =`, `.Add`), an object's member, and every command's output
+(`Emit`, which covers pipelines and everything collected from them). It walks what it is given (arrays, objects, at most
+100 deep, checking cancellation per element) and charges strings at 2 bytes a character, array slots at 8 bytes plus 16
+for each boxed value, and object entries at 32 bytes. A string of 256 characters or more and every array or object is
+charged once, by identity, in a weak table (so it keeps nothing alive); `Str` enters the strings it charges there, so a
+string made through `Str` and then kept is not counted twice. Shorter strings are charged each time they are kept, an
+over-count that is safe. The budget only grows within a call: overwriting a variable gives nothing back. The
+creation-time checks stay: `CheckLength` bounds each string to `MaxStringBytes`, and size checks stop a large string or
+array before it is allocated.
+
+The sweep below lists every operator, conversion, method and cmdlet that walks a
 collection or makes new strings or arrays, and how each is bounded. `PowerShellSweepTests` runs every row marked with
 a test over a 200,000-element array of 4M-character values under a 2-second limit (time), and over 300 copies of a
 1M-character value (memory: each copy is charged, so the 256 MB budget stops it).
@@ -133,7 +149,10 @@ a test over a 200,000-element array of 4M-character values under a 2-second limi
 | Truth of a value (`if ($a)`) | at most 100 levels | nothing | time |
 | `.Contains`, `.IndexOf` on arrays | `Enumerate` | nothing | time |
 | `.Split`, `.ToCharArray` on strings | one call over a bounded string | each piece / char and its slot | memory |
-| `.ToUpper`, `.ToLower`, `.Replace`, `.PadLeft`, `.PadRight`, `.Trim*`, `.Substring` | one call over a bounded string | `Str`; `Replace` and `Pad*` length-checked first | memory |
+| `.ToUpper`, `.ToLower`, `.Replace`, `.PadLeft`, `.PadRight`, `.ToString()` | one call over a bounded string | `Str`; `Replace` and `Pad*` length-checked first | memory |
+| `.Trim`, `.TrimStart`, `.TrimEnd`, `.Substring` | one call over a bounded string | `Str` (missing until the fourth round, when retention charging also covers them) | (`StringsTheScriptKeepsAreCharged`) |
+| Conversion to text: `[string]`, `-as [string]` | `JoinText` steps | `Str` (missing until the fourth round) | (`StringsTheScriptKeepsAreCharged`) |
+| Hashtable keys made from values (`$h[@($s, $i)] = 1`) | `JoinText` steps | the key's text `Str`, then retained (missing until the fourth round) | (`StringsTheScriptKeepsAreCharged`) |
 | `.Keys`, `.Values` on hashtables | one copy | slots | |
 | String `+`, expandable strings | one append, length-checked | `Str` | memory |
 | Pipelines (any command's output) | `Enumerate` / `CountStep` per item | `Emit`: 8 bytes an item | |
@@ -151,7 +170,8 @@ a test over a 200,000-element array of 4M-character values under a 2-second limi
 | `Get-Content` | over a bounded file | the text and its lines | |
 | `Set-Content`, `Add-Content`, `Out-File`, `Write-Host`, `Write-Error` | `JoinText` steps | length checked as it grows | time |
 | `Get-ChildItem` | `CountStep` per entry | 256 bytes an item | |
-| Programs of the machine (stdin, output lines) | the stdin text length-checked per item | output `Str`, its lines charged | |
+| Programs of the machine (stdin, arguments, output lines) | stdin and arguments length-checked as they grow | each argument `Str`, all of them together within `MaxStringBytes` (missing until the fourth round); output `Str`, its lines charged | (`AProgramsArgumentsAreCharged`) |
+| Anything kept: variables, `+=`, parameters, elements, keys, members, command output | `Retain` walks with a cancellation check per element | charged on retention, once per string or array | (`StringsTheScriptKeepsAreCharged`, `PowerShellSweepTests`) |
 
 ## Out of scope for now
 

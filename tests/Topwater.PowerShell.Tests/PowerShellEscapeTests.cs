@@ -15,6 +15,7 @@ namespace Topwater.PowerShell.Tests;
 /// <summary>
 /// Hostile scripts: every way out of the machine that docs/design/powershell.md lists, tried against the host.
 /// </summary>
+[Collection("Measured")]
 public sealed class PowerShellEscapeTests : IDisposable
 {
     private const string Secret = "TOPWATER-HOST-CANARY-7f3c";

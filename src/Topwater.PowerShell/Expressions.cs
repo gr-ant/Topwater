@@ -194,8 +194,11 @@ internal sealed partial class Evaluator
                         throw new PsError("ParserError", $"Duplicate keys '{k}' are not allowed in hash literals.");
                     }
 
+                    var v = await this.ValueOfAsync(value).ConfigureAwait(false);
                     this.Charge(64);
-                    table.Set(k, await this.ValueOfAsync(value).ConfigureAwait(false));
+                    this.Retain(k);
+                    this.Retain(v);
+                    table.Set(k, v);
                 }
 
                 return table;
@@ -448,6 +451,7 @@ internal sealed partial class Evaluator
         }
 
         this.Charge(16);
+        this.Retain(value);
         target.Variables[name] = value;
     }
 
@@ -475,6 +479,7 @@ internal sealed partial class Evaluator
             foreach (var item in this.Enumerate(right))
             {
                 this.Charge(16);
+                this.Retain(item);
                 grown.Add(item);
             }
 
@@ -538,6 +543,8 @@ internal sealed partial class Evaluator
                 }
 
                 this.Charge(32);
+                this.Retain(name);
+                this.Retain(value);
                 obj.Set(name, value);
                 break;
             }
@@ -548,8 +555,11 @@ internal sealed partial class Evaluator
                 var index = await this.EvalAsync(ix.Index).ConfigureAwait(false);
                 if (target is PsObject { IsHashtable: true } table)
                 {
+                    string key = this.Str(this.ToStr(index));
                     this.Charge(64);
-                    table.Set(this.ToStr(index), value);
+                    this.Retain(key);
+                    this.Retain(value);
+                    table.Set(key, value);
                 }
                 else if (target is IList<object?> list)
                 {
@@ -560,6 +570,7 @@ internal sealed partial class Evaluator
                         throw new PsError("IndexOutOfRangeException", "Index was outside the bounds of the array.");
                     }
 
+                    this.Retain(value);
                     list[(int)i] = value;
                 }
                 else
@@ -889,7 +900,7 @@ internal sealed partial class Evaluator
             this.CheckLength(length > int.MaxValue ? long.MaxValue : length);
             n = Count();
             this.Charge(SafeMultiply(2, length));
-            return new StringBuilder((int)length).Insert(0, s, (int)n).ToString();
+            return this.Charged(new StringBuilder((int)length).Insert(0, s, (int)n).ToString());
         }
 
         if (a is IList<object?> list)
@@ -1418,7 +1429,7 @@ internal sealed partial class Evaluator
                 case "decimal":
                     return ToDouble(value);
                 case "string":
-                    return value == null ? "" : this.ToStr(value);
+                    return value == null ? "" : this.Str(this.ToStr(value));
                 case "bool":
                 case "boolean":
                 case "switch":
@@ -1570,9 +1581,9 @@ internal sealed partial class Evaluator
                     {
                         "toupper" or "toupperinvariant" => this.Str(s.ToUpperInvariant()),
                         "tolower" or "tolowerinvariant" => this.Str(s.ToLowerInvariant()),
-                        "trim" => args.Count == 0 ? s.Trim() : s.Trim(Arg(0).ToCharArray()),
-                        "trimstart" => args.Count == 0 ? s.TrimStart() : s.TrimStart(Arg(0).ToCharArray()),
-                        "trimend" => args.Count == 0 ? s.TrimEnd() : s.TrimEnd(Arg(0).ToCharArray()),
+                        "trim" => this.Str(args.Count == 0 ? s.Trim() : s.Trim(Arg(0).ToCharArray())),
+                        "trimstart" => this.Str(args.Count == 0 ? s.TrimStart() : s.TrimStart(Arg(0).ToCharArray())),
+                        "trimend" => this.Str(args.Count == 0 ? s.TrimEnd() : s.TrimEnd(Arg(0).ToCharArray())),
                         "split" => this.SplitMethod(s, args),
                         "replace" => this.Str(this.ReplaceLiteral(s, Arg(0), args.Count > 1 ? Arg(1) : "")),
                         "contains" => s.Contains(Arg(0), StringComparison.Ordinal),
@@ -1580,7 +1591,7 @@ internal sealed partial class Evaluator
                         "endswith" => s.EndsWith(Arg(0), StringComparison.Ordinal),
                         "indexof" => s.IndexOf(Arg(0), StringComparison.Ordinal),
                         "lastindexof" => s.LastIndexOf(Arg(0), StringComparison.Ordinal),
-                        "substring" => args.Count > 1 ? s.Substring(Int(0), Int(1)) : s.Substring(Int(0)),
+                        "substring" => this.Str(args.Count > 1 ? s.Substring(Int(0), Int(1)) : s.Substring(Int(0))),
                         "padleft" => this.Pad(s, Int(0), args.Count > 1 ? Arg(1)[0] : ' ', left: true),
                         "padright" => this.Pad(s, Int(0), args.Count > 1 ? Arg(1)[0] : ' ', left: false),
                         "tostring" => s,
@@ -1601,6 +1612,8 @@ internal sealed partial class Evaluator
                             }
 
                             this.Charge(64);
+                            this.Retain(Arg(0));
+                            this.Retain(args.Count > 1 ? args[1] : null);
                             h.Set(Arg(0), args.Count > 1 ? args[1] : null);
                             return null;
                         case "remove":
@@ -1624,7 +1637,7 @@ internal sealed partial class Evaluator
                 case not null when IsNumber(target) && m == "tostring":
                     return args.Count == 0 ? this.ToStr(target) : this.Str(((IFormattable)target).ToString(this.CheckedFormat(Arg(0)), CultureInfo.InvariantCulture));
                 case not null when m == "tostring":
-                    return this.ToStr(target);
+                    return this.Str(this.ToStr(target));
                 default:
                     throw this.NoMethod(target, method);
             }
@@ -1794,7 +1807,7 @@ internal sealed partial class Evaluator
     private string Piece(string s)
     {
         this.Charge(2L * s.Length + 8);
-        return s;
+        return this.Charged(s);
     }
 
     internal static bool HasWildcard(string s) => s.IndexOfAny(['*', '?', '[']) >= 0;

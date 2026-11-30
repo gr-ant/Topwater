@@ -11,6 +11,7 @@ namespace Topwater.PowerShell.Tests;
 /// <summary>
 /// Hostile scripts found in review. Each test fails (or, where marked, crashes the test host) on the branch as reviewed.
 /// </summary>
+[Collection("Measured")]
 public sealed class PowerShellReviewTests : IDisposable
 {
     private readonly string _dir;

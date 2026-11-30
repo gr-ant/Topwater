@@ -10,6 +10,7 @@ namespace Topwater.PowerShell.Tests;
 /// <summary>
 /// Hostile scripts from the second review round (after commit 29da0dd). Each fails on that commit.
 /// </summary>
+[Collection("Measured")]
 public sealed class PowerShellReReviewTests
 {
     private static async Task<(ShellResult Result, TimeSpan Took)> RunAsync(string script, ShellOptions? options = null, int giveUpSeconds = 30)

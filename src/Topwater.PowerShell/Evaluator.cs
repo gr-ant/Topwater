@@ -34,6 +34,9 @@ internal sealed partial class Evaluator
     private readonly Scope _global = new(null);
     private Scope _scope;
     private readonly CallBudget _call;
+
+    // What Retain has charged, by identity, so a shared string or array is charged once; weak, so it keeps nothing alive.
+    private readonly ConditionalWeakTable<object, object> _retained = new();
     private int _depth;
     private int _tryDepth;
     private bool _ok = true;
@@ -396,7 +399,7 @@ internal sealed partial class Evaluator
                 throw new PsError("ParameterBindingException", $"Missing an argument for parameter '{Name(p)}'.");
             }
 
-            this._scope.Variables[Name(p)] = await this.ConstrainAsync(p, value).ConfigureAwait(false);
+            this.BindVariable(Name(p), await this.ConstrainAsync(p, value).ConfigureAwait(false));
             bound.Add(Name(p));
         }
 
@@ -410,11 +413,11 @@ internal sealed partial class Evaluator
 
             if (!IsSwitch(p) && next < positional.Count)
             {
-                this._scope.Variables[Name(p)] = await this.ConstrainAsync(p, positional[next++]).ConfigureAwait(false);
+                this.BindVariable(Name(p), await this.ConstrainAsync(p, positional[next++]).ConfigureAwait(false));
             }
             else if (p.DefaultValue != null)
             {
-                this._scope.Variables[Name(p)] = await this.ConstrainAsync(p, await this.EvalAsync(p.DefaultValue).ConfigureAwait(false)).ConfigureAwait(false);
+                this.BindVariable(Name(p), await this.ConstrainAsync(p, await this.EvalAsync(p.DefaultValue).ConfigureAwait(false)).ConfigureAwait(false));
             }
             else
             {
@@ -423,7 +426,13 @@ internal sealed partial class Evaluator
         }
 
         rest.AddRange(positional.Skip(next));
-        this._scope.Variables["args"] = rest.ToArray();
+        this.BindVariable("args", rest.ToArray());
+    }
+
+    private void BindVariable(string name, object? value)
+    {
+        this.Retain(value);
+        this._scope.Variables[name] = value;
     }
 
     private Task<object?> ConstrainAsync(ParameterAst p, object? value) =>
@@ -933,15 +942,27 @@ internal sealed partial class Evaluator
     private async Task RunProgramAsync(string name, List<RawArg> args, List<object?>? input, List<object?> output)
     {
         var argv = new List<string> { name.Contains('/') ? this.FullPath(name) : name };
+        long total = 0;
+        void Add(string arg)
+        {
+            // All the argument texts are held at once until the program ends: bounded together, as bash bounds them.
+            total += arg.Length + 1;
+            this.CheckLength(total);
+            argv.Add(this.Str(arg));
+        }
+
         foreach (var a in args)
         {
             if (a.Name != null)
             {
-                argv.Add(a.HasValue ? $"-{a.Name}:{this.ToStr(a.Value)}" : "-" + a.Name);
+                Add(a.HasValue ? $"-{a.Name}:{this.ToStr(a.Value)}" : "-" + a.Name);
                 continue;
             }
 
-            argv.AddRange(this.Enumerate(a.Value).Select(this.ToStr));
+            foreach (var item in this.Enumerate(a.Value))
+            {
+                Add(this.ToStr(item));
+            }
         }
 
         var stdinText = new StringBuilder();
@@ -1103,7 +1124,107 @@ internal sealed partial class Evaluator
     {
         this.CheckLength(s.Length);
         this.Charge(2L * s.Length);
+        return this.Charged(s);
+    }
+
+    /// <summary>
+    /// Notes a string whose characters were already charged where it was made (before it was allocated), so that keeping
+    /// it charges nothing more.
+    /// </summary>
+    internal string Charged(string s)
+    {
+        if (s.Length >= TrackedLength)
+        {
+            this._retained.AddOrUpdate(s, s);
+        }
+
         return s;
+    }
+
+    /// <summary>
+    /// Strings shorter than this are charged each time they are kept rather than tracked by identity: tracking costs more
+    /// than they do.
+    /// </summary>
+    private const int TrackedLength = 256;
+
+    /// <summary>
+    /// Charges what a value newly keeps alive, at the moment it becomes reachable after its expression ends: stored in a
+    /// variable (also by <c>+=</c>, a parameter, <c>foreach</c>), an array element, a hashtable key or value, an object's
+    /// member, or a command's output. Strings count 2 bytes a character, arrays 8 bytes a slot plus 16 for each boxed
+    /// value, objects 32 bytes an entry. A string or array already charged (here, or through <see cref="Str"/> where it was
+    /// made) counts once, by identity; short strings are charged again each time they are kept, an over-count that is
+    /// safe. The budget only grows within a call: nothing is given back when a value is overwritten.
+    /// </summary>
+    /// <remarks>
+    /// This is the budget's backstop: a string made anywhere (a .NET method, a conversion, a cmdlet) can't be kept past the
+    /// budget even if the code that made it forgot <see cref="Str"/>. Creation-time checks still bound each string to
+    /// <see cref="ShellOptions.MaxStringBytes"/> and stop a large one before it is allocated.
+    /// </remarks>
+    internal void Retain(object? value, int depth = 0)
+    {
+        if (depth > MaxValueDepth)
+        {
+            throw TooDeep();
+        }
+
+        switch (value)
+        {
+            case null or bool:
+                return;
+            case string s:
+                if (s.Length < TrackedLength)
+                {
+                    this.Charge(2L * s.Length + 32);
+                }
+                else if (!this._retained.TryGetValue(s, out _))
+                {
+                    this._retained.AddOrUpdate(s, s);
+                    this.Charge(2L * s.Length + 32);
+                }
+
+                return;
+            case IList<object?> list:
+                if (this._retained.TryGetValue(list, out _))
+                {
+                    return;
+                }
+
+                this._retained.AddOrUpdate(list, list);
+                this.Charge(8L * list.Count + 32);
+                for (int i = 0; i < list.Count; i++)
+                {
+                    this.WalkStep();
+                    var item = list[i];
+                    if (item is IList<object?> or PsObject or string)
+                    {
+                        this.Retain(item, depth + 1);
+                    }
+                    else if (item != null)
+                    {
+                        this.Charge(16); // A boxed number, date or char.
+                    }
+                }
+
+                return;
+            case PsObject o:
+                if (this._retained.TryGetValue(o, out _))
+                {
+                    return;
+                }
+
+                this._retained.AddOrUpdate(o, o);
+                this.Charge(32L * o.Count + 64);
+                foreach (var (key, item) in o.Pairs)
+                {
+                    this.WalkStep();
+                    this.Retain(key, depth + 1);
+                    this.Retain(item, depth + 1);
+                }
+
+                return;
+            default:
+                return; // A scalar on its own: its box is small and short-lived, and an array that keeps it charges it.
+        }
     }
 
     /// <summary>
@@ -1116,6 +1237,7 @@ internal sealed partial class Evaluator
     internal void Emit(List<object?> output, object? item)
     {
         this.Charge(8);
+        this.Retain(item); // Output lives until the pipeline or the variable it goes to lets go.
         output.Add(item);
     }
 }
