@@ -14,6 +14,7 @@ keep working. Its sections moved as follows:
 | <a id="web-access"></a>Web access | [Web access](web.md) |
 | The tool description | [Connect to a model](integrations.md#the-tool-description) |
 | Microsoft Agent Framework (`Topwater.Agents`) | [Connect to a model](integrations.md#microsoft-agent-framework) |
+| Agent Skills scripts (`TopwaterSkillScriptRunner`) | [Agent Skills scripts](agent-skills.md) |
 | Microsoft.Extensions.AI, Semantic Kernel, OpenAI and Anthropic SDKs, MCP clients | [Connect to a model](integrations.md#microsoftextensionsai) |
 | Command line and MCP server | [Command line and MCP server](cli.md) |
 | Snapshots, Deterministic runs, Recordings | [Snapshots and recordings](snapshots-and-recordings.md) |

@@ -6,10 +6,11 @@
     <Nullable>enable</Nullable>
 
     <PackageId>Topwater.Agents</PackageId>
-    <Description>Run Microsoft Agent Framework's shell tool and file tools in a Topwater shell: a ShellExecutor and an AgentFileStore over the in-process sandbox, so no command reaches the host.</Description>
-    <PackageTags>agents;llm;tool-use;bash;shell;sandbox;microsoft-agent-framework</PackageTags>
-    <!-- AgentFileStore is experimental in the framework (MAAI001); this package is experimental as a whole (TW003) -->
-    <NoWarn>$(NoWarn);MAAI001</NoWarn>
+    <Description>Run Microsoft Agent Framework's shell tool and file tools in a Topwater shell: a ShellExecutor and an AgentFileStore over the in-process sandbox, so no command reaches the host, and a runner for Agent Skills scripts in the same shell.</Description>
+    <PackageTags>agents;llm;tool-use;bash;shell;sandbox;microsoft-agent-framework;agent-skills</PackageTags>
+    <!-- AgentFileStore is experimental in the framework (MAAI001); this package is experimental as a whole (TW003);
+         the skill script runner (TW013) labels its mounts (TW006) -->
+    <NoWarn>$(NoWarn);MAAI001;TW006</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
