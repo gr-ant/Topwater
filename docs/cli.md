@@ -153,9 +153,11 @@ so a command sees the machine as it was when it started; `topwater mount` waits 
   never its host path. `unmount` of a copy deletes it from the machine; of a staged or live mount with changes waiting,
   it is refused until you apply or discard them.
 - **URLs.** A download is http or https without a user name in the URL, follows at most 10 redirects (never from
-  https to http), stops after 60 seconds and at the free disk space. The host you typed may be on your own network
-  (`http://localhost:8000/report.csv` works); a redirect to any other host that is loopback, private or link-local
-  (such as the cloud metadata address 169.254.169.254) is refused. A file name taken from the URL that holds a control
+  https to http), stops after 60 seconds and at the free disk space. Loopback, private and link-local addresses (such
+  as the cloud metadata address 169.254.169.254) are refused, whether a redirect or a public-looking name
+  (`127.0.0.1.nip.io`) leads there. The one exception is a URL whose host you typed as a local address itself or as
+  `localhost`, at the port you typed: `http://localhost:8000/report.csv` and `http://192.168.1.20/x` work, but not a
+  redirect from there to another host or port. A file name taken from the URL that holds a control
   character or `/` becomes `download`. `--live` takes https sites only, since the machine's [web policy](web.md) can't
   allow plain http for one site alone, and the policy still refuses private and loopback addresses.
 - **Programs and MCP servers** run under [bubblewrap](programs.md#real-host-programs). They see a private folder (for a
@@ -163,12 +165,13 @@ so a command sees the machine as it was when it started; `topwater mount` waits 
   `/lib*` and a few files from `/etc`, read-only; not your home directory or the rest of your disk. A program gets
   [the environment host programs get](programs.md#real-host-programs); an MCP server gets only `PATH`, `HOME`, `TMPDIR`
   and `LANG`. `--env VAR` (repeatable) adds VAR with its value from the terminal you run `topwater mount` in, so a
-  token reaches the one server that needs it. The network depends on one option:
+  token reaches the one server that needs it. A program the agent drives freely (`sh`, `python3`, `node`) hands what
+  you pass to the agent: `--env TOKEN` on one of those gives the agent the token. The network depends on one option:
 
   | Option | What the program can reach |
   |---|---|
   | none | no network at all |
-  | `--network` | the internet, through a network namespace of its own made by [pasta](https://passt.top) (the `passt` package). Nothing on your computer's `localhost`, no abstract Unix sockets (so not the X11 display, D-Bus or other desktop services), and no ports forwarded either way. Refused when pasta isn't installed |
+  | `--network` | the public internet only, through a network namespace of its own made by [pasta](https://passt.top) (the `passt` package). nftables rules loaded in that namespace before the program starts refuse every address of this computer (all interfaces, IPv4 and IPv6, such as `docker0` and VPN addresses) and every non-public range: loopback, private (10/8, 172.16/12, 192.168/16), shared 100.64/10, link-local 169.254/16 (cloud metadata), 0/8, 192.0.0/24, 198.18/15, multicast and reserved, `::1`, `fc00::/7`, `fe80::/10`, `fec0::/10` and IPv4-mapped IPv6. So no `localhost` service, no service on any of your addresses, no local network (router, printers, NAS) and no abstract Unix sockets (X11, D-Bus). Name lookups go to your upstream DNS servers (when your resolver is systemd-resolved's 127.0.0.53, the ones it forwards to) on port 53 only, through a resolv.conf of the sandbox's own. Nothing is forwarded into the sandbox. The program runs in a user namespace of its own and can't change the rules. Refused when pasta or `nft` (the `nftables` package) is missing, or the rules can't be loaded |
   | `--host-network` | **your** network namespace, as if it ran in your session: every service listening on `localhost` (development servers, databases, admin ports), abstract Unix sockets such as the X11 display (`@/tmp/.X11-unix/X0`, so it can read the screen and send keystrokes to your desktop) and your local network. Only for programs you trust with that |
   | `--unsandboxed` | no sandbox: everything your user can do, files included. An MCP server started this way gets `PATH`, `HOME`, `LANG` and the `--env` variables, not the rest of the session's environment (on Windows, the whole environment) |
 

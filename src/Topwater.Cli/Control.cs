@@ -236,9 +236,9 @@ internal static class ControlChannel
     /// Shows text from the machine, a source or a server safely on the user's terminal: as it is when it has no control,
     /// zero-width or bidirectional characters, else quoted the way bash's <c>$'...'</c> would write it.
     /// </summary>
-    internal static string Escape(string text)
+    internal static string Escape(string text, bool force = false)
     {
-        if (!text.Any(IsControl))
+        if (!force && !text.Any(IsControl))
         {
             return text;
         }
@@ -313,12 +313,13 @@ internal static class ControlChannel
         untrusted-private.
 
         Programs and MCP servers run under bubblewrap with no network. SANDBOX changes that:
-          --network        internet access in a network namespace of their own (needs pasta, from the passt package);
-                           your loopback services and desktop session (X11, Wayland, D-Bus) stay out of reach
+          --network        the public internet only, in a network namespace of their own (needs pasta and nft);
+                           this computer's addresses, localhost, your local network and desktop session are refused
           --host-network   YOUR network namespace: every service on localhost and abstract sockets such as the X11
                            display, so the program can talk to your desktop session. Only for programs you trust
           --unsandboxed    no sandbox: the program runs with all your permissions
-        A program or server gets a minimal environment; --env VAR passes VAR's value from this terminal.
+        A program or server gets a minimal environment; --env VAR passes VAR's value from this terminal (a program
+        the agent drives freely, such as sh or python3, hands it to the agent).
         --trust-tools mounts an MCP server's tools that aren't marked read-only; no one approves their calls.
 
         Experimental.
@@ -696,7 +697,7 @@ internal sealed class ControlServer : IAsyncDisposable
             {
                 // Anything a mount throws (an MCP server's protocol error, a JSON error, a timeout) is the answer to this
                 // request, never the end of the channel.
-                response = new(false, ControlChannel.Escape(e is OperationCanceledException ? "timed out" : e.Message));
+                response = new(false, e is OperationCanceledException ? "timed out" : e.Message);   // The client escapes what is left.
             }
         }
 
@@ -752,14 +753,24 @@ internal sealed class ControlServer : IAsyncDisposable
 
     private static string E(string text) => ControlChannel.Escape(text);
 
-    private Task<string> MountAsync(ControlRequest r, CancellationToken ct) => r.Kind switch
-    {
-        "path" => this.MountPathAsync(r, ct),
-        "url" => this.MountUrlAsync(r, ct),
-        "program" => Task.FromResult(this.MountProgram(r)),
-        "mcp" => this.MountMcpAsync(r, ct),
-        _ => throw new CliException($"mount: unknown kind {r.Kind}"),
-    };
+    /// <summary>
+    /// Escapes a name for a line of <c>topwater changes</c>, quoting it also when it holds <c> -> </c>, so a file named
+    /// <c>a -> b</c> doesn't look like a rename.
+    /// </summary>
+    private static string Name(string name) => ControlChannel.Escape(name, force: name.Contains(" -> ", StringComparison.Ordinal));
+
+    private static readonly Regex s_envName = new("^[A-Za-z_][A-Za-z0-9_]{0,127}$");
+
+    private Task<string> MountAsync(ControlRequest r, CancellationToken ct) => r.Env.Keys.FirstOrDefault(k => !s_envName.IsMatch(k)) is { } bad
+        ? throw new CliException($"--env {E(bad)}: a variable name is letters, digits and '_'")
+        : r.Kind switch
+        {
+            "path" => this.MountPathAsync(r, ct),
+            "url" => this.MountUrlAsync(r, ct),
+            "program" => Task.FromResult(this.MountProgram(r)),
+            "mcp" => this.MountMcpAsync(r, ct),
+            _ => throw new CliException($"mount: unknown kind {r.Kind}"),
+        };
 
     private async Task<string> MountPathAsync(ControlRequest r, CancellationToken ct)
     {
@@ -880,7 +891,7 @@ internal sealed class ControlServer : IAsyncDisposable
         {
             MaxAutomaticRedirections = 10,
             UseProxy = false,
-            ConnectCallback = (context, token) => ConnectCheckedAsync(context, uri.IdnHost, token),
+            ConnectCallback = (context, token) => ConnectCheckedAsync(context, uri, token),
         })
         { Timeout = TimeSpan.FromSeconds(60) };
         using var response = await http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, ct);
@@ -919,17 +930,19 @@ internal sealed class ControlServer : IAsyncDisposable
     }
 
     /// <summary>
-    /// Connects a download, refusing a loopback, private or link-local address (169.254.169.254 among them) for any host but
-    /// the one the user typed, so a redirect can't send the request into the user's network. The address checked is the one
-    /// connected to.
+    /// Connects a download, refusing a loopback, private or link-local address (169.254.169.254 among them), so neither a
+    /// redirect nor a public-looking name (<c>127.0.0.1.nip.io</c>) sends the request into the user's computer or network.
+    /// The one exception is what the user typed when it names a local machine outright: an IP address, or
+    /// <c>localhost</c>, at the port typed. The address checked is the one connected to.
     /// </summary>
-    private static async ValueTask<Stream> ConnectCheckedAsync(SocketsHttpConnectionContext context, string userHost, CancellationToken ct)
+    private static async ValueTask<Stream> ConnectCheckedAsync(SocketsHttpConnectionContext context, Uri typed, CancellationToken ct)
     {
         var host = context.DnsEndPoint.Host;
         var addresses = await System.Net.Dns.GetHostAddressesAsync(host, ct);
-        bool typed = string.Equals(host, userHost, StringComparison.OrdinalIgnoreCase);
-        var address = addresses.FirstOrDefault(a => typed || !WebAddresses.IsBlocked((a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : a).GetAddressBytes()))
-            ?? throw new HttpRequestException($"{host}: a redirect to a private or local address is refused");
+        bool local = string.Equals(host, typed.IdnHost, StringComparison.OrdinalIgnoreCase) && context.DnsEndPoint.Port == typed.Port
+            && (typed.HostNameType is UriHostNameType.IPv4 or UriHostNameType.IPv6 || string.Equals(typed.IdnHost, "localhost", StringComparison.OrdinalIgnoreCase));
+        var address = addresses.FirstOrDefault(a => local || !WebAddresses.IsBlocked((a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : a).GetAddressBytes()))
+            ?? throw new HttpRequestException($"{host}:{context.DnsEndPoint.Port}: a private or local address is refused (type a local address or localhost itself to download from one)");
         var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
         try
         {
@@ -970,7 +983,10 @@ internal sealed class ControlServer : IAsyncDisposable
     /// network namespace of its own that pasta connects to the internet; with <c>--host-network</c>, bubblewrap sharing the
     /// host's network namespace. <paramref name="env"/>, when given, replaces the whole environment.
     /// </summary>
-    private static Func<IReadOnlyList<string>, string, IReadOnlyList<string>> Sandbox(ControlRequest r, IReadOnlyDictionary<string, string>? env)
+    /// <param name="r">The request, for its network option.</param>
+    /// <param name="env">The whole environment the program gets, or <see langword="null"/> to leave it to the caller.</param>
+    /// <param name="owned">Receives what the launcher needs until the program is unmounted, to dispose then.</param>
+    private static Func<IReadOnlyList<string>, string, IReadOnlyList<string>> Sandbox(ControlRequest r, IReadOnlyDictionary<string, string>? env, List<IDisposable> owned)
     {
         Func<IReadOnlyList<string>, string, IReadOnlyList<string>> bwrap;
         try
@@ -982,39 +998,41 @@ internal sealed class ControlServer : IAsyncDisposable
             throw new CliException($"{e.Message}. Programs run under bubblewrap; to run one with all your permissions instead, pass --unsandboxed");
         }
 
-        string? pasta = null;
+        PublicNetwork? network = null;
         if (r.Network)
         {
-            pasta = HostCommand.FindOnPath("pasta") ?? throw new CliException(
-                "--network needs pasta (the passt package), which gives the program a network of its own that reaches the internet " +
-                "but not your localhost services or desktop session; install it, or see --host-network in topwater mount --help");
+            network = PublicNetwork.Create();
+            owned.Add(network);
         }
 
         return (argv, root) =>
         {
             var line = bwrap(argv, root).ToList();
+            var options = new List<string>();
             if (env != null)
             {
-                var options = new List<string> { "--clearenv" };
+                options.Add("--clearenv");
                 foreach (var (k, v) in env)
                 {
                     options.AddRange(["--setenv", k, v]);
                 }
-
-                line.InsertRange(1, options);
             }
 
-            // pasta makes the network namespace (with its own loopback and abstract sockets) and bubblewrap shares it.
-            // Nothing is forwarded in or out, and the host's loopback is not mapped to the gateway; DNS goes through pasta.
-            return pasta == null ? line
-                : [pasta, "--config-net", "--quiet", "--no-map-gw", "-t", "none", "-u", "none", "-T", "none", "-U", "none", "--", .. line];
+            if (network != null)
+            {
+                options.AddRange(["--ro-bind", network.ResolvConf, "/etc/resolv.conf"]);   // Over the host's, which may name 127.0.0.53.
+            }
+
+            // Just before the "--" that ends bubblewrap's options, so the resolv.conf bind comes after the host's.
+            line.InsertRange(line.Count - argv.Count - 1, options);
+            return network == null ? line : network.Wrap(line);
         };
     }
 
     private static string How(ControlRequest r) =>
         r.Unsandboxed ? "unsandboxed, with all your permissions"
             : r.HostNetwork ? "in bubblewrap, on YOUR network: localhost services and the desktop session"
-            : r.Network ? "in bubblewrap, internet only"
+            : r.Network ? "in bubblewrap, public internet only"
             : "in bubblewrap, no network";
 
     private string MountProgram(ControlRequest r)
@@ -1026,11 +1044,12 @@ internal sealed class ControlServer : IAsyncDisposable
         }
 
         HostCommand command;
+        var owned = new List<IDisposable>();
         try
         {
             var options = new HostCommandOptions
             {
-                Launcher = r.Unsandboxed ? null : Sandbox(r, null),   // HostCommand sets the environment itself.
+                Launcher = r.Unsandboxed ? null : Sandbox(r, null, owned),   // HostCommand sets the environment itself.
                 Description = $"{name}: a program on the user's computer",
             };
             foreach (var (k, v) in r.Env)
@@ -1040,15 +1059,17 @@ internal sealed class ControlServer : IAsyncDisposable
 
             command = this._machine.Shell.RegisterHostCommand(name, r.Host, options);
         }
-        catch (FileNotFoundException e)
+        catch (Exception e) when (e is not OutOfMemoryException)
         {
-            throw new CliException(e.Message);
+            owned.ForEach(o => o.Dispose());
+            throw e is FileNotFoundException ? new CliException(e.Message) : e;
         }
 
         var how = How(r);
         this._added[name] = new("program", $"{r.Host} ({how})", () =>
         {
             command.Dispose();
+            owned.ForEach(o => o.Dispose());
             return Task.FromResult($"[the user removed the program `{name}`]");
         });
         this._machine.Note($"[the user added the program `{name}`; run `{name} --help` to see how to use it]");
@@ -1071,6 +1092,7 @@ internal sealed class ControlServer : IAsyncDisposable
 
         string? root = null;
         IReadOnlyList<string> argv = r.Args;
+        var owned = new List<IDisposable>();
         if (!r.Unsandboxed)
         {
             root = Directory.CreateTempSubdirectory("topwater-mcp-").FullName;   // The server's only writable folder.
@@ -1081,13 +1103,22 @@ internal sealed class ControlServer : IAsyncDisposable
                 ["TMPDIR"] = "/tmp",
                 ["LANG"] = "C.UTF-8",
             };
-            argv = Sandbox(r, env)(r.Args, root);
+            try
+            {
+                argv = Sandbox(r, env, owned)(r.Args, root);
+            }
+            catch
+            {
+                Directory.Delete(root, recursive: true);
+                throw;
+            }
         }
         else if (!OperatingSystem.IsWindows())
         {
             // Not the session's whole environment (API keys, tokens): PATH and HOME to find its runtime, and what --env named.
+            // sh starts the command, so env never reads a program path with '=' in it as one more variable.
             argv = ["/usr/bin/env", "-i", .. new[] { "PATH", "HOME", "LANG" }.Select(k => $"{k}={Environment.GetEnvironmentVariable(k)}"),
-                .. r.Env.Select(e => $"{e.Key}={e.Value}"), .. r.Args];
+                .. r.Env.Select(e => $"{e.Key}={e.Value}"), "/bin/sh", "-c", "exec \"$0\" \"$@\"", .. r.Args];
         }
 
         McpClient? client = null;
@@ -1110,11 +1141,12 @@ internal sealed class ControlServer : IAsyncDisposable
 
             // The tools that need approval were left out above, or the user trusted them all with --trust-tools.
             await shell.MountMcpAsync(name, client, new McpMountOptions { Include = included.Contains, RequiresApproval = _ => false }, ct);
-            var (mounted, folder) = (client, root);
+            var (mounted, folder, resources) = (client, root, owned.ToList());
             this._added[name] = new("mcp", $"MCP server {string.Join(' ', r.Args)} ({included.Count} tools, {How(r)})", async () =>
             {
                 shell.Unregister(name);
                 await mounted.DisposeAsync();
+                resources.ForEach(o => o.Dispose());
                 if (folder != null)
                 {
                     Directory.Delete(folder, recursive: true);
@@ -1124,6 +1156,7 @@ internal sealed class ControlServer : IAsyncDisposable
             });
             client = null;
             root = null;
+            owned.Clear();
             this._machine.Note($"[the user added the program `{name}` (tools of an MCP server); run `{name}` to list them]");
             return $"mounted {name}: {included.Count} tools" + (left.Count > 0 ? $"; left out {left.Count} not marked read-only ({string.Join(", ", left.Take(20).Select(E))}); --trust-tools mounts them" : "") + "\n";
         }
@@ -1138,6 +1171,8 @@ internal sealed class ControlServer : IAsyncDisposable
             {
                 Directory.Delete(root, recursive: true);
             }
+
+            owned.ForEach(o => o.Dispose());
         }
     }
 
@@ -1172,7 +1207,7 @@ internal sealed class ControlServer : IAsyncDisposable
             case null:
                 // The names are the agent's: escaped, so one can't move the cursor, clear the screen or fake a line.
                 return pending.Count == 0 ? $"{E(path)}: no pending changes\n"
-                    : string.Concat(pending.Select(c => $"{c.KindName} {E(VirtualFileSystem.Normalize(path, "." + c.Path))}{(c.To is { } to ? " -> " + E(VirtualFileSystem.Normalize(path, "." + to)) : "")}\n"));
+                    : string.Concat(pending.Select(c => $"{c.KindName} {Name(VirtualFileSystem.Normalize(path, "." + c.Path))}{(c.To is { } to ? " -> " + Name(VirtualFileSystem.Normalize(path, "." + to)) : "")}\n"));
             case "apply":
             {
                 var result = await shell.ApplyChangesAsync(path, null, ct);

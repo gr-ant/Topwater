@@ -11,9 +11,9 @@ Topwater is in preview: APIs and file formats may change between previews. The p
   from any of your terminals: `topwater mount ~/proj:/mnt/proj` (read-only, or `--staged`, `--live`, `--copy`),
   `--url URL PATH` (a download) or `--url URL --live` (the site for the agent's curl and wget), `--program NAME` (a
   host program in bubblewrap) and `--mcp NAME -- COMMAND` (a stdio MCP server with a minimal environment; tools not
-  marked read-only only with `--trust-tools`). Programs have no network unless `--network` (internet through a network
-  namespace of their own, made by pasta: not your localhost services or desktop session) or `--host-network` (your
-  network namespace, localhost and X11 included); `--env VAR` passes one variable, `--replace` lets a program take a
+  marked read-only only with `--trust-tools`). Programs have no network unless `--network` (the public internet only:
+  a network namespace of their own made by pasta, with nftables rules that refuse this computer's addresses and every
+  private, loopback and link-local range) or `--host-network` (your network namespace, localhost and X11 included); `--env VAR` passes one variable, `--replace` lets a program take a
   command's place, `--unsandboxed` drops bubblewrap. `topwater unmount`, `topwater mounts` and `topwater changes PATH
   --apply|--discard` go with it. The agent's next output starts with a line saying what was added. The session
   listens on a Unix socket in a directory that must be yours alone; both sides check the other's user id

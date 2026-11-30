@@ -511,4 +511,80 @@ public sealed class CliMountTests : IAsyncLifetime
         Assert.Equal("$'a\\nb\\e[2J'", ControlChannel.Escape("a\nb\u001b[2J"));
         Assert.Equal("plain name.txt", ControlChannel.Escape("plain name.txt"));
     }
+
+    [Fact]
+    public void ThePublicNetworkRulesRefuseThisHostAndEveryNonPublicRange()
+    {
+        // systemd-resolved: the host asks 127.0.0.53, so the sandbox asks the servers it forwards to.
+        var servers = PublicNetwork.Nameservers("nameserver 127.0.0.53\noptions edns0\n", "# from DHCP\nnameserver 192.168.1.1\nnameserver 2001:db8::53\nnameserver 127.0.0.1\n");
+        Assert.Equal(["192.168.1.1", "2001:db8::53"], servers.Select(s => s.ToString()));
+        Assert.Equal(["9.9.9.9"], PublicNetwork.Nameservers("nameserver 9.9.9.9\n", "").Select(s => s.ToString()));
+        Assert.Empty(PublicNetwork.Nameservers("nameserver 127.0.0.53\n", ""));   // No upstream known: no DNS, never the host's loopback.
+
+        var rules = PublicNetwork.Rules(servers, [IPAddress.Parse("172.17.0.1"), IPAddress.Parse("203.0.113.7"), IPAddress.Parse("fe80::1%2"), IPAddress.Parse("::ffff:10.1.2.3")]);
+        Assert.Contains("ip daddr 192.168.1.1 udp dport 53 accept", rules);   // DNS to the upstream server, port 53 only.
+        Assert.Contains("ip daddr 192.168.1.1 tcp dport 53 accept", rules);
+        Assert.Contains("ip6 daddr 2001:db8::53 udp dport 53 accept", rules);
+        Assert.DoesNotContain("192.168.1.1 accept", rules);
+        Assert.Contains("ip daddr 203.0.113.7 reject", rules);   // Even a public address of this host.
+        Assert.Contains("ip daddr 172.17.0.1 reject", rules);
+        Assert.Contains("ip6 daddr fe80::1 reject", rules);
+        Assert.Contains("ip daddr 10.1.2.3 reject", rules);
+        foreach (var range in new[] { "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16", "127.0.0.0/8", "0.0.0.0/8", "224.0.0.0/3", "::1/128", "fc00::/7", "fe80::/10", "::ffff:0:0/96" })
+        {
+            Assert.Contains(range, rules);
+        }
+
+        // DNS accepts come before the rejects, which come after the namespace's own loopback.
+        Assert.True(rules.IndexOf("dport 53 accept", StringComparison.Ordinal) < rules.IndexOf("reject", StringComparison.Ordinal));
+        Assert.True(rules.IndexOf("oifname \"lo\" accept", StringComparison.Ordinal) < rules.IndexOf("reject", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void TheStatLayoutMatchesEachPlatform()
+    {
+        // Intel Macs: plain lstat fills the old struct, where offset 16 is st_gid, so the 64-bit-inode symbol is used.
+        Assert.Equal(("lstat$INODE64", 16), HostPosix.StatLayout(mac: true, System.Runtime.InteropServices.Architecture.X64));
+        Assert.Equal(("lstat", 16), HostPosix.StatLayout(mac: true, System.Runtime.InteropServices.Architecture.Arm64));
+        Assert.Equal(("lstat", 28), HostPosix.StatLayout(mac: false, System.Runtime.InteropServices.Architecture.X64));
+        Assert.Equal(("lstat", 24), HostPosix.StatLayout(mac: false, System.Runtime.InteropServices.Architecture.Arm64));
+        if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+        {
+            Assert.Equal(HostPosix.EffectiveUserId, HostPosix.Owner(this._dir));
+        }
+    }
+
+    [Fact]
+    public async Task TheSessionChecksEnvNamesAndQuotesArrowsInChangesAsync()
+    {
+        var (machine, server) = this.Start();
+        var refused = await Assert.ThrowsAsync<CliException>(() => server.RunAsync(
+            new ControlRequest { Op = "mount", Kind = "program", Path = "x", Host = "/bin/true", Env = new() { ["A=B"] = "c" } }, CancellationToken.None));
+        Assert.Contains("a variable name is", refused.Message);
+
+        var root = this.Tree();
+        Assert.Equal(0, (await CliAsync("mount", $"{root}:/mnt/s", "--staged")).Code);
+        Assert.EndsWith("]\n(no output)", await AgentAsync(machine, "echo x > '/mnt/s/a -> b'"));
+        var (_, stdout, _) = await CliAsync("changes", "/mnt/s");
+        Assert.Equal("write $'/mnt/s/a -> b'\n", stdout);
+    }
+
+    [Fact]
+    public async Task ANetworkedProgramCannotReachTheLocalNetworkAsync()
+    {
+        if (!OperatingSystem.IsLinux() || HostCommand.FindOnPath("bwrap") == null || HostCommand.FindOnPath("pasta") == null)
+        {
+            return;
+        }
+
+        var (machine, _) = this.Start();
+        Assert.Equal(0, (await CliAsync("mount", "--program", "py=/usr/bin/python3", "--network")).Code);
+        // A router, a printer, a NAS, the cloud metadata service: refused at once, not timed out.
+        var script = "import socket\nfor a in ['192.168.1.1', '10.0.0.1', '172.16.0.1', '169.254.169.254', '100.64.0.1']:\n" +
+            "  s = socket.socket(); s.settimeout(3)\n  try:\n    s.connect((a, 80)); print('reached', a)\n  except OSError as e:\n    print('refused', a, e.errno)\n";
+        machine.Shell.Fs.WriteAllBytes("/home/agent/lan.py", System.Text.Encoding.UTF8.GetBytes(script));
+        var output = await AgentAsync(machine, "cd ~ && py lan.py");
+        Assert.DoesNotContain("reached", output);
+        Assert.Equal(5, output.Split("refused").Length - 1);
+    }
 }

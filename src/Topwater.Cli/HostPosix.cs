@@ -18,6 +18,10 @@ internal static class HostPosix
     [DllImport("libc", EntryPoint = "lstat", SetLastError = true)]
     private static extern int LStat(string path, byte[] buf);
 
+    // On x64 macOS plain lstat is the old struct with 32-bit inode numbers; the 64-bit one (arm64's only) is lstat$INODE64.
+    [DllImport("libc", EntryPoint = "lstat$INODE64", SetLastError = true)]
+    private static extern int LStatInode64(string path, byte[] buf);
+
     [DllImport("libc", EntryPoint = "__lxstat", SetLastError = true)]
     private static extern int LXStat(int version, string path, byte[] buf);
 
@@ -43,20 +47,28 @@ internal static class HostPosix
             return null;
         }
 
+        var (symbol, offset) = StatLayout(OperatingSystem.IsMacOS(), s_arch);
         var buf = new byte[512];
         int r;
         try
         {
-            r = LStat(path, buf);
+            r = symbol == "lstat$INODE64" ? LStatInode64(path, buf) : LStat(path, buf);
         }
         catch (EntryPointNotFoundException)
         {
             r = LXStat(s_arch == Architecture.Arm64 ? 0 : 1, path, buf);   // glibc before 2.33.
         }
 
-        // st_uid: macOS 16; Linux arm64 (the generic layout) 24; Linux x64 28.
-        return r != 0 ? null : BitConverter.ToUInt32(buf, OperatingSystem.IsMacOS() ? 16 : s_arch == Architecture.Arm64 ? 24 : 28);
+        return r != 0 ? null : BitConverter.ToUInt32(buf, offset);
     }
+
+    /// <summary>
+    /// Gets the lstat symbol to call and where st_uid is in the struct it fills: the 64-bit-inode struct on macOS (offset
+    /// 16; on x64 that is <c>lstat$INODE64</c>, since plain lstat fills the old struct, where 16 is st_gid), the generic
+    /// Linux layout on arm64 (24) and the x64 one (28).
+    /// </summary>
+    internal static (string Symbol, int UidOffset) StatLayout(bool mac, Architecture arch) =>
+        mac ? (arch == Architecture.X64 ? "lstat$INODE64" : "lstat", 16) : ("lstat", arch == Architecture.Arm64 ? 24 : 28);
 
     /// <summary>
     /// Gets the user id of the process on the other end of a connected Unix socket (Linux <c>SO_PEERCRED</c>, macOS
