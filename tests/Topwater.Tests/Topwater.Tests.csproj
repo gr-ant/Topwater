@@ -64,6 +64,7 @@
     <Compile Remove="CliTests.cs" />
     <Compile Remove="McpServerTests.cs" />
     <Compile Remove="McpServerMemoryTests.cs" />
+    <Compile Remove="McpServerSecurityTests.cs" />
   </ItemGroup>
 
 </Project>

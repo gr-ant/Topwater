@@ -17,7 +17,7 @@ and say where each implementation differs.
 | [Agent Skills scripts](agent-skills.md) | A skill's scripts run in the shell through Agent Framework's `AgentSkillsProvider` (.NET, experimental) |
 | [Session machines](session-machines.md) | One machine per Agent Framework session, saved with the session and its workflow checkpoints (.NET, experimental) |
 | [Command line and MCP server](cli.md) | The `topwater` command: install, commands, options, MCP clients |
-| [HTTP MCP server](mcp-server.md) | `Topwater.Mcp.Server`: one machine per caller over HTTP, for Copilot Studio and hosted agents |
+| [HTTP MCP server](mcp-server.md) | `Topwater.Mcp.Server`: one machine per caller over HTTP, for hosted agents (Copilot Studio not tried yet) |
 | [Snapshots and recordings](snapshots-and-recordings.md) | Undo, fork, save and load; deterministic runs; record and replay; the `.topwater` file |
 | [Containers](containers.md) | A machine as a Docker image, and a container as a machine |
 | [Limits and safety](limits.md) | What is simulated, what is real, and every limit |

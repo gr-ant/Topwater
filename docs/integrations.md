@@ -270,6 +270,6 @@ Clients that speak MCP (Claude Desktop, Claude Code, Cursor, VS Code, or your ow
 code: run [`topwater mcp`](cli.md), which serves the same `bash` tool over stdio. `Topwater.Mcp`
 is the other direction: it mounts MCP servers inside the shell.
 
-A client that cannot start a local process (Copilot Studio, a hosted agent) reaches the same tool over HTTP from
+A client that cannot start a local process (a hosted agent, or Copilot Studio, which has not been tried yet) reaches the same tool over HTTP from
 `Topwater.Mcp.Server`, an ASP.NET Core package that gives each caller its own machine. See
 [HTTP MCP server](mcp-server.md).

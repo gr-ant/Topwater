@@ -390,7 +390,7 @@ public class ApprovalTests
     /// <summary>
     /// A connected in-process MCP server with a read-only tool and a destructive one.
     /// </summary>
-    private sealed class TestServer(McpClient client, CancellationTokenSource stop, Task running) : IAsyncDisposable
+    internal sealed class TestServer(McpClient client, CancellationTokenSource stop, Task running) : IAsyncDisposable
     {
         public McpClient Client { get; } = client;
 
@@ -403,7 +403,7 @@ public class ApprovalTests
         }
     }
 
-    private static async Task<TestServer> McpServerAsync(Action onDelete)
+    internal static async Task<TestServer> McpServerAsync(Action onDelete)
     {
         Pipe toServer = new(), toClient = new();
         var server = McpServer.Create(new StreamServerTransport(toServer.Reader.AsStream(), toClient.Writer.AsStream()), new McpServerOptions
