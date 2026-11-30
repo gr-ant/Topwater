@@ -6,7 +6,12 @@ model a sandboxed `bash` tool. Each caller gets one private machine, which lasts
 [`topwater mcp`](cli.md#mcp-server), which serves one machine over stdio.
 
 The package is experimental (`TW004`), .NET 8 and .NET 10, and not yet published on NuGet. The design and the
-board's review are in [mcp-server-design.md](mcp-server-design.md).
+board's review are in [mcp-server-design.md](mcp-server-design.md), and the security review in
+[design/mcp-server-security-review.md](design/mcp-server-security-review.md).
+
+**Copilot Studio has not been tried with it yet.** It is a target, and the notes below say which of its options each
+mode is meant for, but nobody has connected Copilot Studio to this server so far. The server is tested with the MCP
+C# SDK's own client (both protocol versions) and with MCP Inspector.
 
 - [Quick start](#quick-start)
 - [Who may connect](#who-may-connect)
@@ -49,8 +54,8 @@ protocol (2026-07-28, no sessions) and older clients (`initialize`, 2025-11-25) 
 | `Authentication` | Listens on | The caller is | For |
 |---|---|---|---|
 | `None` (default) | loopback only | `local` | one person on their own computer |
-| `ApiKey` | anything | `key:` and the key's name | a service, or one key per person; Copilot Studio's API key option |
-| `Host` | anything | `entra:TENANT:OBJECT` from the `tid` and `oid` claims | many users signed in with Entra ID; Copilot Studio with OAuth 2.0 |
+| `ApiKey` | anything | `key:` and the key's name | a service, or one key per person; meant for Copilot Studio's API key option (not tried yet) |
+| `Host` | anything | `entra:TENANT:OBJECT` from the `tid` and `oid` claims | many users signed in with Entra ID; meant for Copilot Studio with OAuth 2.0 (not tried yet) |
 
 **None.** The server refuses to start when Kestrel has bound anything but a loopback address (`0.0.0.0`, `+`, `*`, a
 LAN address), and it also refuses every request whose connection is not loopback on both ends or whose `Host` header
@@ -160,6 +165,11 @@ and `DOTNET_GCHeapHardLimit`) is spent like this:
   one always runs. A call that waits longer than `CallSlotWait` (10 s) is refused with `server busy: too many commands
   are running; try again in a few seconds`. A machine may have `MaxQueuedCallsPerMachine` (4) calls waiting or
   running; past that the call is refused at once.
+- **Approvals.** A call that waits for `ShellOptions.EffectApprover` keeps its slot for the whole wait (up to
+  `MaxApprovalWait`, 5 minutes by default). Calls waiting for an approver may hold at most half the slots (at least
+  one); past that the effect is refused at once without asking, with the reason `not asked: too many approvals are
+  already waiting on this server` (the refusal holds for the rest of that call, as any refusal does). So callers whose
+  approvals never come back cannot leave nothing for everyone else.
 - **Brake.** Every 15 seconds the server reads the garbage collector's heap size. Above 90% of the budget it drops idle
   machines and runs one call at a time until the heap is under 80%.
 
@@ -211,8 +221,8 @@ descriptions are fixed per server:
 | `ConfigureMachine` set | `BashTool.Description`, with "the network only where this server's operator allowed it" instead of "no network" | "...commands run in memory on the server. Programs, folders and web access this server's operator added act on real systems; `help` lists the programs." |
 
 The server cannot know what one machine was given, so with host setup it never promises there is no network.
-`ToolDescription` replaces the tool text when all your machines look alike. Paste the server description into Copilot
-Studio's "Server description".
+`ToolDescription` replaces the tool text when all your machines look alike. For Copilot Studio, the server description
+is meant to go into its "Server description" field (not tried yet).
 
 ## Isolation
 
@@ -224,6 +234,9 @@ This is **soft multi-tenancy**: one process, one heap, one thread pool. A bug in
 process (a stack overflow cannot be caught in .NET) ends every user's call in flight and up to 30 seconds of unsaved
 work. For users who must not affect each other at all, such as different customers, run one server process (container)
 per tenant.
+
+An `EffectApprover` does not say whose machine is asking. Make it inside `CreateOptions`, which gets the principal,
+so that each approval goes to the right person; one approver shared by all machines cannot tell users apart.
 
 The server logs no commands, outputs, API keys, tokens or principals. Exceptions from host code and the store go to
 `OnHostError`, or to the log when none is set.

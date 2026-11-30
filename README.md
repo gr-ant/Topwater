@@ -236,7 +236,7 @@ Adapters do this wiring for common agent frameworks:
 | **Python** | LangChain and LangGraph, LlamaIndex, OpenAI Agents SDK, Claude Agent SDK, Pydantic AI, CrewAI, smolagents, Google ADK | `bash_tool(shell)` from `topwater.integrations.<framework>`. [Details](python/README.md#agent-frameworks) |
 | **TypeScript** | Vercel AI SDK, OpenAI Agents, LangChain.js and LangGraph.js, Mastra, Claude Agent SDK | `bashTool(shell)` from `topwater/<framework>`. [Details](typescript/README.md#agent-frameworks) |
 | **Any MCP client** | Claude Desktop, Claude Code, Cursor, VS Code | [`topwater mcp`](docs/cli.md#mcp-server), no code |
-| **MCP over HTTP** | Copilot Studio, hosted agents, a team's shared endpoint | `AddTopwaterMcpServer()` from `Topwater.Mcp.Server` (experimental, not yet on NuGet): one machine per caller. [Details](docs/mcp-server.md) |
+| **MCP over HTTP** | hosted agents, a team's shared endpoint; Copilot Studio is a target but not tried yet | `AddTopwaterMcpServer()` from `Topwater.Mcp.Server` (experimental, not yet on NuGet): one machine per caller. [Details](docs/mcp-server.md) |
 
 The Claude Agent SDK ships Claude Code's own tools, and its `Bash` runs on your computer. Use `bash_options(shell)`
 (Python) or `bashOptions(shell)` (TypeScript): they return options whose only tool is the Topwater shell, with the
