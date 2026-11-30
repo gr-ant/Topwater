@@ -11,21 +11,21 @@ using Xunit;
 namespace Topwater.PowerShell.Tests;
 
 /// <summary>
-/// Checks that the PowerShell files Topwater.PowerShell packs for this OS are all the parser needs: it parses a script
-/// with type names (which load PowerShell's type table) in a load context that sees only those files and .NET itself.
-/// The files come from the same list the package is made from (pwsh-runtime/ in the output, from the project file).
+/// Checks which of PowerShell's files the parser needs: it parses a script with type names (which load PowerShell's
+/// type table) in a load context that sees only this OS's list (parser-files/ in the output, from the project file) and
+/// .NET itself. A parser update that needs more fails here rather than in a host that trimmed its output.
 /// </summary>
-public class PackagedRuntimeTests
+public class ParserFilesTests
 {
     private const string Script = "param([switch]$s, [int]$n) [pscustomobject]@{ a = [math]::Round(1.5) }; [xml]'<a/>'; $x -as [string]";
 
-    private static string PackedDir => Path.Combine(AppContext.BaseDirectory, "pwsh-runtime", OperatingSystem.IsWindows() ? "win" : "unix");
+    private static string FilesDir => Path.Combine(AppContext.BaseDirectory, "parser-files", OperatingSystem.IsWindows() ? "win" : "unix");
 
     /// <summary>
     /// Loads assemblies from one folder, and from the .NET shared framework; anything else fails as it would for a
-    /// consumer whose package lacks the file.
+    /// host that left the file out.
     /// </summary>
-    private sealed class PackedContext(string dir, string? leaveOut) : AssemblyLoadContext("packed-pwsh", isCollectible: true)
+    private sealed class ParserContext(string dir, string? leaveOut) : AssemblyLoadContext("pwsh-parser", isCollectible: true)
     {
         private static readonly string s_framework = RuntimeEnvironment.GetRuntimeDirectory();
 
@@ -42,13 +42,13 @@ public class PackagedRuntimeTests
                 return null; // The shared framework, from the default context.
             }
 
-            throw new FileNotFoundException($"{name.Name} is not among the files the package carries.");
+            throw new FileNotFoundException($"{name.Name} is not among the files the parser is expected to need.");
         }
     }
 
     private static Exception? Parse(string? leaveOut)
     {
-        var context = new PackedContext(PackedDir, leaveOut);
+        var context = new ParserContext(FilesDir, leaveOut);
         try
         {
             var sma = context.LoadFromAssemblyName(new AssemblyName("System.Management.Automation"));
@@ -69,10 +69,10 @@ public class PackagedRuntimeTests
     }
 
     [Fact]
-    public void ThePackedFilesAreEnoughForTheParser()
+    public void TheListedFilesAreEnoughForTheParser()
     {
-        Assert.True(Directory.Exists(PackedDir), $"{PackedDir} is missing: the project file's PowerShellRuntimeFile list wasn't copied.");
-        Assert.Contains("System.Management.Automation.dll", Directory.GetFiles(PackedDir).Select(Path.GetFileName));
+        Assert.True(Directory.Exists(FilesDir), $"{FilesDir} is missing: the test project's ParserFile list wasn't copied.");
+        Assert.Contains("System.Management.Automation.dll", Directory.GetFiles(FilesDir).Select(Path.GetFileName));
         Assert.Null(Parse(leaveOut: null));
     }
 

@@ -8,60 +8,18 @@
     <PackageId>Topwater.PowerShell</PackageId>
     <Description>A pwsh program for a Topwater shell: PowerShell scripts run inside the in-process sandbox, on its file system and its programs, under its limits, labels and approvals. PowerShell's own parser reads the script; Topwater runs a subset of the language.</Description>
     <PackageTags>agents;llm;tool-use;powershell;pwsh;shell;sandbox</PackageTags>
-    <!-- off: the package carries PowerShell's assemblies under runtimes/ only (below), which package validation reports
-         as thousands of types missing from lib/; there is no earlier package to compare with either -->
-    <EnablePackageValidation>false</EnablePackageValidation>
-    <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackPowerShellRuntime</TargetsForTfmSpecificContentInPackage>
+    <!-- new in this release: there is no earlier package to compare with -->
+    <DisablePackageBaselineValidation>true</DisablePackageBaselineValidation>
   </PropertyGroup>
 
-  <!-- Only PowerShell's parser is called; no runspace is ever opened (docs/design/powershell.md). 7.4 is the PowerShell
-       line built for .NET 8, 7.6 the one built for .NET 10, each with the versions of its dependencies it asks for. -->
-  <PropertyGroup Condition="'$(TargetFramework)' == 'net8.0'">
-    <PowerShellVersion>7.4.22</PowerShellVersion>
-    <PowerShellDepsVersion>8.0.0</PowerShellDepsVersion>
-  </PropertyGroup>
-  <PropertyGroup Condition="'$(TargetFramework)' == 'net10.0'">
-    <PowerShellVersion>7.6.10</PowerShellVersion>
-    <PowerShellDepsVersion>10.0.15</PowerShellDepsVersion>
-  </PropertyGroup>
-
-  <!-- PowerShell's package graph is private: a consumer would otherwise restore 21 to 25 packages (about 20 MB) that the
-       parser never loads. The few MIT-licensed files it does load are packed below instead. Microsoft.Management.Infrastructure
-       stays a NuGet dependency: the Windows build's license forbids redistributing it, so consumers get it from
-       Microsoft's package as before. The private references only give their paths ($(Pkg...)). -->
-  <ItemGroup>
-    <PackageReference Include="System.Management.Automation" Version="$(PowerShellVersion)" PrivateAssets="all" GeneratePathProperty="true" />
-    <PackageReference Include="Microsoft.Management.Infrastructure.Runtime.Unix" Version="3.0.0" GeneratePathProperty="true" />
-    <PackageReference Include="Microsoft.Management.Infrastructure.Runtime.Win" Version="3.0.0" GeneratePathProperty="true" />
-    <PackageReference Include="System.DirectoryServices" Version="$(PowerShellDepsVersion)" PrivateAssets="all" ExcludeAssets="all" GeneratePathProperty="true" />
-    <PackageReference Include="System.Management" Version="$(PowerShellDepsVersion)" PrivateAssets="all" ExcludeAssets="all" GeneratePathProperty="true" />
+  <!-- only the parser (System.Management.Automation.Language.Parser) is called; no runspace is ever opened
+       (docs/design/powershell.md). 7.4 is the PowerShell line built for .NET 8, 7.6 the one built for .NET 10. -->
+  <ItemGroup Condition="'$(TargetFramework)' == 'net8.0'">
+    <PackageReference Include="System.Management.Automation" Version="7.4.22" />
   </ItemGroup>
-
-  <!-- What the parser loads, per OS. After parsing it resolves the script's type names, which builds PowerShell's table
-       of type shortcuts: on Unix that needs Microsoft.Management.Infrastructure ([ciminstance]); on Windows also
-       System.DirectoryServices ([adsi]) and System.Management ([wmi]). The packed ones go in runtimes/<os>/lib/<tfm>
-       beside System.Management.Automation.dll, since NuGet takes one RID folder and one framework folder per package;
-       MMI (Pack="false") comes from its own packages. PackagedRuntimeTests checks the whole list is enough, from the
-       copies under pwsh-runtime/. -->
-  <ItemGroup Condition="'$(TargetFramework)' != ''">
-    <PowerShellRuntimeFile Include="$(PkgSystem_Management_Automation)/runtimes/unix/lib/$(TargetFramework)/System.Management.Automation.dll" Os="unix" Name="System.Management.Automation.dll" />
-    <PowerShellRuntimeFile Include="$(PkgMicrosoft_Management_Infrastructure_Runtime_Unix)/runtimes/unix/lib/netstandard1.6/Microsoft.Management.Infrastructure.dll" Os="unix" Name="Microsoft.Management.Infrastructure.dll" Pack="false" />
-    <PowerShellRuntimeFile Include="$(PkgSystem_Management_Automation)/runtimes/win/lib/$(TargetFramework)/System.Management.Automation.dll" Os="win" Name="System.Management.Automation.dll" />
-    <PowerShellRuntimeFile Include="$(PkgMicrosoft_Management_Infrastructure_Runtime_Win)/runtimes/win-x64/lib/netstandard1.6/microsoft.management.infrastructure.dll" Os="win" Name="Microsoft.Management.Infrastructure.dll" Pack="false" />
-    <PowerShellRuntimeFile Include="$(PkgSystem_DirectoryServices)/runtimes/win/lib/$(TargetFramework)/System.DirectoryServices.dll" Os="win" Name="System.DirectoryServices.dll" />
-    <PowerShellRuntimeFile Include="$(PkgSystem_Management)/runtimes/win/lib/$(TargetFramework)/System.Management.dll" Os="win" Name="System.Management.dll" />
-    <None Include="@(PowerShellRuntimeFile)" Link="pwsh-runtime/%(Os)/%(Name)" CopyToOutputDirectory="PreserveNewest" Visible="false" Pack="false" />
+  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
+    <PackageReference Include="System.Management.Automation" Version="7.6.10" />
   </ItemGroup>
-
-  <Target Name="PackPowerShellRuntime">
-    <Error Condition="!Exists('%(PowerShellRuntimeFile.Identity)')" Text="A PowerShell file the package must carry is missing: %(PowerShellRuntimeFile.Identity)" />
-    <ItemGroup>
-      <TfmSpecificPackageFile Include="@(PowerShellRuntimeFile)" Condition="'%(PowerShellRuntimeFile.Pack)' != 'false'" PackagePath="runtimes/%(Os)/lib/$(TargetFramework)/%(Name)" />
-      <!-- With a runtimes/<os>/lib folder, NuGet loads this package's code from there instead of lib/, so ours goes too -->
-      <TfmSpecificPackageFile Include="$(TargetPath)" PackagePath="runtimes/unix/lib/$(TargetFramework)/$(TargetFileName)" />
-      <TfmSpecificPackageFile Include="$(TargetPath)" PackagePath="runtimes/win/lib/$(TargetFramework)/$(TargetFileName)" />
-    </ItemGroup>
-  </Target>
 
   <ItemGroup>
     <!-- Topwater lets this package use its internals: running a program with its own writers (Shell.InvokeAsync), the

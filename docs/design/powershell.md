@@ -108,28 +108,29 @@ that a script runs (`curl`, a registered API, an MCP tool) goes through `Shell` 
 
 ## Cost
 
-- Package: PowerShell's own package graph is private to `Topwater.PowerShell` (`PrivateAssets="all"`); referencing it
-  normally would make every consumer restore 21 to 25 packages (19 to 24 MB, including `Newtonsoft.Json`,
-  `Microsoft.ApplicationInsights` and PowerShell's native library) that the parser never loads. Instead the package
-  carries the files the parser does load, in `runtimes/<os>/lib/<tfm>`: `System.Management.Automation.dll` (7.4.x for
-  `net8.0`, 7.6.x for `net10.0`, Unix and Windows builds), and for Windows `System.DirectoryServices.dll` and
-  `System.Management.dll`, all MIT. `Microsoft.Management.Infrastructure` stays a NuGet dependency (two small runtime
-  packages) because the license of its Windows build forbids redistributing it. Why these files: after parsing,
-  the parser resolves type names, which builds PowerShell's table of type shortcuts, and that table names types from
-  those assemblies (`[ciminstance]`, and on Windows `[adsi]` and `[wmi]`). `PackagedRuntimeTests` parses such a
-  script in a load context that sees only these files, and fails if one goes missing.
+- Package: `Topwater.PowerShell` has a normal dependency on `System.Management.Automation` (7.4.x for `net8.0`, 7.6.x
+  for `net10.0`, both MIT), so a consumer restores its whole graph: 21 packages (19.3 MB) on `net10.0`, 25 (24.2 MB)
+  on `net8.0`, including `Newtonsoft.Json`, `Microsoft.ApplicationInsights` and PowerShell's native library. The
+  parser loads only a few of them: `System.Management.Automation.dll` and `Microsoft.Management.Infrastructure.dll`,
+  and on Windows also `System.DirectoryServices.dll` and `System.Management.dll`. After parsing, the parser resolves
+  type names, which builds PowerShell's table of type shortcuts (`[ciminstance]`, and on Windows `[adsi]` and
+  `[wmi]`). `ParserFilesTests` parses with only those files, so a hosting app that trims the rest knows what to keep.
+  The core `Topwater` package takes no new dependency.
 - Measured with a throwaway console app on Linux (`dotnet publish`, framework-dependent):
 
-  | | before | after |
+  | | as shipped | if the parser's files were bundled instead |
   |---|---|---|
-  | no RID | 25 MB, 70 files | 19 MB, 23 files |
   | `-r linux-x64` | 13 MB, 24 files | 9.5 MB, 9 files |
-  | restore | 21 packages, 19.3 MB (`net10.0`); 25, 24.2 MB (`net8.0`) | 4 packages, 12.2 MB |
+  | no RID | 25 MB, 70 files | 19 MB, 23 files |
+  | restore | 21 to 25 packages, 19 to 24 MB | 4 packages, 12.2 MB |
 
-  About 2 MB of each publish is `Topwater.dll` itself. The `Topwater.PowerShell` nupkg grows from 0.2 MB to 10 MB,
-  since it now holds four builds of PowerShell's engine assembly.
-- Not checked: Windows and macOS at run time. On Linux, the Windows file set was loaded with the parser to confirm
-  the assembly closure; macOS uses the Unix files.
+  About 2 MB of each publish is `Topwater.dll` itself.
+- Why we don't bundle: carrying those files inside `Topwater.PowerShell` (with PowerShell's package as a private
+  reference) saves about 3.5 MB per RID, but it hides `System.Management.Automation` from the consumer's package
+  graph, so vulnerability scanners, `dotnet list package --vulnerable` and Dependabot would no longer see it, and a
+  PowerShell security fix would reach users only through a new Topwater release. For enterprise users that is not
+  worth 3.5 MB. (Bundling would also have had to leave out the Windows build of `Microsoft.Management.Infrastructure`,
+  whose license forbids redistribution.)
 - Start-up: about 80 ms for the first parse in a process (JIT), then milliseconds per call. No runspace is opened.
 - AOT and trimming: not supported by the PowerShell assembly; hosts that publish trimmed should leave this package out.
 

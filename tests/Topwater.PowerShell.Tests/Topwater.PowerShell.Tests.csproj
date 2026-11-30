@@ -18,17 +18,35 @@
     </PackageReference>
   </ItemGroup>
 
-  <!-- Topwater.PowerShell keeps PowerShell's package private and packs the few files it needs; a project reference gets
-       neither, so the tests take the package themselves. PackagedRuntimeTests checks the packed set on its own. -->
-  <ItemGroup Condition="'$(TargetFramework)' == 'net8.0'">
-    <PackageReference Include="System.Management.Automation" Version="7.4.22" />
-  </ItemGroup>
-  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
-    <PackageReference Include="System.Management.Automation" Version="7.6.10" />
-  </ItemGroup>
-
   <ItemGroup>
     <ProjectReference Include="..\..\src\Topwater.PowerShell\Topwater.PowerShell.csproj" />
   </ItemGroup>
+
+  <!-- The files PowerShell's parser loads, per OS, from the packages System.Management.Automation brings (versions as
+       Topwater.PowerShell.csproj and SMA's own dependencies give them). ParserFilesTests parses with only these, so
+       a parser update that needs another file fails there. After parsing, the parser resolves type names, which builds
+       PowerShell's table of type shortcuts: [ciminstance] needs Microsoft.Management.Infrastructure, and on Windows
+       [adsi] and [wmi] need System.DirectoryServices and System.Management. -->
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net8.0'">
+    <PowerShellVersion>7.4.22</PowerShellVersion>
+    <PowerShellDepsVersion>8.0.0</PowerShellDepsVersion>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net10.0'">
+    <PowerShellVersion>7.6.10</PowerShellVersion>
+    <PowerShellDepsVersion>10.0.15</PowerShellDepsVersion>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TargetFramework)' != ''">
+    <ParserFile Include="$(NuGetPackageRoot)system.management.automation/$(PowerShellVersion)/runtimes/unix/lib/$(TargetFramework)/System.Management.Automation.dll" Os="unix" />
+    <ParserFile Include="$(NuGetPackageRoot)microsoft.management.infrastructure.runtime.unix/3.0.0/runtimes/unix/lib/netstandard1.6/Microsoft.Management.Infrastructure.dll" Os="unix" />
+    <ParserFile Include="$(NuGetPackageRoot)system.management.automation/$(PowerShellVersion)/runtimes/win/lib/$(TargetFramework)/System.Management.Automation.dll" Os="win" />
+    <ParserFile Include="$(NuGetPackageRoot)microsoft.management.infrastructure.runtime.win/3.0.0/runtimes/win-x64/lib/netstandard1.6/microsoft.management.infrastructure.dll" Os="win" />
+    <ParserFile Include="$(NuGetPackageRoot)system.directoryservices/$(PowerShellDepsVersion)/runtimes/win/lib/$(TargetFramework)/System.DirectoryServices.dll" Os="win" />
+    <ParserFile Include="$(NuGetPackageRoot)system.management/$(PowerShellDepsVersion)/runtimes/win/lib/$(TargetFramework)/System.Management.dll" Os="win" />
+    <None Include="@(ParserFile)" Link="parser-files/%(Os)/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+
+  <Target Name="CheckParserFiles" BeforeTargets="Build" Condition="'$(TargetFramework)' != ''">
+    <Error Condition="!Exists('%(ParserFile.Identity)')" Text="A file PowerShell's parser needs is not where the restored packages should have it: %(ParserFile.Identity). Update the versions above to match Topwater.PowerShell.csproj and System.Management.Automation's dependencies." />
+  </Target>
 
 </Project>
