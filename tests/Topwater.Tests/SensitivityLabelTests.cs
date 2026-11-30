@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -201,7 +202,17 @@ public class SensitivityLabelTests
             return ms.ToArray();
         }
 
-        Assert.Equal(await SnapshotAsync(new MemorySource(Files(), id: "docs")), await SnapshotAsync(new Labeled(Files(), _ => s_public)));
+        // Compare what the save holds, not the zip bytes: each entry's zip timestamp is the host's clock.
+        static List<(string, byte[])> Entries(byte[] zip)
+        {
+            using var archive = new ZipArchive(new MemoryStream(zip));
+            return [.. archive.Entries.Select(e => { using var s = e.Open(); using var m = new MemoryStream(); s.CopyTo(m); return (e.FullName, m.ToArray()); })];
+        }
+
+        var plain = Entries(await SnapshotAsync(new MemorySource(Files(), id: "docs")));
+        var labeled = Entries(await SnapshotAsync(new Labeled(Files(), _ => s_public)));
+        Assert.Equal(plain.Select(e => e.Item1), labeled.Select(e => e.Item1));
+        Assert.All(plain.Zip(labeled), p => Assert.Equal(p.First.Item2, p.Second.Item2));
     }
 
     // ---------- Microsoft Purview sensitivity labels through Graph ----------
