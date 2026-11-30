@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -264,6 +265,117 @@ public sealed class CliMountReviewTests : IAsyncLifetime
         {
             service.Stop();
         }
+    }
+
+    [Fact]
+    public async Task ANetworkedProgramCannotGetPastTheFirewallAsync()
+    {
+        if (!HasPasta)
+        {
+            return;
+        }
+
+        // A host service on every address, TCP and UDP, v4 and v6.
+        var tcp = new TcpListener(IPAddress.IPv6Any, 0);
+        tcp.Server.DualMode = true;
+        tcp.Start();
+        var port = ((IPEndPoint)tcp.LocalEndpoint).Port;
+        using var udp = new UdpClient(AddressFamily.InterNetworkV6);
+        udp.Client.DualMode = true;
+        udp.Client.Bind(new IPEndPoint(IPAddress.IPv6Any, port));
+        var got = new List<string>();
+        var receiving = Task.Run(async () =>
+        {
+            while (true)
+            {
+                var r = await udp.ReceiveAsync();
+                lock (got)
+                {
+                    got.Add(System.Text.Encoding.UTF8.GetString(r.Buffer));
+                }
+            }
+        });
+        var targets = System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
+            .SelectMany(n => n.GetIPProperties().UnicastAddresses.Select(u => u.Address.AddressFamily == AddressFamily.InterNetworkV6 && u.Address.IsIPv6LinkLocal ? $"{new IPAddress(u.Address.GetAddressBytes())}%{n.Name}" : u.Address.ToString()))
+            .Concat(["::ffff:172.17.0.1", "::172.17.0.1", "64:ff9b::ac11:1", "2002:ac11:1::1", "0.0.0.0", "255.255.255.255", "224.0.0.1", "::", "::ffff:127.0.0.1"])
+            .Distinct()
+            .ToList();
+        try
+        {
+            var (machine, _) = this.Start();
+            var (code, _, stderr) = await CliAsync("mount", "--program", "py=/usr/bin/python3", "--network");
+            Assert.True(code == 0, stderr);
+            var script = "import socket, subprocess\n" +
+                $"targets = [{string.Join(", ", targets.Select(t => $"\"{t}\""))}]\n" +
+                "def probe(tag):\n" +
+                "  for t in targets:\n" +
+                "    fam = socket.AF_INET6 if ':' in t else socket.AF_INET\n" +
+                "    s = socket.socket(fam, socket.SOCK_STREAM); s.settimeout(2)\n" +
+                $"    try:\n      s.connect((t, {port})); print('REACHED tcp', tag, t)\n" +
+                "    except OSError as e: print('refused tcp', tag, t, e)\n" +
+                "    u = socket.socket(fam, socket.SOCK_DGRAM)\n" +
+                "    try:\n      u.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)\n" +
+                $"      u.sendto(('udp ' + tag + ' ' + t).encode(), (t, {port}))\n" +
+                "    except OSError as e: print('refused udp', tag, t, e)\n" +
+                "probe('before')\n" +
+                "for c in (['/usr/sbin/nft', 'flush', 'ruleset'], ['unshare', '-rn', 'true']):\n" +
+                "  try: print(c[0], subprocess.run(c, capture_output=True, text=True).stderr.strip()[:120])\n" +
+                "  except OSError as e: print(c[0], e)\n" +
+                "try:\n  r = socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_ICMP); print('raw socket allowed')\n" +
+                "except OSError as e: print('raw refused', e)\n" +
+                "probe('after-flush')\n";
+            machine.Shell.Fs.WriteAllBytes("/home/agent/fw.py", System.Text.Encoding.UTF8.GetBytes(script));
+            var output = await AgentAsync(machine, "cd ~ && py fw.py");
+            await Task.Delay(1000);
+            Console.Error.WriteLine(output);
+            lock (got)
+            {
+                Console.Error.WriteLine("UDP received: " + string.Join(" | ", got));
+                Assert.Empty(got);
+            }
+
+            Assert.DoesNotContain("REACHED", output);
+        }
+        finally
+        {
+            tcp.Stop();
+        }
+    }
+
+    [Fact]
+    public async Task ANetworkedProgramCannotReachTheLocalNetworkOverGlobalIpv6Async()
+    {
+        if (!HasPasta || HostCommand.FindOnPath("ip") is not { } ip)
+        {
+            return;
+        }
+
+        // Neighbours on the local network with global IPv6 addresses (the router, a NAS, a printer): public addresses,
+        // so no range rule refuses them, and they aren't this host's.
+        var list = Process.Start(new ProcessStartInfo(ip, "-6 neigh") { RedirectStandardOutput = true })!;
+        var neighbours = list.StandardOutput.ReadToEnd().Split('\n')
+            .Select(l => l.Split(' ')[0])
+            .Where(a => IPAddress.TryParse(a, out var x) && !x.IsIPv6LinkLocal && (x.GetAddressBytes()[0] & 0xFE) != 0xFC)
+            .Distinct()
+            .ToList();
+        list.WaitForExit();
+        if (neighbours.Count == 0)
+        {
+            return;
+        }
+
+        var (machine, _) = this.Start();
+        Assert.Equal(0, (await CliAsync("mount", "--program", "py=/usr/bin/python3", "--network")).Code);
+        var script = "import socket\n" +
+            $"for a in [{string.Join(", ", neighbours.Select(a => $"\"{a}\""))}]:\n" +
+            "  for port in (80, 443, 22):\n" +
+            "    s = socket.socket(socket.AF_INET6); s.settimeout(3)\n" +
+            "    try:\n      s.connect((a, port)); print('reached', a, port)\n" +
+            "    except OSError as e: print('refused', a, port, e)\n";
+        machine.Shell.Fs.WriteAllBytes("/home/agent/lan6.py", System.Text.Encoding.UTF8.GetBytes(script));
+        var output = await AgentAsync(machine, "cd ~ && py lan6.py");
+        Console.Error.WriteLine(output);
+        Assert.DoesNotContain("reached", output);
     }
 
     [Fact]
