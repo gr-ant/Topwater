@@ -232,7 +232,7 @@ public sealed partial class Shell
         var mounts = this._mounts.Items.Count > 0 ? this._mounts : null;
         if (mounts != null)
         {
-            await mounts.BeforeAsync(name, argv, io.Err).ConfigureAwait(false);
+            await mounts.BeforeAsync(name, argv, io.Err, cancellationToken: ct).ConfigureAwait(false);
         }
 
         if (this.Labels is { } labels && labels.Options.Programs?.TryGetValue(name, out var programLabel) == true)
@@ -248,9 +248,9 @@ public sealed partial class Shell
         try { return await this.RunHandlerAsync(cmd, ctx, name, io).ConfigureAwait(false); }
         finally
         {
-            if (mounts != null && DateTime.UtcNow < this._callDeadline)
+            if (mounts != null && DateTime.UtcNow < this._callDeadline && !ct.IsCancellationRequested)
             {
-                await mounts.AfterAsync().ConfigureAwait(false);
+                await mounts.AfterAsync(ct).ConfigureAwait(false);
             }
         }
     }

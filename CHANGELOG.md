@@ -29,6 +29,16 @@ Topwater is in preview: APIs and file formats may change between previews. The p
 - **`TopwaterMachines` in `Topwater.Mcp.Server`** (`TW019`, experimental) changes one caller's machine between its
   calls, for an operator endpoint with its own authentication: audited as tool `host_mount`, with a note for the
   model's next output. See [docs/mcp-server.md](docs/mcp-server.md#changing-a-machine-while-it-runs).
+- **Python in the machine** (`TW018`, experimental), in the new `Topwater.Python` package:
+  `new Shell().RegisterPython()` adds `python3`, real CPython 3.14.8 compiled to WebAssembly (bashkit's build, pinned
+  by SHA-256) and run in-process with Wasmtime 50 over Topwater's own WASI implementation. `python3 -c`, scripts,
+  `-m`, stdin and the standard library work on the machine's files as the agent's user, under the call's time limit,
+  cancellation, a memory cap (`PythonOptions.MaxMemory`, 256 MB), the disk cap, the output limit, labels and the audit
+  trail. No host file, socket, process or thread is reachable, and there is no network: `urllib` and friends fail
+  with a connection error. `TopwaterSkillScriptRunner` runs `.py` skill scripts through it. The first registration in
+  a process compiles the interpreter (seconds; `PythonOptions.CacheDirectory` keeps it between processes); each call
+  then takes a few milliseconds. The package is 10 MB and depends on `Wasmtime` (native libraries per platform). A new
+  corpus area, `python`, records 82 cases from `python3` on Ubuntu 24.04. See [docs/python.md](docs/python.md).
 - **One machine per agent session, saved with the session** (`TW014`, experimental). `TopwaterSessionMachines` in
   `Topwater.Agents` gives each Agent Framework `AgentSession` its own Topwater machine:
   `var machines = new TopwaterSessionMachines("machines")` and `tools: [machines.AsAIFunction()]`. The tool finds the
@@ -85,6 +95,12 @@ Topwater is in preview: APIs and file formats may change between previews. The p
   directories), `rm`, `rmdir`, `cp` making a new file, `sed -i`, and git checking out, resetting or removing files.
   Writing into an existing file (`>`, `>>`, `cp` onto a file) no longer does. A snapshot of a machine with mounts no
   longer changes the time of the mount's parent.
+
+### Fixed (.NET)
+
+- `timeout` now ends a command waiting on a slow mounted source: the fetch before and after a command takes the
+  command's token, and `timeout` no longer fetches its command's files before its timer starts. `timeout 1 cat
+  /mnt/slow/file` used to wait for the source, up to the call's time limit.
 
 ## 0.1.0-preview.9 (2026-11-30)
 

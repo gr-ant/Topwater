@@ -40,10 +40,18 @@ if you want a person to see each call (it works with `UseToolApproval()`), or tu
 the shell either way; `load_skill` and `read_skill_resource` are the framework's and read the skill's files from the
 host, as they do with any runner.
 
-**Python needs a `python3` you register.** Topwater has no Python of its own. A `.sh` script runs in Topwater's bash;
-a `.py` script runs only if you give the shell a `python3` command, otherwise it fails as bash would, with
-`python3: command not found` and exit code 127. Most public skills' scripts are Python. To run them with a real
-Python on the host, inside bubblewrap (Linux):
+**Python needs a `python3` you register.** A `.sh` script runs in Topwater's bash; a `.py` script runs only if you give
+the shell a `python3` command, otherwise it fails as bash would, with `python3: command not found` and exit code 127.
+Most public skills' scripts are Python. The `Topwater.Python` package gives the shell one that stays in the sandbox:
+real CPython in WebAssembly, over the machine's files, with no host access or network ([Python](python.md)):
+
+```csharp
+var shell = new Shell().RegisterPython();   // Topwater.Python (TW018)
+var runner = new TopwaterSkillScriptRunner(shell);
+```
+
+A skill whose scripts need third-party packages or the network needs a real Python on the host instead, inside
+bubblewrap (Linux):
 
 ```csharp
 shell.RegisterHostCommand("python3", "/usr/bin/python3", new HostCommandOptions
@@ -93,5 +101,6 @@ The framework's own approval of `run_skill_script` comes before all of this, whe
 
 ## Not covered
 
-- No Python, Node or PowerShell of Topwater's own; they run only as host programs you register.
+- No Node or PowerShell of Topwater's own; they run only as host programs you register. Python runs in the sandbox
+  with `Topwater.Python` (standard library only), or as a host program.
 - The agent's own shell commands can read `/skills/` too, as any mount.

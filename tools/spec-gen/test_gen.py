@@ -20,7 +20,8 @@ SUB_LOOKUPS = {
 
 # each port's hand-written sources (the generated tables left out) and how it spells a lookup
 PORTS = {
-    "cs": ([p for p in (gen.ROOT / "src/Topwater").rglob("*.cs") if "Generated" not in p.parts],
+    "cs": ([p for d in ("src/Topwater", "src/Topwater.Python") for p in (gen.ROOT / d).rglob("*.cs")
+            if "Generated" not in p.parts and "obj" not in p.parts],
            r'CommandSpec\.Message\(("[^"]+"|[\w.]+), "(\w+)"',
            [r'CommandSpec\.Diagnostics\.(\w+)'], [r'CommandSpec\.Errno\.(\w+)']),
     "py": ([p for p in (gen.ROOT / "python/src/topwater").rglob("*.py") if p.name != "_spec.py"],

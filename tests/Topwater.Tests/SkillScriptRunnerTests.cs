@@ -13,6 +13,7 @@ using System.Threading.Tasks;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Topwater.Agents;
+using Topwater.Python;
 
 namespace Topwater.Tests;
 
@@ -408,6 +409,25 @@ public sealed class SkillScriptRunnerTests : IDisposable
         string result = await this.CallAsync(new TopwaterSkillScriptRunner(shell), "py", "scripts/x.py", "[\"a b\", \"$(id)\"]");
 
         Assert.Equal(Ok("python3 got /skills/py/scripts/x.py|a b|$(id); source: print('hi')\n"), result);
+    }
+
+    [Fact]
+    public async Task APythonSkillRunsInTopwaterPythonAsync()
+    {
+        // Topwater.Python's python3 (TW018): the script, a module beside it, its arguments and a file it writes, all in the machine.
+        this.Skill("csvsum", ("scripts/main.py", "import sys, csv, helper\nrows = list(csv.DictReader(open(sys.argv[1])))\nprint(helper.total(rows), sys.argv[2:])\nopen('/tmp/done', 'w').write('ok')\n"),
+            ("scripts/helper.py", "def total(rows):\n    return sum(int(r['qty']) for r in rows)\n"));
+        var shell = new Shell().RegisterPython();
+        shell.Fs.WriteAllText("/tmp/parts.csv", "name,qty\nbolt,3\nnut,5\n");
+
+        Assert.Equal(Ok("8 ['a b', '$(id)']\n"), await this.CallAsync(new TopwaterSkillScriptRunner(shell), "csvsum", "scripts/main.py", "[\"/tmp/parts.csv\", \"a b\", \"$(id)\"]"));
+        Assert.Equal("ok", shell.Fs.ReadAllText("/tmp/done"));
+        Assert.False(shell.Fs.Exists("/skills/csvsum/scripts/__pycache__")); // the copy is read-only; nothing was cached there
+
+        this.Skill("fails", ("scripts/x.py", "raise ValueError('bad input')\n"));
+        string failed = await this.CallAsync(new TopwaterSkillScriptRunner(shell), "fails", "scripts/x.py");
+        Assert.Contains("ValueError: bad input", failed);
+        Assert.EndsWith("exit_code: 1", failed);
     }
 
     [Fact]

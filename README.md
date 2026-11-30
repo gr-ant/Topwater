@@ -404,7 +404,7 @@ The `bc` calculator is in .NET only, and the tables above show what Python and T
 
 - [docs/](docs/README.md): [the machine](docs/machine.md), [your programs](docs/programs.md),
   [web access](docs/web.md), [mounted sources](docs/mounts.md), [a web page as files](docs/browser.md),
-  [connecting to a model](docs/integrations.md),
+  [connecting to a model](docs/integrations.md), [Python in the machine](docs/python.md),
   [command line and MCP server](docs/cli.md), [HTTP MCP server](docs/mcp-server.md),
   [snapshots and recordings](docs/snapshots-and-recordings.md),
   [containers](docs/containers.md), [audit trail](docs/audit.md), [output overflow](docs/output-overflow.md) and
@@ -433,6 +433,7 @@ Without `URL`, WebShell listens on all network interfaces.
 | `examples/DuckDbAgent` | an agent that answers questions over CSV files with the real DuckDB | a Gemini API key |
 | `examples/AgentFrameworkAgent` | the shell in a Microsoft Agent Framework agent | `OPENAI_API_KEY` |
 | `examples/AgentSkills` | an Agent Framework agent whose Agent Skills scripts run in the shell (`TopwaterSkillScriptRunner`) | nothing (runs a script directly); `OPENAI_API_KEY` for an agent |
+| `examples/Python` | `python3` in the machine: a CSV turned into JSON, and what the program can't reach (`Topwater.Python`) | nothing |
 | `examples/SessionMachines` | one machine per Agent Framework session, back after the session is serialized and deserialized (`TopwaterSessionMachines`) | nothing (a scripted model) |
 | [`examples/AspireAgent`](examples/AspireAgent/README.md) | an Agent Framework agent on `TopwaterShellExecutor`, its spans and metrics in the Aspire dashboard | nothing (a scripted model); `OPENAI_API_KEY` for a real one |
 | `examples/BrowserMount` | a live website mounted at `/web`, driven by a bash script or a model | Chromium (installed on first run); an OpenRouter API key for a model |
