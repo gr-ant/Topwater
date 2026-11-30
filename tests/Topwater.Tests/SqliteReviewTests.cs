@@ -194,4 +194,25 @@ public class SqliteReviewTests
         Assert.Contains("used more than 256 MB", r.Stderr);
         Assert.True(grewMb < 240 + 256 + 150, $"SQLite grew by {grewMb} MB: 240 MB loaded, 256 MB budget");
     }
+
+    // ---- third round, against 64c795a ----
+
+    /// <summary>
+    /// Fails on 64c795a: a memdb image keeps its allocation when it shrinks, but the budget counts its current size. Grow
+    /// an image by 200 MB, delete and VACUUM it, and the 200 MB is still held but no longer counted; three attached
+    /// schemas and a temporary table hold about 950 MB with no stop (the 1 GB backstop is the only limit).
+    /// </summary>
+    [Fact]
+    public async Task AGrownThenShrunkImageStillCountsAsync()
+    {
+        var sh = await MakeAsync();
+        const string Fill = "(with recursive c(i) as (select 1 union all select i+1 from c where i<200000) select i from c)";
+        string grow = string.Concat(Enumerable.Range(1, 3).Select(i =>
+            $" \"attach 'f{i}.db' as a{i}\" 'create table a{i}.t(x)' 'insert into a{i}.t select randomblob(1000) from {Fill}' 'delete from a{i}.t' 'vacuum a{i}'"));
+        raw.sqlite3_memory_highwater(1);
+        long start = raw.sqlite3_memory_used();
+        var r = await sh.RunAsync("sqlite3 :memory:" + grow + $" 'create temp table h(x)' 'insert into h select randomblob(1000) from {Fill}' \"select 'survived'\"");
+        long grewMb = (raw.sqlite3_memory_highwater(0) - start) >> 20;
+        Assert.True(r.Stderr.Contains("used more than 256 MB", StringComparison.Ordinal), $"no budget stop; SQLite grew by {grewMb} MB; stdout {r.Stdout}");
+    }
 }
