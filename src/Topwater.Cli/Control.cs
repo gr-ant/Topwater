@@ -314,7 +314,7 @@ internal static class ControlChannel
 
         Programs and MCP servers run under bubblewrap with no network. SANDBOX changes that:
           --network        the public internet only, in a network namespace of their own (needs pasta and nft);
-                           this computer's addresses, localhost, your local network and desktop session are refused
+                           this computer's addresses and the networks it is on, localhost and the desktop session are refused
           --host-network   YOUR network namespace: every service on localhost and abstract sockets such as the X11
                            display, so the program can talk to your desktop session. Only for programs you trust
           --unsandboxed    no sandbox: the program runs with all your permissions
@@ -1029,6 +1029,8 @@ internal sealed class ControlServer : IAsyncDisposable
         };
     }
 
+    private static string Warnings(IEnumerable<IDisposable> owned) => string.Concat(owned.OfType<PublicNetwork>().Select(n => n.Warning).OfType<string>().Select(w => $"warning: {w}\n"));
+
     private static string How(ControlRequest r) =>
         r.Unsandboxed ? "unsandboxed, with all your permissions"
             : r.HostNetwork ? "in bubblewrap, on YOUR network: localhost services and the desktop session"
@@ -1073,7 +1075,7 @@ internal sealed class ControlServer : IAsyncDisposable
             return Task.FromResult($"[the user removed the program `{name}`]");
         });
         this._machine.Note($"[the user added the program `{name}`; run `{name} --help` to see how to use it]");
-        return $"added {name}: {r.Host} ({how})\n";
+        return $"added {name}: {r.Host} ({how})\n" + Warnings(owned);
     }
 
     private async Task<string> MountMcpAsync(ControlRequest r, CancellationToken ct)
@@ -1158,7 +1160,7 @@ internal sealed class ControlServer : IAsyncDisposable
             root = null;
             owned.Clear();
             this._machine.Note($"[the user added the program `{name}` (tools of an MCP server); run `{name}` to list them]");
-            return $"mounted {name}: {included.Count} tools" + (left.Count > 0 ? $"; left out {left.Count} not marked read-only ({string.Join(", ", left.Take(20).Select(E))}); --trust-tools mounts them" : "") + "\n";
+            return $"mounted {name}: {included.Count} tools" + (left.Count > 0 ? $"; left out {left.Count} not marked read-only ({string.Join(", ", left.Take(20).Select(E))}); --trust-tools mounts them" : "") + "\n" + Warnings(resources);
         }
         finally
         {

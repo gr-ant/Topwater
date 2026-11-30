@@ -61,7 +61,15 @@ internal sealed class PublicNetwork : IDisposable
         var nft = HostCommand.FindOnPath("nft") ?? new[] { "/usr/sbin/nft", "/sbin/nft" }.FirstOrDefault(File.Exists) ?? throw new CliException(
             "--network needs nft (the nftables package) to keep the program off this computer's other addresses and your local network; install it" + Alternative);
         var dir = Directory.CreateTempSubdirectory("topwater-net-").FullName;
-        var network = new PublicNetwork(pasta, nft, dir, Nameservers(Read("/etc/resolv.conf"), Read("/run/systemd/resolve/resolv.conf")));
+        // A name server that is one of this host's own addresses (dnsmasq on docker0) is not used: port 53 there is a
+        // service on this computer. Without any other, names don't resolve in the sandbox, and the mount says so.
+        var own = HostAddresses().Select(h => h.Address).ToHashSet();
+        var servers = Nameservers(Read("/etc/resolv.conf"), Read("/run/systemd/resolve/resolv.conf")).Where(n => !own.Contains(n)).ToList();
+        var network = new PublicNetwork(pasta, nft, dir, servers)
+        {
+            Warning = servers.Count > 0 ? null
+                : "no DNS server outside this computer was found (in /etc/resolv.conf or systemd-resolved's), so names won't resolve in the sandbox; addresses still work",
+        };
         File.WriteAllText(network.ResolvConf, string.Concat(network._nameservers.Select(n => $"nameserver {n}\n")));
         // The rules are enforced, not advisory: if they can't be loaded here, --network is refused.
         var start = new ProcessStartInfo(pasta) { RedirectStandardError = true, UseShellExecute = false };
@@ -95,6 +103,17 @@ internal sealed class PublicNetwork : IDisposable
     }
 
     /// <summary>
+    /// Gets a line for the user when the sandbox has no name server, or <see langword="null"/>.
+    /// </summary>
+    public string? Warning { get; private init; }
+
+    /// <summary>
+    /// Gets this host's addresses with their on-link prefix lengths, as they are now.
+    /// </summary>
+    internal static List<(IPAddress Address, int Prefix)> HostAddresses() =>
+        [.. NetworkInterface.GetAllNetworkInterfaces().SelectMany(n => n.GetIPProperties().UnicastAddresses).Select(u => (u.Address, u.PrefixLength))];
+
+    /// <summary>
     /// Gets the private resolv.conf the sandbox gets in place of the host's.
     /// </summary>
     public string ResolvConf => Path.Combine(this._dir, "resolv.conf");
@@ -118,28 +137,63 @@ internal sealed class PublicNetwork : IDisposable
     }
 
     /// <summary>
-    /// Builds the nftables rules: the namespace's own loopback is allowed, DNS (port 53, UDP and TCP) to the chosen name
-    /// servers only, and every non-public range and every address of this host is refused.
+    /// Builds the nftables rules, in this order: the namespace's own loopback is allowed; every address of this host is
+    /// refused; DNS (port 53, UDP and TCP) to the chosen name servers is allowed; then every on-link prefix of this host
+    /// (its local networks, IPv6 /64s included, so a rotated temporary address or a neighbour's global address is covered)
+    /// and every non-public range is refused.
     /// </summary>
-    internal static string Rules(IReadOnlyList<IPAddress> nameservers, IEnumerable<IPAddress> hostAddresses)
+    /// <remarks>
+    /// The host's own addresses come before DNS so a name server can never open a port on this computer; the prefixes come
+    /// after it so the router on the local network can still answer name lookups, on port 53 only. A prefix shorter than
+    /// /8 (IPv4) or /32 (IPv6), as some VPNs set, would cover much of the internet, so its address alone is refused.
+    /// </remarks>
+    internal static string Rules(IReadOnlyList<IPAddress> nameservers, IEnumerable<(IPAddress Address, int Prefix)> hostAddresses)
     {
         static string Family(IPAddress a) => a.AddressFamily == AddressFamily.InterNetworkV6 ? "ip6" : "ip";
         static string Plain(IPAddress a) => new IPAddress(a.GetAddressBytes()).ToString();   // Without a scope id.
+        var hosts = hostAddresses.Select(h => h.Address.IsIPv4MappedToIPv6 ? (h.Address.MapToIPv4(), Math.Max(0, h.Prefix - 96)) : h).ToList();
         var sb = new StringBuilder("table inet topwater {\n  chain out {\n    type filter hook output priority 0; policy accept;\n    oifname \"lo\" accept\n");
+        // Separate rules, since an address inside a range would make one anonymous interval set conflict.
+        foreach (var (family, address) in hosts.Select(h => (Family(h.Item1), Plain(h.Item1))).Distinct())
+        {
+            sb.Append($"    {family} daddr {address} reject\n");
+        }
+
         foreach (var n in nameservers)
         {
             sb.Append($"    {Family(n)} daddr {Plain(n)} udp dport 53 accept\n    {Family(n)} daddr {Plain(n)} tcp dport 53 accept\n");
         }
 
-        // Separate rules, since an address inside a range would make one anonymous interval set conflict.
-        foreach (var a in hostAddresses.Select(a => a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : a).Distinct())
+        foreach (var net in hosts.Select(h => Network(h.Item1, h.Item2)).OfType<string>().Distinct())
         {
-            sb.Append($"    {Family(a)} daddr {Plain(a)} reject\n");
+            sb.Append($"    {net} reject\n");
         }
 
         sb.Append($"    ip daddr {{ {string.Join(", ", BlockedV4)} }} reject\n");
         sb.Append($"    ip6 daddr {{ {string.Join(", ", BlockedV6)} }} reject\n  }}\n}}\n");
         return sb.ToString();
+    }
+
+    /// <summary>
+    /// Gets the <c>ip daddr NET/LEN</c> match for an address's on-link prefix, or <see langword="null"/> when the prefix is
+    /// too short to refuse whole (or covers the address alone, which the exact rule already refuses).
+    /// </summary>
+    private static string? Network(IPAddress address, int prefix)
+    {
+        var bytes = address.GetAddressBytes();
+        int bits = bytes.Length * 8;
+        if (prefix >= bits || prefix < (bits == 32 ? 8 : 32))
+        {
+            return null;
+        }
+
+        for (int i = 0; i < bytes.Length; i++)
+        {
+            int keep = Math.Clamp(prefix - i * 8, 0, 8);
+            bytes[i] &= (byte)(0xFF << (8 - keep));
+        }
+
+        return $"{(bits == 32 ? "ip" : "ip6")} daddr {new IPAddress(bytes)}/{prefix}";
     }
 
     /// <summary>
@@ -168,9 +222,8 @@ internal sealed class PublicNetwork : IDisposable
     /// </summary>
     private List<string> LoadRules(IReadOnlyList<string> command)
     {
-        var addresses = NetworkInterface.GetAllNetworkInterfaces().SelectMany(n => n.GetIPProperties().UnicastAddresses).Select(u => u.Address);
         var rules = Path.Combine(this._dir, "rules.nft");
-        File.WriteAllText(rules, Rules(this._nameservers, addresses));
+        File.WriteAllText(rules, Rules(this._nameservers, HostAddresses()));
         return ["/bin/sh", "-c", "\"$0\" -f \"$1\" || exit 125; shift; exec \"$@\"", this._nft, rules, .. command];
     }
 

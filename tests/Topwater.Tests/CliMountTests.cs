@@ -521,7 +521,17 @@ public sealed class CliMountTests : IAsyncLifetime
         Assert.Equal(["9.9.9.9"], PublicNetwork.Nameservers("nameserver 9.9.9.9\n", "").Select(s => s.ToString()));
         Assert.Empty(PublicNetwork.Nameservers("nameserver 127.0.0.53\n", ""));   // No upstream known: no DNS, never the host's loopback.
 
-        var rules = PublicNetwork.Rules(servers, [IPAddress.Parse("172.17.0.1"), IPAddress.Parse("203.0.113.7"), IPAddress.Parse("fe80::1%2"), IPAddress.Parse("::ffff:10.1.2.3")]);
+        var rules = PublicNetwork.Rules(servers, [(IPAddress.Parse("172.17.0.1"), 16), (IPAddress.Parse("203.0.113.7"), 32), (IPAddress.Parse("fe80::1%2"), 64),
+            (IPAddress.Parse("::ffff:10.1.2.3"), 120), (IPAddress.Parse("2001:db8:1:2::7"), 64), (IPAddress.Parse("198.51.100.9"), 1)]);
+        // A whole on-link prefix: the local network, and the /64 any rotated temporary address or neighbour is in.
+        Assert.Contains("ip daddr 172.17.0.0/16 reject", rules);
+        Assert.Contains("ip6 daddr 2001:db8:1:2::/64 reject", rules);
+        Assert.Contains("ip daddr 10.1.2.0/24 reject", rules);
+        Assert.Contains("ip daddr 198.51.100.9 reject", rules);   // A /1 from a VPN would be half the internet: the address alone.
+        Assert.DoesNotContain("/1 reject", rules);
+        // The host's own addresses come before DNS, so a name server on this host never opens its port 53.
+        Assert.True(rules.IndexOf("ip daddr 172.17.0.1 reject", StringComparison.Ordinal) < rules.IndexOf("dport 53 accept", StringComparison.Ordinal));
+        Assert.True(rules.IndexOf("dport 53 accept", StringComparison.Ordinal) < rules.IndexOf("172.17.0.0/16", StringComparison.Ordinal));
         Assert.Contains("ip daddr 192.168.1.1 udp dport 53 accept", rules);   // DNS to the upstream server, port 53 only.
         Assert.Contains("ip daddr 192.168.1.1 tcp dport 53 accept", rules);
         Assert.Contains("ip6 daddr 2001:db8::53 udp dport 53 accept", rules);
@@ -535,8 +545,7 @@ public sealed class CliMountTests : IAsyncLifetime
             Assert.Contains(range, rules);
         }
 
-        // DNS accepts come before the rejects, which come after the namespace's own loopback.
-        Assert.True(rules.IndexOf("dport 53 accept", StringComparison.Ordinal) < rules.IndexOf("reject", StringComparison.Ordinal));
+        Assert.True(rules.IndexOf("dport 53 accept", StringComparison.Ordinal) < rules.IndexOf("10.0.0.0/8", StringComparison.Ordinal));
         Assert.True(rules.IndexOf("oifname \"lo\" accept", StringComparison.Ordinal) < rules.IndexOf("reject", StringComparison.Ordinal));
     }
 
