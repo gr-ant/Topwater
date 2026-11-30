@@ -20,8 +20,8 @@ namespace Topwater.Python;
 public sealed class PythonOptions
 {
     /// <summary>
-    /// Gets the most bytes of WebAssembly memory one call may use. The interpreter starts at about 40 MB; a program past
-    /// the limit gets <c>MemoryError</c>. The default is 256 MB.
+    /// Gets the most bytes of WebAssembly memory one call may use, from 64 MB to 4 GB. The interpreter starts at about 40 MB;
+    /// a program past the limit gets <c>MemoryError</c>. The default is 256 MB.
     /// </summary>
     public long MaxMemory { get; init; } = 256L << 20;
 
@@ -31,8 +31,9 @@ public sealed class PythonOptions
     /// </summary>
     /// <remarks>
     /// The folder holds machine code: trust it as you trust your own program files. A file there is used only when it
-    /// carries an HMAC keyed to the pinned interpreter and the Wasmtime version and, on Linux and macOS, only your user may
-    /// write it.
+    /// carries an HMAC under the folder's secret (<c>cache.key</c>, 0600) and, on Linux and macOS, the folder and the files
+    /// belong to the process's user and nobody else may write them. Windows doesn't check the folder's access list: use a
+    /// folder only your user can reach.
     /// </remarks>
     public string? CacheDirectory { get; init; }
 }
@@ -87,12 +88,14 @@ public static class PythonShellExtensions
     /// <param name="shell">The shell to add the command to.</param>
     /// <param name="options">The memory limit and compile cache, or <see langword="null"/> for the defaults.</param>
     /// <returns>The shell, for chaining.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><see cref="PythonOptions.MaxMemory"/> is below 64 MB or above 4 GB.</exception>
     /// <exception cref="PythonUnavailableException">The interpreter can't be loaded.</exception>
     public static Shell RegisterPython(this Shell shell, PythonOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(shell);
         options ??= new PythonOptions();
         ArgumentOutOfRangeException.ThrowIfLessThan(options.MaxMemory, 64L << 20);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(options.MaxMemory, 4L << 30); // a wasm32 memory holds at most 4 GB
         Wasi.GetRuntime(options.CacheDirectory); // fails here, in the host's code, when the interpreter can't run
         var spec = CommandSpec.Of(CommandName);
         return shell.Register(CommandName, ctx => RunAsync(ctx, options), spec.Summary, spec.Help);
@@ -197,14 +200,20 @@ public static class PythonShellExtensions
                 return false;
             }
 
+            // Waits for the fetch to finish, so nothing changes the files under the guest once it goes on: the token (`timeout`,
+            // the caller) and the deadline end the source calls, and with them the fetch.
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(ctx.CancellationToken);
+            stop.CancelAfter(Clamp(deadline - DateTime.UtcNow));
             try
             {
-                return mounts.AfterAsync().Wait(Clamp(deadline - DateTime.UtcNow + TimeSpan.FromSeconds(5)));
+                mounts.AfterAsync(stop.Token).Wait(CancellationToken.None);
             }
             catch (AggregateException)
             {
-                return true; // its failures are kept for the retry to report
+                // a failure is kept for the retry to report; a cancellation ends the guest at its next check
             }
+
+            return true;
         }
 
         var stdin = ByteText.Encode(ctx.StdinText);

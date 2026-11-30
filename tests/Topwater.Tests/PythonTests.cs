@@ -148,15 +148,19 @@ public class PythonTests
     {
         var root = Directory.CreateTempSubdirectory("topwater-python-cache").FullName;
         var dir = Path.Combine(root, "cache");
+        var version = typeof(Wasmtime.Engine).Assembly.GetName().Version!.ToString();
         try
         {
             Wasi.GetRuntime(dir);
-            var cwasm = Assert.Single(Directory.GetFiles(dir));
-            Assert.EndsWith(".cwasm", cwasm); // no temporary file left
+            var cwasm = Assert.Single(Directory.GetFiles(dir, "*.cwasm"));
+            var keyFile = Path.Combine(dir, "cache.key");
+            Assert.Equal(2, Directory.GetFiles(dir).Length); // the module and the key; no temporary file left
+            Assert.Equal(32, File.ReadAllBytes(keyFile).Length);
             if (!OperatingSystem.IsWindows())
             {
                 Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(dir));
                 Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(cwasm));
+                Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(keyFile));
             }
 
             Wasi.ForgetRuntime(dir);
@@ -170,16 +174,20 @@ public class PythonTests
             Wasi.ForgetRuntime(dir);
             Wasi.GetRuntime(dir);
             Assert.NotEqual(bad, File.ReadAllBytes(cwasm));
-            if (!OperatingSystem.IsWindows()) // nor one others may write, nor a cache folder others may write
+            if (!OperatingSystem.IsWindows()) // nor one others may write, nor one in a folder others may write, nor a link
             {
                 var engine = Wasi.GetRuntime(dir).Engine;
-                var key = Encoding.UTF8.GetBytes($"{Wasi.ModuleSha256} {typeof(Wasmtime.Engine).Assembly.GetName().Version}");
-                Assert.NotNull(Wasi.LoadCached(engine, cwasm, key));
+                var key = CompileCache.Key(dir, version)!;
+                Assert.NotNull(CompileCache.Load(engine, cwasm, key));
                 File.SetUnixFileMode(cwasm, File.GetUnixFileMode(cwasm) | UnixFileMode.OtherWrite);
-                Assert.Null(Wasi.LoadCached(engine, cwasm, key));
+                Assert.Null(CompileCache.Load(engine, cwasm, key));
                 File.SetUnixFileMode(cwasm, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+                var link = Path.Combine(dir, "link.cwasm");
+                File.CreateSymbolicLink(link, cwasm);
+                Assert.Null(CompileCache.Load(engine, link, key));
                 File.SetUnixFileMode(dir, File.GetUnixFileMode(dir) | UnixFileMode.GroupWrite);
-                Assert.Null(Wasi.LoadCached(engine, cwasm, key));
+                Assert.Null(CompileCache.Load(engine, cwasm, key));
+                Assert.Null(CompileCache.Key(dir, version)); // a shared folder is not used at all
             }
         }
         finally
@@ -678,9 +686,12 @@ public class PythonTests
         Wasi.s_current = g;
         try
         {
-            Assert.Throws<Wasi.OutputFullException>(() => Wasi.WriteFrom(1, 0, 1000, null));
-            Assert.Equal(Wasi.ENOSPC, Assert.Throws<Wasi.WasiException>(() => Wasi.WriteFrom(g.Fds.Count - 1, 0, 1000, null)).Errno); // past MaxMemory's buffers
-            Assert.Equal(Wasi.ENOSPC, Assert.Throws<Wasi.WasiException>(() => Wasi.WriteFrom(g.Fds.Count - 1, 0, 1000, 0)).Errno);
+            // 64 GB in all: more than one call's i32 count, refused before a byte is copied
+            Assert.Equal(Wasi.EINVAL, Assert.Throws<Wasi.WasiException>(() => Wasi.WriteFrom(1, 0, 1000, null)).Errno);
+            Assert.Equal(Wasi.EINVAL, Assert.Throws<Wasi.WasiException>(() => Wasi.WriteFrom(g.Fds.Count - 1, 0, 1000, null)).Errno);
+            // 31 of them, under 2 GB: past the output limit, and past MaxMemory's buffers for a file
+            Assert.Throws<Wasi.OutputFullException>(() => Wasi.WriteFrom(1, 0, 31, null));
+            Assert.Equal(Wasi.ENOSPC, Assert.Throws<Wasi.WasiException>(() => Wasi.WriteFrom(g.Fds.Count - 1, 0, 31, 0)).Errno);
         }
         finally
         {

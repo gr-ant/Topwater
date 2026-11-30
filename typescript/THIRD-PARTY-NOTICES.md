@@ -114,6 +114,7 @@ SOFTWARE.
 | SQLite | 3.50.4 | Public domain (blessing) | `artifacts/python.wasm.xz` |
 | wasi-libc (WASI SDK 24) | 24 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT; musl parts MIT | `artifacts/python.wasm.xz` |
 | compiler-rt builtins (WASI SDK 24) | 24 | Apache-2.0 WITH LLVM-exception | `artifacts/python.wasm.xz` |
+| dlmalloc (wasi-libc's `malloc`, WASI SDK 24's default) | 2.8.6 | CC0-1.0 (public domain dedication) | `artifacts/python.wasm.xz` |
 
 The license texts of these components, as bashkit reproduces them
 (`crates/bashkit-cpython-wasm/THIRD_PARTY_LICENSES.md`, also in assets/python-wasm):
@@ -544,3 +545,10 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
 TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
+
+#### dlmalloc
+
+wasi-libc's memory allocator is Doug Lea's dlmalloc, which its author released to the public domain under the Creative
+Commons CC0 1.0 Universal dedication (https://creativecommons.org/publicdomain/zero/1.0/), as the header of
+`dlmalloc/src/malloc.c` in wasi-libc states. No notice is required; it is listed here so the package's licence
+expression (`CC0-1.0`) has its source.

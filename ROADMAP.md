@@ -28,8 +28,8 @@ host before a change set applies.
 
 `python3` is on `main` for .NET (`Topwater.Python`, [docs/python.md](docs/python.md)), without network access. The
 branch also holds the frozen ports' versions (`topwater[python]`, `topwater-python`) and an HTTP bridge through the
-shell's web policy; neither is planned while those ports are frozen. Known gap, on both: two hard-link names of one
-file opened at once get separate buffers.
+shell's web policy; neither is planned while those ports are frozen. The branch's ports still give two hard-link
+names of one file opened at once separate buffers; `main` fixed that in C#.
 
 ## Ideas not started
 

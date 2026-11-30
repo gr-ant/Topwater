@@ -37,8 +37,8 @@ throws `PythonUnavailableException` in your code, not in front of the agent, whe
 
 | `PythonOptions` | Default | |
 |---|---|---|
-| `MaxMemory` | 256 MB | WebAssembly memory for one call (at least 64 MB). The interpreter starts at about 40 MB; past the limit a program gets `MemoryError` |
-| `CacheDirectory` | none | A folder of yours where the compiled interpreter is kept between processes, so only the first process compiles it ([Cost](#cost)). It holds machine code: give it the same trust as your own program files |
+| `MaxMemory` | 256 MB | WebAssembly memory for one call (64 MB to 4 GB). The interpreter starts at about 40 MB; past the limit a program gets `MemoryError` |
+| `CacheDirectory` | none | A folder of yours where the compiled interpreter is kept between processes, so only the first process compiles it ([Cost](#cost)). It holds machine code: give it the same trust as your own program files ([Security model](#security-model)) |
 
 Until `RegisterPython` is called, `python3` is `command not found`, as on a fresh Ubuntu image. There is no `python`
 alias (Ubuntu has none without `python-is-python3`), no `pip` and no interactive prompt. Once registered, the bash
@@ -107,10 +107,10 @@ more) was recorded from `python3` on ubuntu:24.04 and passes, except the `sys.ex
 | Limit | Default | What happens |
 |---|---|---|
 | Time | the call's limit (`MaxCallDuration`, 120 s), or `timeout N`, or the caller's cancellation token | the program is stopped: exit 124 under `timeout`, or the call ends with the usual time-limit note. A busy loop is interrupted by WebAssembly epochs (every 10 ms); `time.sleep` wakes at the deadline |
-| Memory | 256 MB (`MaxMemory`) | `MemoryError` inside Python; the next call starts fresh |
+| Memory | 256 MB (`MaxMemory`, 64 MB to 4 GB) | `MemoryError` inside Python; the next call starts fresh |
 | Recursion | Python's own limit (1,000) | `RecursionError`. C-level recursion past the 2 MB WebAssembly stack (a raised `sys.setrecursionlimit`, a deeply nested `json.loads`) ends the program with `python3: fatal error: the interpreter ran out of stack` (exit 1); the host goes on |
 | Files | the disk cap (`MaxFileSystemBytes`, 128 MB) | `OSError: [Errno 51] No space left on device` at the write that would pass it, as for a zip bomb's `extractall` |
-| Open-file buffers | `MaxMemory` in all | `No space left on device` |
+| Open-file buffers | `MaxMemory` in all, 2 GB for one file | `No space left on device`; `File too large` past 2 GB |
 | Output | `MaxStringBytes` (32 MB), stdout and stderr together | the call ends with the usual "output too large" note |
 | Open files | 1,024 descriptors | `OSError: [Errno 33]` |
 
@@ -153,12 +153,19 @@ it has no way to name a host file, socket, process or thread.
   because nothing is ever sent.
 - **The environment** is the shell's exported variables and `PWD`; the host process's environment never reaches it.
 - **The interpreter** files are checked against pinned SHA-256 hashes every time a process loads them. A compiled
-  module from `CacheDirectory` is not compiled again, so it is not checked that way: Topwater writes it through an
-  unpredictable temporary name into a folder only your user may enter (0700, the file 0600), prefixes it with an HMAC
-  keyed to the pinned module hash and the Wasmtime version, and loads it only when that HMAC matches and, on Linux and
-  macOS, the folder and file belong to your user and nobody else may write them. Anything else is compiled afresh and
-  replaced. This keeps out stale and foreign files, not a program running as your own user, which could change your
-  code anyway.
+  module from `CacheDirectory` is native code that is not compiled again, so it is checked another way:
+  - The folder holds a secret, `cache.key` (32 random bytes, made on first use, mode 0600). Each cache file starts with
+    an HMAC-SHA256 of the rest under that secret, the pinned module hash and the Wasmtime version, so only someone who
+    can read the secret can make a file that loads. A file whose HMAC doesn't match is compiled afresh and replaced.
+  - On Linux and macOS, the folder must be a real folder (not a link) owned by the user the process runs as, with no
+    group or other write permission; otherwise the cache is not used at all (no read, no write). The key file and the
+    cache file must be regular files, not links, owned by that user and writable by nobody else, which Topwater checks
+    on the open handle it then reads them from. Topwater creates the folder 0700 and its files 0600.
+  - On Windows the folder's owner and access list are not checked: put the cache in a folder only your user can reach,
+    such as one under `%LOCALAPPDATA%`, never a shared one.
+
+  This keeps out stale files and files planted by other users; not a program running as your own user (or as root),
+  which could change your code anyway.
 - **Hostile programs** fail inside Python or end the program, never the host; `tests/Topwater.Tests/PythonTests.cs`
   covers each: host paths through `open`, `os.open`, `os.listdir`, `pathlib`, `io.FileIO`, `importlib` and `sys.path`
   (not found; a write lands in the machine), `/proc/self/*`, `..` and symbolic links out of the root, writing,
@@ -176,7 +183,9 @@ makes the session private, as with `cat`.
 
 A mounted file the command names (`python3 /mnt/notes/report.py`) is fetched before the program starts, like for any
 command. One the program finds by itself (`open("/mnt/notes/plan.md")`, `os.listdir` of a folder not listed yet) is
-fetched while the program waits, within the call's time; other commands say "run the command again" instead.
+fetched while the program waits, within the call's time; other commands say "run the command again" instead. `timeout`
+and the caller's cancellation end that wait, as they end any command's fetch, and the program goes on only after the
+fetch has stopped.
 
 A change the program makes in a `live` mount is applied when the program has ended, as for any command: if the source
 refuses it, the program has already seen its write succeed, and the refusal is printed after its output. `python3`'s

@@ -59,6 +59,12 @@ Topwater is in preview: APIs and file formats may change between previews. The p
   `ShellResult.ToToolOutput` is unchanged. No claim yet that models do better with it. See
   [docs/output-overflow.md](docs/output-overflow.md).
 
+### Fixed (.NET)
+
+- `timeout` now ends a command waiting on a slow mounted source: the fetch before and after a command takes the
+  command's token, and `timeout` no longer fetches its command's files before its timer starts. `timeout 1 cat
+  /mnt/slow/file` used to wait for the source, up to the call's time limit.
+
 ## 0.1.0-preview.9 (2026-11-30)
 
 ### Added (.NET)

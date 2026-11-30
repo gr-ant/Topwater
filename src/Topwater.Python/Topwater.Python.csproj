@@ -10,7 +10,7 @@
     <Description>python3 for a Topwater shell: CPython 3.14 compiled to WebAssembly and run in-process with Wasmtime, over the machine's virtual files and nothing else. No host files, sockets or processes.</Description>
     <PackageTags>agents;ai;llm;tool-use;python;webassembly;wasi;wasmtime;sandbox;bash;shell;agent-skills</PackageTags>
     <!-- this package's code is MIT; the interpreter it carries is CPython and the libraries built into it (THIRD-PARTY-NOTICES.md) -->
-    <PackageLicenseExpression>MIT AND PSF-2.0 AND Zlib AND blessing AND BSD-2-Clause AND (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT)</PackageLicenseExpression>
+    <PackageLicenseExpression>MIT AND Python-2.0 AND Zlib AND blessing AND BSD-2-Clause AND CC0-1.0 AND (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT)</PackageLicenseExpression>
     <!-- new: there is no earlier package to compare with -->
     <DisablePackageBaselineValidation>true</DisablePackageBaselineValidation>
     <!-- the package is experimental as a whole (TW018); its own code uses its types -->
@@ -35,5 +35,12 @@
     <None Include="..\..\assets\python-wasm\PROVENANCE" Pack="true" PackagePath="python-wasm" Visible="false" />
     <None Include="..\..\assets\python-wasm\MANIFEST" Pack="true" PackagePath="python-wasm" Visible="false" />
   </ItemGroup>
+
+  <!-- the command uses Topwater's internals (InternalsVisibleTo), so the package needs exactly the Topwater it was built with -->
+  <Target Name="ExactTopwaterVersion" AfterTargets="_GetProjectReferenceVersions">
+    <ItemGroup>
+      <_ProjectReferencesWithVersions Update="@(_ProjectReferencesWithVersions)" ProjectVersion="[%(ProjectVersion)]" />
+    </ItemGroup>
+  </Target>
 
 </Project>

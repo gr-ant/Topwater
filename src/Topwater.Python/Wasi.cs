@@ -58,17 +58,16 @@ internal static class Wasi
 
             this.Engine = new Engine(new Config().WithEpochInterruption(true).WithMaximumStackSize(MaxWasmStack));
             var version = typeof(Engine).Assembly.GetName().Version?.ToString() ?? "unknown";
-            var cached = cacheDir is null ? null : Path.Combine(cacheDir, $"python-{ModuleSha256[..16]}-wasmtime-{version}.cwasm");
-            // the cache holds machine code: tied to this module and wasmtime, and refused unless only this user can write it.
-            // A good one is used without unpacking the module: its HMAC already names the pinned module's hash.
-            var key = System.Text.Encoding.UTF8.GetBytes($"{ModuleSha256} {version}");
-            var module = cached is null ? null : LoadCached(this.Engine, cached, key);
+            var key = cacheDir is null ? null : CompileCache.Key(cacheDir, version);
+            var cached = key is null ? null : Path.Combine(cacheDir!, $"python-{ModuleSha256[..16]}-wasmtime-{version}.cwasm");
+            // A good cache file is used without unpacking the module: its HMAC's key names the pinned module's hash.
+            var module = cached is null ? null : CompileCache.Load(this.Engine, cached, key!);
             if (module is null)
             {
                 module = Module.FromBytes(this.Engine, "python", LoadModule());
                 if (cached is not null)
                 {
-                    StoreCached(cached, key, module.Serialize());
+                    CompileCache.Store(cached, key!, module.Serialize());
                 }
             }
 
@@ -90,7 +89,13 @@ internal static class Wasi
                     new Thread(this.Tick) { IsBackground = true, Name = "topwater-python-epoch" }.Start();
                 }
             }
-            return new Done(() => { lock (this._lock) { this._calls--; } });
+            return new Done(() =>
+            {
+                lock (this._lock)
+                {
+                    this._calls--;
+                }
+            });
         }
 
         private void Tick()
@@ -112,7 +117,9 @@ internal static class Wasi
         }
 
         private sealed class Done(Action a) : IDisposable
-        { public void Dispose() => a(); }
+        {
+            public void Dispose() => a();
+        }
     }
 
     private static readonly Dictionary<string, Runtime> s_runtimes = new(StringComparer.Ordinal);
@@ -191,119 +198,48 @@ internal static class Wasi
     private static string Sha256(byte[] data) => Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
 
     private const int MaxModule = 64 << 20; // python.wasm is 19 MB; more from the gzip is not the module
-    private const UnixFileMode OthersWrite = UnixFileMode.GroupWrite | UnixFileMode.OtherWrite;
-
-    /// <summary>Unix: writable by nobody but its owner. Elsewhere the folder's own permissions decide.</summary>
-    private static bool Private(string path) => OperatingSystem.IsWindows() || (File.GetUnixFileMode(path) & OthersWrite) == 0;
-
-    /// <summary>The compiled module in the host's cache, or null when it is missing, stale, foreign or tampered with: its first 32
-    /// bytes are an HMAC of the rest keyed to the pinned module and the Wasmtime version. A same-user attacker could forge one,
-    /// but such a user can change the host's code too.</summary>
-    internal static Module? LoadCached(Engine engine, string path, byte[] key)
-    {
-        try
-        {
-            if (!File.Exists(path) || new FileInfo(path).LinkTarget is not null || !Private(Path.GetDirectoryName(path)!) || !Private(path))
-            {
-                return null;
-            }
-            // only the owner may change a file's mode: this refuses one another user planted
-            if (!OperatingSystem.IsWindows())
-            {
-                File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-            }
-
-            var blob = File.ReadAllBytes(path);
-            if (blob.Length < 32 || !CryptographicOperations.FixedTimeEquals(blob.AsSpan(0, 32), HMACSHA256.HashData(key, blob.AsSpan(32))))
-            {
-                return null;
-            }
-
-            return Module.Deserialize(engine, "python", blob[32..]);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or WasmtimeException) { return null; }
-    }
-
-    /// <summary>Writes the compiled module for later processes: the folder only this user may enter, the file only this user may read,
-    /// through an unpredictable temporary name. A cache that can't be written is skipped.</summary>
-    private static void StoreCached(string path, byte[] key, byte[] body)
-    {
-        var dir = Path.GetDirectoryName(path)!;
-        string? tmp = null;
-        try
-        {
-            if (OperatingSystem.IsWindows())
-            {
-                Directory.CreateDirectory(dir);
-            }
-            else
-            {
-                Directory.CreateDirectory(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-            }
-
-            if (!Private(dir))
-            {
-                return;
-            }
-
-            tmp = Path.Combine(dir, $".python-{Path.GetRandomFileName()}.tmp");
-            var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
-            if (!OperatingSystem.IsWindows())
-            {
-                options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-            }
-
-            using (var f = new FileStream(tmp, options))
-            {
-                f.Write(HMACSHA256.HashData(key, body));
-                f.Write(body);
-            }
-            File.Move(tmp, path, overwrite: true);
-            tmp = null;
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-        finally
-        {
-            if (tmp is not null)
-            {
-                try { File.Delete(tmp); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-            }
-        }
-    }
 
     // ---------- guest state ----------
 
     // WASI preview1 errno values (not Linux's)
-    internal const int SUCCESS = 0, E2BIG = 1, EACCES = 2, EBADF = 8, EEXIST = 20, EFAULT = 21, EFBIG = 22, EINVAL = 28, EIO = 29, EISDIR = 31, ELOOP = 32, EMFILE = 33;
-    internal const int ENAMETOOLONG = 37, ENOENT = 44, ENOSPC = 51, ENOTDIR = 54, ENOTEMPTY = 55, ENOTSUP = 58, EPERM = 63, EROFS = 69, ESPIPE = 70;
+    internal const int Success = 0, E2BIG = 1, EACCES = 2, EBADF = 8, EEXIST = 20, EFAULT = 21, EFBIG = 22, EINVAL = 28, EIO = 29, EISDIR = 31, ELOOP = 32, EMFILE = 33;
+    internal const int ENAMETOOLONG = 37, ENOENT = 44, ENOSPC = 51, ENOTDIR = 54, ENOTEMPTY = 55, ENOTSUP = 58, EPERM = 63, EROFS = 69, ESPIPE = 70, EXDEV = 75;
     private static readonly Dictionary<string, int> s_byText = new(StringComparer.Ordinal)
     {
         [CommandSpec.Errno.ENOENT] = ENOENT, [CommandSpec.Errno.EACCES] = EACCES, [CommandSpec.Errno.EPERM] = EPERM, [CommandSpec.Errno.ENOTDIR] = ENOTDIR,
         [CommandSpec.Errno.EISDIR] = EISDIR, [CommandSpec.Errno.EEXIST] = EEXIST, [CommandSpec.Errno.ENOTEMPTY] = ENOTEMPTY, [CommandSpec.Errno.EINVAL] = EINVAL,
         [CommandSpec.Errno.ENOSPC] = ENOSPC, [CommandSpec.Errno.EBADF] = EBADF, [CommandSpec.Errno.ELOOP] = ELOOP,
+        [CommandSpec.Errno.ENAMETOOLONG] = ENAMETOOLONG, [CommandSpec.Errno.EXDEV] = EXDEV, ["Read-only file system"] = EROFS,
     };
     private static readonly Dictionary<int, string> s_text = s_byText.ToDictionary(kv => kv.Value, kv => kv.Key);
 
-    private const byte FILETYPE_UNKNOWN = 0, FILETYPE_DIRECTORY = 3, FILETYPE_REGULAR_FILE = 4, FILETYPE_SYMBOLIC_LINK = 7;
-    private const int OFLAGS_CREAT = 1, OFLAGS_DIRECTORY = 2, OFLAGS_EXCL = 4, OFLAGS_TRUNC = 8;
-    private const int FDFLAGS_APPEND = 1;
-    private const int LOOKUP_SYMLINK_FOLLOW = 1;
-    private const long RIGHTS_FD_READ = 1 << 1, RIGHTS_FD_WRITE = 1 << 6, RIGHTS_FD_READDIR = 1 << 14, RIGHTS_ALL = (1 << 30) - 1;
-    private const int FSTFLAGS_MTIM = 1 << 2, FSTFLAGS_MTIM_NOW = 1 << 3;
-    private const int CLOCK_REALTIME = 0, CLOCK_MONOTONIC = 1;
-    private const byte EVENTTYPE_CLOCK = 0, EVENTTYPE_FD_READ = 1, EVENTTYPE_FD_WRITE = 2;
-    private const int SUBCLOCKFLAGS_ABSTIME = 1;
-    private const int ROOT_FD = 3; // the one preopen, "/": the snapshot's wasi-libc cached exactly this table
-    private const int MAX_FDS = 1024;
-    private const int MAX_PATH = 4096;
-    private const int MAX_IOVS = 1024;
-    private const int MAX_RANDOM = 1 << 20;
+    private const byte FiletypeUnknown = 0, FiletypeDirectory = 3, FiletypeRegularFile = 4, FiletypeSymbolicLink = 7;
+    private const int OflagsCreat = 1, OflagsDirectory = 2, OflagsExcl = 4, OflagsTrunc = 8;
+    private const int FdflagsAppend = 1;
+    private const int LookupSymlinkFollow = 1;
+    private const long RightsFdRead = 1 << 1, RightsFdWrite = 1 << 6, RightsFdReaddir = 1 << 14, RightsAll = (1 << 30) - 1;
+    private const int FstflagsMtim = 1 << 2, FstflagsMtimNow = 1 << 3;
+    private const int ClockRealtime = 0, ClockMonotonic = 1;
+    private const byte EventtypeClock = 0, EventtypeFdRead = 1, EventtypeFdWrite = 2;
+    private const int SubclockflagsAbstime = 1;
+    private const int RootFd = 3; // the one preopen, "/": the snapshot's wasi-libc cached exactly this table
+    private const int MaxFds = 1024;
+    private const int MaxPath = 4096;
+    private const int MaxIovs = 1024;
+    private const int MaxRandom = 1 << 20;
+    private const int MaxFileBytes = 0x7FFFFFC7; // an open file is one MemoryStream, whose array holds at most Array.MaxLength bytes
     private static readonly TimeSpan s_maxSleepSlice = TimeSpan.FromMilliseconds(250);
 
-    internal sealed class WasiException(int errno) : Exception(errno.ToString()) { public int Errno { get; } = errno; }
+    internal sealed class WasiException(int errno) : Exception(errno.ToString())
+    {
+        public int Errno { get; } = errno;
+    }
 
     /// <summary>proc_exit: the guest ends the call with this status.</summary>
-    internal sealed class ProcExitException(int code) : Exception("proc_exit") { public int Code { get; } = code; }
+    internal sealed class ProcExitException(int code) : Exception("proc_exit")
+    {
+        public int Code { get; } = code;
+    }
 
     /// <summary>The call's deadline passed (a sleep reached it, or the epoch found it): the guest is stopped.</summary>
     internal sealed class InterruptedException() : Exception("interrupted");
@@ -316,22 +252,31 @@ internal static class Wasi
     /// kept for the command to print after the program (the agent may run it again).</summary>
     private static T Fs<T>(Func<T> fn)
     {
-        try { return fn(); }
+        try
+        {
+            return fn();
+        }
         catch (ShellException e)
         {
             var g = Current;
             bool mounted = g?.Fetch is not null;
-            if (ErrnoOf(e) == EIO && mounted && g!.Fetch!())
+            if (IsMiss(e) && mounted && g!.Fetch!())
             {
                 if (g.TimedOut)
                 {
                     throw new InterruptedException(); // cancelled or out of time while it waited: nothing more reaches the filesystem
                 }
 
-                try { return fn(); }
-                catch (ShellException again) { e = again; }
+                try
+                {
+                    return fn();
+                }
+                catch (ShellException again)
+                {
+                    e = again;
+                }
             }
-            if (ErrnoOf(e) == EIO && mounted)
+            if (IsMiss(e) && mounted)
             {
                 g!.Notes.Add(e.Message);
             }
@@ -340,13 +285,26 @@ internal static class Wasi
         }
     }
 
-    private static void Fs(Action fn) => Fs(() => { fn(); return 0; });
+    private static void Fs(Action fn) => Fs(() =>
+    {
+        fn();
+        return 0;
+    });
 
     private static string Tail(ShellException e) => e.Message[(e.Message.LastIndexOf(": ", StringComparison.Ordinal) is var i and >= 0 ? i + 2 : 0)..];
 
-    /// <summary>The WASI errno for a filesystem error, by its text ("path: Permission denied"); EIO for anything else (a mounted file
-    /// not fetched yet).</summary>
-    internal static int ErrnoOf(ShellException e) => s_byText.GetValueOrDefault(Tail(e), EIO);
+    private static readonly string[] s_missTexts = [CommandSpec.Message("mount", "notFetched"), CommandSpec.Message("mount", "notListed"), CommandSpec.Message("mount", "retry")];
+
+    // The fixed end of a label refusal (Labels.cs CheckWrite), after the mount's accepted label.
+    private static readonly string s_labelRefusal = CommandSpec.Message("mount", "labelBlocked", ("source", ""), ("label", ""), ("mount", ""), ("accepts", "\0")).Split('\0')[^1];
+
+    /// <summary>A mounted file or folder the source has not been asked for yet: the only error worth a fetch and a retry.</summary>
+    private static bool IsMiss(ShellException e) => s_missTexts.Any(t => e.Message.Contains(t, StringComparison.Ordinal));
+
+    /// <summary>The WASI errno for a filesystem error, by its text ("path: Permission denied"): a label refusal is EACCES, as a
+    /// mode is, and anything else (a mount's own failure) EIO.</summary>
+    internal static int ErrnoOf(ShellException e) =>
+        s_byText.TryGetValue(Tail(e), out var errno) ? errno : e.Message.EndsWith(s_labelRefusal, StringComparison.Ordinal) ? EACCES : EIO;
 
     internal static string ErrnoText(int errno) => s_text.GetValueOrDefault(errno, "Input/output error");
 
@@ -449,12 +407,16 @@ internal static class Wasi
 
         public int Alloc(object entry)
         {
-            for (int i = ROOT_FD + 1; i < this.Fds.Count; i++)
+            for (int i = RootFd + 1; i < this.Fds.Count; i++)
             {
-                if (this.Fds[i] is null) { this.Fds[i] = entry; return i; }
+                if (this.Fds[i] is null)
+                {
+                    this.Fds[i] = entry;
+                    return i;
+                }
             }
 
-            if (this.Fds.Count >= MAX_FDS)
+            if (this.Fds.Count >= MaxFds)
             {
                 throw new WasiException(EMFILE);
             }
@@ -473,7 +435,7 @@ internal static class Wasi
                 throw new WasiException(ENOENT);
             }
 
-            if (raw.Length > MAX_PATH)
+            if (raw.Length > MaxPath)
             {
                 throw new WasiException(ENAMETOOLONG);
             }
@@ -557,8 +519,13 @@ internal static class Wasi
         {
             foreach (var node in this.Nodes.Values.ToList())
             {
-                try { this.Save(node); }
-                catch (WasiException) { }
+                try
+                {
+                    this.Save(node);
+                }
+                catch (WasiException)
+                {
+                }
             }
         }
 
@@ -591,8 +558,14 @@ internal static class Wasi
             {
                 if (node.Dirty)
                 {
-                    try { this.Save(node); }
-                    catch (WasiException e) { this.WriteBackErrors.Add((node.Path, e.Errno)); }
+                    try
+                    {
+                        this.Save(node);
+                    }
+                    catch (WasiException e)
+                    {
+                        this.WriteBackErrors.Add((node.Path, e.Errno));
+                    }
                 }
             }
         }
@@ -662,7 +635,7 @@ internal static class Wasi
 
     private static byte[] PathArg(int ptr, int n)
     {
-        if ((uint)n > MAX_PATH)
+        if ((uint)n > MaxPath)
         {
             throw new WasiException(ENAMETOOLONG);
         }
@@ -672,7 +645,7 @@ internal static class Wasi
 
     private static List<(int Ptr, int Len)> Iovs(int ptr, int count)
     {
-        if (count < 0 || count > MAX_IOVS)
+        if (count < 0 || count > MaxIovs)
         {
             throw new WasiException(EINVAL);
         }
@@ -727,20 +700,27 @@ internal static class Wasi
     {
         if (path == StdlibPath)
         {
-            return Filestat(FILETYPE_REGULAR_FILE, g.Stdlib.Length, 0, Ino(path));
+            return Filestat(FiletypeRegularFile, g.Stdlib.Length, 0, Ino(path));
         }
 
         g.Sync();
         var st = Fs(() => g.FileSystem.Stat(path, follow));
-        var kind = st.IsSymlink ? FILETYPE_SYMBOLIC_LINK : st.IsDirectory ? FILETYPE_DIRECTORY : FILETYPE_REGULAR_FILE;
+        var kind = st.IsSymlink ? FiletypeSymbolicLink : st.IsDirectory ? FiletypeDirectory : FiletypeRegularFile;
         return Filestat(kind, st.Size, Ns(st.Modified), Ino(path), st.Links);
     }
 
     /// <summary>A WASI function: WasiException becomes its errno, success 0. Exits, timeouts and full output pass through.</summary>
     private static int E(Action fn)
     {
-        try { fn(); return SUCCESS; }
-        catch (WasiException e) { return e.Errno; }
+        try
+        {
+            fn();
+            return Success;
+        }
+        catch (WasiException e)
+        {
+            return e.Errno;
+        }
     }
 
     private static void ArgsSizesGet(int argc, int size)
@@ -759,7 +739,7 @@ internal static class Wasi
     {
         long now = clock switch
         {
-            CLOCK_REALTIME => NowNs(G),
+            ClockRealtime => NowNs(G),
             _ => MonotonicNs(G), // monotonic, process and thread CPU time: time since this call started
         };
         U64(@out, now);
@@ -769,7 +749,7 @@ internal static class Wasi
 
     private static void RandomGet(int buf, int n)
     {
-        if (n < 0 || n > MAX_RANDOM)
+        if (n < 0 || n > MaxRandom)
         {
             throw new WasiException(EINVAL);
         }
@@ -807,10 +787,10 @@ internal static class Wasi
     private static void FdFdstatGet(int fd, int buf)
     {
         var e = G.Fd(fd);
-        (byte kind, int flags, long rights) = e == s_stdinFd ? (FILETYPE_UNKNOWN, 0, RIGHTS_FD_READ) // pipes, not terminals: isatty() is false
-            : e == s_stdoutFd || e == s_stderrFd ? (FILETYPE_UNKNOWN, 0, RIGHTS_FD_WRITE)
-            : e is WasiFile f ? (FILETYPE_REGULAR_FILE, f.Append ? FDFLAGS_APPEND : 0, RIGHTS_ALL)
-            : (FILETYPE_DIRECTORY, 0, RIGHTS_ALL);
+        (byte kind, int flags, long rights) = e == s_stdinFd ? (FiletypeUnknown, 0, RightsFdRead) // pipes, not terminals: isatty() is false
+            : e == s_stdoutFd || e == s_stderrFd ? (FiletypeUnknown, 0, RightsFdWrite)
+            : e is WasiFile f ? (FiletypeRegularFile, f.Append ? FdflagsAppend : 0, RightsAll)
+            : (FiletypeDirectory, 0, RightsAll);
         var b = new byte[24];
         b[0] = kind;
         BinaryPrimitives.WriteUInt16LittleEndian(b.AsSpan(2), (ushort)flags);
@@ -823,7 +803,7 @@ internal static class Wasi
     {
         if (G.Fd(fd) is WasiFile f)
         {
-            f.Append = (flags & FDFLAGS_APPEND) != 0;
+            f.Append = (flags & FdflagsAppend) != 0;
         }
     }
 
@@ -831,10 +811,10 @@ internal static class Wasi
     {
         var g = G;
         var e = g.Fd(fd);
-        var data = e is WasiFile f ? Filestat(FILETYPE_REGULAR_FILE, f.Data.Length, f.Mtime, Ino(f.Path))
-            : e == s_rootFd ? Filestat(FILETYPE_DIRECTORY, 4096, 0, Ino("/"))
+        var data = e is WasiFile f ? Filestat(FiletypeRegularFile, f.Data.Length, f.Mtime, Ino(f.Path))
+            : e == s_rootFd ? Filestat(FiletypeDirectory, 4096, 0, Ino("/"))
             : e is WasiDir d ? StatPath(g, d.Path, true)
-            : Filestat(FILETYPE_UNKNOWN, 0, 0, (ulong)fd + 1);
+            : Filestat(FiletypeUnknown, 0, 0, (ulong)fd + 1);
         Write(buf, data);
     }
 
@@ -856,7 +836,7 @@ internal static class Wasi
             throw new WasiException(EINVAL);
         }
 
-        if (size > g.Room(f))
+        if (size > g.Room(f) || size > MaxFileBytes)
         {
             throw new WasiException(EFBIG);
         }
@@ -872,6 +852,11 @@ internal static class Wasi
     {
         var g = G;
         var iovs = Iovs(iovsPtr, n);
+        foreach (var (ptr, length) in iovs)
+        {
+            Check(ptr, length); // every destination checked before anything is consumed, as read(2) does
+        }
+
         long want = iovs.Sum(v => (long)(uint)v.Len);
         var e = g.Fd(fd);
         byte[] chunk;
@@ -940,6 +925,11 @@ internal static class Wasi
         }
 
         long total = iovs.Sum(v => (long)(uint)v.Len);
+        if (total > int.MaxValue)
+        {
+            throw new WasiException(EINVAL); // the result is an i32 count
+        }
+
         // copied only once the destination has room: 1024 vectors over the whole memory would be terabytes
         var e = g.Fd(fd);
         if (e == s_stdoutFd || e == s_stderrFd)
@@ -980,6 +970,11 @@ internal static class Wasi
         }
 
         long end = start + total;
+        if (end > MaxFileBytes)
+        {
+            throw new WasiException(EFBIG);
+        }
+
         if (end > f.Data.Length)
         {
             if (end > g.Room(f))
@@ -1069,7 +1064,7 @@ internal static class Wasi
     private static List<(byte[] Name, byte Kind, ulong Ino)> Entries(Guest g, object d)
     {
         var path = d == s_rootFd ? "/" : ((WasiDir)d).Path;
-        var output = new List<(byte[], byte, ulong)> { ("."u8.ToArray(), FILETYPE_DIRECTORY, Ino(path)), (".."u8.ToArray(), FILETYPE_DIRECTORY, Ino(VirtualFileSystem.GetParent(path))) };
+        var output = new List<(byte[], byte, ulong)> { ("."u8.ToArray(), FiletypeDirectory, Ino(path)), (".."u8.ToArray(), FiletypeDirectory, Ino(VirtualFileSystem.GetParent(path))) };
         var names = Fs(() => g.FileSystem.List(path)).ToList();
         var stdlibName = StdlibPath[(StdlibPath.LastIndexOf('/') + 1)..];
         if (path == VirtualFileSystem.GetParent(StdlibPath) && !names.Contains(stdlibName))
@@ -1083,16 +1078,19 @@ internal static class Wasi
             byte kind;
             if (child == StdlibPath)
             {
-                kind = FILETYPE_REGULAR_FILE;
+                kind = FiletypeRegularFile;
             }
             else
             {
                 try
                 {
                     var st = g.FileSystem.Stat(child, follow: false);
-                    kind = st.IsSymlink ? FILETYPE_SYMBOLIC_LINK : st.IsDirectory ? FILETYPE_DIRECTORY : FILETYPE_REGULAR_FILE;
+                    kind = st.IsSymlink ? FiletypeSymbolicLink : st.IsDirectory ? FiletypeDirectory : FiletypeRegularFile;
                 }
-                catch (ShellException) { kind = FILETYPE_UNKNOWN; }
+                catch (ShellException)
+                {
+                    kind = FiletypeUnknown;
+                }
             }
             output.Add((ByteText.Encode(name), kind, Ino(child)));
         }
@@ -1144,10 +1142,10 @@ internal static class Wasi
     {
         var g = G;
         var path = g.Resolve(dirfd, PathArg(pathPtr, pathLen));
-        bool wantDir = (oflags & OFLAGS_DIRECTORY) != 0, creat = (oflags & OFLAGS_CREAT) != 0, excl = (oflags & OFLAGS_EXCL) != 0, trunc = (oflags & OFLAGS_TRUNC) != 0;
-        bool append = (fdflags & FDFLAGS_APPEND) != 0;
-        bool write = (rights & RIGHTS_FD_WRITE) != 0 || trunc || append;
-        bool read = (rights & (RIGHTS_FD_READ | RIGHTS_FD_READDIR)) != 0 || !write;
+        bool wantDir = (oflags & OflagsDirectory) != 0, creat = (oflags & OflagsCreat) != 0, excl = (oflags & OflagsExcl) != 0, trunc = (oflags & OflagsTrunc) != 0;
+        bool append = (fdflags & FdflagsAppend) != 0;
+        bool write = (rights & RightsFdWrite) != 0 || trunc || append;
+        bool read = (rights & (RightsFdRead | RightsFdReaddir)) != 0 || !write;
         var fs = g.FileSystem;
         if (path == StdlibPath)
         {
@@ -1166,8 +1164,14 @@ internal static class Wasi
         }
         FileStat? st = null;
         int why = 0;
-        try { st = Fs(() => fs.Stat(path)); }
-        catch (WasiException e) { why = e.Errno; }
+        try
+        {
+            st = Fs(() => fs.Stat(path));
+        }
+        catch (WasiException e)
+        {
+            why = e.Errno;
+        }
         if (st is { IsDirectory: true })
         {
             if (creat && excl)
@@ -1201,6 +1205,12 @@ internal static class Wasi
             }
 
             var key = g.NodeKey(path);
+            if (s.Links > 1 && !g.Nodes.ContainsKey(key))
+            {
+                // another name of one file: its open buffer is this one's too, as one inode's contents are
+                key = g.Nodes.Values.FirstOrDefault(n => fs.SameFile(n.Path, path))?.Path ?? key;
+            }
+
             g.Nodes.TryGetValue(key, out var node);
             MemoryStream data;
             long stored;
@@ -1241,6 +1251,11 @@ internal static class Wasi
             throw new WasiException(why);
         }
 
+        if (excl && fs.Exists(path, follow: false))
+        {
+            throw new WasiException(EEXIST); // a dangling symbolic link: O_CREAT | O_EXCL never follows one
+        }
+
         Fs(() => fs.WriteAllBytes(path, [])); // the parent must exist and be writable: the filesystem checks it as for any command
         U32(@out, g.Alloc(g.Opened(g.NodeKey(path), new MemoryStream(), 0, NowNs(g), read, write, append)));
     }
@@ -1249,7 +1264,7 @@ internal static class Wasi
     {
         var g = G;
         var path = g.Resolve(dirfd, PathArg(pathPtr, pathLen));
-        Write(buf, StatPath(g, path, (flags & LOOKUP_SYMLINK_FOLLOW) != 0));
+        Write(buf, StatPath(g, path, (flags & LookupSymlinkFollow) != 0));
     }
 
     private static void PathFilestatSetTimes(int dirfd, int flags, int pathPtr, int pathLen, long mtim, int fst)
@@ -1261,13 +1276,13 @@ internal static class Wasi
             throw new WasiException(EROFS);
         }
 
-        DateTime? when = (fst & FSTFLAGS_MTIM_NOW) != 0 ? g.FileSystem.Clock()
-            : (fst & FSTFLAGS_MTIM) != 0 ? DateTime.UnixEpoch.AddTicks(mtim / 100) : null;
+        DateTime? when = (fst & FstflagsMtimNow) != 0 ? g.FileSystem.Clock()
+            : (fst & FstflagsMtim) != 0 ? DateTime.UnixEpoch.AddTicks(mtim / 100) : null;
         g.Sync();
         Fs(() => g.FileSystem.Stat(path));
         if (when is { } w)
         {
-            Fs(() => g.FileSystem.SetModifiedTime(path, w, follow: (flags & LOOKUP_SYMLINK_FOLLOW) != 0));
+            Fs(() => g.FileSystem.SetModifiedTime(path, w, follow: (flags & LookupSymlinkFollow) != 0));
         }
     }
 
@@ -1401,7 +1416,7 @@ internal static class Wasi
             throw new WasiException(EROFS);
         }
 
-        bool follow = (flags & LOOKUP_SYMLINK_FOLLOW) != 0;
+        bool follow = (flags & LookupSymlinkFollow) != 0;
         g.Sync();
         if (Fs(() => g.FileSystem.Stat(src, follow)).IsDirectory)
         {
@@ -1427,14 +1442,14 @@ internal static class Wasi
             var sub = raw.AsSpan(i * 48, 48);
             ulong userdata = BinaryPrimitives.ReadUInt64LittleEndian(sub);
             byte kind = sub[8];
-            if (kind == EVENTTYPE_CLOCK)
+            if (kind == EventtypeClock)
             {
                 int clock = BinaryPrimitives.ReadInt32LittleEndian(sub[16..]);
                 long timeout = (long)Math.Min(BinaryPrimitives.ReadUInt64LittleEndian(sub[24..]), long.MaxValue);
                 int flags = BinaryPrimitives.ReadUInt16LittleEndian(sub[40..]);
-                if ((flags & SUBCLOCKFLAGS_ABSTIME) != 0)
+                if ((flags & SubclockflagsAbstime) != 0)
                 {
-                    timeout = Math.Max(0, timeout - (clock == CLOCK_REALTIME ? NowNs(g) : MonotonicNs(g)));
+                    timeout = Math.Max(0, timeout - (clock == ClockRealtime ? NowNs(g) : MonotonicNs(g)));
                 }
 
                 if (sleep is null || timeout < sleep.Value.Timeout)
@@ -1442,16 +1457,19 @@ internal static class Wasi
                     sleep = (timeout, userdata);
                 }
             }
-            else if (kind is EVENTTYPE_FD_READ or EVENTTYPE_FD_WRITE)
+            else if (kind is EventtypeFdRead or EventtypeFdWrite)
             {
                 int fd = BinaryPrimitives.ReadInt32LittleEndian(sub[16..]);
                 try
                 {
                     var e = g.Fd(fd);
                     long nbytes = e == s_stdinFd ? g.Stdin.Length - g.StdinPos : e is WasiFile f ? Math.Max(0, f.Data.Length - f.Pos) : 0;
-                    ready.Add((userdata, SUCCESS, kind, nbytes));
+                    ready.Add((userdata, Success, kind, nbytes));
                 }
-                catch (WasiException err) { ready.Add((userdata, (ushort)err.Errno, kind, 0)); }
+                catch (WasiException err)
+                {
+                    ready.Add((userdata, (ushort)err.Errno, kind, 0));
+                }
             }
             else
             {
@@ -1472,7 +1490,7 @@ internal static class Wasi
                 var left = (until < g.Deadline ? until : g.Deadline) - now;
                 g.Cancel.WaitHandle.WaitOne(left < s_maxSleepSlice ? left : s_maxSleepSlice);
             }
-            ready.Add((s.Userdata, SUCCESS, EVENTTYPE_CLOCK, 0));
+            ready.Add((s.Userdata, Success, EventtypeClock, 0));
         }
         var output = new byte[ready.Count * 32];
         for (int i = 0; i < ready.Count; i++)
@@ -1504,13 +1522,13 @@ internal static class Wasi
         l.DefineFunction(W, "fd_fdstat_set_flags", (int fd, int flags) => E(() => FdFdstatSetFlags(fd, flags)));
         l.DefineFunction(W, "fd_filestat_get", (int fd, int buf) => E(() => FdFilestatGet(fd, buf)));
         l.DefineFunction(W, "fd_filestat_set_size", (int fd, long size) => E(() => FdFilestatSetSize(fd, size)));
-        l.DefineFunction(W, "fd_filestat_set_times", (int fd, long atim, long mtim, int flags) => SUCCESS);
+        l.DefineFunction(W, "fd_filestat_set_times", (int fd, long atim, long mtim, int flags) => Success);
         l.DefineFunction(W, "fd_pread", (int fd, int iovs, int n, long offset, int nread) =>
-            E(() => { if (offset < 0) { throw new WasiException(EINVAL); } U32(nread, ReadInto(fd, iovs, n, offset)); }));
+            E(() => U32(nread, ReadInto(fd, iovs, n, offset >= 0 ? offset : throw new WasiException(EINVAL)))));
         l.DefineFunction(W, "fd_prestat_get", (int fd, int buf) => E(() => FdPrestatGet(fd, buf)));
         l.DefineFunction(W, "fd_prestat_dir_name", (int fd, int buf, int n) => E(() => FdPrestatDirName(fd, buf, n)));
         l.DefineFunction(W, "fd_pwrite", (int fd, int iovs, int n, long offset, int nwritten) =>
-            E(() => { if (offset < 0) { throw new WasiException(EINVAL); } U32(nwritten, WriteFrom(fd, iovs, n, offset)); }));
+            E(() => U32(nwritten, WriteFrom(fd, iovs, n, offset >= 0 ? offset : throw new WasiException(EINVAL)))));
         l.DefineFunction(W, "fd_read", (int fd, int iovs, int n, int nread) => E(() => U32(nread, ReadInto(fd, iovs, n, null))));
         l.DefineFunction(W, "fd_readdir", (int fd, int buf, int n, long cookie, int used) => E(() => FdReaddir(fd, buf, n, cookie, used)));
         l.DefineFunction(W, "fd_seek", (int fd, long offset, int whence, int @out) => E(() => FdSeek(fd, offset, whence, @out)));
@@ -1533,7 +1551,7 @@ internal static class Wasi
         l.DefineFunction(W, "path_unlink_file", (int fd, int ptr, int len) => E(() => PathUnlinkFile(fd, ptr, len)));
         l.DefineFunction(W, "poll_oneoff", (int subs, int events, int n, int nevents) => E(() => PollOneoff(subs, events, n, nevents)));
         l.DefineFunction(W, "proc_exit", (int code) => throw new ProcExitException(code));
-        l.DefineFunction(W, "sched_yield", () => SUCCESS);
+        l.DefineFunction(W, "sched_yield", () => Success);
         l.DefineFunction(W, "random_get", (int buf, int n) => E(() => RandomGet(buf, n)));
         l.DefineFunction(W, "sock_accept", (int fd, int flags, int @out) => ENOTSUP);
         l.DefineFunction(W, "sock_recv", (int fd, int iovs, int n, int flags, int nread, int oflags) => ENOTSUP);
