@@ -341,10 +341,11 @@ internal static class Wasi
         public long Pos;
         public readonly bool Read, Write;
         public bool Append;
+        public string Name; // the real path this descriptor was opened under: another name of a hard-linked file keeps it alive
 
-        public WasiFile(WasiNode node, bool read, bool write, bool append)
+        public WasiFile(WasiNode node, bool read, bool write, bool append, string? name = null)
         {
-            (this.Node, this.Read, this.Write, this.Append) = (node, read, write, append);
+            (this.Node, this.Read, this.Write, this.Append, this.Name) = (node, read, write, append, name ?? node.Path);
             node.Handles++;
         }
 
@@ -478,15 +479,23 @@ internal static class Wasi
             return (this.FileSystem.RealPath(parent, out _) ?? parent).TrimEnd('/') + "/" + path[(path.LastIndexOf('/') + 1)..];
         }
 
-        public WasiFile Opened(string key, MemoryStream data, long stored, long mtime, bool read, bool write, bool append)
+        public WasiFile Opened(string key, MemoryStream data, long stored, long mtime, bool read, bool write, bool append, string? name = null)
         {
             if (!this.Nodes.TryGetValue(key, out var node))
             {
                 this.Reserve(data.Length);
                 this.Nodes[key] = node = new WasiNode(key, data, stored, mtime);
             }
-            return new WasiFile(node, read, write, append);
+
+            return new WasiFile(node, read, write, append, name);
         }
+
+        /// <summary>Before the name <paramref name="key"/> goes away (unlink, or a rename over it): another name an open descriptor
+        /// of its buffer was opened under that is still the same file, which then carries the buffer; null when there is none.</summary>
+        public string? OtherName(string key) => this.Nodes.TryGetValue(key, out var node)
+            ? this.Fds.OfType<WasiFile>().Where(f => f.Node == node && f.Name != key).Select(f => f.Name)
+                .FirstOrDefault(n => this.FileSystem.SameFile(n, key, follow: false))
+            : null;
 
         public void Release(WasiFile f)
         {
@@ -529,25 +538,43 @@ internal static class Wasi
             }
         }
 
-        /// <summary>The file at key was unlinked or replaced: its open descriptors keep their contents, which are never saved.</summary>
-        public void Detach(string key)
+        /// <summary>The name key was unlinked or replaced. With <paramref name="other"/> (from <see cref="OtherName"/>) the file
+        /// lives on under that name, which now carries the buffer; otherwise its open descriptors keep their contents, which are
+        /// never saved.</summary>
+        public void Detach(string key, string? other = null)
         {
-            if (this.Nodes.Remove(key, out var node))
+            if (!this.Nodes.Remove(key, out var node))
+            {
+                return;
+            }
+
+            if (other is null)
             {
                 node.Gone = true;
+                return;
             }
+
+            node.Path = other;
+            this.Nodes[other] = node;
         }
 
-        /// <summary>A rename: open files at src (or under it) are now at dst; one open at dst was replaced.</summary>
-        public void Moved(string src, string dst)
+        /// <summary>A rename: open files at src (or under it) are now at dst; one open at dst was replaced (and lives on as
+        /// <paramref name="other"/>, if another name of it is open).</summary>
+        public void Moved(string src, string dst, string? other = null)
         {
-            this.Detach(dst);
+            this.Detach(dst, other);
             var under = src.TrimEnd('/') + "/";
-            foreach (var key in this.Nodes.Keys.Where(k => k == src || k.StartsWith(under, StringComparison.Ordinal)).ToList())
+            string Renamed(string p) => p == src || p.StartsWith(under, StringComparison.Ordinal) ? dst + p[src.Length..] : p;
+            foreach (var key in this.Nodes.Keys.Where(k => Renamed(k) != k).ToList())
             {
                 this.Nodes.Remove(key, out var node);
-                node!.Path = dst + key[src.Length..];
+                node!.Path = Renamed(key);
                 this.Nodes[node.Path] = node;
+            }
+
+            foreach (var f in this.Fds.OfType<WasiFile>())
+            {
+                f.Name = Renamed(f.Name);
             }
         }
 
@@ -1204,7 +1231,8 @@ internal static class Wasi
                 throw new WasiException(EACCES);
             }
 
-            var key = g.NodeKey(path);
+            var name = g.NodeKey(path);
+            var key = name;
             if (s.Links > 1 && !g.Nodes.ContainsKey(key))
             {
                 // another name of one file: its open buffer is this one's too, as one inode's contents are
@@ -1243,7 +1271,7 @@ internal static class Wasi
 
                 stored = raw.Length;
             }
-            U32(@out, g.Alloc(g.Opened(key, data, stored, Ns(s.Modified), read, write, append)));
+            U32(@out, g.Alloc(g.Opened(key, data, stored, Ns(s.Modified), read, write, append, name)));
             return;
         }
         if (why != ENOENT || !creat || wantDir)
@@ -1330,8 +1358,9 @@ internal static class Wasi
         }
 
         var key = g.NodeKey(path, follow: false);
+        var other = g.OtherName(key);
         Fs(() => g.FileSystem.Delete(path));
-        g.Detach(key);
+        g.Detach(key, other);
     }
 
     private static void PathRename(int fd1, int oldPtr, int oldLen, int fd2, int newPtr, int newLen)
@@ -1373,8 +1402,9 @@ internal static class Wasi
             throw new WasiException(ENOTDIR);
         }
 
+        var other = g.OtherName(dstKey);
         Fs(() => fs.Move(src, dst));
-        g.Moved(srcKey, dstKey);
+        g.Moved(srcKey, dstKey, other);
     }
 
     private static void PathSymlink(int oldPtr, int oldLen, int dirfd, int newPtr, int newLen)

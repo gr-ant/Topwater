@@ -143,6 +143,16 @@ internal static class CompileCache
             }
 
             var secret = ReadMine(path, KeySize);
+            if (secret is not { Length: KeySize })
+            {
+                // short, long, or not ours to trust (a link, open to others): replaced as a whole, in our own folder, which
+                // makes every cache file there stale; compiled again once rather than never cached again
+                var tmp = Path.Combine(dir, $".key-{Path.GetRandomFileName()}.tmp");
+                WriteNew(tmp, RandomNumberGenerator.GetBytes(KeySize));
+                File.Move(tmp, path, overwrite: true);
+                secret = ReadMine(path, KeySize);
+            }
+
             return secret is { Length: KeySize } ? [.. secret, .. Encoding.UTF8.GetBytes($" {Wasi.ModuleSha256} {version}")] : null;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)

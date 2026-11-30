@@ -160,7 +160,11 @@ it has no way to name a host file, socket, process or thread.
   - On Linux and macOS, the folder must be a real folder (not a link) owned by the user the process runs as, with no
     group or other write permission; otherwise the cache is not used at all (no read, no write). The key file and the
     cache file must be regular files, not links, owned by that user and writable by nobody else, which Topwater checks
-    on the open handle it then reads them from. Topwater creates the folder 0700 and its files 0600.
+    on the open handle it then reads them from. Topwater creates the folder 0700 and its files 0600. A key file of the
+    wrong size, or one that fails those checks, is replaced with a new secret, so the cache is compiled again once.
+  - Not covered: the folder is checked by its path, then its files are opened by path, so only someone who can rename
+    the folder or a folder above it (its owner, a parent's owner, or root) could swap it in between. Keep the cache in
+    your own home or application data folder.
   - On Windows the folder's owner and access list are not checked: put the cache in a folder only your user can reach,
     such as one under `%LOCALAPPDATA%`, never a shared one.
 

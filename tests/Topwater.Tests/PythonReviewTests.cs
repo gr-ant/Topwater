@@ -321,4 +321,166 @@ public class PythonReviewTests
         Assert.Contains("FileExistsError", r.Stderr);
         Assert.Contains("No such file", r.Stderr);
     }
+
+    // ---------- second round (fixes in 3f7b294) ----------
+
+    /// <summary>
+    /// One name of a hard-linked file is unlinked while both are open: the file lives on under the other name, so a write
+    /// through either descriptor is kept, as on Linux.
+    /// </summary>
+    [Fact]
+    public async Task UnlinkingOneNameOfAnOpenHardLinkKeepsTheWritesAsync()
+    {
+        var sh = new Shell().RegisterPython();
+        var r = await sh.RunAsync("cd /tmp && printf '....' > a && ln a b && python3 -c '\n" +
+            "import os\nx = open(\"a\", \"r+\"); y = open(\"b\", \"r+\")\nos.unlink(\"a\")\ny.write(\"BB\"); y.close(); x.close()'; cat b");
+        Assert.Equal("BB..", r.Stdout);
+    }
+
+    /// <summary>
+    /// The same, when the name the buffer was first opened under is renamed away: writes reach the other name.
+    /// </summary>
+    [Fact]
+    public async Task RenamingOneNameOfAnOpenHardLinkKeepsTheWritesAsync()
+    {
+        var sh = new Shell().RegisterPython();
+        var r = await sh.RunAsync("cd /tmp && printf '....' > a && ln a b && printf 'zz' > c && python3 -c '\n" +
+            "import os\nx = open(\"a\", \"r+\"); y = open(\"b\", \"r+\")\nos.rename(\"c\", \"a\")\ny.write(\"BB\"); y.close(); x.close()'; cat b; echo; cat a");
+        Assert.Equal("BB..\nzz", r.Stdout);
+    }
+
+    /// <summary>
+    /// `timeout` no longer fetches the files on its command line before it starts: the command it runs must still find them,
+    /// with their labels, on the first call.
+    /// </summary>
+    [Fact]
+    public async Task WrappersStillReachMountedFilesAsync()
+    {
+        var sh = new Shell(new ShellOptions { Labels = new LabelOptions { Mode = LabelMode.DryRun } }).RegisterPython();
+        var src = new MemorySource(new Dictionary<string, object?> { ["a.txt"] = "hello\n", ["s.py"] = "print(6 * 7)\n" });
+        await sh.MountAsync("/mnt/m", src, new MountOptions { Label = DataLabel.Private });
+        Assert.Equal("hello\n", (await sh.RunAsync("timeout 5 cat /mnt/m/a.txt")).Stdout);
+        Assert.Equal(DataLabel.Private, sh.SessionLabel);
+        Assert.Equal("42\n", (await sh.RunAsync("timeout 5 python3 /mnt/m/s.py")).Stdout);
+        foreach (var wrap in new[] { "env", "time", "command" })
+        {
+            var other = new Shell();
+            await other.MountAsync("/mnt/m", new MemorySource(new Dictionary<string, object?> { ["a.txt"] = "hello\n" }));
+            Assert.True((await other.RunAsync($"{wrap} cat /mnt/m/a.txt")).Stdout.StartsWith("hello\n", StringComparison.Ordinal), wrap);
+        }
+
+        var x = new Shell();
+        await x.MountAsync("/mnt/m", new MemorySource(new Dictionary<string, object?> { ["a.txt"] = "hello\n" }));
+        Assert.Equal("hello\n", (await x.RunAsync("echo /mnt/m/a.txt | timeout 5 xargs cat")).Stdout);
+        var staged = new Shell();
+        await staged.MountAsync("/mnt/s", new MemorySource(new Dictionary<string, object?> { ["a.txt"] = "old\n" }), new MountOptions { Mode = MountMode.Staged });
+        Assert.Equal("old\n", (await staged.RunAsync("timeout 5 sed -i s/old/new/ /mnt/s/a.txt; cat /mnt/s/a.txt")).Stdout.Replace("new", "old"));
+        Assert.Single(staged.PendingChanges("/mnt/s"));
+    }
+
+    /// <summary>
+    /// CompileCache P/Invokes the runtime's own System.Native shim: its FileStatus layout (Flags, Mode, Uid, Gid) must read a
+    /// real stat correctly on this runtime, and every untrusted shape fails closed: a folder others may write, a folder
+    /// that is a link, a cache file that is a link, a key file of the wrong size.
+    /// </summary>
+    [Fact]
+    public void TheCacheChecksReadRealStatsAndFailClosed()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var root = Directory.CreateTempSubdirectory("topwater-review-cache2").FullName;
+        try
+        {
+            var cc = typeof(Wasi).Assembly.GetType("Topwater.Python.CompileCache")!;
+            var lstat = cc.GetMethod("LStat", BindingFlags.NonPublic | BindingFlags.Static)!;
+            var euid = (uint)cc.GetMethod("GetEUid", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, null)!;
+            var file = Path.Combine(root, "f");
+            File.WriteAllText(file, "x");
+            File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.GroupRead | UnixFileMode.OtherWrite);
+            object?[] args = [file, null];
+            Assert.Equal(0, (int)lstat.Invoke(null, args)!);
+            var st = args[1]!;
+            int mode = (int)st.GetType().GetField("Mode")!.GetValue(st)!;
+            Assert.Equal(0x8000 | 0b100_100_010, mode); // S_IFREG | 0442
+            Assert.Equal(euid, (uint)st.GetType().GetField("Uid")!.GetValue(st)!);
+
+            var version = typeof(Engine).Assembly.GetName().Version!.ToString();
+            var open = Path.Combine(root, "open");
+            Directory.CreateDirectory(open);
+            File.SetUnixFileMode(open, (UnixFileMode)0b111_111_111);
+            Assert.Null(CompileCache.Key(open, version));
+            var real = Path.Combine(root, "real");
+            Assert.NotNull(CompileCache.Key(real, version));
+            var link = Path.Combine(root, "link");
+            Directory.CreateSymbolicLink(link, real);
+            Assert.Null(CompileCache.Key(link, version));
+            // a key of the wrong size is replaced (atomically), not trusted and not left to disable the cache for good
+            File.WriteAllBytes(Path.Combine(real, "cache.key"), new byte[31]);
+            var key = CompileCache.Key(real, version)!;
+            Assert.NotNull(key);
+            Assert.Equal(32, File.ReadAllBytes(Path.Combine(real, "cache.key")).Length);
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(Path.Combine(real, "cache.key")));
+            using var engine = new Engine();
+            using var m = Module.FromText(engine, "m", "(module)");
+            var body = m.Serialize();
+            var target = Path.Combine(root, "target.cwasm");
+            File.WriteAllBytes(target, [.. System.Security.Cryptography.HMACSHA256.HashData(key, body), .. body]);
+            var cwasm = Path.Combine(real, "x.cwasm");
+            File.CreateSymbolicLink(cwasm, target);
+            Assert.Null(CompileCache.Load(engine, cwasm, key));
+            File.Delete(cwasm);
+            File.Copy(target, cwasm);
+            File.SetUnixFileMode(cwasm, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            Assert.NotNull(CompileCache.Load(engine, cwasm, key)); // the control: the same bytes as a plain file load
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    /// <summary>
+    /// A host exception inside a WASI function that is not a WASI errno (here: the function finds no guest for its thread)
+    /// becomes a trap for the module, not a crash of the host, and the next call works.
+    /// </summary>
+    [Fact]
+    public void AHostExceptionInAFunctionIsATrapNotACrash()
+    {
+        using var h = new Harness(new Shell());
+        Wasi.s_current = null;
+        Assert.ThrowsAny<WasmtimeException>(() => h.Call("random_get", 0, 8));
+        Wasi.s_current = h.Guest;
+        Assert.Equal(Wasi.Success, h.Errno("random_get", 0, 8));
+    }
+
+    /// <summary>
+    /// Both names of a hard-linked file unlinked while open: the file is gone, so the writes vanish with it, as on Linux.
+    /// </summary>
+    [Fact]
+    public async Task UnlinkingBothNamesOfAnOpenHardLinkDropsTheWritesAsync()
+    {
+        var sh = new Shell().RegisterPython();
+        var r = await sh.RunAsync("mkdir /tmp/u && cd /tmp/u && printf '....' > a && ln a b && python3 -c '\n" +
+            "import os\nx = open(\"a\", \"r+\"); y = open(\"b\", \"r+\")\nos.unlink(\"a\"); os.unlink(\"b\")\n" +
+            "y.write(\"BB\"); x.write(\"AA\"); y.close(); x.close()'; ls");
+        Assert.Equal("", r.Stdout);
+        Assert.Equal("", r.Stderr);
+    }
+
+    /// <summary>
+    /// One name of an open hard-linked file renamed to a new name: the writes land in the renamed file, which is still the
+    /// other name's file.
+    /// </summary>
+    [Fact]
+    public async Task RenamingOneNameOfAnOpenHardLinkToANewNameKeepsTheWritesAsync()
+    {
+        var sh = new Shell().RegisterPython();
+        var r = await sh.RunAsync("mkdir /tmp/n && cd /tmp/n && printf '....' > a && ln a b && python3 -c '\n" +
+            "import os\nx = open(\"a\", \"r+\"); y = open(\"b\", \"r+\")\nos.rename(\"a\", \"n\")\n" +
+            "x.write(\"AA\"); x.close(); y.seek(2); y.write(\"BB\"); y.close()'; cat n; echo; cat b; echo; ls");
+        Assert.Equal("AABB\nAABB\nb\nn\n", r.Stdout);
+    }
 }
