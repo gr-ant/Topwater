@@ -407,7 +407,8 @@ The `bc` calculator is in .NET only, and the tables above show what Python and T
   [connecting to a model](docs/integrations.md),
   [command line and MCP server](docs/cli.md), [HTTP MCP server](docs/mcp-server.md),
   [snapshots and recordings](docs/snapshots-and-recordings.md),
-  [containers](docs/containers.md), [audit trail](docs/audit.md) and [limits and safety](docs/limits.md). Samples use the .NET API.
+  [containers](docs/containers.md), [audit trail](docs/audit.md), [output overflow](docs/output-overflow.md) and
+  [limits and safety](docs/limits.md). Samples use the .NET API.
 - [Python](python/README.md) and [TypeScript](typescript/README.md): each package's API, its framework adapters and
   where it differs.
 - [Command spec](spec/README.md) and [shared test corpus](tests/corpus/README.md): the one list of commands,

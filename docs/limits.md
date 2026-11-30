@@ -108,7 +108,8 @@ arguments to `Shell(...)` in snake_case; TypeScript: the `Shell` constructor's o
   (`MaxExtractEntries`). Binary data survives pipes and redirects (`tar czf - . | gzip -l`, `gzip -c f > f.gz`); in
   the tool output it shows as U+FFFD.
 - **Tool output** is cut at 30,000 characters with a note saying how much was dropped. Error output is cut
-  separately, so the error message and exit code are always shown.
+  separately, so the error message and exit code are always shown. With [output overflow](output-overflow.md) on
+  (.NET), a cut stream is also saved to a file in the machine that the note names.
 - **Options.** `set -e` and `pipefail` reset after every tool call, so one stray `set -e` can't affect later calls.
 - **Errors.** A command that throws becomes an error message and exit code, not a crash.
 - **Sessions.** One shell is one session. Use a separate `Shell` per conversation; a shell is not safe to share between

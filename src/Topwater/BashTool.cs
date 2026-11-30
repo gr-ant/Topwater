@@ -39,6 +39,9 @@ public static partial class BashTool
     internal static string NoProgramsDescription { get; } =
         Description[..Description.IndexOf("Other programs", StringComparison.Ordinal)] + "Run `help` to list the commands and `<command> --help` for usage.";
 
+    private const string OverflowSentence =
+        " Output longer than the tool shows is saved in full under `/tmp/.output/`; the cut note names the file, so read it with `head`, `grep` or `sed` instead of running the command again.";
+
     private const string NoNetwork = "Python, network access and package installation are not. ";
 
     /// <summary>
@@ -54,6 +57,9 @@ public static partial class BashTool
     /// description, cleaned and cut to 150 characters) and, when <c>/VFS.md</c> or <c>/SKILL.md</c> exists, tells the model to
     /// read it. These additions take at most 1,500 characters; what doesn't fit is counted. A shell with none of them gets
     /// <see cref="Description"/> unchanged. The text is fixed when the tool is created, so mount and register first.
+    /// </para>
+    /// <para>
+    /// With <see cref="ShellOptions.OutputOverflow"/> set, a last sentence says that cut output is saved under <c>/tmp/.output</c>.
     /// </para>
     /// </remarks>
     /// <param name="shell">The shell the description is for.</param>
@@ -72,7 +78,7 @@ public static partial class BashTool
 
             text = text.Replace(NoNetwork, $"Python and package installation are not; `curl` and `wget` reach only these sites (methods: {methods}): {sites}. ");
         }
-        return text + Additions(shell);
+        return text + Additions(shell) + (shell.Options.OutputOverflow is null ? "" : OverflowSentence);
     }
 
     /// <summary>
@@ -188,5 +194,5 @@ public static partial class BashTool
     /// <returns>The command's output, formatted as a tool result.</returns>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
     public static Task<string> ExecuteAsync(Shell shell, string command, CancellationToken cancellationToken = default) =>
-        OffContext.Run(() => shell.RunGatedAsync(async () => (await shell.RunAsync(command, cancellationToken).ConfigureAwait(false)).ToToolOutput(), cancellationToken));
+        OffContext.Run(() => shell.RunGatedAsync(async () => (await shell.RunAsync(command, cancellationToken).ConfigureAwait(false)).ToShownText(), cancellationToken));
 }

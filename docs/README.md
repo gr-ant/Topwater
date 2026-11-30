@@ -20,6 +20,7 @@ and say where each implementation differs.
 | [Containers](containers.md) | A machine as a Docker image, and a container as a machine |
 | [Limits and safety](limits.md) | What is simulated, what is real, and every limit |
 | [Audit trail](audit.md) | A tamper-evident record of every call: who, what, requests, approvals, label violations (.NET, experimental) |
+| [Output overflow](output-overflow.md) | Output the tool cuts, saved in full to a capped ring of files in the machine (.NET, experimental) |
 | [Telemetry](telemetry.md) | Spans and metrics for every call, through `System.Diagnostics` (.NET); the host-only error callback |
 
 Elsewhere in the repository:

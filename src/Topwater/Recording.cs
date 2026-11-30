@@ -1311,7 +1311,7 @@ public sealed class ShellRecorder : IDisposable
 
         this._keepLast = this._every > 0 && (index + 1) % this._every == 0;
         var after = this._keepLast ? this._shell.Snapshot() : new ShellSnapshot(this._shell.Snapshot, this._shell.Options.User, this._shell.Options.Hostname, this._shell.Now);
-        this.Recording.Calls.Add(RecordedCall.From(index, command, result, elapsed) with { Time = started, Files = this._changes.Changes(), SnapshotAfter = after, Web = web is { Count: > 0 } ? web : null, Mounts = mounts is { Count: > 0 } ? mounts : null });
+        this.Recording.Calls.Add(RecordedCall.From(index, command, result, elapsed) with { Time = started, Files = [.. this._changes.Changes().Where(p => !this._shell.IsOverflowPath(p))], SnapshotAfter = after, Web = web is { Count: > 0 } ? web : null, Mounts = mounts is { Count: > 0 } ? mounts : null });
     }
 
     /// <summary>

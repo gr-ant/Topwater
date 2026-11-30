@@ -155,6 +155,16 @@ public sealed class ShellOptions
     [Experimental("TW007")]
     public AuditOptions? Audit { get; init; }
 
+    /// <summary>
+    /// Gets the output overflow settings: when set, a standard output or error that the bash tool's text cuts is saved in
+    /// full to a file under <c>/tmp/.output</c>, and the cut note names the file. The default is <see langword="null"/> (off).
+    /// </summary>
+    /// <remarks>
+    /// See docs/output-overflow.md for the ring of files, its limits, and what snapshots, forks and recordings leave out.
+    /// </remarks>
+    [Experimental("TW010")]
+    public OutputOverflowOptions? OutputOverflow { get; init; }
+
     private Action<Exception>? _onHostError;
 
     /// <summary>
@@ -166,6 +176,29 @@ public sealed class ShellOptions
         copy._onHostError = onHostError;
         return copy;
     }
+}
+
+/// <summary>
+/// Represents the settings for <see cref="ShellOptions.OutputOverflow"/>: how many saved outputs the machine keeps, and how
+/// large each may be.
+/// </summary>
+/// <remarks>
+/// The saved files count against <see cref="ShellOptions.MaxFileSystemBytes"/>, so the ring takes at most <see cref="Keep"/>
+/// times <see cref="MaxBytes"/> of it. See docs/output-overflow.md.
+/// </remarks>
+[Experimental("TW010")]
+public sealed class OutputOverflowOptions
+{
+    /// <summary>
+    /// Gets how many saved outputs (one file per stream) the ring keeps; saving one more deletes the oldest. The default is 10.
+    /// </summary>
+    public int Keep { get; init; } = 10;
+
+    /// <summary>
+    /// Gets the most bytes saved from one stream; a longer stream is saved up to this size, and the note says so. The default
+    /// is 1 MB.
+    /// </summary>
+    public long MaxBytes { get; init; } = 1L << 20;
 }
 
 /// <summary>
@@ -193,11 +226,30 @@ public sealed record ShellResult(string Stdout, string Stderr, int ExitCode)
     /// The most characters of standard output to keep; standard error keeps a sixth of it. Longer output is cut with a note.
     /// </param>
     /// <returns>The formatted tool output, or <c>(no output)</c> when there is nothing to show.</returns>
-    public string ToToolOutput(int maxChars = DefaultMaxChars)
+    public string ToToolOutput(int maxChars = DefaultMaxChars) => this.Format(maxChars, null, null);
+
+    /// <summary>
+    /// Gets the notes that replace the cut notes of standard output and error when output overflow saved the stream to a
+    /// file (<see cref="ShellOptions.OutputOverflow"/>); each is <see langword="null"/> when that stream wasn't saved.
+    /// </summary>
+    internal (string? Stdout, string? Stderr) OverflowNotes { get; init; }
+
+    /// <summary>
+    /// Gets the text the bash tool shows the model: <see cref="ToToolOutput"/>, with the overflow notes when there are any.
+    /// </summary>
+    internal string ToShownText() => this.Format(DefaultMaxChars, this.OverflowNotes.Stdout, this.OverflowNotes.Stderr);
+
+    /// <summary>
+    /// Gets the most characters of standard error the tool output keeps when standard output keeps <paramref name="maxChars"/>.
+    /// </summary>
+    internal static int StderrChars(int maxChars) => Math.Max(1, maxChars / 6);
+
+    private string Format(int maxChars, string? stdoutNote, string? stderrNote)
     {
         // Each stream is cut on its own, so a long stdout can't push the error message and exit code out of view.
-        static string Clip(string s, int max) => s.Length <= max ? s : s[..max] + $"\n... [output truncated, {s.Length - max} more characters]\n";
-        var text = Clip(this.Stdout, maxChars) + Clip(this.Stderr, Math.Max(1, maxChars / 6));
+        static string Clip(string s, int max, string? note) =>
+            s.Length <= max ? s : s[..max] + "\n... [" + (note ?? $"output truncated, {s.Length - max} more characters") + "]\n";
+        var text = Clip(this.Stdout, maxChars, stdoutNote) + Clip(this.Stderr, StderrChars(maxChars), stderrNote);
         if (this.ExitCode != 0)
         {
             text += (text.Length == 0 || text.EndsWith('\n') ? "" : "\n") + $"[exit code {this.ExitCode}]";

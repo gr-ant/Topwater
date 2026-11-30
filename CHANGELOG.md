@@ -7,6 +7,14 @@ Topwater is in preview: APIs and file formats may change between previews. The p
 
 ### Added (.NET)
 
+- **Output overflow** (`TW010`, experimental). With `ShellOptions.OutputOverflow` set, a standard output or error that
+  the bash tool's text cuts (past 30,000 or 5,000 characters) is saved in full to `/tmp/.output/N.out` or `N.err` in
+  the machine, and the cut note names the file and its size and says to read it with `head`, `grep` or `sed`. The ring
+  keeps `Keep` files of at most `MaxBytes` each, drops the oldest, counts against the disk limit (a full disk shows the
+  plain note), gives each file the output's label, and is left out of snapshots, saves, forks and recordings;
+  `Restore` empties it. The audit record's `tool_output_sha256` covers the note. Off, nothing changes, and
+  `ShellResult.ToToolOutput` is unchanged. No claim yet that models do better with it. See
+  [docs/output-overflow.md](docs/output-overflow.md).
 - **Mirage mount** (`TW009`, experimental). `MirageSource` mounts a folder of a Mirage server you run (Notion, Slack,
   Gmail, S3, Postgres and its other integrations) as an ordinary folder, read-only, staged or live, with approvals,
   labels and the audit trail applying as for any mount. It is tested with `mirage-ai` 0.1.0 (API version `0.1`) and

@@ -345,7 +345,7 @@ internal sealed class AuditTrail
                 w.WriteString("stdout_sha256", Sha(result.Stdout));
                 w.WriteNumber("stderr_bytes", Encoding.UTF8.GetByteCount(result.Stderr));
                 w.WriteString("stderr_sha256", Sha(result.Stderr));
-                w.WriteString("tool_output_sha256", Sha(result.ToToolOutput()));
+                w.WriteString("tool_output_sha256", Sha(result.ToShownText()));
             }
 
             if (limit is not null)
