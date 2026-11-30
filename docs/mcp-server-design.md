@@ -83,7 +83,7 @@ Source layout (C# only, like the connectors; `tools/layout.json` gets C#-only en
 | `ServerExtensions.cs` | `AddTopwaterMcpServer`, `MapTopwaterMcp`, the host-name, origin and size checks |
 | `MachineRegistry.cs` | machines by key, the caps, idle eviction, the memory brake |
 | `MachineTool.cs` | the `bash` tool: finds the machine, takes a call slot, runs `BashTool.ExecuteAsync`, schedules the save |
-| `IShellStore.cs`, `FileShellStore.cs` | the state store interface and the one store we ship |
+| `IShellStore.cs`, `FileShellStore.cs` (in `Topwater`, shared with `Topwater.Agents`' session machines) | the state store interface and the one store we ship |
 | `ApiKeyAuthentication.cs` | the built-in API key scheme |
 
 ## Which machine a call runs on

@@ -113,6 +113,7 @@ A dash means the port has no such module; §8 records why.
 | `Labels.cs` | C# | Information-flow labels, step 1 (decision 052); Python and TS are frozen |
 | `AgentVfs.cs` | C# | VFS.md and SKILL.md in the AgentVFS format; Python and TS are frozen |
 | `Audit.cs` | C# | The audit trail (decision 056); Python and TS are frozen |
+| `IShellStore.cs`, `FileShellStore.cs` | C# | The saved-machine store the MCP server and session machines share; Python and TS are frozen |
 | `containers.py`, `mcp.py`, `web.py` (the web terminal) | Python | |
 | `regex.ts`, `md5.ts`, `sha1.ts`, `compress.ts`, `inflate.ts` | TS | The platform has no POSIX regex, hashes or zlib built in |
 | `integrations/*` | Python, TS | Per-framework adapters; each list has its own frameworks |

@@ -11,7 +11,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Topwater.Mcp.Server;
+namespace Topwater;
 
 /// <summary>
 /// Stores saved machines as files in one directory: <c>&lt;key&gt;.topwater</c>.

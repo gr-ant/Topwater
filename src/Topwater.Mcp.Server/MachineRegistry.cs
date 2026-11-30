@@ -352,7 +352,7 @@ internal sealed class MachineRegistry : IHostedService, IAsyncDisposable
                     await this._reads.WaitAsync(this._stopping.Token).ConfigureAwait(false);
                     try
                     {
-                        snapshot = await ReadAsync(store, entry.Key, options, this._stopping.Token).ConfigureAwait(false);
+                        snapshot = await ShellStoreReader.ReadAsync(store, entry.Key, options, this._stopping.Token).ConfigureAwait(false);
                     }
                     finally
                     {
@@ -430,39 +430,6 @@ internal sealed class MachineRegistry : IHostedService, IAsyncDisposable
             entry.Ready.TrySetException(e);
             _ = entry.Ready.Task.Exception;   // observed: every waiter gets the refusal instead
         }
-    }
-
-    /// <summary>
-    /// Reads a saved machine through a buffer of at most the size the limits allow, then loads it on the thread pool with
-    /// the machine's limits, never the file's.
-    /// </summary>
-    private static async Task<ShellSnapshot?> ReadAsync(IShellStore store, string key, ShellOptions options, CancellationToken cancellationToken)
-    {
-        var stream = await store.OpenReadAsync(key, cancellationToken).ConfigureAwait(false);
-        if (stream is null)
-        {
-            return null;
-        }
-
-        var buffer = new MemoryStream();
-        await using (stream.ConfigureAwait(false))
-        {
-            long max = ShellSnapshot.MaxArchiveBytes(options);
-            var chunk = new byte[81920];
-            int n;
-            while ((n = await stream.ReadAsync(chunk, cancellationToken).ConfigureAwait(false)) > 0)
-            {
-                if (buffer.Length + n > max)
-                {
-                    throw new InvalidDataException($"the saved machine is larger than this machine's limits allow ({max} bytes)");
-                }
-
-                buffer.Write(chunk, 0, n);
-            }
-        }
-
-        buffer.Position = 0;
-        return await Task.Run(() => ShellSnapshot.Load(buffer, options), cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
