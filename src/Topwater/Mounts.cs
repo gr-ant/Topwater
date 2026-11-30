@@ -1537,8 +1537,9 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
                     continue; // It was written while we waited.
                 }
 
-                var data = t.Result;
+                var (data, label) = t.Result;
                 if (data.Length > this.Fs.Capacity - this.Fs.UsedBytes) { this._failed[node] = Msg("tooLarge"); continue; }
+                node.Label |= label; // The file's own label, known before its bytes are in the machine.
                 MountManager.Fill(this.Fs, node, data);
                 b.Digest = SHA256.HashData(data);
                 b.Clock = node.Changed;
@@ -1549,20 +1550,57 @@ internal sealed class MountPoint(MountManager mounts, string path, IMountSource?
         }
     }
 
-    private async Task<byte[]> FetchOneAsync(string p, MountBase b, long room)
+    private async Task<(byte[] Data, byte Label)> FetchOneAsync(string p, MountBase b, long room)
     {
         if ((b.Entry.Size ?? 0) > room)
         {
             throw new SourceFailure(Msg("tooLarge"), Msg("tooLarge"));
         }
 
+        var label = await this.LabelOfAsync(p, b.Entry).ConfigureAwait(false);
         var data = await this.ReadAsync(p, room).ConfigureAwait(false);
         if (data.Length > room)
         {
             throw new SourceFailure(Msg("tooLarge"), Msg("tooLarge"));
         }
 
-        return data;
+        return (data, label);
+    }
+
+    /// <summary>
+    /// Asks a labelling source (<see cref="ILabeledSource"/>) for a file's own label, when the shell tracks labels. Anything
+    /// but the host's cancellation fails closed: the file gets <see cref="LabelOptions.DefaultLabel"/>.
+    /// </summary>
+    /// <remarks>
+    /// Bounded by the call's time limit, and not kept in a recording: a replay gives files the mount's label only.
+    /// </remarks>
+    private async Task<byte> LabelOfAsync(string p, MountEntry entry)
+    {
+        var shell = this.Mounts.Shell;
+        if (shell.Labels is not { } flow || this.Source is not ILabeledSource source)
+        {
+            return 0;
+        }
+
+        var host = this.Mounts.HostToken;
+        try
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(host);
+            var left = shell.CallDeadline - DateTime.UtcNow;
+            if (shell.CallDeadline != DateTime.MaxValue && left < TimeSpan.FromDays(40))
+            {
+                cts.CancelAfter(left > TimeSpan.Zero ? left : TimeSpan.Zero);
+            }
+
+            return (await source.LabelAsync(p, entry, cts.Token).WaitAsync(cts.Token).ConfigureAwait(false)).Bits;
+        }
+        catch (OperationCanceledException) when (host.IsCancellationRequested) { throw new OperationCanceledException(host); }
+        catch (ControlFlow) { throw; }
+        catch (Exception e)
+        {
+            shell.ReportHostError(e);
+            return flow.Options.DefaultLabel.Bits;
+        }
     }
 
     /// <summary>

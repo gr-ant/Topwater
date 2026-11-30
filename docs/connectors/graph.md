@@ -46,6 +46,9 @@ var result = await shell.ApplyChangesAsync("/mnt/sp");
 | `Transport` | an `HttpMessageHandler` that sends the requests; tests pass a fake. The default never follows redirects and refuses internal addresses, like the shell's web access; a handler that follows redirects is refused. |
 | `Timeout`, `ApiUrl`, `Rate` | one request's time limit (60 seconds), the Graph endpoint (must be https), requests a second at most (default: no limit; Graph says when to slow down) |
 
+To make files labelled Confidential in Microsoft Purview private in the machine, set `SensitivityLabels`: see
+[purview-labels.md](purview-labels.md).
+
 ## Setting up an app registration
 
 1. In the Microsoft Entra admin center, **App registrations > New registration**. Any name; supported account types as
