@@ -671,6 +671,23 @@ internal static class Episodes
                 "cd /work/restore/project && wc -l src/*.py",
             ], "(scripted)", null),
         };
+        // Saved live agent runs (fun/visualizer/episodes/*.json), replayed on the demo machine they ran on.
+        var saved = Path.Combine(repo, "fun/visualizer/episodes");
+        foreach (var file in Directory.Exists(saved) ? Directory.EnumerateFiles(saved, "*.json").Order() : Enumerable.Empty<string>())
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(file));
+                var e = doc.RootElement;
+                list.Add(new(e.GetProperty("title").GetString()!, e.GetProperty("prompt").GetString()!,
+                    [.. e.GetProperty("commands").EnumerateArray().Select(c => c.GetString()!)], e.GetProperty("answer").GetString()!, null));
+            }
+            catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException)
+            {
+                // Not a saved episode: skipped.
+            }
+        }
+
         var dir = Path.Combine(repo, "benchmarks/results/examples");
         var fixture = Path.Combine(repo, "benchmarks/fixtures/home");
         if (!Directory.Exists(dir) || !Directory.Exists(fixture))

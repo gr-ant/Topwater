@@ -38,6 +38,8 @@ files it reads are this repo's benchmark fixtures and transcripts, used for repl
 1. **Command**: type a command; it runs in the machine as the agent would.
 2. **Replay**: replays a recorded episode into a fresh machine, with a pause slider between commands.
    - *Demo tour*: a scripted 15-command walk through mkdir, cp, mv, tar, rm and ln on a small demo machine.
+   - *Saved agent runs*: each file in `fun/visualizer/episodes/` is a live agent run saved as its commands and final
+     answer, replayed on the demo machine. One marked `"autoplay": true` starts by itself when the static page opens.
    - *Benchmark transcripts*: every `bash` transcript in `benchmarks/results/examples/` (the other result files keep
      only scores, not commands). The machine is rebuilt the way arm A builds it: `benchmarks/fixtures/home` copied to
      `/home/agent` and `setup_repo.sh` run to make `~/repo`. The `shop` program isn't registered, so a command that

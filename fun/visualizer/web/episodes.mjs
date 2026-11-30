@@ -34,6 +34,14 @@ const files = dir => readdirSync(dir, { withFileTypes: true, recursive: true }).
 
 export function exportEpisodes(repo) {
   const episodes = [TOUR];
+  // Saved live agent runs, replayed on the demo machine. One marked "autoplay" starts when the page opens.
+  const saved = join(repo, 'fun/visualizer/episodes');
+  if (existsSync(saved)) {
+    for (const file of files(saved).filter(f => f.endsWith('.json'))) {
+      const e = JSON.parse(readFileSync(file, 'utf8'));
+      episodes.push({ title: e.title, prompt: e.prompt, commands: e.commands, answer: e.answer, fixture: false, autoplay: !!e.autoplay });
+    }
+  }
   const dir = join(repo, 'benchmarks/results/examples'), home = join(repo, 'benchmarks/fixtures/home');
   if (!existsSync(dir) || !existsSync(home)) return { fixture: null, episodes };
   for (const file of files(dir).filter(f => f.endsWith('.json'))) {
