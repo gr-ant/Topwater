@@ -7,6 +7,13 @@ Topwater is in preview: APIs and file formats may change between previews. The p
 
 ### Added (.NET)
 
+- **PowerShell in the machine** (`TW016`, experimental, new project `Topwater.PowerShell`, not packaged yet).
+  `shell.RegisterPowerShell()` adds a `pwsh` program: `pwsh -c '...'`, `pwsh -File x.ps1 args` or `pwsh x.ps1`.
+  PowerShell's own parser (`System.Management.Automation`, MIT) reads the script and Topwater runs a subset of the
+  language and about thirty cmdlets on the machine's files, mounts and programs, under the shell's limits, labels,
+  approvals and audit trail. A real PowerShell runspace was tried first and rejected: in its most restricted mode a
+  script could still read and write host files through `[xml]`, and neither catastrophic regular expressions nor
+  memory could be bounded. See [docs/design/powershell.md](docs/design/powershell.md).
 - **One machine per agent session, saved with the session** (`TW014`, experimental). `TopwaterSessionMachines` in
   `Topwater.Agents` gives each Agent Framework `AgentSession` its own Topwater machine:
   `var machines = new TopwaterSessionMachines("machines")` and `tools: [machines.AsAIFunction()]`. The tool finds the
