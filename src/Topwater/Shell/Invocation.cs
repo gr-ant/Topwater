@@ -276,6 +276,7 @@ public sealed partial class Shell
             return await cmd.Handler(ctx).ConfigureAwait(false);
         }
         catch (OperationCanceledException) { throw; }
+        catch (BrokenPipe) when (!Builtins.IsShellBuiltin(this, name)) { return 141; } // SIGPIPE ends the program, not the shell that ran it.
         catch (ControlFlow) { throw; }
         catch (UsageException e) when (!Builtins.IsShellBuiltin(this, name))
         {

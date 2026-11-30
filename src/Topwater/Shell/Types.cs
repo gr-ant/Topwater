@@ -6,6 +6,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -295,9 +296,21 @@ public sealed record RegisteredCommand(string Name, string Description, string? 
 /// <summary>
 /// Holds a command's stdin. Every command in a loop body shares it, so that <c>while read</c> consumes it line by line.
 /// </summary>
+/// <remarks>
+/// It holds either a whole text or the read end of a pipe (<see cref="Shell.Pipe"/>), whose text arrives as the writer
+/// produces it. A reader asks for more only when what it holds runs out, so a command that stops early never waits for the rest.
+/// </remarks>
 internal sealed class StdinBuffer(string text)
 {
     private int _pos;
+    private Shell.Pipe? _pipe;
+
+    public StdinBuffer(Shell.Pipe pipe)
+        : this("")
+    {
+        this._pipe = pipe;
+    }
+
     /// <summary>
     /// The label of what the buffer holds (Labels.cs).
     /// </summary>
@@ -309,21 +322,83 @@ internal sealed class StdinBuffer(string text)
     /// <summary>
     /// Implements <c>exec &lt;file</c>: the shell's stdin becomes the file's contents.
     /// </summary>
-    public void Reset(string newText, Taint label = default) { text = newText; this._pos = 0; this.Label = label; }
+    public void Reset(string newText, Taint label = default) { text = newText; this._pos = 0; this.Label = label; this._pipe = null; }
     /// <summary>
     /// Gets a value that is <see langword="false"/> when the last <see cref="ReadLine"/> hit the end of input before the delimiter.
     /// </summary>
     public bool LastTerminated { get; private set; } = true;
-    public string ReadAll() { var r = text[this._pos..]; this._pos = text.Length; return r; }
+
+    // Takes the next piece of the pipe's text; false at its end.
+    private bool Fill()
+    {
+        if (this._pipe is not { } pipe || pipe.Read(text.Length - this._pos) is not { } chunk)
+        {
+            this._pipe = null;
+            return false;
+        }
+
+        text = this._pos < text.Length ? string.Concat(text.AsSpan(this._pos), chunk) : chunk;
+        this._pos = 0;
+        this.Label = this.Label.Join(pipe.Label);
+        return true;
+    }
+
+    public string ReadAll()
+    {
+        if (this._pipe is null)
+        {
+            var r = text[this._pos..];
+            this._pos = text.Length;
+            return r;
+        }
+
+        var all = new StringBuilder().Append(text, this._pos, text.Length - this._pos);
+        (text, this._pos) = ("", 0);
+        while (this._pipe is { } pipe && pipe.Read(all.Length) is { } chunk)
+        {
+            all.Append(chunk);
+            this.Label = this.Label.Join(pipe.Label);
+        }
+
+        this._pipe = null;
+        return all.ToString();
+    }
+
+    /// <summary>
+    /// Reads what is there: what the buffer still holds or, once that is used up, the next piece a pipe's writer wrote.
+    /// </summary>
+    /// <returns>The text, or <see langword="null"/> at the end of input.</returns>
+    public string? ReadSome()
+    {
+        if (this._pos >= text.Length && !this.Fill())
+        {
+            return null;
+        }
+
+        var r = text[this._pos..];
+        this._pos = text.Length;
+        return r;
+    }
 
     public string? ReadLine(char delimiter = '\n')
     {
+        int from = this._pos, nl;
+        while ((nl = text.IndexOf(delimiter, from)) < 0)
+        {
+            int seen = text.Length - this._pos;
+            if (!this.Fill())
+            {
+                break;
+            }
+
+            from = seen; // Fill moved what was left to the start.
+        }
+
         if (this._pos >= text.Length)
         {
             return null;
         }
 
-        int nl = text.IndexOf(delimiter, this._pos);
         var line = nl < 0 ? text[this._pos..] : text[this._pos..nl];
         this._pos = nl < 0 ? text.Length : nl + 1;
         this.LastTerminated = nl >= 0;
@@ -336,6 +411,10 @@ internal sealed class StdinBuffer(string text)
     /// </summary>
     public string? ReadChars(int count, char? delimiter)
     {
+        while (text.Length - this._pos < count && (delimiter is not { } wanted || text.IndexOf(wanted, this._pos) < 0) && this.Fill())
+        {
+        }
+
         if (this._pos >= text.Length)
         {
             return null;
@@ -481,6 +560,10 @@ internal sealed class ExitSignal(int code) : ControlFlow { public int Code { get
 /// Signals a bad substitution (other than a bad <c>@</c> operator): bash drops the rest of the line it is on, with status 1.
 /// </summary>
 internal sealed class LineAbort : ControlFlow;
+/// <summary>
+/// Signals a write to a pipe whose reader has gone, which ends the writing stage as SIGPIPE does (status 141, no message).
+/// </summary>
+internal sealed class BrokenPipe : ControlFlow;
 /// <summary>
 /// Signals an expansion error that ends a non-interactive bash, such as an arithmetic error in a subscript or a bad substitution.
 /// </summary>

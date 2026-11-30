@@ -404,6 +404,23 @@ internal static partial class Builtins
             : throw new ShellException(CommandSpec.Message(cmd, "invalidCount", ("what", what), ("value", spec)));
     }
 
+    /// <summary>
+    /// Reads standard input until it holds <paramref name="lines"/> whole lines or <paramref name="chars"/> characters (a
+    /// negative count is no limit), the way head reads a pipe: in the pieces its writer wrote, keeping all of the last one.
+    /// </summary>
+    private static string StdinPrefix(StdinBuffer input, int lines, int chars)
+    {
+        var text = new StringBuilder();
+        int seen = 0;
+        while ((lines < 0 || seen < lines) && (chars < 0 || text.Length < chars) && input.ReadSome() is { } piece)
+        {
+            seen += piece.AsSpan().Count('\n');
+            text.Append(piece);
+        }
+
+        return text.ToString();
+    }
+
     private static Regex BuildRegex(List<string> patterns, bool extended, bool fixedString, bool ignoreCase, bool word = false, bool line = false, bool perl = false)
     {
         // .NET has no \K ("keep"); a leading X\KY means the same as (?<=X)Y.
@@ -1023,7 +1040,11 @@ internal static partial class Builtins
             }
 
             int code = 0;
-            var inputs = InputBytes(ctx, a.Positional, () => code = 1).ToList();
+            var byteCount = a.Value('c');
+            // From standard input, head reads only as far as it prints, so it can end a pipeline early (yes | head -1).
+            List<(string Name, byte[] Text)> inputs = head && a.Positional is [] or ["-"] && (byteCount ?? a.Value('n'))?.StartsWith('-') != true
+                ? [("(standard input)", ByteText.Encode(StdinPrefix(ctx.StdinBuffer, byteCount is null ? CountArg(ctx.Name, a.Value('n') ?? "10", "lines") : -1, byteCount is null ? -1 : CountArg(ctx.Name, byteCount, "bytes"))))]
+                : InputBytes(ctx, a.Positional, () => code = 1).ToList();
             for (int k = 0; k < inputs.Count; k++)
             {
                 var (name, data) = inputs[k];
@@ -1546,6 +1567,7 @@ internal static partial class Builtins
 
             int decimals = nums.Max(x => x.Contains('.') ? x.Length - x.IndexOf('.') - 1 : 0);
             var items = new List<string>();
+            bool printed = false;
             for (long k = 0; ; k++)
             {
                 double x = first + k * step; // Not a running sum, so 0.1 steps don't drift.
@@ -1554,14 +1576,28 @@ internal static partial class Builtins
                     break;
                 }
 
-                items.Add(fmt != null ? Printf.Format(fmt, [x.ToString("R", CultureInfo.InvariantCulture)]) : x.ToString("F" + decimals, CultureInfo.InvariantCulture));
+                var item = fmt != null ? Printf.Format(fmt, [x.ToString("R", CultureInfo.InvariantCulture)]) : x.ToString("F" + decimals, CultureInfo.InvariantCulture);
+                if (!equalWidth)
+                {
+                    // Printed as it goes, so a pipe's reader, the output limit or the call's time ends a long run (seq 1e12 | head -1).
+                    ctx.Stdout.Write(printed ? Unescape(sep) + item : item);
+                    printed = true;
+                    if ((k & 0xFFFF) == 0)
+                    {
+                        ctx.CancellationToken.ThrowIfCancellationRequested();
+                    }
+
+                    continue;
+                }
+
+                items.Add(item);
                 if (items.Count > 1_000_000)
                 {
                     throw new ShellException(CommandSpec.Message("seq", "tooManyNumbers"));
                 }
             }
             if (equalWidth && items.Count > 0) { int w = items.Max(s => s.Length); items = items.Select(s => s.PadLeft(w, '0')).ToList(); }
-            if (items.Count > 0)
+            if (items.Count > 0 || printed)
             {
                 ctx.Stdout.Write(string.Join(Unescape(sep), items) + "\n");
             }

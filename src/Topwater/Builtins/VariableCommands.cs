@@ -512,7 +512,6 @@ internal static partial class Builtins
                 input = int.TryParse(u, out var fd) && (ctx.Fds?.GetValueOrDefault(fd) as StdinBuffer ?? sh.InputFd(fd)) is { } fdInput ? fdInput : throw new ShellException(CommandSpec.Message(ctx.Name, "badFileDescriptor", ("fd", u)));
             }
 
-            sh.InputToState(input);
             var delim = a.Value('d') is { } dv ? (dv.Length == 0 ? '\0' : dv[0]) : '\n';
             string? line;
             if (a.Value('N') is { } exact)
@@ -532,6 +531,7 @@ internal static partial class Builtins
                     line = line[..^1] + more;
                 }
             }
+            sh.InputToState(input); // After the read: a pipe's label grows as its writer goes on.
             if (line == null) { foreach (var n in names) { sh.SetVar(n, ""); } return 1; }
             if (!a.Has('r'))
             {
@@ -573,7 +573,6 @@ internal static partial class Builtins
                 input = int.TryParse(u, out var fd) && (ctx.Fds?.GetValueOrDefault(fd) as StdinBuffer ?? sh.InputFd(fd)) is { } fdInput ? fdInput : throw new ShellException(CommandSpec.Message(ctx.Name, "badFileDescriptor", ("fd", u)));
             }
 
-            sh.InputToState(input);
             var delim = a.Value('d') is { } dv ? (dv.Length == 0 ? '\0' : dv[0]) : '\n';
             long max = a.Value('n') is { } n ? long.Parse(n) : 0, skip = a.Value('s') is { } sk ? long.Parse(sk) : 0;
             long index = a.Value('O') is { } origin ? long.Parse(origin) : 0;
@@ -591,6 +590,7 @@ internal static partial class Builtins
                 array.Set((index++).ToString(), item);
                 count++;
             }
+            sh.InputToState(input); // After the reads: a pipe's label grows as its writer goes on.
             return Task.FromResult(0);
         };
         shell.Register("mapfile", mapfile);

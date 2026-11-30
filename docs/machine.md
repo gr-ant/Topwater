@@ -261,6 +261,10 @@ A few shell behaviours differ from bash, on purpose or for simplicity:
 
 - The last command of a pipeline runs in the current shell (like `shopt -s lastpipe`), so
   `cmd | while read ...; done` can set variables.
+- The stages of a pipeline run concurrently over 64 KiB pipes (.NET), but take turns: one runs until it waits on a
+  pipe, so a run is the same every time. A stage that writes after its reader is gone ends with status 141, as with
+  SIGPIPE. Python and TypeScript still run the stages one after another
+  ([limits](limits.md#differences-in-python-and-typescript)).
 - Aliases expand in scripts too, and extglob patterns work without `shopt -s extglob`.
 - `declare -f` prints a function as it was written.
 - `local x` leaves `x` empty rather than unset.

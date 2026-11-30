@@ -94,6 +94,24 @@ public sealed partial class Shell
     }
 
     /// <summary>
+    /// The write end of a pipe between two pipeline stages (see <see cref="Pipe"/>).
+    /// </summary>
+    private sealed class PipeWriter(Pipe pipe) : TextWriter
+    {
+        public override Encoding Encoding => Encoding.UTF8;
+        public override void Write(char value) => pipe.Write([value]);
+        public override void Write(string? value) => this.Write(value.AsSpan());
+        public override void Write(char[] buffer, int index, int count) => this.Write(buffer.AsSpan(index, count));
+        public override void Write(ReadOnlySpan<char> buffer)
+        {
+            if (buffer.Length > 0)
+            {
+                pipe.Write(buffer);
+            }
+        }
+    }
+
+    /// <summary>
     /// A file opened by <c>exec &gt;file</c>. It is written through, so later commands in the same call can read it.
     /// </summary>
     private sealed class FileAppender(VirtualFileSystem fs, string path) : TextWriter

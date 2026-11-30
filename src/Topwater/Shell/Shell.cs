@@ -29,8 +29,8 @@ public sealed partial class Shell
 
     private readonly Dictionary<string, RegisteredCommand> _commands = new(StringComparer.Ordinal);
     private readonly List<string> _history = [];
-    private readonly Stack<Dictionary<string, (string? Value, string? Attrs)>> _locals = new();
-    private readonly Stack<Dictionary<string, ShellArray?>> _localArrays = new();
+    private Stack<Dictionary<string, (string? Value, string? Attrs)>> _locals = new();
+    private Stack<Dictionary<string, ShellArray?>> _localArrays = new();
     internal Dictionary<string, ShellArray> Arrays = new(StringComparer.Ordinal);
     // Epochs are unique across all shells, so an array that a snapshot or fork shares is never written in place (see Writable).
     private static int s_epochs;
@@ -38,6 +38,7 @@ public sealed partial class Shell
     private int _epoch = NextEpoch();
     private string _cwd = "/";
     private int _condDepth;
+    private Flow? _running; // The flow that holds the baton while a pipeline runs (see Flow).
 
     /// <summary>
     /// Initializes a new instance of the <see cref="Shell"/> class: a fresh machine with a standard Linux file system, the
@@ -315,17 +316,17 @@ public sealed partial class Shell
     /// <summary>
     /// Gets the file descriptors 3 and up opened by <c>exec 3&gt;file</c> or <c>exec 3&lt;file</c>: each a TextWriter or a StdinBuffer.
     /// </summary>
-    internal Dictionary<int, object> Fds { get; } = [];
-    internal List<string> DirStack { get; } = [];
+    internal Dictionary<int, object> Fds { get; private set; } = [];
+    internal List<string> DirStack { get; private set; } = [];
     internal (int Optind, int Pos) GetoptsState;
     private bool _ifsUnset;
     private int _subshell, _lineno, _lastBg, _nextPid = 4300;
     private string _lastArg = "";
     private int[] _pipeStatus = [];
-    private readonly List<string> _funcNames = [];
-    private readonly List<string> _sources = [];
-    private readonly List<(string Name, bool File)> _errWhere = []; // Whose name starts bash's own errors: a script file, bash -c, or a function's origin.
-    private readonly Dictionary<string, string> _funcWhere = [];
+    private List<string> _funcNames = [];
+    private List<string> _sources = [];
+    private List<(string Name, bool File)> _errWhere = []; // Whose name starts bash's own errors: a script file, bash -c, or a function's origin.
+    private Dictionary<string, string> _funcWhere = [];
 
     /// <summary>
     /// Gets bash's prefix for its own errors: "bash: line 3: ", "./s.sh: line 2: ", or "environment: line 1: " in a
@@ -336,8 +337,8 @@ public sealed partial class Shell
     /// <summary>
     /// Gets the functions marked with <c>export -f name</c>, which a child bash (bash -c, a script) also gets.
     /// </summary>
-    internal HashSet<string> ExportedFunctions { get; } = [];
-    private readonly Dictionary<int, int> _jobs = [];
+    internal HashSet<string> ExportedFunctions { get; private set; } = [];
+    private Dictionary<int, int> _jobs = [];
     private DateTime _secondsBase;
     private DateTime? _virtualNow, _virtualDeadline;
     private ulong? _random;
@@ -448,7 +449,7 @@ public sealed partial class Shell
     internal MountPoint? MountFor(string path) => this._mounts.Items.Count == 0 ? null : this._mounts.Find(path);
 
     // The variables the shell itself created. Anything else in Environment came from the host and is exported.
-    private readonly HashSet<string> _unexported = new(StringComparer.Ordinal);
+    private HashSet<string> _unexported = new(StringComparer.Ordinal);
 
     private int _arithDepth;
     private int _paramDepth;

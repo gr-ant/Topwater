@@ -78,6 +78,15 @@ Topwater is in preview: APIs and file formats may change between previews. The p
   space) is skipped with a warning on standard error; before, a `\` name was copied. A copy is now refused past
   100,000 entries, 64 directories deep, or through a symbolic link already in the machine (a state file the agent wrote
   may hold one).
+- **Pipelines stream.** The stages of a pipeline run concurrently over 64 KiB pipes instead of each running to the end
+  into a buffer, so `seq 1 1e12 | head -1` and `while :; do echo y; done | head -3` print and stop as in bash. A stage
+  that writes after its reader has gone ends with status 141 (SIGPIPE), which `PIPESTATUS` and `pipefail` report; a
+  program killed that way ends alone, a builtin's write ends its whole stage. The stages take turns (one runs until it
+  waits on a pipe), so a run, its stderr order and its replay are the same every time. Each stage but the last is still
+  a subshell, and the last still runs in the current shell. `head` reads standard input only as far as it prints, and
+  `seq` prints as it goes (no 1M cap, except with `-w`). A command that reads all of its input still holds it, up to
+  `MaxStringBytes`. With labels on, a stage starts with the label of what was written to it so far, and
+  what it reads later joins in as it reads. Python and TypeScript are unchanged.
 
 ### Fixed (all ports)
 

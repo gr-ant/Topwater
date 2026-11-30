@@ -310,6 +310,15 @@ internal sealed class LabelFlow(Shell shell, LabelOptions options)
 
     public byte Stamp => this.Active ? this.Current.Bits : (byte)0;
 
+    /// <summary>
+    /// Gets or sets what belongs to one flow of a pipeline (Shell.Flow): the running command's label and the last statuses'.
+    /// </summary>
+    public (Taint Current, Taint LastCommand, Taint Status, int Pipelines) Part
+    {
+        get => (this.Current, this.LastCommand, this.Status, this._pipelines);
+        set => (this.Current, this.LastCommand, this.Status, this._pipelines) = value;
+    }
+
     public void Read(byte bits, string from)
     {
         if (this.Active && (bits & ~this.Current.Bits) != 0)
