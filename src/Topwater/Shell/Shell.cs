@@ -980,7 +980,8 @@ public sealed partial class Shell
     /// <remarks>
     /// <para>
     /// The bytes may be anything, binary included; commands read them as they read a pipe or a file. They come from the host,
-    /// so they are trusted and public data. The audit trail records the command line, not the input.
+    /// so they are trusted and public data; give untrusted or private bytes their label with the overload that takes one. The
+    /// audit trail records the command line, not the input.
     /// </para>
     /// <para>
     /// The cancellation token has no default, so that <c>RunAsync(commandLine, default)</c> still means the overload
@@ -998,6 +999,26 @@ public sealed partial class Shell
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
     public Task<ShellResult> RunAsync(string commandLine, ReadOnlyMemory<byte> stdin, CancellationToken cancellationToken) =>
         this.RunWithInputAsync(commandLine, stdin, 0, cancellationToken);
+
+    /// <summary>
+    /// Runs one command line with <paramref name="stdin"/> as its standard input, labeled <paramref name="stdinLabel"/> (see
+    /// <see cref="LabelOptions"/>): with labels on, what reads it carries that label, as data read from a labeled file does.
+    /// </summary>
+    /// <remarks>
+    /// The same as <see cref="RunAsync(string, ReadOnlyMemory{byte}, CancellationToken)"/> otherwise. With labels off the label
+    /// changes nothing.
+    /// </remarks>
+    /// <param name="commandLine">The command line to run.</param>
+    /// <param name="stdin">The call's standard input, at most <see cref="ShellOptions.MaxStringBytes"/> bytes.</param>
+    /// <param name="stdinLabel">The input's label, such as <see cref="DataLabel.Untrusted"/> for bytes from a web page.</param>
+    /// <param name="cancellationToken">A token that cancels the call.</param>
+    /// <returns>The call's standard output, standard error and exit code.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="stdin"/> is longer than <see cref="ShellOptions.MaxStringBytes"/>.</exception>
+    /// <exception cref="InvalidOperationException">The shell is recording (<see cref="StartRecording"/>).</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
+    [Experimental("TW006")]
+    public Task<ShellResult> RunAsync(string commandLine, ReadOnlyMemory<byte> stdin, DataLabel stdinLabel, CancellationToken cancellationToken) =>
+        this.RunWithInputAsync(commandLine, stdin, stdinLabel.Bits, cancellationToken);
 
     private Task<ShellResult> RunWithInputAsync(string commandLine, ReadOnlyMemory<byte> stdin, byte label, CancellationToken cancellationToken)
     {

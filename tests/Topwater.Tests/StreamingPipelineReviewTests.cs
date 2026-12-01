@@ -184,4 +184,15 @@ public class StreamingPipelineReviewTests
         Assert.Contains("pipeline has too many commands (257; the limit is 256)", r.Stderr);
         Assert.Equal(0, (await new Shell().RunAsync("true" + string.Concat(Enumerable.Repeat(" | true", 255)))).ExitCode);
     }
+
+    [Fact]
+    public async Task TheCallsInputCarriesTheLabelTheHostGivesItAsync()
+    {
+        var (sh, net) = await LabelledAsync();
+        await sh.RunAsync("curl -s --data-binary @- http://api.test/", "SECRET\n"u8.ToArray(), DataLabel.Private, CancellationToken.None);
+        Assert.Empty(net.Sent);
+        var (plain, net2) = await LabelledAsync();
+        await plain.RunAsync("curl -s --data-binary @- http://api.test/", "hello\n"u8.ToArray(), CancellationToken.None);
+        Assert.Single(net2.Sent);
+    }
 }
