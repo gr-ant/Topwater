@@ -325,7 +325,7 @@ internal static partial class Builtins
                         continue;
                     }
 
-                    foreach (var (_, text) in Inputs(ctx, [f], () => code = 1))
+                    foreach (var (_, text) in Inputs(ctx, [f], () => code = 1, streams: true))
                     {
                         for (int at = 0; at < text.Length; at += Shell.Pipe.Capacity)
                         {
@@ -1016,7 +1016,7 @@ internal static partial class Builtins
         CommandHandler pager = ctx =>
         {
             int code = 0;
-            foreach (var (_, text) in Inputs(ctx, ctx.Args.Where(x => !x.StartsWith('-') && !x.StartsWith('+')).ToList(), () => code = 1))
+            foreach (var (_, text) in Inputs(ctx, ctx.Args.Where(x => !x.StartsWith('-') && !x.StartsWith('+')).ToList(), () => code = 1, streams: true))
             {
                 ctx.Stdout.Write(text);
             }

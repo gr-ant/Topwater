@@ -97,7 +97,11 @@ arguments to `Shell(...)` in snake_case; TypeScript: the `Shell` constructor's o
   checksums and the archivers). What such commands gather from pipes, and what pipes hold past their 64 KiB (one
   large write by a command that can't wait in the middle), count together, across all stages, against the
   32 MB: past it the call fails with `output too large` even though the data would fit on the disk; filter earlier
-  or raise the option. A pipeline stage that waits on its pipe also holds the variables it set, the parameters of the
+  or raise the option. Files count the same way: one input file of any size can be read, but a command that keeps the
+  files it read while it reads the next (`sort`, `paste`, `column`, `sed`, `jq`, `base64`, `od`, `cmp`, `head` and
+  `tail` of several files) counts all but the one it is working on, and fails with `sort: input too large`. Commands
+  done with each file before the next (`cat`, `grep`, `wc`, `cut`, `nl`, `rev`, `tac`, `strings`, the checksums) read
+  any number. A pipeline stage that waits on its pipe also holds the variables it set, the parameters of the
   function it is in and the arguments of the program it runs; that counts, across all waiting stages, with the
   variables of the shell itself (`variables in total too large`). Stages take turns rather than run at once, so
   `sleep 1 | sleep 1` takes two seconds, not one, and the call's time limit counts both. The history keeps the

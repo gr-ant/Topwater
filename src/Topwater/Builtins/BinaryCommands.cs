@@ -95,7 +95,7 @@ internal static partial class Builtins
             bool silent = a.Has('s'), verbose = a.Has('l'), bytes = a.Has('b');
             var names = new[] { ops[0], ops.Count > 1 ? ops[1] : "-" };
             var data = new List<byte[]>();
-            foreach (var (name, text) in Inputs(ctx, names, () => { }, ctx.Fs.ReadAllBytes, () => ByteText.Encode(ctx.StdinText), silent))
+            foreach (var (name, text) in Inputs(ctx, names, () => { }, ctx.Fs.ReadAllBytes, () => ByteText.Encode(ctx.StdinText), silent, false, b => b.Length))
             {
                 data.Add(text);
             }
@@ -257,7 +257,7 @@ internal static partial class Builtins
         {
             var a = Args.Parse(Args.NumericShorthand(ctx.Args), CommandSpec.Of("strings"));
             int code = 0, minimum = Num(a.Value('n') ?? "4");
-            foreach (var (_, data) in InputBytes(ctx, a.Positional, () => code = 1))
+            foreach (var (_, data) in InputBytes(ctx, a.Positional, () => code = 1, streams: true))
             {
                 var run = new StringBuilder();
                 foreach (var b in data.Append((byte)0))
@@ -302,7 +302,7 @@ internal static partial class Builtins
             {
                 int code = 0;
                 var files = ctx.Args.Where(x => !x.StartsWith('-') || x == "-").ToList();
-                foreach (var (n, data) in InputBytes(ctx, files, () => code = 1))
+                foreach (var (n, data) in InputBytes(ctx, files, () => code = 1, streams: true))
                 {
                     ctx.Stdout.WriteLine($"{Hex(hash(data))}  {(files.Count == 0 ? "-" : n)}");
                 }

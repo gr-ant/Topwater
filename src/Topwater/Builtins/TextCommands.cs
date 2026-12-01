@@ -1007,7 +1007,7 @@ internal static partial class Builtins
                 return code;
             }
 
-            foreach (var (input, text) in Inputs(ctx, files, () => error = true, quiet: a.Has('s')))
+            foreach (var (input, text) in Inputs(ctx, files, () => error = true, quiet: a.Has('s'), streams: true))
             {
                 var name = input == "(standard input)" && a.Value('\u0007') is { } label ? label : input; // --label.
                 bool binary = text.Contains('\0') && !a.Has('a'); // GNU grep's test for binary data is a NUL byte.
@@ -1154,12 +1154,20 @@ internal static partial class Builtins
             bool[] selected = [all || a.Has('l'), all || a.Has('w'), all || a.Has('c') || a.Has('m')];
             int code = 0;
             long tl = 0, tw = 0, tc = 0;
-            var inputs = InputBytes(ctx, a.Positional, () => code = 1).ToList();
+            var counts = new List<(string Name, long Lines, long Words, long Chars)>();
+            long size = 0;
+            foreach (var (name, data) in InputBytes(ctx, a.Positional, () => code = 1, streams: true))
+            {
+                var text = Encoding.UTF8.GetString(data);
+                size += data.Length;
+                counts.Add((name, text.Count(ch => ch == '\n'), text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length, a.Has('m') ? text.Length : data.Length));
+            }
+
             // GNU pads every column to one width: none for a single count of a single file, 7 for stdin, and otherwise the
             // width of the total size.
             int width = selected.Count(x => x) == 1 && a.Positional.Count <= 1 ? 1
-                : inputs.Any(i => i.Name == "(standard input)") ? 7
-                : inputs.Sum(i => (long)i.Text.Length).ToString(CultureInfo.InvariantCulture).Length;
+                : counts.Any(i => i.Name == "(standard input)") ? 7
+                : size.ToString(CultureInfo.InvariantCulture).Length;
             string Row(long l, long w, long c, string? name)
             {
                 var parts = new List<string>();
@@ -1179,11 +1187,8 @@ internal static partial class Builtins
 
                 return string.Join(' ', parts);
             }
-            foreach (var (name, data) in inputs)
+            foreach (var (name, l, w, c) in counts)
             {
-                var text = Encoding.UTF8.GetString(data);
-                long l = text.Count(ch => ch == '\n'), w = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
-                long c = a.Has('m') ? text.Length : data.Length;
                 tl += l; tw += w; tc += c;
                 ctx.Stdout.WriteLine(Row(l, w, c, a.Positional.Count > 0 ? name : null));
             }
@@ -1460,7 +1465,7 @@ internal static partial class Builtins
             bool all = a.Value('b') == "a";
             int width = int.Parse(a.Value('w') ?? "6"), n = 0, code = 0;
             var sep = a.Value('s') ?? "\t";
-            foreach (var (_, text) in Inputs(ctx, a.Positional, () => code = 1))
+            foreach (var (_, text) in Inputs(ctx, a.Positional, () => code = 1, streams: true))
             {
                 foreach (var line in SplitLines(text))
                 {
@@ -1474,7 +1479,7 @@ internal static partial class Builtins
         shell.Register("rev", ctx =>
         {
             int code = 0;
-            foreach (var (_, text) in Inputs(ctx, ctx.Args, () => code = 1))
+            foreach (var (_, text) in Inputs(ctx, ctx.Args, () => code = 1, streams: true))
             {
                 foreach (var line in SplitLines(text))
                 {
@@ -1488,7 +1493,7 @@ internal static partial class Builtins
         shell.Register("tac", ctx =>
         {
             int code = 0;
-            foreach (var (_, text) in Inputs(ctx, ctx.Args, () => code = 1))
+            foreach (var (_, text) in Inputs(ctx, ctx.Args, () => code = 1, streams: true))
             {
                 WriteLines(ctx.Stdout, Enumerable.Reverse(SplitLines(text)));
             }

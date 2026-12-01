@@ -906,6 +906,20 @@ public sealed partial class Shell
     }
 
     /// <summary>
+    /// Counts the input files a command keeps while it reads more (see <see cref="CommandContext.TakeInput"/>) against the
+    /// same limit as <see cref="ChargePipes"/>.
+    /// </summary>
+    internal void ChargeInput(string command, long chars)
+    {
+        this._pipedChars += chars;
+        if (this._pipedChars > this.Options.MaxStringBytes)
+        {
+            this._pipedChars -= chars;
+            throw this.TooLarge($"{command}: input", "the command holds every file it reads at once; give it fewer or smaller files at a time");
+        }
+    }
+
+    /// <summary>
     /// The part of the shell's state that belongs to one flow: what a subshell has of its own, and where it is in its script.
     /// </summary>
     internal sealed class FlowState

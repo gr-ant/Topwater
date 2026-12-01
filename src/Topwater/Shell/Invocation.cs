@@ -251,6 +251,7 @@ public sealed partial class Shell
         finally
         {
             this._heldArgs -= held;
+            this._pipedChars -= ctx.HeldInput;
             if (mounts != null && DateTime.UtcNow < this._callDeadline && !ct.IsCancellationRequested)
             {
                 await mounts.AfterAsync(ct).ConfigureAwait(false);

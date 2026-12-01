@@ -176,6 +176,31 @@ public class LimitTests
     [InlineData("v=$(printf '%010000d' 0); v=$v$v$v$v$v$v$v$v$v$v; v=$v$v$v; trap \"$v\" USR1 USR2 HUP INT", "variables in total too large (limit 1 MB)")]
     public async Task StringRecipesStopAtTheConfiguredLimitAsync(string cmd, string message) => await HitsStringLimitAsync(SmallStrings(), cmd, message);
 
+    // A command that keeps every file it reads (sort f f f ...) used not to count them: 20 copies of an 18 MB file peaked at
+    // 3.8 GB. Each file it works on is free, as one file of any size can be read; those it keeps count.
+    [Theory]
+    [InlineData("sort f f f f f f f f f f > /dev/null", "sort")]
+    [InlineData("paste f f f f f f f f f f > /dev/null", "paste")]
+    [InlineData("column f f f f f f f f f f > /dev/null", "column")]
+    [InlineData("sed p f f f f f f f f f f > /dev/null", "sed")]
+    [InlineData("base64 f f f f f f f f f f > /dev/null", "base64")]
+    [InlineData("od f f f f f f f f f f > /dev/null", "od")]
+    [InlineData("head -1 f f f f f f f f f f > /dev/null", "head")]
+    [InlineData("tail -1 f f f f f f f f f f > /dev/null", "tail")]
+    public async Task CommandsThatKeepTheirInputFilesCountThemAsync(string cmd, string name) =>
+        await HitsStringLimitAsync(SmallStrings(), "awk 'BEGIN { for (i = 0; i < 300; i++) printf \"%01000d\\n\", 0 }' > f; " + cmd, name + ": input too large (limit 1 MB)");
+
+    [Fact]
+    public async Task CommandsDoneWithEachFileReadAnyNumberAsync()
+    {
+        var sh = SmallStrings();
+        var r = await sh.RunAsync("awk 'BEGIN { for (i = 0; i < 3000; i++) printf \"%01000d\\n\", 0 }' > f; set -- f f f f f f f f f f; "
+            + "cat \"$@\" > o; wc -l < o; wc -l \"$@\" | tail -1; grep -c . \"$@\" > o; wc -l < o; md5sum \"$@\" > o; wc -l < o; "
+            + "tac \"$@\" > o; wc -l < o; cut -c1 \"$@\" > o; wc -l < o; nl \"$@\" > o; rev \"$@\" > o; strings \"$@\" > o; sort f > o; wc -l < o");
+        Assert.Equal("30000\n   30000 total\n10\n10\n30000\n30000\n3000\n", r.Stdout);
+        Assert.Equal(0, r.ExitCode);
+    }
+
     [Fact]
     public async Task HistoryKeepsTheNewestLinesWithinTheStringLimitAsync()
     {

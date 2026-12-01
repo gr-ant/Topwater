@@ -526,6 +526,32 @@ public sealed class CommandContext
     internal bool LastLineTerminated => this._stdin.LastTerminated;
     internal StdinBuffer StdinBuffer => this._stdin;
 
+    private long _lastInput; // The input file the command is working on, which it may hold whole without it counting.
+
+    /// <summary>
+    /// Gets what the command holds of the input files it read before the one it is working on, counted against the call's
+    /// string limit until the command ends.
+    /// </summary>
+    internal long HeldInput { get; private set; }
+
+    /// <summary>
+    /// Counts an input file of <paramref name="chars"/> the command is about to work on (standard input counts as 0, as its
+    /// pipe counts what it holds). A file of any size can be read, as it is bounded by the disk; a command that keeps the
+    /// files it read before (sort, paste) counts them, while one that is done with each (cat, grep) passes
+    /// <paramref name="streams"/>.
+    /// </summary>
+    internal void TakeInput(long chars, bool streams)
+    {
+        this.CancellationToken.ThrowIfCancellationRequested();
+        if (!streams && this._lastInput > 0)
+        {
+            this.Shell.ChargeInput(this.Name, this._lastInput);
+            this.HeldInput += this._lastInput;
+        }
+
+        this._lastInput = streams ? 0 : chars;
+    }
+
     /// <summary>
     /// Runs another command with this command's standard output and standard error, as xargs does.
     /// </summary>
