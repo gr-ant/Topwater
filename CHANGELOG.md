@@ -39,6 +39,19 @@ Topwater is in preview: APIs and file formats may change between previews. The p
   a process compiles the interpreter (seconds; `PythonOptions.CacheDirectory` keeps it between processes); each call
   then takes a few milliseconds. The package is 10 MB and depends on `Wasmtime` (native libraries per platform). A new
   corpus area, `python`, records 82 cases from `python3` on Ubuntu 24.04. See [docs/python.md](docs/python.md).
+- **A real SQL database in the machine** (`TW017`, experimental). The new `Topwater.Sqlite` package adds `sqlite3`:
+  `new Shell().AddSqlite()`. It is real SQLite (through SQLitePCLRaw), run in process on database files that live in
+  the machine's filesystem: the file is loaded with `sqlite3_deserialize` on SQLite's `memdb` VFS and written back whole
+  when the command ends, only if it changed, so what the agent writes is a real SQLite file and a real one put into the
+  machine opens. SQL arguments, stdin, `:memory:`, ten output modes and the dot-commands agents use (`.tables`,
+  `.schema`, `.import`, `.read`, `.dump`, `.output`, `.mode`, `.headers`, ...) behave as sqlite3 3.45.1 does on
+  Ubuntu 24.04 (63 recorded corpus cases). Nothing reaches the host: `ATTACH`, `.import`, `.read`, `.output`, `.open`
+  and `.save` use machine files, `.shell` runs the machine's bash, and `VACUUM INTO`, extensions and the pragmas that
+  touch process-wide state are refused; pragmas are an allowlist, SQLite keeps its temporary data in memory, and it runs only on the bundled
+  e_sqlite3, whose lockdown each connection reads back. The call's time limit and cancellation, a 256 MB memory budget
+  counted per connection (with a 1 GB process-wide backstop), streaming `.import`, `MaxStringBytes` per value and the disk cap apply, and labels, approvals,
+  mounts and the audit trail see the file's read and write like any command's. See [docs/sqlite.md](docs/sqlite.md).
+- In `spec/`, an option without `ports` takes its command's.
 - **One machine per agent session, saved with the session** (`TW014`, experimental). `TopwaterSessionMachines` in
   `Topwater.Agents` gives each Agent Framework `AgentSession` its own Topwater machine:
   `var machines = new TopwaterSessionMachines("machines")` and `tools: [machines.AsAIFunction()]`. The tool finds the

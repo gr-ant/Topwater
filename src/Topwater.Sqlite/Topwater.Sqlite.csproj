@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+
+    <PackageId>Topwater.Sqlite</PackageId>
+    <Description>Adds sqlite3 to a Topwater shell: real SQLite, in process, on database files that live in the machine's in-memory filesystem. Nothing reaches the host disk; the shell's limits, labels, approvals and audit trail apply.</Description>
+    <PackageTags>agents;llm;bash;shell;sandbox;sqlite;sql</PackageTags>
+    <!-- new in this release: there is no earlier package to compare with -->
+    <DisablePackageBaselineValidation>true</DisablePackageBaselineValidation>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- raw SQLite: sqlite3_deserialize, the authorizer, limits and the progress handler (Microsoft.Data.Sqlite exposes none) -->
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.5" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Topwater\Topwater.csproj" />
+  </ItemGroup>
+
+</Project>

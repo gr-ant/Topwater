@@ -552,3 +552,12 @@ wasi-libc's memory allocator is Doug Lea's dlmalloc, which its author released t
 Commons CC0 1.0 Universal dedication (https://creativecommons.org/publicdomain/zero/1.0/), as the header of
 `dlmalloc/src/malloc.c` in wasi-libc states. No notice is required; it is listed here so the package's licence
 expression (`CC0-1.0`) has its source.
+
+## SQLite and SQLitePCLRaw
+
+The `Topwater.Sqlite` package (C# only) runs [SQLite](https://sqlite.org/), which is in the public domain, through
+[SQLitePCLRaw](https://github.com/ericsink/SQLitePCL.raw) (`SQLitePCLRaw.bundle_e_sqlite3`, Copyright 2014-2025
+SourceGear, LLC, under the Apache License 2.0, https://www.apache.org/licenses/LICENSE-2.0). Both are NuGet dependencies
+of that package; Topwater copies no code from them. The short error and warning messages `sqlite3` prints (such as
+`Error: in prepare, ...` and `Parse error near line N: ...`) match those of SQLite's own command-line shell, which is
+also in the public domain; its help text is Topwater's own.

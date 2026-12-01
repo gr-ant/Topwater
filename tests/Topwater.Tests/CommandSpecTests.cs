@@ -80,13 +80,31 @@ public class CommandSpecTests
         Assert.Empty(registered.Where(n => !s_spec.ContainsKey(n)));     // Registered, but not in the spec: add it, or mark the port missing.
     }
 
+    /// <summary>
+    /// A shell with an opt-in command turned on by its spec's enabledBy call.
+    /// </summary>
+    private static Shell Enabled(string enabledBy) => enabledBy switch
+    {
+        "RegisterPython" => Python.PythonShellExtensions.RegisterPython(new Shell()),
+        "AddSqlite" => new Shell().AddSqlite(),
+        _ => throw new InvalidOperationException($"add {enabledBy} to Enabled"),
+    };
+
     [Fact]
     public async Task OptInCommandsExistOnlyOnceEnabledAsync()
     {
         var optIn = s_all.Keys.Where(n => !s_spec.ContainsKey(n)).Order(StringComparer.Ordinal).ToList();
-        Assert.Equal(["python3"], optIn); // a new one needs its enabling call here
-        Assert.DoesNotContain("python3", new Shell().Commands.Keys);
-        var sh = Python.PythonShellExtensions.RegisterPython(new Shell());
+        Assert.Equal(["python3", "sqlite3"], optIn); // a new one needs its enabling call in Enabled
+        foreach (var name in optIn)
+        {
+            var spec = s_all[name];
+            Assert.DoesNotContain(name, new Shell().Commands.Keys);
+            var cmd = Enabled(Str(spec, "enabledBy")!).Commands[name];
+            Assert.Equal(Str(spec, "summary"), cmd.Description);
+            Assert.Equal(Lines(spec.GetProperty("help"), name, Str(spec, "summary")!), cmd.Usage);
+        }
+
+        var sh = Enabled("RegisterPython");
         var c = s_all["python3"];
         var help = Lines(c.GetProperty("help"), "python3", Str(c, "summary")!);
         Assert.Equal(Str(c, "summary"), sh.Commands["python3"].Description);
