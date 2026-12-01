@@ -139,7 +139,7 @@ public sealed partial class Shell
     /// Gets the registered commands that are not built-ins, which a replay target must register again.
     /// </summary>
     internal IEnumerable<string> AppCommandNames() => this._commands.Keys.Where(k => this._builtinNames?.Contains(k) != true).Order(StringComparer.Ordinal);
-    private ShellState CaptureState()
+    private SavedState CaptureState()
     {
         this._epoch = NextEpoch(); // The arrays are now shared with the snapshot, so each is copied before its next write.
         return new()
@@ -164,7 +164,7 @@ public sealed partial class Shell
     /// <summary>
     /// Copies <paramref name="s"/> into this shell, so that the snapshot it belongs to stays as it was.
     /// </summary>
-    private void ApplyState(ShellState s)
+    private void ApplyState(SavedState s)
     {
         this._epoch = NextEpoch();
         this.Environment = new(s.Variables, StringComparer.Ordinal);
