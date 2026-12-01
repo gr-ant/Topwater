@@ -21,7 +21,8 @@ public class CallBudgetReviewTests
     [Trait("Category", "Slow")]
     public async Task AnUpstreamStageDoesNotSpendSedsStepsAsync()
     {
-        var r = await new Shell().RunAsync("seq 1 1500000 | awk '{ for (j = 0; j < 5; j++); print }' | sed -n '$p'");
+        // Some 20 s alone; a loaded machine running the whole suite took past the default 120 s call limit.
+        var r = await new Shell(new ShellOptions { MaxCallDuration = TimeSpan.FromMinutes(15) }).RunAsync("seq 1 1500000 | awk '{ for (j = 0; j < 5; j++); print }' | sed -n '$p'");
         Assert.Equal("", r.Stderr);
         Assert.Equal("1500000\n", r.Stdout);
     }
