@@ -215,11 +215,23 @@ internal static class Glob
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<(string, RegexOptions), Regex> s_cache = new();
 
     /// <summary>
+    /// The longest pattern the cache keeps (4,096 characters). The cache is shared by every shell in the process and
+    /// outlives the call, so a call that matched many large patterns would otherwise leave them all in memory, outside any
+    /// call's limits; a pattern that long is rare enough that building it each time costs little.
+    /// </summary>
+    internal const int MaxCachedPattern = 4096;
+
+    /// <summary>
     /// Returns a regex that is built once per pattern. Patterns repeat (a case in a loop), so building one per match would
-    /// dominate the cost.
+    /// dominate the cost. Patterns longer than <see cref="MaxCachedPattern"/> are built each time and not kept.
     /// </summary>
     public static Regex Cached(string pattern, RegexOptions options, TimeSpan? timeout = null)
     {
+        if (pattern.Length > MaxCachedPattern)
+        {
+            return new Regex(pattern, options, timeout ?? Shell.RegexTimeout);
+        }
+
         if (s_cache.TryGetValue((pattern, options), out var re))
         {
             return re;

@@ -65,6 +65,16 @@ public sealed class PowerShellReviewFixTests : IDisposable
     }
 
     [Fact]
+    public async Task AReplacementThatRepeatsAGroupIsBoundedBeforeItExpandsAsync()
+    {
+        // '$1' a hundred times over a 1M-character group would be 100M characters inside one m.Result.
+        var r = await RunAsync("$s = 'x' * 1000000; $null = $s -replace '(x+)', ('$1' * 100); 'kept'", new ShellOptions { MaxStringBytes = 4 << 20 });
+        Assert.DoesNotContain("kept", r.Stdout, StringComparison.Ordinal);
+        Assert.Contains("too large", r.Stdout + r.Stderr + r.Trailer, StringComparison.Ordinal);
+        Assert.Equal("ab-ab\n", (await RunAsync("'ab' -replace '(a)(b)', '$1$2-${1}b'")).Stdout);
+    }
+
+    [Fact]
     public async Task FormatItemsAreFormattedOneByOneAsync()
     {
         var r = await RunAsync("'{0,5}|{1,-3}|{{x}}|{0:N2}|{ 1 }' -f 1234.5, 2; try { '{2}' -f 1 } catch { 'bad index' }; try { '{0' -f 1 } catch { 'bad format' }");

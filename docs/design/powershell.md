@@ -122,9 +122,18 @@ an array element, a hashtable key or value (literal, `[key] =`, `.Add`), an obje
 for each boxed value, and object entries at 32 bytes. A string of 256 characters or more and every array or object is
 charged once, by identity, in a weak table (so it keeps nothing alive); `Str` enters the strings it charges there, so a
 string made through `Str` and then kept is not counted twice. Shorter strings are charged each time they are kept, an
-over-count that is safe. The budget only grows within a call: overwriting a variable gives nothing back. The
+over-count that is safe. The budget only grows within a call: overwriting a variable gives nothing back. So the budget
+counts what a script makes and keeps within one call, not what it holds at any moment, and some scripts real pwsh runs
+are refused: `$a = 1..100000; foreach ($i in 1..200) { $b = @($a) }` keeps only two arrays at a time but makes 200 copies,
+and stops at the budget. Splitting such work across calls, or writing to a file, is the way round. The
 creation-time checks stay: `CheckLength` bounds each string to `MaxStringBytes`, and size checks stop a large string or
 array before it is allocated.
+
+`$Matches` is charged the same way: after a `-match`, the groups' total length is charged before any group's text is
+copied out, so a pattern of many overlapping groups stops before it copies the input once per group. `-replace` bounds
+each match's expansion from the lengths of the groups its replacement names (`$1`, `${name}`, `$&`, `$_`) before it
+expands it. Compiled patterns are cached process-wide by the core library (shared with bash), but only patterns of up
+to 4,096 characters, so large patterns don't outlive the call.
 
 The sweep below lists every operator, conversion, method and cmdlet that walks a
 collection or makes new strings or arrays, and how each is bounded. `PowerShellSweepTests` runs every row marked with
@@ -135,7 +144,8 @@ a test over a 200,000-element array of 4M-character values under a 2-second limi
 |---|---|---|---|
 | `-eq -ne -gt -ge -lt -le -like -notlike -match -notmatch` (array on the left) | `Enumerate` | result array, 8 bytes a slot | time |
 | `-contains -notcontains -in -notin` | `Enumerate` | nothing | time |
-| `-replace` | `Enumerate`; the regex has the call's timeout | each result `Str`; array slots | time, memory |
+| `-replace` | `Enumerate`; the regex has the call's timeout | each result `Str`; each match's expansion bounded from its groups' lengths first; array slots | time, memory |
+| `-match` and `$Matches` | the regex has the call's timeout; a walk step per group | the groups' total length charged before their text is copied; `$Matches` retained (missing until the fifth round) | (`MatchesIsChargedForItsGroups`) |
 | `-split`, unary `-split` | `Enumerate`; the regex has the call's timeout | each piece, 2 bytes a character and its slot | time, memory |
 | `-join`, unary `-join`, `[string]::Join`, `[string]::Concat` | `JoinText` steps | `Str`, length checked as it grows | time |
 | `-f` | `Enumerate` over the arguments; each format item | each argument's text `Str`; the result length-checked item by item | time, memory |

@@ -757,14 +757,27 @@ internal sealed partial class Evaluator
                 {
                     var matches = new PsObject(true);
                     var re = this.Pattern(this.ToStr(right), caseSensitive);
-                    foreach (var name in re.GetGroupNames())
+                    var names = re.GetGroupNames();
+
+                    // A capture is only positions until its text is asked for: the groups' total length is charged first,
+                    // so many overlapping groups (each a copy of most of the input) stop before they are copied.
+                    long total = 0;
+                    foreach (var name in names)
+                    {
+                        this.WalkStep();
+                        total += m.Groups[name].Success ? m.Groups[name].Length : 0;
+                    }
+
+                    this.Charge(Evaluator.SafeMultiply(2, total) + (64L * names.Length));
+                    foreach (var name in names)
                     {
                         if (m.Groups[name].Success)
                         {
-                            matches.Set(name, m.Groups[name].Value);
+                            matches.Set(name, this.Charged(m.Groups[name].Value));
                         }
                     }
 
+                    this.Retain(matches);
                     this._scope.Variables["matches"] = matches;
                 }
 
@@ -1003,6 +1016,7 @@ internal sealed partial class Evaluator
         return items;
     }
 
+    private static readonly Regex s_replacementRefs = new(@"\$(\d+|\{[^}]*\}|[&_`'+$])", RegexOptions.CultureInvariant);
     private static readonly Regex s_formatParts = new(@"\G\{\s*(\d{1,5})\s*(?:,\s*(-?\d{1,5})\s*)?(?::([^{}]*))?\}", RegexOptions.CultureInvariant);
 
     private string FormatOperator(string format, object? args)
@@ -1094,12 +1108,30 @@ internal sealed partial class Evaluator
         var ops = this.Enumerate(operands).ToList();
         var re = this.Pattern(this.ToStr(ops.FirstOrDefault()), caseSensitive);
         string replacement = ops.Count > 1 ? this.ToStr(ops[1]) : "";
+
+        // The groups a replacement names ($1, ${name}, $&) and the whole-input ones ($_, $`, $'): a replacement such as
+        // '$1' repeated a thousand times would expand far past the limit inside one m.Result, so each match's expansion is
+        // bounded from the groups' lengths before it is made.
+        var refs = s_replacementRefs.Matches(replacement).Select(r => r.Groups[1].Value.Trim('{', '}')).ToList();
         string One(object? x)
         {
             long length = 0;
             string s = this.ToStr(x);
             var result = re.Replace(s, m =>
             {
+                long expanded = replacement.Length;
+                foreach (var name in refs)
+                {
+                    expanded += name switch
+                    {
+                        "&" or "0" => m.Length,
+                        "_" or "`" or "'" or "+" => s.Length,
+                        "$" => 0,
+                        _ => m.Groups[name].Length,
+                    };
+                }
+
+                this.CheckLength(s.Length + length + expanded);
                 var r = m.Result(replacement);
                 length += r.Length;
                 this.CheckLength(s.Length + length); // Each piece is checked, so a growing result stops at the limit.

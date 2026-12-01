@@ -56,6 +56,12 @@ Topwater is in preview: APIs and file formats may change between previews. The p
   `ShellResult.ToToolOutput` is unchanged. No claim yet that models do better with it. See
   [docs/output-overflow.md](docs/output-overflow.md).
 
+### Fixed (.NET)
+
+- The process-wide cache of compiled patterns (`[[ =~ ]]`, `case`, `${var#pattern}`, word splitting, and pwsh's
+  operators) no longer keeps patterns longer than 4,096 characters: a call that matched many large patterns left them in
+  memory after it ended, outside any call's limits. They are built each time instead.
+
 ## 0.1.0-preview.9 (2026-11-30)
 
 ### Added (.NET)

@@ -547,4 +547,17 @@ public class HeapTests
         r = await sh.RunAsync("p=$(printf '\\{1\\}%.0s' {1..40}); echo aaa | grep -c \"a$p\"");
         Assert.Equal("grep: Regular expression too big\n", r.Stderr);
     }
+
+    [Fact]
+    public async Task LargePatternsAreNotKeptAfterTheCallAsync()
+    {
+        // The compiled-pattern cache is shared by every shell in the process and outlives the call: a large pattern is
+        // built each time instead of kept, and still matches.
+        string big = "^" + new string('x', Glob.MaxCachedPattern) + "$";
+        Assert.NotSame(Glob.Cached(big, System.Text.RegularExpressions.RegexOptions.None), Glob.Cached(big, System.Text.RegularExpressions.RegexOptions.None));
+
+        var sh = new Shell();
+        var r = await sh.RunAsync("p=$(printf 'x%.0s' $(seq 5000)); s=$p; [[ $s =~ ^$p$ ]] && echo regex; case $s in $p) echo case;; esac; echo \"${s#$p}end\"");
+        Assert.Equal("regex\ncase\nend\n", r.Stdout);
+    }
 }
