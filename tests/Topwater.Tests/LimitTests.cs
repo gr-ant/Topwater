@@ -37,6 +37,32 @@ public class LimitTests
     }
 
     [Fact]
+    public void CallBudgetCountsHeldCharsStepsAndLevels()
+    {
+        var budget = new Shell(new ShellOptions { MaxStringBytes = 100 }).Budget;
+        budget.Retain(60, "output", "filter");
+        var full = Assert.Throws<LimitExceeded>(() => budget.Retain(41, "sort: input", "use fewer files"));
+        Assert.Contains("sort: input too large (limit 100 bytes); use fewer files", full.Message);
+        Assert.Equal(60, budget.Held); // A refused amount is not counted.
+        budget.Release(60);
+        budget.Retain(100, "output", "filter");
+
+        budget.Step(CancellationToken.None, 5);
+        Assert.Equal(5, budget.Steps);
+        Assert.Throws<OperationCanceledException>(() => budget.Step(new CancellationToken(true)));
+
+        var depth = CallBudget.Depth(2, () => new LimitExceeded("too deep", "nesting"));
+        using (depth.Enter())
+        {
+            using var second = depth.Enter();
+            Assert.Throws<LimitExceeded>(() => depth.Enter());
+            Assert.Equal(2, depth.Level);
+        }
+
+        Assert.Equal(0, depth.Level);
+    }
+
+    [Fact]
     public async Task ConfiguredDurationIsPrintedAsync() => await HitsTimeLimitAsync(Quick(1.5), "sleep 60", 1.5);
 
     [Fact]
@@ -171,7 +197,50 @@ public class LimitTests
     // Aliases and traps live as long as the session, as variables do, and used not to be counted at all.
     [InlineData("v=$(printf '%010000d' 0); v=$v$v$v$v$v$v$v$v$v$v; v=$v$v$v; for i in 1 2 3 4; do alias a$i=$v; done", "variables in total too large (limit 1 MB)")]
     [InlineData("v=$(printf '%010000d' 0); v=$v$v$v$v$v$v$v$v$v$v; v=$v$v$v; trap \"$v\" USR1 USR2 HUP INT", "variables in total too large (limit 1 MB)")]
+    // A width, or a script, is counted before anything that size is made (budget-invariant holes).
+    [InlineData("awk 'BEGIN { printf \"%*d\", 1e9, 1 }'", "awk: string too large (limit 1 MB)")]
+    [InlineData("awk 'BEGIN { x = sprintf(\"%.1000000000f\", 1) }'", "awk: string too large (limit 1 MB)")]
+    [InlineData("awk 'BEGIN { for (i = 0; i < 2100; i++) printf \":%01000d\\n\", 0 }' > s; . ./s", "script too large (limit 1 MB)")]
+    [InlineData("awk 'BEGIN { for (i = 0; i < 2100; i++) printf \":%01000d\\n\", 0 }' > s; bash < s", "script too large (limit 1 MB)")]
     public async Task StringRecipesStopAtTheConfiguredLimitAsync(string cmd, string message) => await HitsStringLimitAsync(SmallStrings(), cmd, message);
+
+    [Fact]
+    public async Task HostileWidthsRangesAndNestingEndQuicklyAsync()
+    {
+        var sh = Quick(20);
+        var (r, took) = await TestHost.Timed(() => sh.RunAsync(
+            "echo abc | cut -c 1-999999999; echo 'scale=99999; sqrt(2)' | bc | wc -c; yes | head -c 20000000 > /dev/null; echo $?"));
+        Assert.Equal("abc\n102942\n0\n", r.Stdout);
+        Assert.True(took < TimeSpan.FromSeconds(15), $"took {took}");
+
+        // Commands that run commands nest without a script between them: 5,000 nested timeouts overflowed the stack.
+        r = await sh.RunAsync("$(printf 'timeout 9 %.0s' {1..5000}) true");
+        Assert.Contains("maximum nesting level exceeded", r.Stderr);
+        Assert.Equal("ok\n", (await sh.RunAsync("timeout 9 timeout 9 echo ok")).Stdout);
+    }
+
+    // A command that keeps every file it reads (sort f f f ...) used not to count them: 20 copies of an 18 MB file peaked at
+    // 4.7 GB. Each file it works on is free, as one file of any size can be read; those it keeps count.
+    [Theory]
+    [InlineData("sort f f f f f f f f f f > /dev/null", "sort")]
+    [InlineData("paste f f f f f f f f f f > /dev/null", "paste")]
+    [InlineData("column f f f f f f f f f f > /dev/null", "column")]
+    [InlineData("base64 f f f f f f f f f f > /dev/null", "base64")]
+    [InlineData("od f f f f f f f f f f > /dev/null", "od")]
+    [InlineData("bc f f f f f f f f f f > /dev/null", "bc")]
+    public async Task CommandsThatKeepTheirInputFilesCountThemAsync(string cmd, string name) =>
+        await HitsStringLimitAsync(SmallStrings(), "awk 'BEGIN { for (i = 0; i < 300; i++) printf \"%01000d\\n\", 0 }' > f; " + cmd, name + ": input too large (limit 1 MB)");
+
+    [Fact]
+    public async Task CommandsDoneWithEachFileReadAnyNumberAsync()
+    {
+        var sh = SmallStrings();
+        var r = await sh.RunAsync("awk 'BEGIN { for (i = 0; i < 3000; i++) printf \"%01000d\\n\", 0 }' > f; set -- f f f f f f f f f f; "
+            + "cat \"$@\" > o; wc -l < o; wc -l \"$@\" | tail -1; grep -c . \"$@\" > o; wc -l < o; md5sum \"$@\" > o; wc -l < o; "
+            + "tac \"$@\" > o; wc -l < o; cut -c1 \"$@\" > o; wc -l < o; nl \"$@\" > o; rev \"$@\" > o; strings \"$@\" > o; head -n1 \"$@\" > o; tail -n1 \"$@\" > o; sed -n 1p \"$@\" > o; sort f > o; wc -l < o");
+        Assert.Equal("30000\n   30000 total\n10\n10\n30000\n30000\n3000\n", r.Stdout);
+        Assert.Equal(0, r.ExitCode);
+    }
 
     [Fact]
     public async Task HistoryKeepsTheNewestLinesWithinTheStringLimitAsync()
@@ -412,6 +481,43 @@ public class LimitTests
         }
 
         Assert.Equal("ok\n", after!.Stdout);
+    }
+
+    // A unary operator nests through one parser function calling itself, which only the stack check bounds (mutation
+    // testing found these checks had no test that needed them).
+    [Theory]
+    [InlineData("echo $(( $(printf -- '- %.0s' {1..5000})1 ))")]
+    [InlineData("echo \"$(printf -- '- %.0s' {1..5000})1\" | bc")]
+    [InlineData("jq -n \"0 + $(printf -- '- %.0s' {1..5000})1\"")]
+    [InlineData("awk \"BEGIN { print $(printf -- '- %.0s' {1..5000})1 }\"")]
+    public void DeepUnaryOperatorsEndTheCallOnASmallStack(string cmd)
+    {
+        var sh = new Shell();
+        ShellResult? r = null, after = null;
+        Exception? failed = null;
+        var thread = new Thread(() =>
+        {
+            try { r = sh.RunAsync(cmd).GetAwaiter().GetResult(); after = sh.RunAsync("echo ok").GetAwaiter().GetResult(); }
+            catch (Exception e) { failed = e; }
+        }, maxStackSize: 256 * 1024);
+        thread.Start();
+        thread.Join();
+        Assert.Null(failed);
+        if (r!.ExitCode != 0)
+        {
+            Assert.Matches("nest|too deep", r.Stderr);
+        }
+
+        Assert.Equal("ok\n", after!.Stdout);
+    }
+
+    [Fact]
+    public async Task FileOfManyFilesStopsAtTheCallLimitAsync()
+    {
+        // Each file is read whole; 2,000 of 1 MB take about half a minute without a check between them.
+        var sh = Quick();
+        sh.Fs.WriteAllBytes("/tmp/f", System.Text.Encoding.ASCII.GetBytes(string.Concat(Enumerable.Repeat(new string('a', 25) + "\n", 40_000))));
+        await HitsTimeLimitAsync(sh, "file $(printf '/tmp/f %.0s' {1..2000}) > /dev/null");
     }
 
     [Theory]

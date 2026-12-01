@@ -215,7 +215,7 @@ internal static partial class Git
             this.Limit = g.Ctx.Shell.Options.MaxStringBytes;
         }
 
-        public void Check() => this.Ctx.CancellationToken.ThrowIfCancellationRequested();
+        public void Check() => this.Ctx.Step();
 
         // Files under .git, never reached through a symbolic link.
         public string GPath(string rel)

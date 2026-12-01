@@ -305,6 +305,144 @@ public delegate Task<int> CommandHandler(CommandContext context);
 public sealed record RegisteredCommand(string Name, string Description, string? Usage, CommandHandler Handler);
 
 /// <summary>
+/// Holds what one tool call may still use of memory, steps and nesting, for the shell and every engine it runs (jq, sed,
+/// awk, pwsh, python). A call inside a call shares its caller's budget. Time stays with the call's token and deadline, and
+/// output with its writers (docs/limits.md).
+/// </summary>
+internal sealed class CallBudget(Shell shell)
+{
+    private const int DeadlineShift = 10; // Looks at the clock every 2^10 steps; at the token on every step.
+
+    /// <summary>
+    /// Gets the limit for what the call holds at once (<see cref="ShellOptions.MaxStringBytes"/>).
+    /// </summary>
+    public long MaxBytes => shell.Options.MaxStringBytes;
+
+    /// <summary>
+    /// Gets what pipes, and commands that keep what they read, hold now (see <see cref="Retain"/>).
+    /// </summary>
+    public long Held { get; private set; }
+
+    /// <summary>
+    /// What the waiting stages of the call's pipelines hold (see Shell.Suspend), which variables share the limit with.
+    /// </summary>
+    public long Parked;
+
+    /// <summary>
+    /// Gets the steps the call's engines have taken (<see cref="Step"/>), which pace the looks at the clock. Each engine
+    /// counts its own steps for its own limit, so one stage's work never uses up another's.
+    /// </summary>
+    public long Steps { get; private set; }
+
+    /// <summary>
+    /// Counts what the running pwsh script, with the pwsh scripts it runs, made: pwsh bounds it at eight times
+    /// <see cref="MaxBytes"/>.
+    /// </summary>
+    public long Made;
+
+    /// <summary>
+    /// Counts <paramref name="chars"/> more held against <see cref="MaxBytes"/>; a negative amount gives some back.
+    /// </summary>
+    /// <param name="chars">What is now held.</param>
+    /// <param name="what">What is too large, for the message: "output", "sort: input".</param>
+    /// <param name="instead">What to do instead, for the message.</param>
+    /// <exception cref="LimitExceeded">The call would hold more than <see cref="MaxBytes"/>; nothing is counted.</exception>
+    public void Retain(long chars, string what, string instead)
+    {
+        this.Held += chars;
+        if (chars > 0 && this.Held > this.MaxBytes)
+        {
+            this.Held -= chars;
+            throw shell.TooLarge(what, instead);
+        }
+    }
+
+    /// <summary>
+    /// Gives back what <see cref="Retain"/> counted, once it is no longer held.
+    /// </summary>
+    public void Release(long chars) => this.Held -= chars;
+
+    /// <summary>
+    /// Counts <paramref name="n"/> steps of work and stops the call when its token was canceled or its time is up.
+    /// </summary>
+    /// <param name="token">The running command's token, which <c>timeout</c> may cancel before the call's.</param>
+    /// <param name="n">The steps taken.</param>
+    public void Step(CancellationToken token, long n = 1)
+    {
+        token.ThrowIfCancellationRequested();
+        long before = this.Steps;
+        this.Steps += n;
+        if (before >> DeadlineShift != this.Steps >> DeadlineShift)
+        {
+            shell.CheckDeadline();
+        }
+    }
+
+    /// <summary>
+    /// Stops the call when <paramref name="token"/> was canceled or the call's time is up, without counting a step.
+    /// </summary>
+    public void Check(CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        shell.CheckDeadline();
+    }
+
+    /// <summary>
+    /// Throws what <paramref name="tooDeep"/> makes when the stack is about to run out: an overflow can't be caught in .NET
+    /// and would take the host process down.
+    /// </summary>
+    public static void CheckStack(Func<Exception> tooDeep)
+    {
+        if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        {
+            throw tooDeep();
+        }
+    }
+
+    /// <summary>
+    /// Makes a nesting counter for one engine: each level enters it with a <c>using</c>, and it also stops the call before
+    /// the stack would overflow, which no catch survives and which would end the host process.
+    /// </summary>
+    /// <param name="max">The levels allowed.</param>
+    /// <param name="tooDeep">Makes the error for one level more than <paramref name="max"/>, or for a stack about to run out.</param>
+    public static Nesting Depth(int max, Func<Exception> tooDeep) => new(max, tooDeep);
+
+    /// <summary>
+    /// Counts the levels of one recursion (see <see cref="Depth"/>).
+    /// </summary>
+    internal sealed class Nesting(int max, Func<Exception> tooDeep)
+    {
+        /// <summary>
+        /// Gets the levels entered now.
+        /// </summary>
+        public int Level { get; private set; }
+
+        /// <summary>
+        /// Enters one level; the returned scope leaves it.
+        /// </summary>
+        public Scope Enter()
+        {
+            if (this.Level >= max)
+            {
+                throw tooDeep();
+            }
+
+            CheckStack(tooDeep);
+            this.Level++;
+            return new Scope(this);
+        }
+
+        /// <summary>
+        /// Leaves the level <see cref="Enter"/> entered.
+        /// </summary>
+        internal readonly struct Scope(Nesting nesting) : IDisposable
+        {
+            public void Dispose() => nesting.Level--;
+        }
+    }
+}
+
+/// <summary>
 /// Holds a command's stdin. Every command in a loop body shares it, so that <c>while read</c> consumes it line by line.
 /// </summary>
 /// <remarks>
@@ -316,7 +454,7 @@ internal sealed class StdinBuffer(string text)
     private int _pos;
     private readonly Shell.Pipe? _source;
     private Shell.Pipe? _pipe;
-    private long _charged; // What this buffer holds from its pipe, counted against the call's limit (Shell.ChargePipes).
+    private long _charged; // What this buffer holds from its pipe, counted against the call's limit (CallBudget.Retain).
 
     public StdinBuffer(Shell.Pipe pipe)
         : this("")
@@ -531,6 +669,43 @@ public sealed class CommandContext
     internal Dictionary<int, object>? Fds { get; init; }
     internal bool LastLineTerminated => this._stdin.LastTerminated;
     internal StdinBuffer StdinBuffer => this._stdin;
+
+    /// <summary>
+    /// Gets the budget of the call the command runs in.
+    /// </summary>
+    internal CallBudget Budget => this.Shell.Budget;
+
+    /// <summary>
+    /// Counts <paramref name="n"/> steps of the command's work against the call (see <see cref="CallBudget.Step"/>), which
+    /// stops it when its time is up.
+    /// </summary>
+    internal void Step(long n = 1) => this.Shell.Budget.Step(this.CancellationToken, n);
+
+    private long _lastInput; // The input file the command is working on, which it may hold whole without it counting.
+
+    /// <summary>
+    /// Gets what the command holds of the input files it read before the one it is working on, counted against the call's
+    /// string limit until the command ends.
+    /// </summary>
+    internal long HeldInput { get; private set; }
+
+    /// <summary>
+    /// Counts an input file of <paramref name="chars"/> the command is about to work on (standard input counts as 0, as its
+    /// pipe counts what it holds). A file of any size can be read, as it is bounded by the disk; a command that keeps the
+    /// files it read before (sort, paste) counts them, while one that is done with each (cat, grep) passes
+    /// <paramref name="streams"/>.
+    /// </summary>
+    internal void TakeInput(long chars, bool streams)
+    {
+        this.CancellationToken.ThrowIfCancellationRequested();
+        if (!streams && this._lastInput > 0)
+        {
+            this.Budget.Retain(this._lastInput, $"{this.Name}: input", "the command holds every file it reads at once; give it fewer or smaller files at a time");
+            this.HeldInput += this._lastInput;
+        }
+
+        this._lastInput = streams ? 0 : chars;
+    }
 
     /// <summary>
     /// Runs another command with this command's standard output and standard error, as xargs does.

@@ -162,13 +162,3 @@ internal sealed class Scope(Scope? parent)
         return false;
     }
 }
-
-/// <summary>
-/// Holds what one tool call's <c>pwsh</c> runs have used, shared by nested <c>pwsh</c> calls so that nesting doesn't
-/// multiply the limits: bytes charged to the memory budget, and loop steps.
-/// </summary>
-internal sealed class CallBudget
-{
-    public long Charged;
-    public long Steps;
-}

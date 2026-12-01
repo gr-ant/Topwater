@@ -405,20 +405,40 @@ internal static partial class Builtins
     }
 
     /// <summary>
-    /// Reads standard input until it holds <paramref name="lines"/> whole lines or <paramref name="chars"/> characters (a
-    /// negative count is no limit), the way head reads a pipe: in the pieces its writer wrote, keeping all of the last one.
+    /// Prints the first <paramref name="lines"/> lines or <paramref name="bytes"/> bytes of standard input (the other count
+    /// is negative), a piece at a time as its writer wrote them, so head holds one piece however much it prints, and reads no
+    /// further than it prints.
     /// </summary>
-    private static string StdinPrefix(StdinBuffer input, int lines, int chars)
+    private static async Task<int> HeadStdinAsync(CommandContext ctx, int lines, int bytes)
     {
-        var text = new StringBuilder();
-        int seen = 0;
-        while ((lines < 0 || seen < lines) && (chars < 0 || text.Length < chars) && input.ReadSome() is { } piece)
+        long left = lines >= 0 ? lines : bytes;
+        while (left > 0 && ctx.StdinBuffer.ReadSome() is { } piece)
         {
-            seen += piece.AsSpan().Count('\n');
-            text.Append(piece);
+            ctx.Step();
+            if (lines >= 0)
+            {
+                int end = 0;
+                while (left > 0 && end < piece.Length)
+                {
+                    int nl = piece.IndexOf('\n', end);
+                    end = nl < 0 ? piece.Length : nl + 1;
+                    left -= nl < 0 ? 0 : 1;
+                }
+
+                ctx.Stdout.Write(piece.AsSpan(0, end));
+            }
+            else
+            {
+                var data = ByteText.Encode(piece);
+                int take = (int)Math.Min(left, data.Length);
+                left -= take;
+                ctx.Stdout.Write(ByteText.Decode(take == data.Length ? data : data[..take]));
+            }
+
+            await Shell.YieldAsync(ctx.Stdout).ConfigureAwait(false);
         }
 
-        return text.ToString();
+        return 0;
     }
 
     private static Regex BuildRegex(List<string> patterns, bool extended, bool fixedString, bool ignoreCase, bool word = false, bool line = false, bool perl = false)
@@ -448,10 +468,10 @@ internal static partial class Builtins
         catch (ArgumentException e) { throw new ShellException(CommandSpec.Message("grep", "invalidRegex", ("detail", e.Message)), 2); }
     }
 
-    private static (HashSet<int> Wanted, int OpenFrom) ParseList(string spec)
+    private static (Func<int, bool> Wanted, int OpenFrom) ParseList(string spec)
     {
-        // "1,3-5,7-" becomes the 1-based indexes {1,3,4,5} plus "everything from 7".
-        var result = new HashSet<int>();
+        // "1,3-5,7-" becomes the 1-based ranges 1-1, 3-5 plus "everything from 7"; kept as ranges, so 1-999999999 costs nothing.
+        var result = new List<(int Lo, int Hi)>();
         int openFrom = int.MaxValue;
         foreach (var part in spec.Split(','))
         {
@@ -464,7 +484,7 @@ internal static partial class Builtins
 
             if (dash < 0)
             {
-                result.Add(int.Parse(a));
+                result.Add((int.Parse(a), int.Parse(a)));
             }
             else if (b.Length == 0)
             {
@@ -472,13 +492,49 @@ internal static partial class Builtins
             }
             else
             {
-                for (int k = a.Length > 0 ? int.Parse(a) : 1, to = int.Parse(b); k <= to; k++)
-                {
-                    result.Add(k);
-                }
+                result.Add((a.Length > 0 ? int.Parse(a) : 1, int.Parse(b)));
             }
         }
-        return (result, openFrom);
+
+        // Merged and sorted, so each index is one binary search.
+        result.Sort();
+        var merged = new List<(int Lo, int Hi)>();
+        foreach (var r in result)
+        {
+            if (merged.Count > 0 && r.Lo <= merged[^1].Hi + 1L)
+            {
+                merged[^1] = (merged[^1].Lo, Math.Max(merged[^1].Hi, r.Hi));
+            }
+            else if (r.Lo <= r.Hi)
+            {
+                merged.Add(r);
+            }
+        }
+
+        bool Wanted(int i)
+        {
+            int lo = 0, hi = merged.Count - 1;
+            while (lo <= hi)
+            {
+                int mid = (lo + hi) / 2;
+                if (i < merged[mid].Lo)
+                {
+                    hi = mid - 1;
+                }
+                else if (i > merged[mid].Hi)
+                {
+                    lo = mid + 1;
+                }
+                else
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        return (Wanted, openFrom);
     }
 
     /// <summary>
@@ -895,7 +951,7 @@ internal static partial class Builtins
                 }
             }
 
-            var re = BuildRegex(patterns, a.Has('E'), a.Has('F'), a.Has('i'), a.Has('w'), a.Has('x'), a.Has('P'));
+            var re = ctx.Shell.Timed(BuildRegex(patterns, a.Has('E'), a.Has('F'), a.Has('i'), a.Has('w'), a.Has('x'), a.Has('P'))); // A slow match ends with the call, not 5 s later.
             int after = int.Parse(a.Value('A') ?? a.Value('C') ?? "0"), before = int.Parse(a.Value('B') ?? a.Value('C') ?? "0");
             int maxCount = a.Value('m') is { } mc ? int.Parse(mc) : int.MaxValue;
 
@@ -1007,7 +1063,7 @@ internal static partial class Builtins
                 return code;
             }
 
-            foreach (var (input, text) in Inputs(ctx, files, () => error = true, quiet: a.Has('s')))
+            foreach (var (input, text) in Inputs(ctx, files, () => error = true, quiet: a.Has('s'), streams: true))
             {
                 var name = input == "(standard input)" && a.Value('\u0007') is { } label ? label : input; // --label.
                 bool binary = text.Contains('\0') && !a.Has('a'); // GNU grep's test for binary data is a NUL byte.
@@ -1099,16 +1155,27 @@ internal static partial class Builtins
             int code = 0;
             var byteCount = a.Value('c');
             // From standard input, head reads only as far as it prints, so it can end a pipeline early (yes | head -1).
-            List<(string Name, byte[] Text)> inputs = head && a.Positional is [] or ["-"] && (byteCount ?? a.Value('n'))?.StartsWith('-') != true
-                ? [("(standard input)", ByteText.Encode(StdinPrefix(ctx.StdinBuffer, byteCount is null ? CountArg(ctx.Name, a.Value('n') ?? "10", "lines") : -1, byteCount is null ? -1 : CountArg(ctx.Name, byteCount, "bytes"))))]
-                : InputBytes(ctx, a.Positional, () => code = 1).ToList();
-            for (int k = 0; k < inputs.Count; k++)
+            if (head && a.Positional is [] or ["-"] && (byteCount ?? a.Value('n'))?.StartsWith('-') != true)
             {
-                var (name, data) = inputs[k];
-                if ((inputs.Count > 1 && !a.Has('q')) || a.Has('v'))
+                if (a.Has('v'))
                 {
-                    ctx.Stdout.WriteLine((k > 0 ? "\n" : "") + $"==> {name} <==");
+                    ctx.Stdout.WriteLine("==> (standard input) <==");
                 }
+
+                return HeadStdinAsync(ctx, byteCount is null ? CountArg(ctx.Name, a.Value('n') ?? "10", "lines") : -1, byteCount is null ? -1 : CountArg(ctx.Name, byteCount, "bytes"));
+            }
+
+            // One file at a time, done with each before the next. As in GNU, the headers go by the operands given, and
+            // only the first one printed has no blank line before it.
+            bool first = true;
+            foreach (var (name, data) in InputBytes(ctx, a.Positional, () => code = 1, streams: true))
+            {
+                if ((a.Positional.Count > 1 && !a.Has('q')) || a.Has('v'))
+                {
+                    ctx.Stdout.WriteLine((first ? "" : "\n") + $"==> {name} <==");
+                }
+
+                first = false;
 
                 if (a.Value('c') is { } bytes) // Byte counts.
                 {
@@ -1154,12 +1221,20 @@ internal static partial class Builtins
             bool[] selected = [all || a.Has('l'), all || a.Has('w'), all || a.Has('c') || a.Has('m')];
             int code = 0;
             long tl = 0, tw = 0, tc = 0;
-            var inputs = InputBytes(ctx, a.Positional, () => code = 1).ToList();
+            var counts = new List<(string Name, long Lines, long Words, long Chars)>();
+            long size = 0;
+            foreach (var (name, data) in InputBytes(ctx, a.Positional, () => code = 1, streams: true))
+            {
+                var text = Encoding.UTF8.GetString(data);
+                size += data.Length;
+                counts.Add((name, text.Count(ch => ch == '\n'), text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length, a.Has('m') ? text.Length : data.Length));
+            }
+
             // GNU pads every column to one width: none for a single count of a single file, 7 for stdin, and otherwise the
             // width of the total size.
             int width = selected.Count(x => x) == 1 && a.Positional.Count <= 1 ? 1
-                : inputs.Any(i => i.Name == "(standard input)") ? 7
-                : inputs.Sum(i => (long)i.Text.Length).ToString(CultureInfo.InvariantCulture).Length;
+                : counts.Any(i => i.Name == "(standard input)") ? 7
+                : size.ToString(CultureInfo.InvariantCulture).Length;
             string Row(long l, long w, long c, string? name)
             {
                 var parts = new List<string>();
@@ -1179,11 +1254,8 @@ internal static partial class Builtins
 
                 return string.Join(' ', parts);
             }
-            foreach (var (name, data) in inputs)
+            foreach (var (name, l, w, c) in counts)
             {
-                var text = Encoding.UTF8.GetString(data);
-                long l = text.Count(ch => ch == '\n'), w = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
-                long c = a.Has('m') ? text.Length : data.Length;
                 tl += l; tw += w; tc += c;
                 ctx.Stdout.WriteLine(Row(l, w, c, a.Positional.Count > 0 ? name : null));
             }
@@ -1248,7 +1320,7 @@ internal static partial class Builtins
             bool complement = a.Has('z');
             var outDelim = a.Value('\u0002'); // --output-delimiter, which has only a long form.
             IEnumerable<string> Pick(IReadOnlyList<string> items) =>
-                items.Where((_, i) => (i + 1 >= openFrom || wantedSet.Contains(i + 1)) != complement);
+                items.Where((_, i) => (i + 1 >= openFrom || wantedSet(i + 1)) != complement);
             int code = 0, seen = 0;
             foreach (var raw in InputLines(ctx, a.Positional, () => code = 1))
             {
@@ -1460,7 +1532,7 @@ internal static partial class Builtins
             bool all = a.Value('b') == "a";
             int width = int.Parse(a.Value('w') ?? "6"), n = 0, code = 0;
             var sep = a.Value('s') ?? "\t";
-            foreach (var (_, text) in Inputs(ctx, a.Positional, () => code = 1))
+            foreach (var (_, text) in Inputs(ctx, a.Positional, () => code = 1, streams: true))
             {
                 foreach (var line in SplitLines(text))
                 {
@@ -1474,7 +1546,7 @@ internal static partial class Builtins
         shell.Register("rev", ctx =>
         {
             int code = 0;
-            foreach (var (_, text) in Inputs(ctx, ctx.Args, () => code = 1))
+            foreach (var (_, text) in Inputs(ctx, ctx.Args, () => code = 1, streams: true))
             {
                 foreach (var line in SplitLines(text))
                 {
@@ -1488,7 +1560,7 @@ internal static partial class Builtins
         shell.Register("tac", ctx =>
         {
             int code = 0;
-            foreach (var (_, text) in Inputs(ctx, ctx.Args, () => code = 1))
+            foreach (var (_, text) in Inputs(ctx, ctx.Args, () => code = 1, streams: true))
             {
                 WriteLines(ctx.Stdout, Enumerable.Reverse(SplitLines(text)));
             }
@@ -1897,7 +1969,10 @@ internal static class Sort
                 return code; // sort stops at the first file it can't read.
             }
         }
-        var items = named.SelectMany(i => Builtins.SplitLines(i.Text)).Select(l => (Line: l, Values: keys.Select(k => Value(Extract(l, k), k.Opts)).ToArray())).ToList();
+        // Without keys, every line shares one empty array: a 10 MB input of short lines held 170 MB with one array each.
+        var items = named.SelectMany(i => Builtins.SplitLines(i.Text)).Select(l => (Line: l, Values: keys.Count == 0 ? [] : keys.Select(k => Value(Extract(l, k), k.Opts)).ToArray())).ToList();
+        string firstName = named.Count > 0 ? named[0].Name : "-";
+        named.Clear(); // The lines hold the text now.
         if (a.Has('c') || a.Has('C'))
         {
             for (int i = 1; i < items.Count; i++)
@@ -1907,7 +1982,7 @@ internal static class Sort
                 {
                     if (a.Has('c'))
                     {
-                        ctx.Stderr.WriteLine("sort: " + CommandSpec.Message("sort", "disorder", ("file", a.Positional.Count > 0 ? named[0].Name : "-"), ("line", (i + 1).ToString()), ("text", items[i].Line)));
+                        ctx.Stderr.WriteLine("sort: " + CommandSpec.Message("sort", "disorder", ("file", a.Positional.Count > 0 ? firstName : "-"), ("line", (i + 1).ToString()), ("text", items[i].Line)));
                     }
 
                     return 1;
@@ -1922,14 +1997,17 @@ internal static class Sort
             sorted = sorted.Where((x, i) => i == 0 || Compare(sorted[i - 1], x) != 0).ToList();
         }
 
-        var output = string.Concat(sorted.Select(x => x.Line + "\n"));
         if (a.Value('o') is { } outFile)
         {
-            ctx.Fs.WriteAllText(ctx.ResolvePath(outFile), output);
+            ctx.Fs.WriteAllText(ctx.ResolvePath(outFile), string.Concat(sorted.Select(x => x.Line + "\n")));
         }
         else
         {
-            ctx.Stdout.Write(output);
+            foreach (var x in sorted) // A line at a time, not one copy of the whole output.
+            {
+                ctx.Stdout.Write(x.Line);
+                ctx.Stdout.Write('\n');
+            }
         }
 
         return code;

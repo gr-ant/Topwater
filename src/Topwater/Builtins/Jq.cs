@@ -148,6 +148,7 @@ internal static class Jq
     private static void Write(StringBuilder sb, object? v, string indent, bool sortKeys, bool asciiOnly, int level)
     {
         Shell.CheckStack(); // A deep value or program must not overflow the host's stack.
+        TooDeep(level);
         switch (v)
         {
             case null: sb.Append("null"); return;
@@ -207,13 +208,24 @@ internal static class Jq
         _ => 6,
     };
 
+    // A fixed cap on the levels of a value printed or compared, as for parsed input, so a deep value fails the same way
+    // whatever stack the host gives the call: 50,000 levels printed on a big stack and failed on a small one.
+    private static void TooDeep(int level)
+    {
+        if (level > MaxDepth)
+        {
+            throw new LimitExceeded("maximum nesting level exceeded", "nesting");
+        }
+    }
+
     /// <summary>
     /// Compares two values in jq's total order: null &lt; false &lt; true &lt; numbers &lt; strings &lt; arrays &lt;
     /// objects.
     /// </summary>
-    internal static int Compare(object? a, object? b)
+    internal static int Compare(object? a, object? b, int level = 0)
     {
         Shell.CheckStack();
+        TooDeep(level);
         int ra = Rank(a), rb = Rank(b);
         if (ra != rb)
         {
@@ -228,7 +240,7 @@ internal static class Jq
                 var lb = (List<object?>)b!;
                 for (int i = 0; i < Math.Min(la.Count, lb.Count); i++)
                 {
-                    int c = Compare(la[i], lb[i]);
+                    int c = Compare(la[i], lb[i], level + 1);
                     if (c != 0)
                     {
                         return c;
@@ -247,7 +259,7 @@ internal static class Jq
 
                 foreach (var k in oa.Keys.OrderBy(k => k, StringComparer.Ordinal))
                 {
-                    int c = Compare(oa[k], ob[k]);
+                    int c = Compare(oa[k], ob[k], level + 1);
                     if (c != 0)
                     {
                         return c;
@@ -258,7 +270,7 @@ internal static class Jq
         return 0;
     }
 
-    private static readonly IComparer<object?> s_order = Comparer<object?>.Create(Compare);
+    private static readonly IComparer<object?> s_order = Comparer<object?>.Create((a, b) => Compare(a, b));
 
     /// <summary>
     /// Sorts in jq's order. The framework's sort wraps any exception from the comparer, which used to hide the depth limit on
@@ -318,22 +330,17 @@ internal static class Jq
             return new ShellException($"error (at <stdin>:{line}): Cannot parse input: {what} at line {line}", 2);
         }
 
-        private int _depth;
-
         // A fixed cap, so deep input fails the same way whatever stack the host gives the call.
+        private readonly CallBudget.Nesting _depth = CallBudget.Depth(MaxDepth, () => new LimitExceeded("maximum nesting level exceeded", "nesting"));
+
         public object? Value()
         {
-            if (++this._depth > 10_000)
-            {
-                throw new LimitExceeded("maximum nesting level exceeded", "nesting");
-            }
-
-            try { return this.ValueAt(); } finally { this._depth--; }
+            using var level = this._depth.Enter();
+            return this.ValueAt();
         }
 
         private object? ValueAt()
         {
-            Shell.CheckStack();
             this.SkipSpace();
             if (this.AtEnd)
             {
@@ -851,9 +858,13 @@ internal static class Jq
             return this.Postfix();
         }
 
+        // Every nested term passes here. A fixed cap, as for parsed input, so a program nested 50,000 deep fails as it is
+        // parsed whatever stack the host gives the call, not later and differently while it runs.
+        private readonly CallBudget.Nesting _depth = CallBudget.Depth(MaxDepth, () => new LimitExceeded("maximum nesting level exceeded", "nesting"));
+
         private Node Postfix()
         {
-            Shell.CheckStack();
+            using var level = this._depth.Enter();
             var node = this.Primary();
             while (true)
             {
@@ -1228,35 +1239,38 @@ internal static class Jq
         _ => throw new JqError($"Cannot iterate over {ErrType(v)}"),
     };
 
-    // jq runs synchronously on one thread, so the string limit can ride along with it instead of passing through every call.
-    [ThreadStatic] private static long s_maxString;
+    // jq runs synchronously on one thread, so the call's budget can ride along with it instead of passing through every call.
+    [ThreadStatic] private static CallBudget? s_budget;
+    [ThreadStatic] private static long s_work; // The helpers' steps in this run; other commands' don't count against it.
     [ThreadStatic] private static DateTime s_now;
     [ThreadStatic] private static CancellationToken s_ct;
-    [ThreadStatic] private static long s_work;
+
+    private const long MaxSteps = 20_000_000;
+    private const int MaxDepth = 10_000; // Levels of a value: parsed input, a path, recurse.
 
     /// <summary>
-    /// Counts <paramref name="n"/> elements of work for the helpers that walk or copy a whole value outside the interpreter's
-    /// steps (paths, <c>..</c>), bounded by the same 20 million steps and the call's time limit.
+    /// Counts <paramref name="n"/> steps of the interpreter, or elements of work for the helpers that walk or copy a whole
+    /// value (paths, <c>..</c>), against the call's budget: at most <see cref="MaxSteps"/> for one run, within the call's time.
     /// </summary>
     private static void Work(long n)
     {
-        long before = s_work;
-        if ((s_work += n) > 20_000_000)
+        if (s_budget is not { } budget)
         {
-            throw new JqError("too many steps (possible infinite loop)");
+            return;
         }
 
-        if ((before ^ s_work) >> 10 != 0)
+        budget.Step(s_ct, n);
+        if ((s_work += n) > MaxSteps)
         {
-            s_ct.ThrowIfCancellationRequested();
+            throw new JqError("too many steps (possible infinite loop)");
         }
     }
 
     private static T Sized<T>(T value, long size)
     {
-        if (s_maxString > 0 && size > s_maxString)
+        if (s_budget is { } budget && size > budget.MaxBytes)
         {
-            throw Shell.TooLarge("jq: value", s_maxString, "produce smaller values or stream them with .[]");
+            throw Shell.TooLarge("jq: value", budget.MaxBytes, "produce smaller values or stream them with .[]");
         }
 
         return value;
@@ -1548,7 +1562,7 @@ internal static class Jq
     private static object? SetPath(object? v, List<object?> p, int at, object? value)
     {
         // A fixed cap, as for parsed input, so a long path fails the same way whatever stack the host gives the call.
-        if (at > 10_000)
+        if (at > MaxDepth)
         {
             throw new LimitExceeded("maximum nesting level exceeded", "nesting");
         }
@@ -1935,7 +1949,7 @@ internal static class Jq
     /// </summary>
     private sealed record Closure(Node Body, Dictionary<string, object?> Scope);
 
-    private sealed class Interpreter(IReadOnlyDictionary<string, string> env, CancellationToken ct)
+    private sealed class Interpreter(IReadOnlyDictionary<string, string> env, CallBudget budget, CancellationToken ct)
     {
         private int _depth; // The def calls in progress.
 
@@ -2008,21 +2022,17 @@ internal static class Jq
 
         private Dictionary<string, object?> EnvObject() => env.ToDictionary(p => p.Key, p => (object?)p.Value);
 
-        private long _steps;
+        private long _steps; // This run's own steps: other commands' don't count against its limit.
 
         /// <summary>
         /// Stops endless generators (<c>range(1e10)</c>, <c>recurse</c> without a base case) and runaway nesting.
         /// </summary>
         private void Step()
         {
-            if (++this._steps > 20_000_000)
+            budget.Step(ct); // The call's time limit, or `timeout`.
+            if (++this._steps > MaxSteps)
             {
                 throw new JqError("too many steps (possible infinite loop)");
-            }
-
-            if ((this._steps & 1023) == 0)
-            {
-                ct.ThrowIfCancellationRequested(); // The call's time limit, or `timeout`.
             }
 
             System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
@@ -2961,7 +2971,7 @@ internal static class Jq
                     IEnumerable<object?> Walk(object? x, int depth)
                     {
                         Shell.CheckStack();
-                        if (depth > 10_000)
+                        if (depth > MaxDepth)
                         {
                             throw new JqError("recurse: too deep");
                         }
@@ -3237,6 +3247,14 @@ internal static class Jq
 
     private static Task<int> Run(CommandContext ctx)
     {
+        // Set for the run and cleared after it, so a pool thread doesn't keep a finished shell (and its files) alive.
+        (s_budget, s_ct, s_now, s_work) = (ctx.Budget, ctx.CancellationToken, ctx.Shell.Now, 0);
+        try { return RunCore(ctx); }
+        finally { (s_budget, s_ct) = (null, default); }
+    }
+
+    private static Task<int> RunCore(CommandContext ctx)
+    {
         var args = ctx.Args;
         var flags = new HashSet<char>();
         var named = new Dictionary<string, object?>();
@@ -3385,11 +3403,7 @@ internal static class Jq
             ["__loc__"] = new Dictionary<string, object?> { ["file"] = "<stdin>", ["line"] = 1.0 },
         };
         var unit = flags.Contains('c') ? "" : flags.Contains('t') ? "\t" : indent;
-        var interp = new Interpreter(ctx.Shell.Environment, ctx.CancellationToken);
-        s_maxString = ctx.Shell.Options.MaxStringBytes;
-        s_ct = ctx.CancellationToken;
-        s_work = 0;
-        s_now = ctx.Shell.Now;
+        var interp = new Interpreter(ctx.Shell.Environment, ctx.Budget, ctx.CancellationToken);
         object? last = null;
         bool any = false;
         var output = new List<(bool Err, string Text)>();
@@ -3414,8 +3428,8 @@ internal static class Jq
             catch (CompileError e) { throw new ShellException($"error: {e.Message}\njq: 1 compile error", 3); }
             catch (InsufficientExecutionStackException)
             {
-                output.Add((true, "jq: error: recursion too deep\n"));
-                code = 5;
+                // The same end as every other check of the stack, whichever one the stack runs out at first.
+                throw new LimitExceeded("maximum nesting level exceeded", "nesting");
             }
         }
         foreach (var (err, text) in output)

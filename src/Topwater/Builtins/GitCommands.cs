@@ -367,6 +367,7 @@ internal static partial class Git
         // Tracked paths are updated or removed.
         foreach (var p in tracked.Order(GitCore.Ordinal))
         {
+            g.Check();
             if (!PathspecMatch(specs, p))
             {
                 continue;
@@ -416,6 +417,7 @@ internal static partial class Git
                 }
                 foreach (var p in files)
                 {
+                    g.Check();
                     if (idx.ContainsKey(p) || unmerged.ContainsKey(p))
                     {
                         continue;
@@ -731,6 +733,7 @@ internal static partial class Git
         {
             foreach (var (p, e) in idx.ToList())
             {
+                g.Check();
                 if (repo.WtStat(p) is not { } w)
                 {
                     idx.Remove(p);
@@ -764,6 +767,7 @@ internal static partial class Git
             files = new FileMap(@base, StringComparer.Ordinal);
             foreach (var p in tracked.Order(GitCore.Ordinal))
             {
+                g.Check();
                 if (PathspecMatch(specs, p))
                 {
                     if (repo.WtStat(p) is not { } w)
@@ -1240,6 +1244,7 @@ internal static partial class Git
             var c = include.Count > 0 ? include[0] : null;
             while (c != null && !excluded.Contains(c) && order.Count <= MaxWalk)
             {
+                repo.Check();
                 order.Add(c);
                 var ps = repo.Commit(c).Parents;
                 c = ps.Count > 0 ? ps[0] : null;
@@ -1284,6 +1289,7 @@ internal static partial class Git
         var hits = new Dictionary<string, List<string>>(StringComparer.Ordinal);  // Maps a commit to the paths the pickaxe found, which its diff is limited to.
         foreach (var sha in order)
         {
+            g.Check();
             var c = repo.Commit(sha);
             if (o.Has("\x17") && c.Parents.Count > 1 || o.Has("\x18") && c.Parents.Count < 2)
             {

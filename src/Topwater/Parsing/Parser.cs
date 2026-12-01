@@ -1142,10 +1142,12 @@ internal sealed class Parser
     {
         // A fixed cap, not only the stack check: a script nested thousands deep parses, but then takes many seconds to
         // unwind from the run-time nesting limit, past the call's time limit.
-        if (this._commandDepth >= MaxCommandDepth || !System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        if (this._commandDepth >= MaxCommandDepth)
         {
             throw new ParseException(CommandSpec.Diagnostics.NestedTooDeeply);
         }
+
+        CallBudget.CheckStack(static () => new ParseException(CommandSpec.Diagnostics.NestedTooDeeply));
 
         this._commandDepth++;
         try

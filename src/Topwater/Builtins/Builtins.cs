@@ -198,8 +198,12 @@ internal static partial class Builtins
     /// <summary>
     /// Reads each file argument, or standard input when there are none or for <c>-</c>, reporting missing files to standard error.
     /// </summary>
-    internal static IEnumerable<(string Name, string Text)> Inputs(CommandContext ctx, IReadOnlyList<string> files, Action onError, bool quiet = false) =>
-        Inputs(ctx, files, onError, ctx.Fs.ReadPipeText, () => ctx.StdinText, quiet);
+    /// <remarks>
+    /// A command that keeps what it read while it reads the next file counts it against the call's string limit (see
+    /// <see cref="CommandContext.TakeInput"/>); one that is done with each input before the next passes <paramref name="streams"/>.
+    /// </remarks>
+    internal static IEnumerable<(string Name, string Text)> Inputs(CommandContext ctx, IReadOnlyList<string> files, Action onError, bool quiet = false, bool streams = false) =>
+        Inputs(ctx, files, onError, ctx.Fs.ReadPipeText, () => ctx.StdinText, quiet, streams, t => t.Length);
 
     /// <summary>
     /// Reads each file argument, or standard input when there are none or for <c>-</c>, a line at a time; standard input's lines
@@ -214,16 +218,18 @@ internal static partial class Builtins
             {
                 while (ctx.StdinBuffer.ReadLine() is { } line)
                 {
+                    ctx.CancellationToken.ThrowIfCancellationRequested();
                     yield return ctx.StdinBuffer.LastTerminated ? line + "\n" : line;
                 }
 
                 continue;
             }
 
-            foreach (var (_, text) in Inputs(ctx, [f], onError))
+            foreach (var (_, text) in Inputs(ctx, [f], onError, streams: true))
             {
                 for (int at = 0; at < text.Length;)
                 {
+                    ctx.CancellationToken.ThrowIfCancellationRequested();
                     int nl = text.IndexOf('\n', at), end = nl < 0 ? text.Length : nl + 1;
                     yield return text[at..end];
                     at = end;
@@ -233,18 +239,23 @@ internal static partial class Builtins
     }
 
     /// <summary>
-    /// Works like <see cref="Inputs(CommandContext, IReadOnlyList{string}, Action, bool)"/>, but yields the exact bytes,
+    /// Works like <see cref="Inputs(CommandContext, IReadOnlyList{string}, Action, bool, bool)"/>, but yields the exact bytes,
     /// standard input's too (see <see cref="ByteText"/>).
     /// </summary>
-    internal static IEnumerable<(string Name, byte[] Text)> InputBytes(CommandContext ctx, IReadOnlyList<string> files, Action onError) =>
-        Inputs(ctx, files, onError, ctx.Fs.ReadAllBytes, () => ByteText.Encode(ctx.StdinText), false);
+    internal static IEnumerable<(string Name, byte[] Text)> InputBytes(CommandContext ctx, IReadOnlyList<string> files, Action onError, bool streams = false) =>
+        Inputs(ctx, files, onError, ctx.Fs.ReadAllBytes, () => ByteText.Encode(ctx.StdinText), false, streams, b => b.Length);
 
-    private static IEnumerable<(string Name, T Text)> Inputs<T>(CommandContext ctx, IReadOnlyList<string> files, Action onError, Func<string, T> read, Func<T> stdin, bool quiet)
+    private static IEnumerable<(string Name, T Text)> Inputs<T>(CommandContext ctx, IReadOnlyList<string> files, Action onError, Func<string, T> read, Func<T> stdin, bool quiet, bool streams, Func<T, long> size)
     {
-        if (files.Count == 0) { yield return ("(standard input)", stdin()); yield break; }
-        foreach (var f in files)
+        foreach (var f in files.Count == 0 ? ["-"] : files)
         {
-            if (f == "-") { yield return ("(standard input)", stdin()); continue; }
+            if (f == "-")
+            {
+                ctx.TakeInput(0, streams);
+                yield return ("(standard input)", stdin());
+                continue;
+            }
+
             T text;
             try { text = read(ctx.ResolvePath(f)); }
             catch (ShellException e)
@@ -257,6 +268,8 @@ internal static partial class Builtins
                 onError();
                 continue;
             }
+
+            ctx.TakeInput(size(text), streams);
             yield return (f, text);
         }
     }

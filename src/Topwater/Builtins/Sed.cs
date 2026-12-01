@@ -8,7 +8,6 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
-using System.Threading;
 using System.Threading.Tasks;
 
 namespace Topwater;
@@ -171,7 +170,7 @@ internal static class Sed
                 catch (ShellException) when (ctx.Fs.IsDirectory(path)) { ctx.Stderr.WriteLine("sed: " + CommandSpec.Message("sed", "notRegularFile", ("file", f))); code = 4; continue; }
                 catch (ShellException e) { ctx.Stderr.WriteLine("sed: " + CommandSpec.Message("sed", "openFailed", ("file", f), ("errno", e.Message[(e.Message.LastIndexOf(':') + 2)..]))); code = 2; continue; }
                 var output = new StringWriter();
-                var quitCode = await ExecuteAsync(cmds, new Input(original), output, quiet, ctx.CancellationToken, ctx.Shell.Options.MaxStringBytes, ReadFile).ConfigureAwait(false);
+                var quitCode = await ExecuteAsync(cmds, new Input(original), output, quiet, ctx, ReadFile).ConfigureAwait(false);
                 if (suffix.Length > 0)
                 {
                     ctx.Fs.WriteAllText(ctx.ResolvePath(suffix.Contains('*') ? suffix.Replace("*", f[(f.LastIndexOf('/') + 1)..]) : f + suffix), original);
@@ -195,27 +194,24 @@ internal static class Sed
         if (files is [] or ["-"])
         {
             // Standard input alone is read a line at a time as it arrives, so `q` ends a pipeline's writer as in bash.
-            return await ExecuteAsync(cmds, new Input(ctx.StdinBuffer), ctx.Stdout, quiet, ctx.CancellationToken, ctx.Shell.Options.MaxStringBytes, ReadFile).ConfigureAwait(false) ?? 0;
+            return await ExecuteAsync(cmds, new Input(ctx.StdinBuffer), ctx.Stdout, quiet, ctx, ReadFile).ConfigureAwait(false) ?? 0;
         }
 
-        var texts = Builtins.Inputs(ctx, files, () => error = true).Select(i => i.Text).ToList();
+        // One file at a time, as it is reached: sed holds the file it reads, not all of them.
+        var texts = Builtins.Inputs(ctx, files, () => error = true, streams: true).Select(i => i.Text);
         if (separate)
         {
             foreach (var t in texts)
             {
-                if (await ExecuteAsync(cmds, new Input(t), ctx.Stdout, quiet, ctx.CancellationToken, ctx.Shell.Options.MaxStringBytes, ReadFile).ConfigureAwait(false) is { } q)
+                if (await ExecuteAsync(cmds, new Input(t), ctx.Stdout, quiet, ctx, ReadFile).ConfigureAwait(false) is { } q)
                 {
                     return q;
                 }
             }
         }
-        else
+        else if (await ExecuteAsync(cmds, new Input(texts), ctx.Stdout, quiet, ctx, ReadFile).ConfigureAwait(false) is { } q)
         {
-            var joined = string.Concat(texts.Select((t, k) => t.EndsWith('\n') || k == texts.Count - 1 ? t : t + "\n"));
-            if (await ExecuteAsync(cmds, new Input(joined), ctx.Stdout, quiet, ctx.CancellationToken, ctx.Shell.Options.MaxStringBytes, ReadFile).ConfigureAwait(false) is { } q)
-            {
-                return q;
-            }
+            return q;
         }
         return files.Any(f => f != "-" && ctx.Fs.IsDirectory(ctx.ResolvePath(f))) ? 4 : error ? 2 : 0; // Exit code 4 means a read error (a directory).
     }
@@ -836,8 +832,9 @@ internal static class Sed
     /// </summary>
     private sealed class Input
     {
-        private readonly List<string>? _lines;
-        private readonly bool _trailing;
+        private List<string>? _lines;
+        private bool _trailing;
+        private readonly IEnumerator<string>? _texts; // The files still to read, one after another as one input.
         private readonly StdinBuffer? _stdin;
         private int _at;
         private string? _next;
@@ -845,19 +842,39 @@ internal static class Sed
 
         public Input(string text) => (this._lines, this._trailing) = (Builtins.SplitLines(text), text.EndsWith('\n'));
 
+        public Input(IEnumerable<string> texts) => (this._lines, this._trailing, this._texts) = ([], true, texts.GetEnumerator());
+
         public Input(StdinBuffer stdin) => this._stdin = stdin;
 
-        public bool AtEnd => this._lines != null ? this._at >= this._lines.Count : this.Peek() == null;
+        public bool AtEnd => this._lines != null ? !this.More() : this.Peek() == null;
 
         /// <summary>
-        /// Gets whether the last line taken ended with a newline.
+        /// Gets whether the last line taken ended with a newline. A file's last line does when another file's lines follow it,
+        /// as when the files are read as one.
         /// </summary>
-        public bool Trailing => this._lines != null ? this._trailing : this._lastTerminated;
+        public bool Trailing => this._lines != null ? this.More() || this._trailing : this._lastTerminated;
+
+        // Whether a line is left, reading the next file when this one is used up.
+        private bool More()
+        {
+            while (this._at >= this._lines!.Count && this._texts?.MoveNext() == true)
+            {
+                var text = this._texts.Current;
+                this._trailing = true; // Another file follows the last line read, so it ended.
+                if (text.Length > 0)
+                {
+                    (this._lines, this._at, this._trailing) = (Builtins.SplitLines(text), 0, text.EndsWith('\n'));
+                }
+            }
+
+            return this._at < this._lines.Count;
+        }
 
         public string Next()
         {
             if (this._lines != null)
             {
+                this.More();
                 return this._lines[this._at++];
             }
 
@@ -886,8 +903,9 @@ internal static class Sed
     /// Returns a file's text for <c>r</c> and <c>R</c>, or <see langword="null"/> when it can't be read (sed then adds nothing).
     /// </param>
     /// <returns>The <c>q</c> or <c>Q</c> exit code if the script quit; otherwise, <see langword="null"/>.</returns>
-    private static async Task<int?> ExecuteAsync(List<Cmd> cmds, Input input, TextWriter output, bool quiet, CancellationToken ct, long maxString, Func<string, string?> readFile)
+    private static async Task<int?> ExecuteAsync(List<Cmd> cmds, Input input, TextWriter output, bool quiet, CommandContext ctx, Func<string, string?> readFile)
     {
+        long maxString = ctx.Budget.MaxBytes, steps = 0; // A run's own steps: other commands' don't count against its limit.
         var rLines = new Dictionary<string, Queue<string>>(); // For R, each file's lines that are not used yet.
         foreach (var c in cmds)
         {
@@ -914,7 +932,6 @@ internal static class Sed
         }
 
         int? exitCode = null;
-        long steps = 0;
         var ps = "";
         bool reread = true;
         while (exitCode == null)
@@ -935,14 +952,10 @@ internal static class Sed
             bool tflag = false, autoprint = !quiet;
             for (int pc = 0; pc < cmds.Count;)
             {
+                ctx.Step(); // The call's time limit, or `timeout`.
                 if (++steps > 10_000_000)
                 {
                     throw new ShellException(CommandSpec.Message("sed", "tooManySteps"));
-                }
-
-                if ((steps & 1023) == 0)
-                {
-                    ct.ThrowIfCancellationRequested(); // The call's time limit, or `timeout`.
                 }
 
                 if (ps.Length > maxString || hold.Length > maxString)

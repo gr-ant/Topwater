@@ -95,7 +95,7 @@ internal static partial class Builtins
             bool silent = a.Has('s'), verbose = a.Has('l'), bytes = a.Has('b');
             var names = new[] { ops[0], ops.Count > 1 ? ops[1] : "-" };
             var data = new List<byte[]>();
-            foreach (var (name, text) in Inputs(ctx, names, () => { }, ctx.Fs.ReadAllBytes, () => ByteText.Encode(ctx.StdinText), silent))
+            foreach (var (name, text) in Inputs(ctx, names, () => { }, ctx.Fs.ReadAllBytes, () => ByteText.Encode(ctx.StdinText), silent, false, b => b.Length))
             {
                 data.Add(text);
             }
@@ -114,6 +114,11 @@ internal static partial class Builtins
             bool differ = false;
             for (long i = 0; i < end; i++)
             {
+                if ((i & 0xFFFF) == 0)
+                {
+                    ctx.Step();
+                }
+
                 if (x[i] == y[i]) { if (x[i] == '\n') { line++; } continue; }
                 differ = true;
                 if (silent)
@@ -164,6 +169,7 @@ internal static partial class Builtins
 
             for (int i = 0; i < data.Length; i += cols)
             {
+                ctx.Step();
                 var chunk = data[i..Math.Min(i + cols, data.Length)];
                 if (a.Has('p')) { ctx.Stdout.WriteLine(Convert.ToHexString(chunk).ToLowerInvariant()); continue; }
                 var hex = string.Concat(chunk.Select((b, k) => b.ToString("x2") + (k % 2 == 1 ? " " : "")));
@@ -179,6 +185,7 @@ internal static partial class Builtins
             var data = Slice(ReadAll(ctx, a.Positional, () => code = 1), Num(a.Value('s') ?? "0"), a.Value('n') is { } n ? Num(n) : null);
             foreach (var (i, chunk) in Lines(data, 16, !a.Has('v')))
             {
+                ctx.Step();
                 if (chunk == null) { ctx.Stdout.WriteLine("*"); continue; }
                 var hex = string.Concat(chunk.Select((b, k) => b.ToString("x2") + " " + (k == 7 ? " " : "")));
                 ctx.Stdout.WriteLine($"{i:x8}  {hex,-49} |{Printable(chunk)}|");
@@ -242,6 +249,7 @@ internal static partial class Builtins
             string Addr(int v) => radix switch { "n" => "", "o" => Convert.ToString(v, 8).PadLeft(7, '0'), "x" => v.ToString("x6"), _ => v.ToString("D7") };
             foreach (var (i, chunk) in Lines(data, 16, !a.Has('v')))
             {
+                ctx.Step();
                 ctx.Stdout.WriteLine(chunk == null ? "*" : Addr(i) + cells(chunk));
             }
 
@@ -257,7 +265,7 @@ internal static partial class Builtins
         {
             var a = Args.Parse(Args.NumericShorthand(ctx.Args), CommandSpec.Of("strings"));
             int code = 0, minimum = Num(a.Value('n') ?? "4");
-            foreach (var (_, data) in InputBytes(ctx, a.Positional, () => code = 1))
+            foreach (var (_, data) in InputBytes(ctx, a.Positional, () => code = 1, streams: true))
             {
                 var run = new StringBuilder();
                 foreach (var b in data.Append((byte)0))
@@ -265,6 +273,7 @@ internal static partial class Builtins
                     if (b is >= 32 and < 127 or 9) { run.Append((char)b); continue; }
                     if (run.Length >= minimum)
                     {
+                        ctx.Step();
                         ctx.Stdout.WriteLine(run.ToString());
                     }
 
@@ -287,12 +296,19 @@ internal static partial class Builtins
             }
             var enc = Convert.ToBase64String(data);
             int wrap = int.Parse(a.Value('w') ?? "76");
-            if (wrap > 0)
+            if (wrap <= 0 || enc.Length <= wrap)
             {
-                enc = string.Join('\n', enc.Chunk(wrap).Select(c => new string(c)));
+                ctx.Stdout.WriteLine(enc);
+                return code;
             }
 
-            ctx.Stdout.WriteLine(enc);
+            for (int at = 0; at < enc.Length; at += wrap) // A line at a time: joining them copied the output twice more.
+            {
+                ctx.Step();
+                ctx.Stdout.Write(enc.AsSpan(at, Math.Min(wrap, enc.Length - at)));
+                ctx.Stdout.Write('\n');
+            }
+
             return code;
         });
 
@@ -302,7 +318,7 @@ internal static partial class Builtins
             {
                 int code = 0;
                 var files = ctx.Args.Where(x => !x.StartsWith('-') || x == "-").ToList();
-                foreach (var (n, data) in InputBytes(ctx, files, () => code = 1))
+                foreach (var (n, data) in InputBytes(ctx, files, () => code = 1, streams: true))
                 {
                     ctx.Stdout.WriteLine($"{Hex(hash(data))}  {(files.Count == 0 ? "-" : n)}");
                 }

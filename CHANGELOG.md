@@ -12,6 +12,21 @@ Topwater is in preview: APIs and file formats may change between previews. The p
 
 ### Changed (.NET)
 
+- A command that keeps the files it reads (`sort`, `paste`, `column`, `comm`, `join`, `jq`, `base64`, `od`, `cmp`, `bc`)
+  now counts every file but the one it is working on against `MaxStringBytes`, and stops with `sort: input too large`;
+  `sort f f ...` with twenty copies of an 18 MB file used to grow to 4.7 GB. `tar c` and `zip`, which build the
+  archive in memory, count the files they archive against `MaxFileSystemBytes` (30 copies of a 21 MB file grew to
+  2.8 GB). `wc`, `head`, `tail` and `sed` now read one file at a time and keep none. A script run from a
+  file or standard input (`bash f`, `source`, `.`, `pwsh -File`) counts its text the same way (`script too large`).
+  `head` and `tail` of several files print a header for each file operand, as GNU does, even when another could not
+  be read. Python and TypeScript count none of these.
+- Memory, steps and nesting of a call go through one budget (`docs/limits.md`, "How .NET enforces them"). What
+  changes: `od`, `xxd`, `cmp`, `strings`, `rmdir -p` and git's walks now stop at the call's time limit and at
+  `timeout`; `grep`'s match timeout is the time the call has left, not 5 s; commands that run commands (`timeout`,
+  `xargs`, `env`, `command`, `time`, `sudo`) nest at most 256 deep (`maximum nesting level exceeded`), where 5,000
+  nested `timeout`s overflowed the stack; function calls don't count toward it. awk's `printf` and `sprintf` refuse a width or precision past the string limit
+  before making it, `cut -c 1-999999999` no longer builds a set of every position, `head -c` of a pipe holds one piece
+  instead of what it prints, and `bc` prints a decimal result (`scale=99999; sqrt(2)`) in a second instead of 12 s.
 - **Standard input for a call.** `Shell.RunAsync(commandLine, stdin, cancellationToken)` runs a command line with
   `stdin` (`ReadOnlyMemory<byte>`, any bytes, at most `MaxStringBytes`) as its standard input, read as a pipe is. The
   token has no default, so `RunAsync(commandLine, default)` still picks the overload without input. A recording shell

@@ -268,10 +268,12 @@ internal static class Glob
     private static void Body(string p, ref int i, StringBuilder sb, bool slashes, bool inGroup, int depth)
     {
         // One call per level of @(@(...)): deep nesting would overflow the stack, which ends the process.
-        if (depth > 100 || !System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        if (depth > 100)
         {
             throw new LimitExceeded(CommandSpec.Diagnostics.PatternNested, "nesting");
         }
+
+        CallBudget.CheckStack(static () => new LimitExceeded(CommandSpec.Diagnostics.PatternNested, "nesting"));
 
         string any = slashes ? "." : "[^/]";
         for (; i < p.Length; i++)

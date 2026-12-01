@@ -189,17 +189,31 @@ internal static class Bc
         return (a.M * Pow10(s - a.S)).CompareTo(b.M * Pow10(s - b.S));
     }
 
-    private static BigInteger ISqrt(BigInteger n)
+    // The square root of the top half of the bits, recursively, then Newton's method from just above the root: one or two
+    // full-size divisions, where starting from a power of two took one per bit of precision (minutes at scale=99999).
+    private static BigInteger ISqrt(BigInteger n, CancellationToken token)
     {
         if (n.Sign <= 0)
         {
             return BigInteger.Zero;
         }
 
-        BigInteger x = BigInteger.One << (int)((n.GetBitLength() + 1) / 2);
+        long bits = n.GetBitLength();
+        BigInteger x;
+        if (bits <= 52)
+        {
+            x = (BigInteger)Math.Sqrt((double)n) + 1;
+        }
+        else
+        {
+            int k = (int)(bits / 4);
+            x = (ISqrt(n >> (2 * k), token) + 1) << k; // Never below the root, so Newton's method comes down to it.
+        }
+
         while (true)
         {
-            BigInteger y = (x + n / x) >> 1;
+            token.ThrowIfCancellationRequested();
+            BigInteger y = (x + (n / x)) >> 1;
             if (y >= x)
             {
                 break;
@@ -207,10 +221,16 @@ internal static class Bc
 
             x = y;
         }
+
+        while (x * x > n)
+        {
+            x--;
+        }
+
         return x;
     }
 
-    private static Num Sqrt(Num a, int scale)
+    private static Num Sqrt(Num a, int scale, CancellationToken token)
     {
         if (a.M.Sign < 0)
         {
@@ -228,7 +248,7 @@ internal static class Bc
             throw new BcLimit("bc: number too large");
         }
 
-        return Guard(new Num(ISqrt(a.M * Pow10(2L * rs - a.S)), rs));
+        return Guard(new Num(ISqrt(a.M * Pow10(2L * rs - a.S), token), rs));
     }
 
     private static Num Length(Num x)
@@ -326,6 +346,14 @@ internal static class Bc
         }
 
         BigInteger mag = BigInteger.Abs(x.M);
+        if (obase == 10)
+        {
+            // The digits as they are: the general loop below took a division per digit, 12 s for scale=99999.
+            var digits = mag.ToString(System.Globalization.CultureInfo.InvariantCulture).PadLeft(x.S + 1, '0');
+            var whole = digits[..^x.S].TrimStart('0');
+            return sb.Append(whole).Append(x.S > 0 ? "." + digits[^x.S..] : "").ToString();
+        }
+
         BigInteger scalePow = Pow10(x.S);
         BigInteger intPart = mag / scalePow, frac = mag % scalePow;
 
@@ -1002,7 +1030,7 @@ internal static class Bc
         {
             switch (c.Name)
             {
-                case "sqrt": return Sqrt(this.EvalN(c.Args[0]), this._scale);
+                case "sqrt": return Sqrt(this.EvalN(c.Args[0]), this._scale, this._token);
                 case "length": return Length(this.EvalN(c.Args[0]));
                 case "scale": return Num.Int(this.EvalN(c.Args[0]).S);
                 case "read": throw new BcError("bc: read() is not supported");
@@ -1282,7 +1310,7 @@ internal static class Bc
             Num t = x, tenth = new Num(1, 1); // The value 0.1.
             while (Compare(new Num(BigInteger.Abs(t.M), t.S), tenth) > 0)
             {
-                Num s = Sqrt(Add(Num.One, this.MulI(t, t)), this.Ws);
+                Num s = Sqrt(Add(Num.One, this.MulI(t, t)), this.Ws, this._token);
                 t = this.DivI(t, Add(Num.One, s));
                 k++;
             }
@@ -1395,8 +1423,11 @@ internal static class Bc
             foreach (var f in files)
             {
                 if (f == "-") { sb.Append(ctx.StdinText); continue; }
-                try { sb.Append(ctx.Fs.ReadAllText(ctx.ResolvePath(f))).Append('\n'); }
+                string text;
+                try { text = ctx.Fs.ReadAllText(ctx.ResolvePath(f)); }
                 catch (ShellException e) { ctx.Stderr.WriteLine($"bc: {f}: {e.Message[(e.Message.LastIndexOf(':') + 2)..]}"); return 1; }
+                ctx.TakeInput(text.Length, streams: false); // bc keeps every file it reads, as one program.
+                sb.Append(text).Append('\n');
             }
             source = sb.ToString();
         }

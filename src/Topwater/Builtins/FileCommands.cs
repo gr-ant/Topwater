@@ -325,7 +325,7 @@ internal static partial class Builtins
                         continue;
                     }
 
-                    foreach (var (_, text) in Inputs(ctx, [f], () => code = 1))
+                    foreach (var (_, text) in Inputs(ctx, [f], () => code = 1, streams: true))
                     {
                         for (int at = 0; at < text.Length; at += Shell.Pipe.Capacity)
                         {
@@ -511,6 +511,7 @@ internal static partial class Builtins
                 // With -p, remove a/b/c, then a/b, then a.
                 for (var p = arg.TrimEnd('/'); p.Length > 0; p = a.Has('p') && p.LastIndexOf('/') is var i and > 0 ? p[..i].TrimEnd('/') : "")
                 {
+                    ctx.Budget.Check(ctx.CancellationToken); // Each level resolves the whole path again (2,000 levels took 5 s), so the clock every level.
                     var abs = ctx.ResolvePath(p);
                     string? why = !ctx.Fs.IsDirectory(abs, follow: false) ? (ctx.Fs.Exists(abs, follow: false) ? "Not a directory" : ctx.Fs.WhyMissing(abs)) : null;
                     if (why == null)
@@ -1016,7 +1017,7 @@ internal static partial class Builtins
         CommandHandler pager = ctx =>
         {
             int code = 0;
-            foreach (var (_, text) in Inputs(ctx, ctx.Args.Where(x => !x.StartsWith('-') && !x.StartsWith('+')).ToList(), () => code = 1))
+            foreach (var (_, text) in Inputs(ctx, ctx.Args.Where(x => !x.StartsWith('-') && !x.StartsWith('+')).ToList(), () => code = 1, streams: true))
             {
                 ctx.Stdout.Write(text);
             }
@@ -1031,6 +1032,7 @@ internal static partial class Builtins
             int code = 0;
             foreach (var p in ctx.Args.Where(x => !x.StartsWith('-')))
             {
+                ctx.Budget.Check(ctx.CancellationToken); // Each file is read whole (400 of 1 MB took 9 s), so the clock every file.
                 var abs = ctx.ResolvePath(p);
                 string desc;
                 if (!ctx.Fs.Exists(abs)) { desc = CommandSpec.Message("file", "cannotOpen", ("file", p)); code = 1; }

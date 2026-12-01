@@ -34,6 +34,7 @@ internal sealed partial class Evaluator
     private readonly Scope _global = new(null);
     private Scope _scope;
     private readonly CallBudget _call;
+    private readonly StrongBox<long> _steps; // The loop steps of the outermost pwsh and the pwsh runs inside it.
 
     // What Retain has charged, by identity, so a shared string or array is charged once; weak, so it keeps nothing alive.
     private readonly ConditionalWeakTable<object, object> _retained = new();
@@ -44,9 +45,10 @@ internal sealed partial class Evaluator
     private TextWriter _err;
     private List<object?>? _errorsToOutput;
 
-    internal Evaluator(CommandContext ctx, CallBudget call)
+    internal Evaluator(CommandContext ctx, StrongBox<long> steps)
     {
-        this._call = call;
+        this._call = ctx.Budget;
+        this._steps = steps;
         this._ctx = ctx;
         this._shell = ctx.Shell;
         this._ct = ctx.CancellationToken;
@@ -1059,10 +1061,7 @@ internal sealed partial class Evaluator
     private void Tick()
     {
         this._ct.ThrowIfCancellationRequested();
-        if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
-        {
-            throw new LimitExceeded("pwsh: maximum nesting level exceeded", "nesting");
-        }
+        CallBudget.CheckStack(static () => new LimitExceeded("pwsh: maximum nesting level exceeded", "nesting"));
     }
 
     private void CheckIterations(ref int n)
@@ -1080,8 +1079,8 @@ internal sealed partial class Evaluator
     /// </summary>
     internal void CountStep()
     {
-        this._ct.ThrowIfCancellationRequested();
-        if (++this._call.Steps > this._shell.Options.MaxLoopIterations * 10L)
+        this._call.Step(this._ct);
+        if (++this._steps.Value > this._shell.Options.MaxLoopIterations * 10L)
         {
             throw new LimitExceeded($"pwsh: loop aborted after {this._shell.Options.MaxLoopIterations * 10L} iterations in this call (the limit for all loops in one call)", "loop_iterations");
         }
@@ -1094,8 +1093,8 @@ internal sealed partial class Evaluator
     internal void Charge(long bytes)
     {
         // A negative or overflowing amount comes from a size computed wrong: it counts as everything, never as a refund.
-        this._call.Charged = bytes < 0 || bytes > long.MaxValue - this._call.Charged ? long.MaxValue : this._call.Charged + bytes;
-        if (this._call.Charged > this._budget)
+        this._call.Made = bytes < 0 || bytes > long.MaxValue - this._call.Made ? long.MaxValue : this._call.Made + bytes;
+        if (this._call.Made > this._budget)
         {
             throw new LimitExceeded($"pwsh: the script made more than {this._budget >> 20} MB of strings and collections (the limit for one call); filter earlier or write to a file in pieces", "string_size");
         }

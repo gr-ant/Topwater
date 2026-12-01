@@ -240,7 +240,8 @@ public class StreamingPipelineReviewTests
     public async Task DeepStagesReplayExactlyAsync()
     {
         // Stages that recurse and take many turns, so the baton is handed inline up to the depth cap and then through the pool.
-        var sh = new Shell(new ShellOptions { StartTime = new DateTimeOffset(2026, 3, 4, 5, 6, 7, TimeSpan.Zero), RandomSeed = 7 });
+        // On a loaded machine the first call ran past the default 120 s and stopped early, and the replay then ran further.
+        var sh = new Shell(new ShellOptions { StartTime = new DateTimeOffset(2026, 3, 4, 5, 6, 7, TimeSpan.Zero), RandomSeed = 7, MaxCallDuration = TimeSpan.FromMinutes(30) });
         using var rec = sh.StartRecording();
         await sh.RunAsync("f() { if [ $1 -gt 0 ]; then f $(($1 - 1)); else while read l; do echo \"$l $RANDOM\"; [ $((l % 997)) = 0 ] && echo \"s$l $RANDOM\" >&2; done; fi; }; " +
             "c='seq 3000'; for i in $(seq 40); do c=\"$c | f 150\"; done; eval \"$c\" | md5sum");

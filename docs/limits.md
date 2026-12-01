@@ -48,7 +48,7 @@ arguments to `Shell(...)` in snake_case; TypeScript: the `Shell` constructor's o
 | One loop | 100,000 iterations | `MaxLoopIterations` | `bash: loop aborted after 100000 iterations (the limit for one loop); process the whole input with one command (awk, sed, xargs) instead of a shell loop`, and trailer | 1 | yes |
 | All loops in one call | 10 × `MaxLoopIterations` | `MaxLoopIterations` | `bash: loop aborted after 1000000 iterations in this call (the limit for all loops in one call); ...`, and trailer | 1 | yes |
 | One archive extraction or decompression | 64 MB, 100,000 entries | `MaxExtractBytes`, `MaxExtractEntries` | `tar: output exceeds the 67108864-byte extraction limit; stopping` (and the entry-count form) | 2 or 1, as the real program | no |
-| Nesting | scripts 100, functions 200, arithmetic 100, extglob patterns 100, parameter expansions 100 (holding at most `MaxStringBytes` characters together), `[[ ( ... ) ]]` 1,000, and the .NET stack (`test`, `find`, `awk`, `bc`, `jq` programs, and jq helpers on deep values), checked as it is used, so a host thread with a small stack is safe | none | `bash: maximum script nesting level exceeded (100)`, `bash: f: maximum function nesting level exceeded (200)`, `bash: arithmetic is nested too deeply`, `bash: pattern is nested too deeply`, `bash: parameter expansion is nested too deeply`, `bash: maximum nesting level exceeded`, and trailer | 1 | yes |
+| Nesting | scripts 100, functions 200, arithmetic 100, extglob patterns 100, parameter expansions 100 (holding at most `MaxStringBytes` characters together), `[[ ( ... ) ]]` 1,000, commands that run commands (`timeout`, `env`, `xargs`, `command`, `time`, `exec`) 256, and the .NET stack (`test`, `find`, `awk`, `bc`, `jq` programs, and jq helpers on deep values), checked as it is used, so a host thread with a small stack is safe | none | `bash: maximum script nesting level exceeded (100)`, `bash: f: maximum function nesting level exceeded (200)`, `bash: arithmetic is nested too deeply`, `bash: pattern is nested too deeply`, `bash: parameter expansion is nested too deeply`, `bash: maximum nesting level exceeded`, and trailer | 1 | yes |
 | One regular-expression match | 5 s | none | `bash: pattern matching took too long`, and trailer | 1 | yes |
 | One `awk`, `sed`, `jq` run | 10M loop iterations, 10M steps, 20M steps | none | `awk: loop iteration limit exceeded`, `sed: too many steps (a branch loops forever?)`, `jq: error (at <unknown>): too many steps (possible infinite loop)` | 2, 1, 5 | no |
 | One `bc` run | 5 s, and 100000 digits per number | none | `bc: computation stopped: exceeded the 5 s limit (lower scale or use smaller operands)`, `bc: number too large` | 1 | no |
@@ -97,7 +97,13 @@ arguments to `Shell(...)` in snake_case; TypeScript: the `Shell` constructor's o
   checksums and the archivers). What such commands gather from pipes, and what pipes hold past their 64 KiB (one
   large write by a command that can't wait in the middle), count together, across all stages, against the
   32 MB: past it the call fails with `output too large` even though the data would fit on the disk; filter earlier
-  or raise the option. A pipeline stage that waits on its pipe also holds the variables it set, the parameters of the
+  or raise the option. Files count the same way: one input file of any size can be read, but a command that keeps the
+  files it read while it reads the next (`sort`, `paste`, `column`, `comm`, `join`, `jq`, `base64`, `od`, `cmp`, `bc`)
+  counts all but the one it is working on, and fails with `sort: input too large`. `tar c` and `zip` build the archive
+  in memory, so the files they put in it count against `MaxFileSystemBytes`, which the archive must fit in anyway. Commands done with each file before the next (`cat`, `grep`, `wc`, `cut`, `head`, `tail`,
+  `sed`, `nl`, `rev`, `tac`, `strings`, the checksums) read any number. A script (`bash file`, `source`, `.`, a script
+  on standard input, `pwsh -File`) counts its text while it runs, as it is parsed whole: past the limit,
+  `script too large`. A pipeline stage that waits on its pipe also holds the variables it set, the parameters of the
   function it is in and the arguments of the program it runs; that counts, across all waiting stages, with the
   variables of the shell itself (`variables in total too large`). Stages take turns rather than run at once, so
   `sleep 1 | sleep 1` takes two seconds, not one, and the call's time limit counts both. The history keeps the
@@ -127,6 +133,29 @@ arguments to `Shell(...)` in snake_case; TypeScript: the `Shell` constructor's o
 - **Sessions.** One shell is one session. Use a separate `Shell` per conversation; a shell is not safe to share between
   threads.
 
+## How .NET enforces them
+
+Each limit has one owner, so a new command or engine uses it rather than keeping a count of its own:
+
+- **Time** is the call's token (`MaxCallDuration`, linked to the caller's) and its deadline; `timeout` gives a command
+  a shorter token. **Output** is the call's writers, and **regular expressions** take the call's time left.
+- **Memory, steps and nesting** are the call's `CallBudget` (`Shell.Budget`, `CommandContext.Budget`; a call inside
+  a call shares its caller's):
+  - `Retain(chars, what, instead)` / `Release(chars)` count what the call holds at once against `MaxStringBytes`:
+    pipes past their 64 KiB, what a command gathered from one, and the input files a command keeps. `Parked` is what
+    waiting pipeline stages hold, which shares the limit with variables.
+  - `Step(token)` (`ctx.Step()`) marks a step of an engine's loop: it checks the token and, every 1,024 steps, the
+    deadline. jq, sed, awk, pwsh, git's walks and loops, `head`, `base64`, `rmdir -p` and `od`/`xxd`/`cmp`/`strings`
+    step through it. Each engine counts its own steps for its own limit and message (jq 20M, sed 10M, pwsh
+    10 × `MaxLoopIterations` for a pwsh run with the pwsh runs inside it), so another stage's steps never use them up.
+  - `CallBudget.Depth(max, tooDeep)` makes a nesting counter whose `using var level = depth.Enter();` checks the
+    level and the .NET stack; `CallBudget.CheckStack(tooDeep)` checks the stack alone.
+- **What stays apart, and why.** Variables, aliases, traps and the history live as long as the session, not a call,
+  so their counts stay on the shell (`ChargeVariable`). What a pipeline stage holds of its own (its arguments, its
+  parameter expansions, its depths) belongs to that stage's flow and moves with it. SQLite measures its native memory
+  (256 MB per call, and a process backstop), and the Python guest has its own wasm memory, fuel and epoch, which a
+  count of characters can't express; both still take the call's token and deadline.
+
 ## Differences in Python and TypeScript
 
 The limits table describes .NET. The defaults and messages are the same in Python and TypeScript, with these
@@ -140,7 +169,8 @@ differences:
   [python/README.md](../python/README.md#where-python-differs) and
   [typescript/README.md](../typescript/README.md#differences-from-the-c-version).
 - **Nesting** is bounded by Python's recursion limit, or the JavaScript stack, instead of the .NET stack.
-- **Memory** has been measured in .NET only.
+- **Memory** has been measured in .NET only. Input files a command keeps, and script text, count against the string
+  limit in .NET only.
 - **`bc`** is .NET only, so its limits are too.
 - **Pipelines** stream in .NET only. In Python and TypeScript each stage still runs to the end before the next one
   starts, so a stage's whole output is held (up to `max_string_bytes` / `maxStringBytes`), an endless writer such as

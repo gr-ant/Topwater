@@ -245,18 +245,33 @@ public sealed partial class Shell
             this.StateFromArguments(typed);
         }
 
+        // Commands that run commands (timeout, xargs, env, command, time, sudo, exec) nest one command's run inside another's,
+        // with no script or function between them: 5,000 nested timeouts overflowed the stack. Only commands count, not
+        // function calls, which have their own limit; async-local, so each pipeline stage counts its own.
+        if (s_commandDepth.Value >= MaxCommandDepth)
+        {
+            throw new LimitExceeded("maximum nesting level exceeded", "nesting");
+        }
+
+        CheckStack();
         long held = argv.Sum(a => (long)a.Length);
         this._heldArgs += held; // A stage that waits while it runs holds them (see Suspend).
+        s_commandDepth.Value++;
         try { return await this.RunHandlerAsync(cmd, ctx, name, io).ConfigureAwait(false); }
         finally
         {
+            s_commandDepth.Value--;
             this._heldArgs -= held;
+            this.Budget.Release(ctx.HeldInput);
             if (mounts != null && DateTime.UtcNow < this._callDeadline && !ct.IsCancellationRequested)
             {
                 await mounts.AfterAsync(ct).ConfigureAwait(false);
             }
         }
     }
+
+    private static readonly AsyncLocal<int> s_commandDepth = new();
+    private const int MaxCommandDepth = 256;
 
     /// <summary>
     /// Raises the call floor by the running command's label before a shell builtin or a function that another program runs
@@ -342,14 +357,11 @@ public sealed partial class Shell
             {
                 // The hand-off can lead back to this script (#!/usr/bin/env self), so it counts as a nesting level. No command
                 // runs between levels, so ExecCommandAsync's stack check would never see this recursion.
-                if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
-                {
-                    throw new LimitExceeded("maximum nesting level exceeded", "nesting");
-                }
+                CheckStack();
 
-                if (++this._scriptDepth > 100)
+                if (++this._scriptDepth > MaxScriptDepth)
                 {
-                    throw new LimitExceeded("maximum script nesting level exceeded (100)", "nesting");
+                    throw new LimitExceeded($"maximum script nesting level exceeded ({MaxScriptDepth})", "nesting");
                 }
 
                 try { return await this.RunInterpreterAsync(name, line, argv, io, ct).ConfigureAwait(false); }
