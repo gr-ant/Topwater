@@ -20,6 +20,7 @@ jobs:
       - run: python3 tools/check_layout.py --self-test && python3 tools/check_layout.py
       # Topwater.Python's gzipped interpreter is exactly what the script writes from the vendored, hash-pinned xz (docs/python.md)
       - run: python3 tools/python_wasm_gz.py --check
+      - run: python3 tools/sync_notices.py --check
 
   dotnet:
     runs-on: ubuntu-latest

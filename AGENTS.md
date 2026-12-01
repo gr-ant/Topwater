@@ -25,8 +25,9 @@ When ports disagree, real bash on ubuntu:24.04 decides. The full checklist is in
 - Write every help text, summary, option description and doc in your own words. Never copy GNU, bash or other GPL
   code or prose, not even temporarily in a commit. Short error messages that real programs print (observable
   behaviour) may match.
-- Third-party code or text under a permissive licence needs an entry in `THIRD-PARTY-NOTICES.md` (the copies in
-  `python/` and `typescript/` must match it; a test checks).
+- Third-party code or text under a permissive licence needs an entry in the root `THIRD-PARTY-NOTICES.md`. Edit only
+  that file, then run `python3 tools/sync_notices.py` to regenerate the copies in `python/` and `typescript/` (CI runs
+  it with `--check`; the packaging tests also compare them).
 
 ## Safety
 
