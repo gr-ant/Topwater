@@ -9,8 +9,10 @@
     <PackageId>Topwater.Python</PackageId>
     <Description>python3 for a Topwater shell: CPython 3.14 compiled to WebAssembly and run in-process with Wasmtime, over the machine's virtual files and nothing else. No host files, sockets or processes.</Description>
     <PackageTags>agents;ai;llm;tool-use;python;webassembly;wasi;wasmtime;sandbox;bash;shell;agent-skills</PackageTags>
-    <!-- this package's code is MIT; the interpreter it carries is CPython and the libraries built into it (THIRD-PARTY-NOTICES.md) -->
-    <PackageLicenseExpression>MIT AND Python-2.0 AND Zlib AND blessing AND BSD-2-Clause AND CC0-1.0 AND (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT)</PackageLicenseExpression>
+    <!-- this package's code is MIT; the interpreter it carries is CPython and the libraries built into it. nuget.org only
+         takes expressions of OSI or FSF approved licenses, and SQLite's blessing is neither, so the license is a file -->
+    <PackageLicenseExpression></PackageLicenseExpression>
+    <PackageLicenseFile>LICENSE.txt</PackageLicenseFile>
     <!-- new: there is no earlier package to compare with -->
     <DisablePackageBaselineValidation>true</DisablePackageBaselineValidation>
     <!-- the package is experimental as a whole (TW018); its own code uses its types -->
@@ -32,6 +34,7 @@
   <ItemGroup>
     <EmbeddedResource Include="..\..\assets\python-wasm\python.wasm.gz" LogicalName="python.wasm.gz" Link="python.wasm.gz" />
     <EmbeddedResource Include="..\..\assets\python-wasm\python314.zip" LogicalName="python314.zip" Link="python314.zip" />
+    <None Include="LICENSE.txt" Pack="true" PackagePath="" Visible="false" />
     <None Include="..\..\assets\python-wasm\PROVENANCE" Pack="true" PackagePath="python-wasm" Visible="false" />
     <None Include="..\..\assets\python-wasm\MANIFEST" Pack="true" PackagePath="python-wasm" Visible="false" />
   </ItemGroup>
