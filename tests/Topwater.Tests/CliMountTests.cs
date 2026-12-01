@@ -337,7 +337,7 @@ public sealed class CliMountTests : IAsyncLifetime
             await stream.WriteAsync("HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nhello\n"u8.ToArray());
         });
         var (code, stdout, stderr) = await CliAsync("mount", "--url", $"http://127.0.0.1:{port}/files/notes.txt", "/home/agent/");
-        await serving;
+        await serving.WaitAsync(TimeSpan.FromSeconds(30));   // fail, don't hang, if the download never connected
         listener.Stop();
         Assert.True(code == 0, stderr);
         Assert.Equal("downloaded 6 bytes to /home/agent/notes.txt\n", stdout);
@@ -492,7 +492,7 @@ public sealed class CliMountTests : IAsyncLifetime
             await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes($"HTTP/1.1 302 Found\r\nLocation: http://localhost:{port}/meta\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"));
         });
         (code, _, stderr) = await CliAsync("mount", "--url", $"http://127.0.0.1:{port}/a", "/home/agent/a");
-        await serving;
+        await serving.WaitAsync(TimeSpan.FromSeconds(30));   // fail, don't hang, if the download never connected
         listener.Stop();
         Assert.Equal(1, code);
         Assert.Contains("private or local address is refused", stderr);

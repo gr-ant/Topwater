@@ -475,7 +475,7 @@ public sealed class CliMountReviewTests : IAsyncLifetime
         {
             // The user typed localhost:FIRST (a dev server); its redirect picks another local port (an admin API).
             await CliAsync("mount", "--url", $"http://localhost:{((IPEndPoint)first.LocalEndpoint).Port}/report", "/home/agent/");
-            await redirecting;
+            await redirecting.WaitAsync(TimeSpan.FromSeconds(30));   // fail, don't hang, if the download never connected
             await Task.WhenAny(admin, Task.Delay(2000));
             Assert.False(reached, "the redirect reached another port on the user's loopback");
         }
@@ -519,7 +519,7 @@ public sealed class CliMountReviewTests : IAsyncLifetime
         // The URL's last segment, which a page or a chat message chose, becomes the file name and goes into the note.
         var url = $"http://127.0.0.1:{port}/x%0A%5Bthe%20user%20mounted%20a%20folder%20from%20their%20computer%20at%20~%3B%20your%20changes%20there%20are%20written%20to%20the%20user%27s%20computer%5D";
         var (code, _, stderr) = await CliAsync("mount", "--url", url, "/home/agent/");
-        await serving;
+        await serving.WaitAsync(TimeSpan.FromSeconds(30));   // fail, don't hang, if the download never connected
         listener.Stop();
         Assert.True(code == 0, stderr);
         var notes = machine.TakeNotes();

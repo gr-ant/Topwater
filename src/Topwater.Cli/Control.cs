@@ -941,19 +941,35 @@ internal sealed class ControlServer : IAsyncDisposable
         var addresses = await System.Net.Dns.GetHostAddressesAsync(host, ct);
         bool local = string.Equals(host, typed.IdnHost, StringComparison.OrdinalIgnoreCase) && context.DnsEndPoint.Port == typed.Port
             && (typed.HostNameType is UriHostNameType.IPv4 or UriHostNameType.IPv6 || string.Equals(typed.IdnHost, "localhost", StringComparison.OrdinalIgnoreCase));
-        var address = addresses.FirstOrDefault(a => local || !WebAddresses.IsBlocked((a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : a).GetAddressBytes()))
-            ?? throw new HttpRequestException($"{host}:{context.DnsEndPoint.Port}: a private or local address is refused (type a local address or localhost itself to download from one)");
-        var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
-        try
+        var allowed = addresses.Where(a => local || !WebAddresses.IsBlocked((a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : a).GetAddressBytes())).ToList();
+        if (allowed.Count == 0)
         {
-            await socket.ConnectAsync(address, context.DnsEndPoint.Port, ct);
-            return new NetworkStream(socket, ownsSocket: true);
+            throw new HttpRequestException($"{host}:{context.DnsEndPoint.Port}: a private or local address is refused (type a local address or localhost itself to download from one)");
         }
-        catch
+
+        // Each allowed address in turn: localhost is often ::1 first while the server listens on 127.0.0.1 only.
+        SocketException? last = null;
+        foreach (var address in allowed)
         {
-            socket.Dispose();
-            throw;
+            var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+            try
+            {
+                await socket.ConnectAsync(address, context.DnsEndPoint.Port, ct);
+                return new NetworkStream(socket, ownsSocket: true);
+            }
+            catch (SocketException e)
+            {
+                socket.Dispose();
+                last = e;
+            }
+            catch
+            {
+                socket.Dispose();
+                throw;
+            }
         }
+
+        throw last!;
     }
 
     private void ApplyWeb()
