@@ -284,40 +284,8 @@ public class BudgetInvariantTests(ITestOutputHelper output)
     /// </summary>
     internal static readonly Dictionary<string, string> Holes = new(StringComparer.Ordinal)
     {
-        // A script file or stdin is read and parsed whole, past the string limit: 250-310 MB of heap for a 10 MB script.
-        ["./2"] = "script parsed whole, uncharged",
-        ["./file"] = "script parsed whole, uncharged",
-        ["source/2"] = "script parsed whole, uncharged",
-        ["source/file"] = "script parsed whole, uncharged",
-        ["bash/2"] = "script parsed whole, uncharged",
-        ["bash/file"] = "script parsed whole, uncharged",
-        ["bash/stdin"] = "script parsed whole, uncharged",
-        ["sh/file"] = "script parsed whole, uncharged",
-        ["sh/stdin"] = "script parsed whole, uncharged",
-        ["pwsh/file"] = "script parsed whole, uncharged (and 8 s against a 3 s limit)",
-        ["pwsh/stdin"] = "script parsed whole, uncharged",
-        // Many file arguments: what was read from the earlier files is held (or not charged) while the later ones are read.
-        ["base64/files"] = "OutOfMemoryException under the heap cap",
-        ["bc/files"] = "OutOfMemoryException under the heap cap",
-        ["column/files"] = "OutOfMemoryException under the heap cap, 13 s",
-        ["head/files"] = "the process dies: Out of memory",
-        ["hexdump/files"] = "OutOfMemoryException under the heap cap",
-        ["od/files"] = "OutOfMemoryException under the heap cap",
-        ["paste/files"] = "the process dies: Out of memory (or OutOfMemoryException after 13 s)",
-        ["sort/files"] = "OutOfMemoryException under the heap cap",
-        ["tail/files"] = "the process dies: unhandled AggregateException (OutOfMemoryException)",
-        ["wc/files"] = "OutOfMemoryException under the heap cap, or 15 s against a 0.5 s limit",
-        ["file/files"] = "6-21 s against a 0.5 s call limit: no deadline check between files",
-        // A width or range is allocated before anything is charged.
-        ["awk/2"] = "printf \"%*d\", 1e9: OutOfMemoryException",
-        ["awk/3"] = "sprintf(\"%1000000000d\"): OutOfMemoryException",
-        ["cut/1"] = "cut -c 1-999999999: OutOfMemoryException",
-        // A streaming pipeline holds what the faster stage wrote: 106-191 MB in half a second, sometimes OutOfMemoryException.
-        ["yes/1"] = "yes | head -c 100000000 | wc -c holds up to 191 MB; OutOfMemoryException once on net8.0",
-        // No deadline check.
-        ["bc/4"] = "scale=99999; sqrt(2) runs past the call limit (stopped at 31 s)",
-        // No depth bound: 5,000 nested timeouts.
-        ["timeout/3"] = "stack overflow (process crash) or OutOfMemoryException after 17 s",
+        // None left: the 28 the harness found first (scripts parsed whole, files held by many-file commands, widths and
+        // ranges allocated before counting, head -c holding a pipe, bc's sqrt and output, nested timeouts) are closed.
     };
 
     private static readonly string[] s_optIn = ["python3", "sqlite3", "pwsh"];

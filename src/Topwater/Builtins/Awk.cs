@@ -74,10 +74,10 @@ internal static class AwkFormat
     /// Formats a number for output. As in gawk, an integral value prints as an integer however large it is; any other value
     /// uses the given %g-style format.
     /// </summary>
-    public static string Number(double v, string? fmt = null) =>
+    public static string Number(double v, string? fmt = null, long max = long.MaxValue) =>
         double.IsFinite(v) && v == Math.Floor(v)
             ? (Math.Abs(v) < 9e18 ? ((long)v).ToString(CultureInfo.InvariantCulture) : new System.Numerics.BigInteger(v).ToString(CultureInfo.InvariantCulture))
-            : fmt == null ? G(v, 6, false) : Sprintf(fmt, [AV.Num(v)]);
+            : fmt == null ? G(v, 6, false) : Sprintf(fmt, [AV.Num(v)], max);
 
     public static string E(double v, int prec, bool upper)
     {
@@ -132,10 +132,25 @@ internal static class AwkFormat
 
     private static readonly Regex s_spec = new(@"%([-+ #0]*)(\*|\d+)?(?:\.(\*|\d*))?([diouxXeEfFgGcs%])");
 
-    public static string Sprintf(string fmt, IReadOnlyList<AV> args)
+    /// <summary>
+    /// Formats <paramref name="args"/> as awk's printf does; a width or precision past <paramref name="max"/> (the string
+    /// limit) is refused before anything that size is made.
+    /// </summary>
+    public static string Sprintf(string fmt, IReadOnlyList<AV> args, long max = long.MaxValue)
     {
         int next = 0;
         AV Next() => next < args.Count ? args[next++] : AV.Uninit;
+        int Size(string digits, Func<double> star)
+        {
+            double n = digits == "*" ? star() : digits.Length > 0 ? double.Parse(digits, CultureInfo.InvariantCulture) : 0;
+            if (Math.Abs(n) > max)
+            {
+                throw Shell.TooLarge("awk: string", max, "build smaller strings or print as you go");
+            }
+
+            return double.IsNaN(n) ? 0 : (int)n;
+        }
+
         return s_spec.Replace(fmt, m =>
         {
             char conv = m.Groups[4].Value[0];
@@ -145,8 +160,8 @@ internal static class AwkFormat
             }
 
             var flags = m.Groups[1].Value;
-            int width = m.Groups[2].Value == "*" ? (int)Next().ToNum() : m.Groups[2].Value.Length > 0 ? int.Parse(m.Groups[2].Value) : 0;
-            int? prec = m.Groups[3].Success ? m.Groups[3].Value == "*" ? (int)Next().ToNum() : m.Groups[3].Value.Length > 0 ? int.Parse(m.Groups[3].Value) : 0 : null;
+            int width = Size(m.Groups[2].Value, () => Next().ToNum());
+            int? prec = m.Groups[3].Success ? Size(m.Groups[3].Value, () => Next().ToNum()) : null;
             if (width < 0) { flags += "-"; width = -width; }
             var arg = Next();
             string body;
@@ -678,7 +693,7 @@ internal sealed class AwkRunner
     /// <summary>
     /// Converts a value to a string, formatting a number with <c>CONVFMT</c>. Integers stay integers.
     /// </summary>
-    private string Str(AV v) => v.K == 0 ? AwkFormat.Number(v.N, this._vars["CONVFMT"].ToStr() is { Length: > 0 } f ? f : null) : v.ToStr();
+    private string Str(AV v) => v.K == 0 ? AwkFormat.Number(v.N, this._vars["CONVFMT"].ToStr() is { Length: > 0 } f ? f : null, this._ctx.Budget.MaxBytes) : v.ToStr();
 
     private List<string> SplitFields(string s, string fs)
     {
@@ -921,7 +936,7 @@ internal sealed class AwkRunner
         catch (ContinueEx) { return true; }
     }
 
-    private string OutputString(AV v) => v.K == 0 ? AwkFormat.Number(v.N, this.GetVar("OFMT").ToStr()) : v.ToStr();
+    private string OutputString(AV v) => v.K == 0 ? AwkFormat.Number(v.N, this.GetVar("OFMT").ToStr(), this._ctx.Budget.MaxBytes) : v.ToStr();
 
     private void Print(PrintS p)
     {
@@ -933,7 +948,7 @@ internal sealed class AwkRunner
                 throw this.Err("printf: no format");
             }
 
-            text = AwkFormat.Sprintf(this.Eval(p.Args[0]).ToStr(), p.Args.Skip(1).Select(this.Eval).ToList());
+            text = AwkFormat.Sprintf(this.Eval(p.Args[0]).ToStr(), p.Args.Skip(1).Select(this.Eval).ToList(), this._ctx.Budget.MaxBytes);
         }
         else
         {
@@ -1142,7 +1157,7 @@ internal sealed class AwkRunner
                 this.SetVar("RLENGTH", AV.Num(m.Success ? m.Length : -1));
                 return AV.Num(m.Success ? m.Index + 1 : 0);
             }
-            case "sprintf": return AV.Str(AwkFormat.Sprintf(S(0), a.Skip(1).Select(this.Eval).ToList()));
+            case "sprintf": return AV.Str(AwkFormat.Sprintf(S(0), a.Skip(1).Select(this.Eval).ToList(), this._ctx.Budget.MaxBytes));
             case "tolower": return AV.Str(S(0).ToLowerInvariant());
             case "toupper": return AV.Str(S(0).ToUpperInvariant());
             case "int": return AV.Num(Math.Truncate(N(0)));

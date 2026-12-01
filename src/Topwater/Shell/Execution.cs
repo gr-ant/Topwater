@@ -24,6 +24,15 @@ public sealed partial class Shell
     internal async Task<int> RunScriptTextAsync(string text, Io io, bool subshell, CancellationToken ct, List<string>? positional = null,
         NewProcess? process = null, string? sourced = null, bool eval = false, bool substitution = false)
     {
+        // The text and its syntax tree are held while the script runs: a 10 MB script took 300 MB to parse and run.
+        this.Budget.Retain(text.Length, "script", "split it into smaller scripts, and keep data in files the script reads");
+        try { return await this.RunScriptCoreAsync(text, io, subshell, ct, positional, process, sourced, eval, substitution).ConfigureAwait(false); }
+        finally { this.Budget.Release(text.Length); }
+    }
+
+    private async Task<int> RunScriptCoreAsync(string text, Io io, bool subshell, CancellationToken ct, List<string>? positional,
+        NewProcess? process, string? sourced, bool eval, bool substitution)
+    {
         Script script;
         try { script = Parser.Parse(text, eval || substitution ? Math.Max(this._lineno, 1) : 1); }
         catch (ParseException e) when (eval)

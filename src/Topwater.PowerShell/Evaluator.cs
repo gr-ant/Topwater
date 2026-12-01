@@ -34,7 +34,7 @@ internal sealed partial class Evaluator
     private readonly Scope _global = new(null);
     private Scope _scope;
     private readonly CallBudget _call;
-    private readonly long _stepsStart; // The call's steps when the outermost pwsh began, which its loop limit counts from.
+    private readonly StrongBox<long> _steps; // The loop steps of the outermost pwsh and the pwsh runs inside it.
 
     // What Retain has charged, by identity, so a shared string or array is charged once; weak, so it keeps nothing alive.
     private readonly ConditionalWeakTable<object, object> _retained = new();
@@ -45,10 +45,10 @@ internal sealed partial class Evaluator
     private TextWriter _err;
     private List<object?>? _errorsToOutput;
 
-    internal Evaluator(CommandContext ctx, long stepsStart)
+    internal Evaluator(CommandContext ctx, StrongBox<long> steps)
     {
         this._call = ctx.Budget;
-        this._stepsStart = stepsStart;
+        this._steps = steps;
         this._ctx = ctx;
         this._shell = ctx.Shell;
         this._ct = ctx.CancellationToken;
@@ -1080,7 +1080,7 @@ internal sealed partial class Evaluator
     internal void CountStep()
     {
         this._call.Step(this._ct);
-        if (this._call.Steps - this._stepsStart > this._shell.Options.MaxLoopIterations * 10L)
+        if (++this._steps.Value > this._shell.Options.MaxLoopIterations * 10L)
         {
             throw new LimitExceeded($"pwsh: loop aborted after {this._shell.Options.MaxLoopIterations * 10L} iterations in this call (the limit for all loops in one call)", "loop_iterations");
         }

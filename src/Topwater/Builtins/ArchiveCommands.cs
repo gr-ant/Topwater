@@ -548,7 +548,9 @@ internal static partial class Builtins
                         var children = st.IsDirectory ? fs.List(path) : [];
                         if (type == TarEntryType.RegularFile)
                         {
-                            entry.DataStream = new MemoryStream(fs.ReadAllBytes(path));
+                            var data = fs.ReadAllBytes(path);
+                            ctx.TakeInput(data.Length, streams: false); // The archive is built in memory, so it keeps every file.
+                            entry.DataStream = new MemoryStream(data);
                         }
 
                         if (st.Links > 1 && first == null && !st.IsDirectory)
@@ -1000,6 +1002,7 @@ internal static partial class Builtins
                 if (entryName != "/")
                 {
                     var data = st.IsDirectory ? [] : fs.ReadAllBytes(path);
+                    ctx.TakeInput(data.Length, streams: false); // The archive is built in memory, so it keeps every file.
                     var deflated = data.Length == 0 ? 0 : DeflatedLength(data);
                     bool stored = deflated == 0 || deflated >= data.Length;
                     var old = zip.GetEntry(entryName);

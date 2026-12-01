@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -55,8 +56,8 @@ public static class PowerShellExtensions
 
     private static readonly AsyncLocal<int> s_nesting = new();
 
-    // Nested pwsh calls in one tool call share the outer one's memory budget and loop steps: the call's steps when it began.
-    private static readonly AsyncLocal<long?> s_stepsStart = new();
+    // Nested pwsh calls in one tool call share the outer one's loop steps (its memory is the call budget's Made).
+    private static readonly AsyncLocal<StrongBox<long>?> s_steps = new();
 
     /// <summary>
     /// Gives the shell a <c>pwsh</c> program that runs PowerShell scripts inside the machine.
@@ -112,15 +113,15 @@ public static class PowerShellExtensions
             throw new LimitExceeded($"pwsh: maximum nesting of pwsh calls exceeded ({MaxNesting})", "nesting");
         }
 
-        var start = s_stepsStart.Value;
-        bool outermost = start == null;
-        if (start == null)
+        var steps = s_steps.Value;
+        bool outermost = steps == null;
+        if (steps == null)
         {
             ctx.Budget.Made = 0; // What an earlier pwsh of the call made is gone with it.
-            start = ctx.Budget.Steps;
+            steps = new StrongBox<long>();
         }
 
-        var evaluator = new Evaluator(ctx, start.Value);
+        var evaluator = new Evaluator(ctx, steps);
         string? path = null;
         if (file == "-")
         {
@@ -141,24 +142,34 @@ public static class PowerShellExtensions
         }
 
         script ??= ctx.StdinText;
-        if (evaluator.Parse(script, path) is not { } ast)
-        {
-            return 1;
-        }
 
-        s_nesting.Value++;
-        s_stepsStart.Value = start;
+        // The text and its syntax tree are held while the script runs, so the text counts against the call's limit.
+        ctx.Budget.Retain(script.Length, "pwsh: script", "split it into smaller scripts, and keep data in files the script reads");
         try
         {
-            return await evaluator.RunAsync(ast, args, path).ConfigureAwait(false);
+            if (evaluator.Parse(script, path) is not { } ast)
+            {
+                return 1;
+            }
+
+            s_nesting.Value++;
+            s_steps.Value = steps;
+            try
+            {
+                return await evaluator.RunAsync(ast, args, path).ConfigureAwait(false);
+            }
+            finally
+            {
+                s_nesting.Value--;
+                if (outermost)
+                {
+                    s_steps.Value = null;
+                }
+            }
         }
         finally
         {
-            s_nesting.Value--;
-            if (outermost)
-            {
-                s_stepsStart.Value = null;
-            }
+            ctx.Budget.Release(script.Length);
         }
     }
 }

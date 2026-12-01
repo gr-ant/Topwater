@@ -846,9 +846,13 @@ internal static class Jq
             return this.Postfix();
         }
 
+        // Every nested term passes here. A fixed cap, as for parsed input, so a program nested 50,000 deep fails as it is
+        // parsed whatever stack the host gives the call, not later and differently while it runs.
+        private readonly CallBudget.Nesting _depth = CallBudget.Depth(MaxDepth, () => new LimitExceeded("maximum nesting level exceeded", "nesting"));
+
         private Node Postfix()
         {
-            Shell.CheckStack();
+            using var level = this._depth.Enter();
             var node = this.Primary();
             while (true)
             {
@@ -1225,7 +1229,7 @@ internal static class Jq
 
     // jq runs synchronously on one thread, so the call's budget can ride along with it instead of passing through every call.
     [ThreadStatic] private static CallBudget? s_budget;
-    [ThreadStatic] private static long s_start; // The call's steps when this run began: each run may take MaxSteps of its own.
+    [ThreadStatic] private static long s_work; // The helpers' steps in this run; other commands' don't count against it.
     [ThreadStatic] private static DateTime s_now;
     [ThreadStatic] private static CancellationToken s_ct;
 
@@ -1244,7 +1248,7 @@ internal static class Jq
         }
 
         budget.Step(s_ct, n);
-        if (budget.Steps - s_start > MaxSteps)
+        if ((s_work += n) > MaxSteps)
         {
             throw new JqError("too many steps (possible infinite loop)");
         }
@@ -2006,7 +2010,7 @@ internal static class Jq
 
         private Dictionary<string, object?> EnvObject() => env.ToDictionary(p => p.Key, p => (object?)p.Value);
 
-        private readonly long _start = budget.Steps; // Each run may take MaxSteps of its own.
+        private long _steps; // This run's own steps: other commands' don't count against its limit.
 
         /// <summary>
         /// Stops endless generators (<c>range(1e10)</c>, <c>recurse</c> without a base case) and runaway nesting.
@@ -2014,7 +2018,7 @@ internal static class Jq
         private void Step()
         {
             budget.Step(ct); // The call's time limit, or `timeout`.
-            if (budget.Steps - this._start > MaxSteps)
+            if (++this._steps > MaxSteps)
             {
                 throw new JqError("too many steps (possible infinite loop)");
             }
@@ -3231,6 +3235,14 @@ internal static class Jq
 
     private static Task<int> Run(CommandContext ctx)
     {
+        // Set for the run and cleared after it, so a pool thread doesn't keep a finished shell (and its files) alive.
+        (s_budget, s_ct, s_now, s_work) = (ctx.Budget, ctx.CancellationToken, ctx.Shell.Now, 0);
+        try { return RunCore(ctx); }
+        finally { (s_budget, s_ct) = (null, default); }
+    }
+
+    private static Task<int> RunCore(CommandContext ctx)
+    {
         var args = ctx.Args;
         var flags = new HashSet<char>();
         var named = new Dictionary<string, object?>();
@@ -3379,11 +3391,7 @@ internal static class Jq
             ["__loc__"] = new Dictionary<string, object?> { ["file"] = "<stdin>", ["line"] = 1.0 },
         };
         var unit = flags.Contains('c') ? "" : flags.Contains('t') ? "\t" : indent;
-        s_budget = ctx.Budget;
-        s_start = s_budget.Steps;
-        var interp = new Interpreter(ctx.Shell.Environment, s_budget, ctx.CancellationToken);
-        s_ct = ctx.CancellationToken;
-        s_now = ctx.Shell.Now;
+        var interp = new Interpreter(ctx.Shell.Environment, ctx.Budget, ctx.CancellationToken);
         object? last = null;
         bool any = false;
         var output = new List<(bool Err, string Text)>();

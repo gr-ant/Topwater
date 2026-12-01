@@ -169,6 +169,24 @@ public sealed partial class Shell
     /// </param>
     internal async Task<int> InvokeAsync(IReadOnlyList<string> argv, Io io, CancellationToken ct, bool skipFunctions = false, bool typed = false)
     {
+        // Commands that run commands (timeout, xargs, env, command, time, sudo, exec) nest without a script or function
+        // between them: 5,000 nested timeouts overflowed the stack. Async-local, so each pipeline stage counts its own.
+        if (s_invokeDepth.Value >= MaxInvokeDepth)
+        {
+            throw new LimitExceeded("maximum nesting level exceeded", "nesting");
+        }
+
+        CheckStack();
+        s_invokeDepth.Value++;
+        try { return await this.InvokeCoreAsync(argv, io, ct, skipFunctions, typed).ConfigureAwait(false); }
+        finally { s_invokeDepth.Value--; }
+    }
+
+    private static readonly AsyncLocal<int> s_invokeDepth = new();
+    private const int MaxInvokeDepth = 256;
+
+    private async Task<int> InvokeCoreAsync(IReadOnlyList<string> argv, Io io, CancellationToken ct, bool skipFunctions, bool typed)
+    {
         var name = argv[0];
         if (!skipFunctions && this.Functions.TryGetValue(name, out var fn))
         {

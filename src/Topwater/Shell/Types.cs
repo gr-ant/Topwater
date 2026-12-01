@@ -329,7 +329,8 @@ internal sealed class CallBudget(Shell shell)
     public long Parked;
 
     /// <summary>
-    /// Gets the steps the call's engines have taken (<see cref="Step"/>).
+    /// Gets the steps the call's engines have taken (<see cref="Step"/>), which pace the looks at the clock. Each engine
+    /// counts its own steps for its own limit, so one stage's work never uses up another's.
     /// </summary>
     public long Steps { get; private set; }
 

@@ -296,12 +296,19 @@ internal static partial class Builtins
             }
             var enc = Convert.ToBase64String(data);
             int wrap = int.Parse(a.Value('w') ?? "76");
-            if (wrap > 0)
+            if (wrap <= 0 || enc.Length <= wrap)
             {
-                enc = string.Join('\n', enc.Chunk(wrap).Select(c => new string(c)));
+                ctx.Stdout.WriteLine(enc);
+                return code;
             }
 
-            ctx.Stdout.WriteLine(enc);
+            for (int at = 0; at < enc.Length; at += wrap) // A line at a time: joining them copied the output twice more.
+            {
+                ctx.Step();
+                ctx.Stdout.Write(enc.AsSpan(at, Math.Min(wrap, enc.Length - at)));
+                ctx.Stdout.Write('\n');
+            }
+
             return code;
         });
 

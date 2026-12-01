@@ -98,10 +98,12 @@ arguments to `Shell(...)` in snake_case; TypeScript: the `Shell` constructor's o
   large write by a command that can't wait in the middle), count together, across all stages, against the
   32 MB: past it the call fails with `output too large` even though the data would fit on the disk; filter earlier
   or raise the option. Files count the same way: one input file of any size can be read, but a command that keeps the
-  files it read while it reads the next (`sort`, `paste`, `column`, `comm`, `join`, `sed`, `jq`, `base64`, `od`, `cmp`, `head` and
-  `tail` of several files) counts all but the one it is working on, and fails with `sort: input too large`. Commands
-  done with each file before the next (`cat`, `grep`, `wc`, `cut`, `nl`, `rev`, `tac`, `strings`, the checksums) read
-  any number. A pipeline stage that waits on its pipe also holds the variables it set, the parameters of the
+  files it read while it reads the next (`sort`, `paste`, `column`, `comm`, `join`, `jq`, `base64`, `od`, `cmp`, `bc`,
+  and `tar c` and `zip`, which build the archive in memory) counts all but the one it is working on, and fails with
+  `sort: input too large`. Commands done with each file before the next (`cat`, `grep`, `wc`, `cut`, `head`, `tail`,
+  `sed`, `nl`, `rev`, `tac`, `strings`, the checksums) read any number. A script (`bash file`, `source`, `.`, a script
+  on standard input, `pwsh -File`) counts its text while it runs, as it is parsed whole: past the limit,
+  `script too large`. A pipeline stage that waits on its pipe also holds the variables it set, the parameters of the
   function it is in and the arguments of the program it runs; that counts, across all waiting stages, with the
   variables of the shell itself (`variables in total too large`). Stages take turns rather than run at once, so
   `sleep 1 | sleep 1` takes two seconds, not one, and the call's time limit counts both. The history keeps the
@@ -142,10 +144,10 @@ Each limit has one owner, so a new command or engine uses it rather than keeping
   - `Retain(chars, what, instead)` / `Release(chars)` count what the call holds at once against `MaxStringBytes`:
     pipes past their 64 KiB, what a command gathered from one, and the input files a command keeps. `Parked` is what
     waiting pipeline stages hold, which shares the limit with variables.
-  - `Step(token)` (`ctx.Step()`) counts a step of an engine's loop, checks the token and, every 1,024 steps, the
-    deadline. jq, sed, awk, pwsh, git's walks and loops, and `od`/`xxd`/`cmp`/`strings` step through it. Each engine
-    keeps its own limit and message, counted from when it started (jq 20M, sed 10M, pwsh 10 × `MaxLoopIterations`
-    for its outermost run with the programs it runs).
+  - `Step(token)` (`ctx.Step()`) marks a step of an engine's loop: it checks the token and, every 1,024 steps, the
+    deadline. jq, sed, awk, pwsh, git's walks and loops, `head`, `base64`, `rmdir -p` and `od`/`xxd`/`cmp`/`strings`
+    step through it. Each engine counts its own steps for its own limit and message (jq 20M, sed 10M, pwsh
+    10 × `MaxLoopIterations` for a pwsh run with the pwsh runs inside it), so another stage's steps never use them up.
   - `CallBudget.Depth(max, tooDeep)` makes a nesting counter whose `using var level = depth.Enter();` checks the
     level and the .NET stack; `CallBudget.CheckStack(tooDeep)` checks the stack alone.
 - **What stays apart, and why.** Variables, aliases, traps and the history live as long as the session, not a call,
@@ -167,7 +169,8 @@ differences:
   [python/README.md](../python/README.md#where-python-differs) and
   [typescript/README.md](../typescript/README.md#differences-from-the-c-version).
 - **Nesting** is bounded by Python's recursion limit, or the JavaScript stack, instead of the .NET stack.
-- **Memory** has been measured in .NET only.
+- **Memory** has been measured in .NET only. Input files a command keeps, and script text, count against the string
+  limit in .NET only.
 - **`bc`** is .NET only, so its limits are too.
 - **Pipelines** stream in .NET only. In Python and TypeScript each stage still runs to the end before the next one
   starts, so a stage's whole output is held (up to `max_string_bytes` / `maxStringBytes`), an endless writer such as
