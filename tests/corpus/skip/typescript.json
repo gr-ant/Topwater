@@ -13,7 +13,5 @@
   "idioms-054": "yes is C# only (new commands go into C#)",
   "idioms-055": "pipelines stream in C# only; this port runs the stages one after another",
   "python": "python3 is C# only (Topwater.Python)",
-  "sqlite3": "sqlite3 is C# only (the Topwater.Sqlite package)",
-  "scripts-053": "declare -g under a same-named local writes the local here; fixed in C# only so far",
-  "scripts-054": "declare -g under a same-named local writes the local here; fixed in C# only so far"
+  "sqlite3": "sqlite3 is C# only (the Topwater.Sqlite package)"
 }
