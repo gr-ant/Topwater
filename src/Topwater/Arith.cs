@@ -300,10 +300,7 @@ internal sealed class Arith
     private long Unary(bool ev)
     {
         // Every nesting level passes through here, and a stack overflow would kill the host process.
-        if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
-        {
-            throw new ShellException(CommandSpec.Diagnostics.ExpressionNested);
-        }
+        CallBudget.CheckStack(static () => new ShellException(CommandSpec.Diagnostics.ExpressionNested));
 
         if (this.Accept("+"))
         {

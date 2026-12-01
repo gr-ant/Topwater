@@ -98,7 +98,7 @@ arguments to `Shell(...)` in snake_case; TypeScript: the `Shell` constructor's o
   large write by a command that can't wait in the middle), count together, across all stages, against the
   32 MB: past it the call fails with `output too large` even though the data would fit on the disk; filter earlier
   or raise the option. Files count the same way: one input file of any size can be read, but a command that keeps the
-  files it read while it reads the next (`sort`, `paste`, `column`, `sed`, `jq`, `base64`, `od`, `cmp`, `head` and
+  files it read while it reads the next (`sort`, `paste`, `column`, `comm`, `join`, `sed`, `jq`, `base64`, `od`, `cmp`, `head` and
   `tail` of several files) counts all but the one it is working on, and fails with `sort: input too large`. Commands
   done with each file before the next (`cat`, `grep`, `wc`, `cut`, `nl`, `rev`, `tac`, `strings`, the checksums) read
   any number. A pipeline stage that waits on its pipe also holds the variables it set, the parameters of the
@@ -130,6 +130,29 @@ arguments to `Shell(...)` in snake_case; TypeScript: the `Shell` constructor's o
 - **Errors.** A command that throws becomes an error message and exit code, not a crash.
 - **Sessions.** One shell is one session. Use a separate `Shell` per conversation; a shell is not safe to share between
   threads.
+
+## How .NET enforces them
+
+Each limit has one owner, so a new command or engine uses it rather than keeping a count of its own:
+
+- **Time** is the call's token (`MaxCallDuration`, linked to the caller's) and its deadline; `timeout` gives a command
+  a shorter token. **Output** is the call's writers, and **regular expressions** take the call's time left.
+- **Memory, steps and nesting** are the call's `CallBudget` (`Shell.Budget`, `CommandContext.Budget`; a call inside
+  a call shares its caller's):
+  - `Retain(chars, what, instead)` / `Release(chars)` count what the call holds at once against `MaxStringBytes`:
+    pipes past their 64 KiB, what a command gathered from one, and the input files a command keeps. `Parked` is what
+    waiting pipeline stages hold, which shares the limit with variables.
+  - `Step(token)` (`ctx.Step()`) counts a step of an engine's loop, checks the token and, every 1,024 steps, the
+    deadline. jq, sed, awk, pwsh, git's walks and loops, and `od`/`xxd`/`cmp`/`strings` step through it. Each engine
+    keeps its own limit and message, counted from when it started (jq 20M, sed 10M, pwsh 10 × `MaxLoopIterations`
+    for its outermost run with the programs it runs).
+  - `CallBudget.Depth(max, tooDeep)` makes a nesting counter whose `using var level = depth.Enter();` checks the
+    level and the .NET stack; `CallBudget.CheckStack(tooDeep)` checks the stack alone.
+- **What stays apart, and why.** Variables, aliases, traps and the history live as long as the session, not a call,
+  so their counts stay on the shell (`ChargeVariable`). What a pipeline stage holds of its own (its arguments, its
+  parameter expansions, its depths) belongs to that stage's flow and moves with it. SQLite measures its native memory
+  (256 MB per call, and a process backstop), and the Python guest has its own wasm memory, fuel and epoch, which a
+  count of characters can't express; both still take the call's token and deadline.
 
 ## Differences in Python and TypeScript
 

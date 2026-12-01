@@ -38,6 +38,32 @@ public class LimitTests
     }
 
     [Fact]
+    public void CallBudgetCountsHeldCharsStepsAndLevels()
+    {
+        var budget = new Shell(new ShellOptions { MaxStringBytes = 100 }).Budget;
+        budget.Retain(60, "output", "filter");
+        var full = Assert.Throws<LimitExceeded>(() => budget.Retain(41, "sort: input", "use fewer files"));
+        Assert.Contains("sort: input too large (limit 100 bytes); use fewer files", full.Message);
+        Assert.Equal(60, budget.Held); // A refused amount is not counted.
+        budget.Release(60);
+        budget.Retain(100, "output", "filter");
+
+        budget.Step(CancellationToken.None, 5);
+        Assert.Equal(5, budget.Steps);
+        Assert.Throws<OperationCanceledException>(() => budget.Step(new CancellationToken(true)));
+
+        var depth = CallBudget.Depth(2, () => new LimitExceeded("too deep", "nesting"));
+        using (depth.Enter())
+        {
+            using var second = depth.Enter();
+            Assert.Throws<LimitExceeded>(() => depth.Enter());
+            Assert.Equal(2, depth.Level);
+        }
+
+        Assert.Equal(0, depth.Level);
+    }
+
+    [Fact]
     public async Task ConfiguredDurationIsPrintedAsync() => await HitsTimeLimitAsync(Quick(1.5), "sleep 60", 1.5);
 
     [Fact]

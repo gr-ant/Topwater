@@ -101,7 +101,7 @@ public static class ApiCommandExtensions
 {
     // Headers that cannot carry a credential, change the destination or smuggle in a second request.
     private static readonly string[] s_allowedHeaders = ["Accept", "Accept-Language", "Content-Type", "If-Match", "If-None-Match"];
-    private const int MaxRequestBytes = 1_000_000; // shortcut: The upload cap is fixed; make it an ApiEndpoint option when a host needs bigger uploads.
+    private const int MaxRequestBytes = WebSession.MaxRequestBytes; // shortcut: The upload cap is fixed; make it an ApiEndpoint option when a host needs bigger uploads.
 
     private static readonly HttpClient s_defaultClient = new(new SocketsHttpHandler
     {

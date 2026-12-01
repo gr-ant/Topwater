@@ -8,7 +8,6 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
-using System.Threading;
 using System.Threading.Tasks;
 
 namespace Topwater;
@@ -171,7 +170,7 @@ internal static class Sed
                 catch (ShellException) when (ctx.Fs.IsDirectory(path)) { ctx.Stderr.WriteLine("sed: " + CommandSpec.Message("sed", "notRegularFile", ("file", f))); code = 4; continue; }
                 catch (ShellException e) { ctx.Stderr.WriteLine("sed: " + CommandSpec.Message("sed", "openFailed", ("file", f), ("errno", e.Message[(e.Message.LastIndexOf(':') + 2)..]))); code = 2; continue; }
                 var output = new StringWriter();
-                var quitCode = await ExecuteAsync(cmds, new Input(original), output, quiet, ctx.CancellationToken, ctx.Shell.Options.MaxStringBytes, ReadFile).ConfigureAwait(false);
+                var quitCode = await ExecuteAsync(cmds, new Input(original), output, quiet, ctx, ReadFile).ConfigureAwait(false);
                 if (suffix.Length > 0)
                 {
                     ctx.Fs.WriteAllText(ctx.ResolvePath(suffix.Contains('*') ? suffix.Replace("*", f[(f.LastIndexOf('/') + 1)..]) : f + suffix), original);
@@ -195,7 +194,7 @@ internal static class Sed
         if (files is [] or ["-"])
         {
             // Standard input alone is read a line at a time as it arrives, so `q` ends a pipeline's writer as in bash.
-            return await ExecuteAsync(cmds, new Input(ctx.StdinBuffer), ctx.Stdout, quiet, ctx.CancellationToken, ctx.Shell.Options.MaxStringBytes, ReadFile).ConfigureAwait(false) ?? 0;
+            return await ExecuteAsync(cmds, new Input(ctx.StdinBuffer), ctx.Stdout, quiet, ctx, ReadFile).ConfigureAwait(false) ?? 0;
         }
 
         var texts = Builtins.Inputs(ctx, files, () => error = true).Select(i => i.Text).ToList();
@@ -203,7 +202,7 @@ internal static class Sed
         {
             foreach (var t in texts)
             {
-                if (await ExecuteAsync(cmds, new Input(t), ctx.Stdout, quiet, ctx.CancellationToken, ctx.Shell.Options.MaxStringBytes, ReadFile).ConfigureAwait(false) is { } q)
+                if (await ExecuteAsync(cmds, new Input(t), ctx.Stdout, quiet, ctx, ReadFile).ConfigureAwait(false) is { } q)
                 {
                     return q;
                 }
@@ -212,7 +211,7 @@ internal static class Sed
         else
         {
             var joined = string.Concat(texts.Select((t, k) => t.EndsWith('\n') || k == texts.Count - 1 ? t : t + "\n"));
-            if (await ExecuteAsync(cmds, new Input(joined), ctx.Stdout, quiet, ctx.CancellationToken, ctx.Shell.Options.MaxStringBytes, ReadFile).ConfigureAwait(false) is { } q)
+            if (await ExecuteAsync(cmds, new Input(joined), ctx.Stdout, quiet, ctx, ReadFile).ConfigureAwait(false) is { } q)
             {
                 return q;
             }
@@ -886,8 +885,10 @@ internal static class Sed
     /// Returns a file's text for <c>r</c> and <c>R</c>, or <see langword="null"/> when it can't be read (sed then adds nothing).
     /// </param>
     /// <returns>The <c>q</c> or <c>Q</c> exit code if the script quit; otherwise, <see langword="null"/>.</returns>
-    private static async Task<int?> ExecuteAsync(List<Cmd> cmds, Input input, TextWriter output, bool quiet, CancellationToken ct, long maxString, Func<string, string?> readFile)
+    private static async Task<int?> ExecuteAsync(List<Cmd> cmds, Input input, TextWriter output, bool quiet, CommandContext ctx, Func<string, string?> readFile)
     {
+        var budget = ctx.Budget;
+        long maxString = budget.MaxBytes, start = budget.Steps; // A run may take 10 million steps of its own.
         var rLines = new Dictionary<string, Queue<string>>(); // For R, each file's lines that are not used yet.
         foreach (var c in cmds)
         {
@@ -914,7 +915,6 @@ internal static class Sed
         }
 
         int? exitCode = null;
-        long steps = 0;
         var ps = "";
         bool reread = true;
         while (exitCode == null)
@@ -935,14 +935,10 @@ internal static class Sed
             bool tflag = false, autoprint = !quiet;
             for (int pc = 0; pc < cmds.Count;)
             {
-                if (++steps > 10_000_000)
+                ctx.Step(); // The call's time limit, or `timeout`.
+                if (budget.Steps - start > 10_000_000)
                 {
                     throw new ShellException(CommandSpec.Message("sed", "tooManySteps"));
-                }
-
-                if ((steps & 1023) == 0)
-                {
-                    ct.ThrowIfCancellationRequested(); // The call's time limit, or `timeout`.
                 }
 
                 if (ps.Length > maxString || hold.Length > maxString)

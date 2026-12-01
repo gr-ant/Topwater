@@ -49,7 +49,7 @@ A dash means the port has no such module; §8 records why.
 | Role | C# `src/Topwater/` | Python `python/src/topwater/` | TS `typescript/src/` |
 |---|---|---|---|
 | Shell: state, constructor, machine seeding, clock, registration, `Run`, limits | `Shell/Shell.cs` | `shell/__init__.py` | `shell.ts` |
-| Shell: shared types (options, result, context, arrays, signals, `Io`) | `Shell/Types.cs` | `shell/types.py` | `shell/types.ts` |
+| Shell: shared types (options, result, context, arrays, signals, `Io`, the call's `CallBudget`) | `Shell/Types.cs` | `shell/types.py` | `shell/types.ts` |
 | Shell: scripts, lists, pipelines, compound commands, jobs, traps, `[[ ]]` | `Shell/Execution.cs` | `shell/execution.py` | `shell/execution.ts` |
 | Shell: redirections, fds, output writers | `Shell/Redirection.cs` | `shell/redirection.py` | `shell/redirection.ts` |
 | Shell: simple commands, `Invoke`, PATH and hash lookup, scripts, functions | `Shell/Invocation.cs` | `shell/invocation.py` | `shell/invocation.ts` |
@@ -71,6 +71,10 @@ A dash means the port has no such module; §8 records why.
 | HTTP APIs as one program | `ApiCommand.cs` | `api.py` | `api.ts` |
 | The `bash` tool definition | `BashTool.cs` | `__init__.py` (`TOOL_*`) | `tool.ts` |
 | Office/HTML → Markdown | `MarkdownConverter.cs` | `convert.py` | `convert.ts` (`toMarkdown`, `addDocument`, `converterLimits`; `commands/documents.ts` keeps the `to-markdown` command and re-exports the three) |
+
+C# only: memory, steps and nesting of a call go through one `CallBudget` (`Shell.Budget`, `ctx.Budget`, `ctx.Step()`),
+time through the call's token and deadline, output through its writers; a command or engine uses these rather than a
+count of its own ([limits](limits.md#how-net-enforces-them)).
 
 ### Commands (`Builtins/`, `commands/`, `commands/`)
 

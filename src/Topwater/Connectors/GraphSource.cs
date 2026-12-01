@@ -113,7 +113,7 @@ public sealed partial class GraphSource : IMountSource, ILabeledSource
     internal const long MaxCopyBytes = 250_000_000; // The bytes a move between libraries may copy.
     internal const int MaxCopyEntries = 1000;
     internal const int MaxItemBytes = 1_000_000; // The size of a list item file.
-    internal const int MaxVersion = 1024;
+    internal const int MaxVersion = MountManager.MaxVersion; // A version longer than mounts keep is cut to it.
     private const string Select = "id,name,size,eTag,cTag,lastModifiedDateTime,folder,file";
     internal const int MaxLabelResponse = 64 * 1024; // The bytes of a sensitivity label answer; a few labels take a few hundred.
     internal const int MaxLabelCache = 10_000;

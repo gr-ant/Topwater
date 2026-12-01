@@ -251,7 +251,7 @@ public sealed partial class Shell
         finally
         {
             this._heldArgs -= held;
-            this._pipedChars -= ctx.HeldInput;
+            this.Budget.Release(ctx.HeldInput);
             if (mounts != null && DateTime.UtcNow < this._callDeadline && !ct.IsCancellationRequested)
             {
                 await mounts.AfterAsync(ct).ConfigureAwait(false);
@@ -343,14 +343,11 @@ public sealed partial class Shell
             {
                 // The hand-off can lead back to this script (#!/usr/bin/env self), so it counts as a nesting level. No command
                 // runs between levels, so ExecCommandAsync's stack check would never see this recursion.
-                if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
-                {
-                    throw new LimitExceeded("maximum nesting level exceeded", "nesting");
-                }
+                CheckStack();
 
-                if (++this._scriptDepth > 100)
+                if (++this._scriptDepth > MaxScriptDepth)
                 {
-                    throw new LimitExceeded("maximum script nesting level exceeded (100)", "nesting");
+                    throw new LimitExceeded($"maximum script nesting level exceeded ({MaxScriptDepth})", "nesting");
                 }
 
                 try { return await this.RunInterpreterAsync(name, line, argv, io, ct).ConfigureAwait(false); }

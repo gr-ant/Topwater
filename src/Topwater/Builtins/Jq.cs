@@ -318,22 +318,17 @@ internal static class Jq
             return new ShellException($"error (at <stdin>:{line}): Cannot parse input: {what} at line {line}", 2);
         }
 
-        private int _depth;
-
         // A fixed cap, so deep input fails the same way whatever stack the host gives the call.
+        private readonly CallBudget.Nesting _depth = CallBudget.Depth(MaxDepth, () => new LimitExceeded("maximum nesting level exceeded", "nesting"));
+
         public object? Value()
         {
-            if (++this._depth > 10_000)
-            {
-                throw new LimitExceeded("maximum nesting level exceeded", "nesting");
-            }
-
-            try { return this.ValueAt(); } finally { this._depth--; }
+            using var level = this._depth.Enter();
+            return this.ValueAt();
         }
 
         private object? ValueAt()
         {
-            Shell.CheckStack();
             this.SkipSpace();
             if (this.AtEnd)
             {
@@ -1228,35 +1223,38 @@ internal static class Jq
         _ => throw new JqError($"Cannot iterate over {ErrType(v)}"),
     };
 
-    // jq runs synchronously on one thread, so the string limit can ride along with it instead of passing through every call.
-    [ThreadStatic] private static long s_maxString;
+    // jq runs synchronously on one thread, so the call's budget can ride along with it instead of passing through every call.
+    [ThreadStatic] private static CallBudget? s_budget;
+    [ThreadStatic] private static long s_start; // The call's steps when this run began: each run may take MaxSteps of its own.
     [ThreadStatic] private static DateTime s_now;
     [ThreadStatic] private static CancellationToken s_ct;
-    [ThreadStatic] private static long s_work;
+
+    private const long MaxSteps = 20_000_000;
+    private const int MaxDepth = 10_000; // Levels of a value: parsed input, a path, recurse.
 
     /// <summary>
-    /// Counts <paramref name="n"/> elements of work for the helpers that walk or copy a whole value outside the interpreter's
-    /// steps (paths, <c>..</c>), bounded by the same 20 million steps and the call's time limit.
+    /// Counts <paramref name="n"/> steps of the interpreter, or elements of work for the helpers that walk or copy a whole
+    /// value (paths, <c>..</c>), against the call's budget: at most <see cref="MaxSteps"/> for one run, within the call's time.
     /// </summary>
     private static void Work(long n)
     {
-        long before = s_work;
-        if ((s_work += n) > 20_000_000)
+        if (s_budget is not { } budget)
         {
-            throw new JqError("too many steps (possible infinite loop)");
+            return;
         }
 
-        if ((before ^ s_work) >> 10 != 0)
+        budget.Step(s_ct, n);
+        if (budget.Steps - s_start > MaxSteps)
         {
-            s_ct.ThrowIfCancellationRequested();
+            throw new JqError("too many steps (possible infinite loop)");
         }
     }
 
     private static T Sized<T>(T value, long size)
     {
-        if (s_maxString > 0 && size > s_maxString)
+        if (s_budget is { } budget && size > budget.MaxBytes)
         {
-            throw Shell.TooLarge("jq: value", s_maxString, "produce smaller values or stream them with .[]");
+            throw Shell.TooLarge("jq: value", budget.MaxBytes, "produce smaller values or stream them with .[]");
         }
 
         return value;
@@ -1548,7 +1546,7 @@ internal static class Jq
     private static object? SetPath(object? v, List<object?> p, int at, object? value)
     {
         // A fixed cap, as for parsed input, so a long path fails the same way whatever stack the host gives the call.
-        if (at > 10_000)
+        if (at > MaxDepth)
         {
             throw new LimitExceeded("maximum nesting level exceeded", "nesting");
         }
@@ -1935,7 +1933,7 @@ internal static class Jq
     /// </summary>
     private sealed record Closure(Node Body, Dictionary<string, object?> Scope);
 
-    private sealed class Interpreter(IReadOnlyDictionary<string, string> env, CancellationToken ct)
+    private sealed class Interpreter(IReadOnlyDictionary<string, string> env, CallBudget budget, CancellationToken ct)
     {
         private int _depth; // The def calls in progress.
 
@@ -2008,21 +2006,17 @@ internal static class Jq
 
         private Dictionary<string, object?> EnvObject() => env.ToDictionary(p => p.Key, p => (object?)p.Value);
 
-        private long _steps;
+        private readonly long _start = budget.Steps; // Each run may take MaxSteps of its own.
 
         /// <summary>
         /// Stops endless generators (<c>range(1e10)</c>, <c>recurse</c> without a base case) and runaway nesting.
         /// </summary>
         private void Step()
         {
-            if (++this._steps > 20_000_000)
+            budget.Step(ct); // The call's time limit, or `timeout`.
+            if (budget.Steps - this._start > MaxSteps)
             {
                 throw new JqError("too many steps (possible infinite loop)");
-            }
-
-            if ((this._steps & 1023) == 0)
-            {
-                ct.ThrowIfCancellationRequested(); // The call's time limit, or `timeout`.
             }
 
             System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
@@ -2961,7 +2955,7 @@ internal static class Jq
                     IEnumerable<object?> Walk(object? x, int depth)
                     {
                         Shell.CheckStack();
-                        if (depth > 10_000)
+                        if (depth > MaxDepth)
                         {
                             throw new JqError("recurse: too deep");
                         }
@@ -3385,10 +3379,10 @@ internal static class Jq
             ["__loc__"] = new Dictionary<string, object?> { ["file"] = "<stdin>", ["line"] = 1.0 },
         };
         var unit = flags.Contains('c') ? "" : flags.Contains('t') ? "\t" : indent;
-        var interp = new Interpreter(ctx.Shell.Environment, ctx.CancellationToken);
-        s_maxString = ctx.Shell.Options.MaxStringBytes;
+        s_budget = ctx.Budget;
+        s_start = s_budget.Steps;
+        var interp = new Interpreter(ctx.Shell.Environment, s_budget, ctx.CancellationToken);
         s_ct = ctx.CancellationToken;
-        s_work = 0;
         s_now = ctx.Shell.Now;
         object? last = null;
         bool any = false;

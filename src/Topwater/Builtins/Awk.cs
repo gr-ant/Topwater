@@ -523,7 +523,7 @@ internal sealed class AwkRunner
         while (this._input.MoveNext())
         {
             await Shell.YieldAsync(this._ctx.Stdout).ConfigureAwait(false); // What it printed so far goes to a pipe's reader first.
-            this._ctx.CancellationToken.ThrowIfCancellationRequested(); // Slow patterns over many records stop at the call's time limit.
+            this._ctx.Step(); // Slow patterns over many records stop at the call's time limit.
             this._vars["NR"] = AV.Num(this._vars["NR"].ToNum() + 1);
             this._vars["FNR"] = AV.Num(this._vars["FNR"].ToNum() + 1);
             this.SetRecord(this._input.Current);
@@ -902,7 +902,7 @@ internal sealed class AwkRunner
         }
     }
 
-    private LimitExceeded TooLarge() => Shell.TooLarge("awk: string", this._ctx.Shell.Options.MaxStringBytes, "build smaller strings or print as you go");
+    private LimitExceeded TooLarge() => Shell.TooLarge("awk: string", this._ctx.Budget.MaxBytes, "build smaller strings or print as you go");
 
     /// <summary>
     /// Runs a loop body.
@@ -915,7 +915,7 @@ internal sealed class AwkRunner
             throw this.Err("loop iteration limit exceeded");
         }
 
-        this._ctx.CancellationToken.ThrowIfCancellationRequested();
+        this._ctx.Step();
         try { this.Exec(body); return true; }
         catch (BreakEx) { return false; }
         catch (ContinueEx) { return true; }
@@ -1008,7 +1008,7 @@ internal sealed class AwkRunner
             case ConcatN c:
             {
                 var (l, r) = (this.Str(this.Eval(c.L)), this.Str(this.Eval(c.R)));
-                if (l.Length + (long)r.Length > this._ctx.Shell.Options.MaxStringBytes)
+                if (l.Length + (long)r.Length > this._ctx.Budget.MaxBytes)
                 {
                     throw this.TooLarge();
                 }
@@ -1118,7 +1118,7 @@ internal sealed class AwkRunner
                         }
                     }
                     pos = m.Index + m.Length;
-                    if (sb.Length > this._ctx.Shell.Options.MaxStringBytes)
+                    if (sb.Length > this._ctx.Budget.MaxBytes)
                     {
                         throw this.TooLarge();
                     }

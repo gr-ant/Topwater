@@ -39,8 +39,11 @@ public sealed partial class Shell
     private string _cwd = "/";
     private int _condDepth;
     private Flow? _running; // The flow that holds the baton while a pipeline runs (see Flow).
-    private long _pipedChars; // What pipes and the commands reading them hold in this call (see ChargePipes).
-    private long _parkedChars; // What the waiting stages of this call's pipelines hold (see Suspend).
+    private CallBudget? _budget;
+    /// <summary>
+    /// Gets the budget of the running call, or of the last one: what it holds, its steps (docs/limits.md).
+    /// </summary>
+    internal CallBudget Budget => this._budget ??= new CallBudget(this);
     private long _heldArgs; // The arguments of the programs this flow is running, which a waiting stage holds.
 
     /// <summary>
@@ -393,6 +396,7 @@ public sealed partial class Shell
 
     private long _totalIterations;
     private int _scriptDepth;
+    private const int MaxScriptDepth = 100; // Scripts, sourced files and #! hand-offs, nested.
 
     private DateTime _callDeadline = DateTime.MaxValue;
     private CancellationTokenSource? _callBudget;
@@ -1247,7 +1251,7 @@ public sealed partial class Shell
         this._totalIterations = this._scriptDepth = this._lineno = 0; // Each call is a new bash -c, so its lines count from 1.
         if (!nested)
         {
-            this._pipedChars = this._parkedChars = 0;
+            this._budget = new CallBudget(this);
         }
 
         this.Web?.BeginCall();
@@ -1497,13 +1501,13 @@ public sealed partial class Shell
             this.StageHolds(holder ?? name, adding);
         }
 
-        if ((this._variableChars += adding) + this._parkedChars <= max)
+        if ((this._variableChars += adding) + this.Budget.Parked <= max)
         {
             return;
         }
 
         this._variableChars = this.StoredChars() - replacing + adding;
-        if (this._variableChars + this._parkedChars > max) // Waiting pipeline stages hold variables of their own.
+        if (this._variableChars + this.Budget.Parked > max) // Waiting pipeline stages hold variables of their own.
         {
             throw this.TooLarge("variables in total", "keep big data in files and unset variables you no longer need");
         }
@@ -1657,13 +1661,7 @@ public sealed partial class Shell
     /// Guards recursion over what the agent wrote ([[ ]], test, find, awk, bc). A stack overflow can't be caught in .NET and
     /// would take the host process down, so this ends the call first.
     /// </summary>
-    internal static void CheckStack()
-    {
-        if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
-        {
-            throw new LimitExceeded("maximum nesting level exceeded", "nesting");
-        }
-    }
+    internal static void CheckStack() => CallBudget.CheckStack(static () => new LimitExceeded("maximum nesting level exceeded", "nesting"));
 
     /// <summary>
     /// Stops the call's time limit while host code waits (an approver), and returns what starts it again with the time that

@@ -114,6 +114,11 @@ internal static partial class Builtins
             bool differ = false;
             for (long i = 0; i < end; i++)
             {
+                if ((i & 0xFFFF) == 0)
+                {
+                    ctx.Step();
+                }
+
                 if (x[i] == y[i]) { if (x[i] == '\n') { line++; } continue; }
                 differ = true;
                 if (silent)
@@ -164,6 +169,7 @@ internal static partial class Builtins
 
             for (int i = 0; i < data.Length; i += cols)
             {
+                ctx.Step();
                 var chunk = data[i..Math.Min(i + cols, data.Length)];
                 if (a.Has('p')) { ctx.Stdout.WriteLine(Convert.ToHexString(chunk).ToLowerInvariant()); continue; }
                 var hex = string.Concat(chunk.Select((b, k) => b.ToString("x2") + (k % 2 == 1 ? " " : "")));
@@ -179,6 +185,7 @@ internal static partial class Builtins
             var data = Slice(ReadAll(ctx, a.Positional, () => code = 1), Num(a.Value('s') ?? "0"), a.Value('n') is { } n ? Num(n) : null);
             foreach (var (i, chunk) in Lines(data, 16, !a.Has('v')))
             {
+                ctx.Step();
                 if (chunk == null) { ctx.Stdout.WriteLine("*"); continue; }
                 var hex = string.Concat(chunk.Select((b, k) => b.ToString("x2") + " " + (k == 7 ? " " : "")));
                 ctx.Stdout.WriteLine($"{i:x8}  {hex,-49} |{Printable(chunk)}|");
@@ -242,6 +249,7 @@ internal static partial class Builtins
             string Addr(int v) => radix switch { "n" => "", "o" => Convert.ToString(v, 8).PadLeft(7, '0'), "x" => v.ToString("x6"), _ => v.ToString("D7") };
             foreach (var (i, chunk) in Lines(data, 16, !a.Has('v')))
             {
+                ctx.Step();
                 ctx.Stdout.WriteLine(chunk == null ? "*" : Addr(i) + cells(chunk));
             }
 
@@ -265,6 +273,7 @@ internal static partial class Builtins
                     if (b is >= 32 and < 127 or 9) { run.Append((char)b); continue; }
                     if (run.Length >= minimum)
                     {
+                        ctx.Step();
                         ctx.Stdout.WriteLine(run.ToString());
                     }
 

@@ -38,9 +38,9 @@ public sealed partial class Shell
             return 2;
         }
         catch (ParseException e) { io.Err.WriteLine($"bash: {e.Message}"); return 2; }
-        if (++this._scriptDepth > 100)
+        if (++this._scriptDepth > MaxScriptDepth)
         {
-            throw new LimitExceeded("maximum script nesting level exceeded (100)", "nesting");
+            throw new LimitExceeded($"maximum script nesting level exceeded ({MaxScriptDepth})", "nesting");
         }
 
         var savedArg0 = this._arg0;
@@ -490,7 +490,7 @@ public sealed partial class Shell
     // the parked total goes.
     private void Drop(Flow flow, Flow me)
     {
-        this._parkedChars -= flow.Parked;
+        this.Budget.Parked -= flow.Parked;
         flow.Parked = 0;
         if (flow.Drops.Count == 0)
         {
@@ -668,12 +668,12 @@ public sealed partial class Shell
             // What a waiting stage holds beyond the state it forked with counts against the call's limit with every other's.
             long held = me.Written + this._heldArgs
                 + (ReferenceEquals(this.Positional, me.ForkedPositional) ? 0 : this.Positional.Sum(a => (long)a.Length));
-            if (this._parkedChars + held > this.Options.MaxStringBytes)
+            if (this.Budget.Parked + held > this.Options.MaxStringBytes)
             {
                 throw this.TooLarge("variables in total", "the stages of a pipeline hold too much at once; keep big data in files");
             }
 
-            this._parkedChars += me.Parked = held;
+            this.Budget.Parked += me.Parked = held;
         }
 
         var turn = me.Suspend();
@@ -686,7 +686,7 @@ public sealed partial class Shell
     {
         this.ApplyFlow(next.State!);
         this._running = next;
-        this._parkedChars -= next.Parked;
+        this.Budget.Parked -= next.Parked;
         next.Parked = 0;
     }
 
@@ -805,7 +805,7 @@ public sealed partial class Shell
         // A pipe's own 64 KiB is bounded by the number of stages; only what a writer put in past it counts against the limit.
         private void Resize(int length)
         {
-            this._shell.ChargePipes(Math.Max(0, length - Capacity) - Math.Max(0, this._length - Capacity));
+            this._shell.Budget.Retain(Math.Max(0, length - Capacity) - Math.Max(0, this._length - Capacity), "output", PipeTooFull);
             this._length = length;
         }
 
@@ -879,7 +879,7 @@ public sealed partial class Shell
             return piece;
         }
 
-        public void Charge(long chars) => this._shell.ChargePipes(chars);
+        public void Charge(long chars) => this._shell.Budget.Retain(chars, "output", PipeTooFull);
 
         /// <summary>
         /// Drops what nobody will read, when the pipeline has ended.
@@ -891,33 +891,9 @@ public sealed partial class Shell
         }
     }
 
-    /// <summary>
-    /// Counts characters held in pipes, or gathered from them by a command that reads all of its input, against the call's
-    /// string limit, which all the stages of all pipelines share.
-    /// </summary>
-    internal void ChargePipes(long chars)
-    {
-        this._pipedChars += chars;
-        if (chars > 0 && this._pipedChars > this.Options.MaxStringBytes)
-        {
-            this._pipedChars -= chars;
-            throw this.TooLarge("output", "the pipeline holds too much at once; filter earlier in the pipeline, or write the data to a file and read it from there");
-        }
-    }
-
-    /// <summary>
-    /// Counts the input files a command keeps while it reads more (see <see cref="CommandContext.TakeInput"/>) against the
-    /// same limit as <see cref="ChargePipes"/>.
-    /// </summary>
-    internal void ChargeInput(string command, long chars)
-    {
-        this._pipedChars += chars;
-        if (this._pipedChars > this.Options.MaxStringBytes)
-        {
-            this._pipedChars -= chars;
-            throw this.TooLarge($"{command}: input", "the command holds every file it reads at once; give it fewer or smaller files at a time");
-        }
-    }
+    // What a pipe holds past its own 64 KiB, or a command gathered from one, counts against the call's string limit, which
+    // all the stages of all pipelines share.
+    private const string PipeTooFull = "the pipeline holds too much at once; filter earlier in the pipeline, or write the data to a file and read it from there";
 
     /// <summary>
     /// The part of the shell's state that belongs to one flow: what a subshell has of its own, and where it is in its script.
@@ -999,11 +975,7 @@ public sealed partial class Shell
 
     private Task<int> ExecCommandAsync(Command cmd, Io io, CancellationToken ct)
     {
-        // A stack overflow can't be caught in .NET and would take the host process down.
-        if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
-        {
-            throw new LimitExceeded("maximum nesting level exceeded", "nesting");
-        }
+        CheckStack();
 
         var run = this.Labels is { } labels ? this.ExecLabeledAsync(labels, cmd, io, ct) : this.ExecCommandCoreAsync(cmd, io, ct);
         return this._running?.Output is { } output ? DrainAfterAsync(run, output) : run;
@@ -1335,8 +1307,10 @@ public sealed partial class Shell
 internal sealed class CondEvaluator(Shell shell, List<Word> items, Shell.Io io, CancellationToken ct)
 {
     private static readonly HashSet<string> s_unary = ["-z", "-n", "-e", "-f", "-d", "-s", "-r", "-w", "-x", "-L", "-h", "-a", "-v", "-o", "-t", "-b", "-c", "-p", "-S", "-g", "-u", "-k", "-O", "-G", "-N"];
-    private int _p, _depth;
-    private const int MaxDepth = 1000;
+    private int _p;
+
+    // A stack overflow can't be caught, so a fixed depth stops long before it and unwinds quickly.
+    private readonly CallBudget.Nesting _depth = CallBudget.Depth(1000, static () => new LimitExceeded("maximum nesting level exceeded", "nesting"));
 
     private bool IsOp(string s) => this._p < items.Count && items[this._p].Is(s);
 
@@ -1381,15 +1355,13 @@ internal sealed class CondEvaluator(Shell shell, List<Word> items, Shell.Io io, 
     {
         if (this.IsOp("("))
         {
-            // A stack overflow can't be caught, so a fixed depth stops long before it and unwinds quickly.
-            if (++this._depth > MaxDepth)
+            bool v;
+            using (this._depth.Enter())
             {
-                throw new LimitExceeded("maximum nesting level exceeded", "nesting");
+                this._p++;
+                v = await this.OrAsync().ConfigureAwait(false);
             }
 
-            this._p++;
-            var v = await this.OrAsync().ConfigureAwait(false);
-            this._depth--;
             if (!this.IsOp(")"))
             {
                 throw new ShellException(CommandSpec.Diagnostics.ConditionalParen, 2);

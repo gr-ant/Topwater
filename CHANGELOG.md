@@ -11,6 +11,10 @@ Topwater is in preview: APIs and file formats may change between previews. The p
   `tail` of several files) now counts every file but the one it is working on against `MaxStringBytes`, and stops with
   `sort: input too large`; `sort f f ...` with twenty copies of an 18 MB file used to grow to 4.7 GB. `wc` no longer
   keeps its files. Python and TypeScript don't count them.
+- Memory, steps and nesting of a call go through one budget (`docs/limits.md`, "How .NET enforces them"). What
+  changes: `od`, `xxd`, `cmp`, `strings` and git's walks now stop at the call's time limit and at `timeout`; jq's
+  20 million steps count its interpreter and its value helpers together; a pwsh script's loop limit also counts the
+  steps of the jq, sed and awk runs it starts.
 - **Standard input for a call.** `Shell.RunAsync(commandLine, stdin, cancellationToken)` runs a command line with
   `stdin` (`ReadOnlyMemory<byte>`, any bytes, at most `MaxStringBytes`) as its standard input, read as a pipe is. The
   token has no default, so `RunAsync(commandLine, default)` still picks the overload without input. A recording shell

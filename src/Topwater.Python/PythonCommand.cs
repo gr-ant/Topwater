@@ -217,7 +217,7 @@ public static class PythonShellExtensions
         }
 
         var stdin = ByteText.Encode(ctx.StdinText);
-        var guest = new Wasi.Guest(sh.Fs, [CommandName, .. args], env, stdin, sh.Options.MaxStringBytes, options.MaxMemory, rt.Stdlib, deadline,
+        var guest = new Wasi.Guest(sh.Fs, [CommandName, .. args], env, stdin, ctx.Budget.MaxBytes, options.MaxMemory, rt.Stdlib, deadline,
             ctx.CancellationToken, mounts.Items.Count > 0 ? Fetch : null);
         Wasi.Outcome outcome;
         try
@@ -245,8 +245,7 @@ public static class PythonShellExtensions
         }
 
         // Past the call's (or `timeout`'s) limit, whatever the program saw: ends it as for any command.
-        ctx.CancellationToken.ThrowIfCancellationRequested();
-        sh.CheckDeadline();
+        ctx.Budget.Check(ctx.CancellationToken);
         if (outcome.TimedOut)
         {
             ctx.Stderr.WriteLine($"{CommandName}: " + Message("stopped"));

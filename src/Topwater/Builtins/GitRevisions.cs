@@ -585,7 +585,7 @@ internal static partial class Git
 
         public void Out(string s) => this.Ctx.Stdout.Write(s);
         public void Err(string s) => this.Ctx.Stderr.Write(s);
-        public void Check() => this.Ctx.CancellationToken.ThrowIfCancellationRequested();
+        public void Check() => this.Ctx.Step();
 
         public string? Env(string name) =>
             this.Ctx.Shell.Environment.TryGetValue(name, out var v) && this.Ctx.Shell.IsExported(name) ? v : null;
