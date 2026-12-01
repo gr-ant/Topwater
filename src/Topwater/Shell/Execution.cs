@@ -34,10 +34,10 @@ public sealed partial class Shell
         NewProcess? process, string? sourced, bool eval, bool substitution)
     {
         Script script;
-        try { script = Parser.Parse(text, eval || substitution ? Math.Max(this._lineno, 1) : 1); }
+        try { script = Parser.Parse(text, eval || substitution ? Math.Max(this._state.Lineno, 1) : 1); }
         catch (ParseException e) when (eval)
         {
-            var at = $"{(this._errWhere.Count > 0 ? this._errWhere[^1].Name : "bash")}: eval: line {e.Line}: ";
+            var at = $"{(this._state.ErrWhere.Count > 0 ? this._state.ErrWhere[^1].Name : "bash")}: eval: line {e.Line}: ";
             io.Err.WriteLine(at + (e.AtEof ? CommandSpec.Diagnostics.UnexpectedEof : e.Message));
             if (e.SourceLine != null)
             {
@@ -47,25 +47,25 @@ public sealed partial class Shell
             return 2;
         }
         catch (ParseException e) { io.Err.WriteLine($"bash: {e.Message}"); return 2; }
-        if (++this._scriptDepth > MaxScriptDepth)
+        if (++this._state.ScriptDepth > MaxScriptDepth)
         {
             throw new LimitExceeded($"maximum script nesting level exceeded ({MaxScriptDepth})", "nesting");
         }
 
-        var savedArg0 = this._arg0;
-        int sources = this._sources.Count, where = this._errWhere.Count, line = this._lineno;
+        var savedArg0 = this._state.Arg0;
+        int sources = this._state.Sources.Count, where = this._state.ErrWhere.Count, line = this._state.Lineno;
         if ((process?.File ?? sourced) is { } file)
         {
-            this._sources.Add(file);
+            this._state.Sources.Add(file);
         }
 
         if (process != null)
         {
-            this._errWhere.Add((process.File ?? process.Arg0, process.File != null));
+            this._state.ErrWhere.Add((process.File ?? process.Arg0, process.File != null));
         }
         else if (sourced != null)
         {
-            this._errWhere.Add((sourced, true));
+            this._state.ErrWhere.Add((sourced, true));
         }
 
         try
@@ -100,10 +100,10 @@ public sealed partial class Shell
                 this.Positional = positional;
             }
 
-            int outerSubshell = this._subshell;
+            int outerSubshell = this._state.Subshell;
             if (process != null)
             {
-                this._subshell = 0; // A new bash ends with its own status (127 for set -u), not a subshell's 1.
+                this._state.Subshell = 0; // A new bash ends with its own status (127 for set -u), not a subshell's 1.
             }
 
             try
@@ -118,15 +118,15 @@ public sealed partial class Shell
             }
             catch (ExitSignal e) { return e.Code; }
             catch (LineAbort) { return 1; } // $(...) ends with the bad substitution.
-            finally { this._subshell = outerSubshell; this.RestoreState(saved); }
+            finally { this._state.Subshell = outerSubshell; this.RestoreState(saved); }
         }
         finally
         {
-            this._scriptDepth--;
-            this._arg0 = savedArg0;
-            this._sources.RemoveRange(sources, this._sources.Count - sources);
-            this._errWhere.RemoveRange(where, this._errWhere.Count - where);
-            this._lineno = line;
+            this._state.ScriptDepth--;
+            this._state.Arg0 = savedArg0;
+            this._state.Sources.RemoveRange(sources, this._state.Sources.Count - sources);
+            this._state.ErrWhere.RemoveRange(where, this._state.ErrWhere.Count - where);
+            this._state.Lineno = line;
         }
     }
 
@@ -161,7 +161,7 @@ public sealed partial class Shell
         this.Functions = this.Functions.Where(f => this.ExportedFunctions.Contains(f.Key)).ToDictionary(StringComparer.Ordinal);
         this.Errexit = this.Pipefail = this.Nounset = this.Xtrace = this.Noglob = this.Noclobber = false;
         this.Hashed = new(StringComparer.Ordinal);
-        this._arg0 = process.Arg0;
+        this._state.Arg0 = process.Arg0;
         if (process.Login)
         {
             this.Shopts.Add("login_shell");
@@ -189,55 +189,29 @@ public sealed partial class Shell
         this.RestoreStatusLabel(savedStatus);
     }
 
-    internal sealed record State(string Cwd, Dictionary<string, string> Env, Dictionary<string, string> Aliases,
-        Dictionary<string, FunctionDef> Functions, List<string> Positional, bool Errexit, bool Pipefail, bool Nounset,
-        HashSet<string> Shopts, Dictionary<string, string> Traps, Dictionary<string, ShellArray> Arrays)
+    // A subshell goes on with the state it has and gets back, when it ends, a copy taken when it started (see VarState).
+    private VarState SaveState()
     {
-        public required Dictionary<string, (string Path, int Hits)> Hashed { get; init; }
-        public required (bool Noglob, bool Xtrace, bool Noclobber, bool IfsUnset) Flags { get; init; }
-        public required Dictionary<string, string> Attrs { get; init; }
-        public long VariableChars { get; init; }
-        public int Umask { get; init; }
+        this._state.Epoch = NextEpoch();
+        this._state.Subshell++;
+        return this.Synced().Vars.Copy();
     }
 
-    // Arrays are shared with the saved state and copied on first write (see Writable), so a subshell or a
-    // pipeline stage doesn't copy every element just to start.
-    private State SaveState()
+    private void RestoreState(VarState s)
     {
-        this._epoch = NextEpoch();
-        this._subshell++;
-        return this.CopyVars();
-    }
-
-    private State CopyVars() =>
-        new(this._cwd, new(this.Environment), new(this.Aliases), new(this.Functions), this.Positional, this.Errexit, this.Pipefail, this.Nounset, [.. this.Shopts], new(this.Traps), new(this.Arrays))
-        { Flags = (this.Noglob, this.Xtrace, this.Noclobber, this._ifsUnset), Attrs = new(this.VarAttrs), VariableChars = this._variableChars, Hashed = new(this.Hashed), Umask = this.Fs.Umask };
-
-    private void RestoreState(State s)
-    {
-        this._epoch = NextEpoch();
-        this._subshell--;
-        this.ApplyVars(s);
-        this._cwd = this.Fs.IsDirectory(s.Cwd) ? s.Cwd : "/";
-    }
-
-    private void ApplyVars(State s)
-    {
+        this._state.Epoch = NextEpoch();
+        this._state.Subshell--;
+        this._state.Vars = s;
         this.Fs.Umask = s.Umask;
-        (this.Noglob, this.Xtrace, this.Noclobber, this._ifsUnset) = s.Flags;
-        this._variableChars = s.VariableChars; // This was a bound for the state coming back.
-        this.VarAttrs = s.Attrs;
-        this.Arrays = s.Arrays;
-        this.Environment = s.Env;
-        this.Aliases = s.Aliases;
-        this.Functions = s.Functions;
-        this.Positional = s.Positional;
-        this.Errexit = s.Errexit;
-        this.Pipefail = s.Pipefail;
-        this.Nounset = s.Nounset;
-        this.Shopts = s.Shopts;
-        this.Traps = s.Traps;
-        this.Hashed = s.Hashed;
+        s.Cwd = this.Fs.IsDirectory(s.Cwd) ? s.Cwd : "/";
+    }
+
+    // The running flow's state, with the parts that live elsewhere while it runs (the umask, the labels) written in.
+    private ShellState Synced()
+    {
+        this._state.Vars.Umask = this.Fs.Umask;
+        this._state.Labels = this.Labels?.Part ?? default;
+        return this._state;
     }
 
     // ---------- lists ----------
@@ -291,14 +265,14 @@ public sealed partial class Shell
                 this.TestedStatus(); // Whether the script goes on depends on the status.
             }
 
-            if (code != 0 && this._condDepth == 0 && lastRun == item.Rest.Count && !negated)
+            if (code != 0 && this._state.CondDepth == 0 && lastRun == item.Rest.Count && !negated)
             {
-                if (this.Traps.TryGetValue("ERR", out var onError) && onError.Length > 0 && !this._inErrTrap)
+                if (this.Traps.TryGetValue("ERR", out var onError) && onError.Length > 0 && !this._state.InErrTrap)
                 {
-                    this._inErrTrap = true;
+                    this._state.InErrTrap = true;
                     var savedStatus = this.Labels?.Status ?? default;
                     try { await this.RunScriptTextAsync(onError, io, subshell: false, ct).ConfigureAwait(false); }
-                    finally { this._inErrTrap = false; this.LastExitCode = code; this.RestoreStatusLabel(savedStatus); }
+                    finally { this._state.InErrTrap = false; this.LastExitCode = code; this.RestoreStatusLabel(savedStatus); }
                 }
                 if (this.Errexit)
                 {
@@ -316,9 +290,9 @@ public sealed partial class Shell
             return await this.ExecPipelineAsync(p, io, ct).ConfigureAwait(false);
         }
 
-        this._condDepth++;
+        this._state.CondDepth++;
         try { return await this.ExecPipelineAsync(p, io, ct).ConfigureAwait(false); }
-        finally { this._condDepth--; }
+        finally { this._state.CondDepth--; }
     }
 
     // ---------- jobs ----------
@@ -338,8 +312,8 @@ public sealed partial class Shell
         catch (LineAbort) { code = 1; }
         finally { this.RestoreState(saved); }
         this.TestedStatus(); // `wait` hands its status on.
-        this._lastBg = ++this._nextPid;
-        this._jobs[this._lastBg] = code;
+        this._state.LastBg = ++this._nextPid;
+        this._state.Jobs[this._state.LastBg] = code;
         this.LastExitCode = 0;
         return 0;
     }
@@ -347,18 +321,18 @@ public sealed partial class Shell
     /// <summary>
     /// Gets the result of <c>wait [id]</c>: the job's exit status (the job has already finished), or 127 for an unknown id.
     /// </summary>
-    internal int WaitFor(int pid) => this._jobs.Remove(pid, out var code) ? code : 127;
+    internal int WaitFor(int pid) => this._state.Jobs.Remove(pid, out var code) ? code : 127;
 
     /// <summary>
     /// Gets the result of <c>wait -n</c>: the status of the next finished job (the oldest), or 127 when there are none.
     /// </summary>
-    internal int WaitNext() => this._jobs.Count == 0 ? 127 : this.WaitFor(this._jobs.Keys.Min());
-    internal bool IsJob(int pid) => this._jobs.ContainsKey(pid);
+    internal int WaitNext() => this._state.Jobs.Count == 0 ? 127 : this.WaitFor(this._state.Jobs.Keys.Min());
+    internal bool IsJob(int pid) => this._state.Jobs.ContainsKey(pid);
 
     /// <summary>
     /// Handles <c>wait</c> with no arguments: every job has finished, so they are all forgotten.
     /// </summary>
-    internal void ForgetJobs() => this._jobs.Clear();
+    internal void ForgetJobs() => this._state.Jobs.Clear();
 
     // ---------- pipelines ----------
 
@@ -378,10 +352,10 @@ public sealed partial class Shell
             return await this.RunPipelineAsync(p, io, ct).ConfigureAwait(false);
         }
 
-        this._condDepth++; // Like a condition, a negated pipeline is exempt from set -e.
+        this._state.CondDepth++; // Like a condition, a negated pipeline is exempt from set -e.
         int code;
         try { code = await this.RunPipelineAsync(p, io, ct).ConfigureAwait(false); }
-        finally { this._condDepth--; }
+        finally { this._state.CondDepth--; }
         return this.LastExitCode = code == 0 ? 1 : 0;
     }
 
@@ -401,7 +375,7 @@ public sealed partial class Shell
         {
             code = await this.ExecCommandAsync(p.Commands[0], io, ct).ConfigureAwait(false);
             labels?.EndPipeline(labels.LastCommand);
-            this._pipeStatus = [code];
+            this._state.PipeStatus = [code];
             return this.LastExitCode = code;
         }
 
@@ -418,7 +392,7 @@ public sealed partial class Shell
             for (int k = 0; k < n - 1; k++)
             {
                 var pipe = pipes[k] = new Pipe(this, run, me);
-                var flow = flows[k] = new Flow { State = this.ForkFlow(), Output = pipe, ForkedChars = this._variableChars, ForkedPositional = this.Positional };
+                var flow = flows[k] = new Flow { State = this.ForkFlow(), Output = pipe, ForkedChars = this._state.Vars.VariableChars, ForkedPositional = this.Positional };
                 pipe.Writer = flow;
                 if (k > 0)
                 {
@@ -485,7 +459,7 @@ public sealed partial class Shell
             labels.EndPipeline(run.Labels.Aggregate(default(Taint), (all, one) => all.Join(one)).Join(labels.LastCommand));
         }
 
-        this._pipeStatus = run.Statuses;
+        this._state.PipeStatus = run.Statuses;
         if (this.Pipefail)
         {
             code = run.Statuses.LastOrDefault(c => c != 0);
@@ -598,7 +572,7 @@ public sealed partial class Shell
         /// <summary>
         /// The shell's state as this flow left it when it handed the baton on, or, for a flow not started yet, its subshell's.
         /// </summary>
-        public FlowState? State;
+        public ShellState? State;
 
         /// <summary>
         /// The pipe this stage writes to, which it lets drain between commands.
@@ -675,7 +649,7 @@ public sealed partial class Shell
         if (me.ForkedChars >= 0)
         {
             // What a waiting stage holds beyond the state it forked with counts against the call's limit with every other's.
-            long held = me.Written + this._heldArgs
+            long held = me.Written + this._state.HeldArgs
                 + (ReferenceEquals(this.Positional, me.ForkedPositional) ? 0 : this.Positional.Sum(a => (long)a.Length));
             if (this.Budget.Parked + held > this.Options.MaxStringBytes)
             {
@@ -904,80 +878,27 @@ public sealed partial class Shell
     // all the stages of all pipelines share.
     private const string PipeTooFull = "the pipeline holds too much at once; filter earlier in the pipeline, or write the data to a file and read it from there";
 
-    /// <summary>
-    /// The part of the shell's state that belongs to one flow: what a subshell has of its own, and where it is in its script.
-    /// </summary>
-    internal sealed class FlowState
-    {
-        public required State Vars;
-        public required Dictionary<int, object> Fds;
-        public required List<string> DirStack, FuncNames, Sources;
-        public required List<(string Name, bool File)> ErrWhere;
-        public required Dictionary<string, string> FuncWhere;
-        public required Dictionary<int, int> Jobs;
-        public required HashSet<string> ExportedFunctions, Unexported;
-        public required Stack<Dictionary<string, (string? Value, string? Attrs)>> Locals;
-        public required Stack<Dictionary<string, ShellArray?>> LocalArrays;
-        public int LastExitCode, Lineno, Subshell, Epoch, LoopDepth, CondDepth, ScriptDepth, SourceDepth, ArithDepth, ParamDepth, LastBg;
-        public long ParamChars, HeldArgs;
-        public string LastArg = "", Arg0 = "";
-        public string? HashedFor;
-        public int[] PipeStatus = [];
-        public bool InErrTrap, InDebugTrap;
-        public (int Optind, int Pos) Getopts;
-        public DateTime? VirtualDeadline;
-        public (Taint Current, Taint LastCommand, Taint Status, int Pipelines) Labels;
-    }
+    // Puts the running flow's state aside, to be taken up again with ApplyFlow.
+    private ShellState CaptureFlow() => this.Synced();
 
-    // The flow's state as it is now, by reference.
-    private FlowState CaptureFlow() => new()
+    // Makes `s` the running flow's state.
+    private void ApplyFlow(ShellState s)
     {
-        Vars = new(this._cwd, this.Environment, this.Aliases, this.Functions, this.Positional, this.Errexit, this.Pipefail, this.Nounset, this.Shopts, this.Traps, this.Arrays)
-        {
-            Flags = (this.Noglob, this.Xtrace, this.Noclobber, this._ifsUnset), Attrs = this.VarAttrs, VariableChars = this._variableChars, Hashed = this.Hashed, Umask = this.Fs.Umask,
-        },
-        Fds = this.Fds, DirStack = this.DirStack, FuncNames = this._funcNames, Sources = this._sources, ErrWhere = this._errWhere, FuncWhere = this._funcWhere,
-        Jobs = this._jobs, ExportedFunctions = this.ExportedFunctions, Unexported = this._unexported, Locals = this._locals, LocalArrays = this._localArrays,
-        LastExitCode = this.LastExitCode, Lineno = this._lineno, Subshell = this._subshell, Epoch = this._epoch, LoopDepth = this.LoopDepth, CondDepth = this._condDepth,
-        ScriptDepth = this._scriptDepth, SourceDepth = this.SourceDepth, ArithDepth = this._arithDepth, ParamDepth = this._paramDepth, LastBg = this._lastBg,
-        ParamChars = this._paramChars, LastArg = this._lastArg, Arg0 = this._arg0, HashedFor = this._hashedFor, PipeStatus = this._pipeStatus,
-        InErrTrap = this._inErrTrap, InDebugTrap = this._inDebugTrap, Getopts = this.GetoptsState, VirtualDeadline = this._virtualDeadline,
-        Labels = this.Labels?.Part ?? default, HeldArgs = this._heldArgs,
-    };
-
-    private void ApplyFlow(FlowState f)
-    {
-        this.ApplyVars(f.Vars);
-        this._cwd = f.Vars.Cwd;
-        (this.Fds, this.DirStack, this._funcNames, this._sources, this._errWhere, this._funcWhere) = (f.Fds, f.DirStack, f.FuncNames, f.Sources, f.ErrWhere, f.FuncWhere);
-        (this._jobs, this.ExportedFunctions, this._unexported, this._locals, this._localArrays) = (f.Jobs, f.ExportedFunctions, f.Unexported, f.Locals, f.LocalArrays);
-        (this.LastExitCode, this._lineno, this._subshell, this._epoch, this.LoopDepth, this._condDepth) = (f.LastExitCode, f.Lineno, f.Subshell, f.Epoch, f.LoopDepth, f.CondDepth);
-        (this._scriptDepth, this.SourceDepth, this._arithDepth, this._paramDepth, this._lastBg, this._paramChars) = (f.ScriptDepth, f.SourceDepth, f.ArithDepth, f.ParamDepth, f.LastBg, f.ParamChars);
-        (this._lastArg, this._arg0, this._hashedFor, this._pipeStatus, this._inErrTrap, this._inDebugTrap) = (f.LastArg, f.Arg0, f.HashedFor, f.PipeStatus, f.InErrTrap, f.InDebugTrap);
-        (this.GetoptsState, this._virtualDeadline, this._heldArgs) = (f.Getopts, f.VirtualDeadline, f.HeldArgs);
+        this._state = s;
+        this.Fs.Umask = s.Vars.Umask;
         if (this.Labels is { } labels)
         {
-            labels.Part = f.Labels;
+            labels.Part = s.Labels;
         }
     }
 
     /// <summary>
     /// Makes the state of a new stage: a subshell, with copies of everything it could change.
     /// </summary>
-    private FlowState ForkFlow()
+    private ShellState ForkFlow()
     {
-        this._epoch = NextEpoch(); // The stage shares the arrays: either side copies one before writing it (see Writable).
-        var f = this.CaptureFlow();
-        f.Vars = this.CopyVars();
-        f.Fds = new(this.Fds);
-        (f.DirStack, f.FuncNames, f.Sources, f.ErrWhere) = ([.. this.DirStack], [.. this._funcNames], [.. this._sources], [.. this._errWhere]);
-        (f.FuncWhere, f.Jobs) = (new(this._funcWhere), new(this._jobs));
-        (f.ExportedFunctions, f.Unexported) = ([.. this.ExportedFunctions], new(this._unexported, StringComparer.Ordinal));
-        f.Locals = new(this._locals.Reverse().Select(d => new Dictionary<string, (string? Value, string? Attrs)>(d)));
-        f.LocalArrays = new(this._localArrays.Reverse().Select(d => new Dictionary<string, ShellArray?>(d)));
-        f.Subshell++;
-        f.Epoch = NextEpoch();
-        return f;
+        this._state.Epoch = NextEpoch(); // The stage shares the arrays: either side copies one before writing it (see Writable).
+        return this.Synced().Fork();
     }
 
     // ---------- compound commands ----------
@@ -1021,7 +942,7 @@ public sealed partial class Shell
 
         if (cmd.Line > 0)
         {
-            this._lineno = cmd.Line; // A failed redirection reports this line too.
+            this._state.Lineno = cmd.Line; // A failed redirection reports this line too.
         }
 
         var sinks = new List<FileSink>();
@@ -1078,7 +999,7 @@ public sealed partial class Shell
     {
         this.ChargeVariable("function " + d.Name, d.Source.Length, this.Functions.TryGetValue(d.Name, out var old) ? old.Source.Length : 0);
         this.Functions[d.Name] = d;
-        this._funcWhere[d.Name] = this._errWhere.Count > 0 && this._errWhere[^1].File ? this._errWhere[^1].Name : "environment";
+        this._state.FuncWhere[d.Name] = this._state.ErrWhere.Count > 0 && this._state.ErrWhere[^1].File ? this._state.ErrWhere[^1].Name : "environment";
         return 0;
     }
 
@@ -1093,9 +1014,9 @@ public sealed partial class Shell
 
     private async Task<int> ConditionAsync(Script cond, Io io, CancellationToken ct)
     {
-        this._condDepth++;
+        this._state.CondDepth++;
         try { return await this.ExecScriptAsync(cond, io, ct).ConfigureAwait(false); }
-        finally { this._condDepth--; }
+        finally { this._state.CondDepth--; }
     }
 
     /// <summary>

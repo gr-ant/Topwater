@@ -61,15 +61,15 @@ public sealed partial class Shell
     /// </summary>
     internal void DeclareLocal(string name, string? value)
     {
-        if (this._locals.Count == 0)
+        if (this._state.Locals.Count == 0)
         {
             throw new ShellException(CommandSpec.Diagnostics.OnlyInFunction);
         }
 
-        if (this._locals.Peek().TryAdd(name, (this.Environment.TryGetValue(name, out var old) ? old : null, this.VarAttrs.GetValueOrDefault(name))))
+        if (this._state.Locals.Peek().TryAdd(name, (this.Environment.TryGetValue(name, out var old) ? old : null, this.VarAttrs.GetValueOrDefault(name))))
         {
             this.VarAttrs.Remove(name);
-            this.StageHides(this._locals.Count, name);
+            this.StageHides(this._state.Locals.Count, name);
         }
 
         this.MarkShellVariable(name);
@@ -82,10 +82,10 @@ public sealed partial class Shell
     /// </summary>
     internal async Task AtGlobalScopeAsync(string name, Func<Task> write)
     {
-        int depth = 0, d = this._locals.Count;
+        int depth = 0, d = this._state.Locals.Count;
         Dictionary<string, (string? Value, string? Attrs)>? frame = null;
         Dictionary<string, ShellArray?>? arrays = null;
-        foreach (var (f, a) in this._locals.Zip(this._localArrays))
+        foreach (var (f, a) in this._state.Locals.Zip(this._state.LocalArrays))
         {
             if (f.ContainsKey(name) || a.ContainsKey(name))
             {
@@ -147,7 +147,7 @@ public sealed partial class Shell
     /// Returns whether a child bash (<c>bash -c</c> or a script) sees the variable: it was declared with <c>-x</c>, or the host
     /// put it in <see cref="Environment"/>.
     /// </summary>
-    internal bool IsExported(string name) => this.HasAttr(name, 'x') || this.Environment.ContainsKey(name) && !this._unexported.Contains(name);
+    internal bool IsExported(string name) => this.HasAttr(name, 'x') || this.Environment.ContainsKey(name) && !this._state.Unexported.Contains(name);
 
     /// <summary>
     /// Records that the shell, not the host, is about to create <paramref name="name"/>, so that it is not exported until
@@ -157,14 +157,14 @@ public sealed partial class Shell
     {
         if (!this.Environment.ContainsKey(name))
         {
-            this._unexported.Add(name);
+            this._state.Unexported.Add(name);
         }
     }
 
     internal void Unexport(string name)
     {
         this.SetAttrs(name, "", "x");
-        this._unexported.Add(name);
+        this._state.Unexported.Add(name);
     }
 
     internal void SetAttrs(string name, string on, string off = "")
@@ -317,9 +317,9 @@ public sealed partial class Shell
 
         IEnumerable<string>? items = name switch
         {
-            "FUNCNAME" when this._funcNames.Count > 0 => Enumerable.Reverse(this._funcNames),
-            "BASH_SOURCE" when this._sources.Count > 0 => Enumerable.Reverse(this._sources),
-            "PIPESTATUS" => this.StatusRead(this._pipeStatus.Select(c => c.ToString(CultureInfo.InvariantCulture))),
+            "FUNCNAME" when this._state.FuncNames.Count > 0 => Enumerable.Reverse(this._state.FuncNames),
+            "BASH_SOURCE" when this._state.Sources.Count > 0 => Enumerable.Reverse(this._state.Sources),
+            "PIPESTATUS" => this.StatusRead(this._state.PipeStatus.Select(c => c.ToString(CultureInfo.InvariantCulture))),
             "BASH_VERSINFO" => s_bashVersInfo,
             _ => null,
         };
@@ -342,7 +342,7 @@ public sealed partial class Shell
     /// </summary>
     private string? ShellVariable(string name) => name switch
     {
-        "IFS" => this._ifsUnset ? null : " \t\n",
+        "IFS" => this._state.Vars.IfsUnset ? null : " \t\n",
         "OPTIND" => "1",
         "BASH" => "/usr/bin/bash",
         "BASH_VERSION" => "5.2.21(1)-release",
@@ -353,7 +353,7 @@ public sealed partial class Shell
         "OSTYPE" => "linux-gnu",
         "MACHTYPE" => "x86_64-pc-linux-gnu",
         "HOSTTYPE" => "x86_64",
-        "LINENO" => this._lineno.ToString(CultureInfo.InvariantCulture),
+        "LINENO" => this._state.Lineno.ToString(CultureInfo.InvariantCulture),
         "SECONDS" => ((long)(this.Now - this._secondsBase).TotalSeconds).ToString(CultureInfo.InvariantCulture),
         "EPOCHSECONDS" => new DateTimeOffset(this.Now).ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture),
         "EPOCHREALTIME" => (new DateTimeOffset(this.Now).ToUnixTimeMilliseconds() / 1000.0).ToString("0.000000", CultureInfo.InvariantCulture),
@@ -364,20 +364,20 @@ public sealed partial class Shell
     {
         if (name.Length > 0 && char.IsDigit(name[0]) && int.TryParse(name, out var n))
         {
-            return n == 0 ? this._arg0 : n <= this.Positional.Count ? this.Positional[n - 1] : "";
+            return n == 0 ? this._state.Arg0 : n <= this.Positional.Count ? this.Positional[n - 1] : "";
         }
 
         return name switch
         {
             "?" => this.StatusRead(this.LastExitCode.ToString(CultureInfo.InvariantCulture)),
             "$" => "4242",
-            "!" => this._lastBg == 0 ? "" : this._lastBg.ToString(CultureInfo.InvariantCulture),
+            "!" => this._state.LastBg == 0 ? "" : this._state.LastBg.ToString(CultureInfo.InvariantCulture),
             "#" => this.Positional.Count.ToString(CultureInfo.InvariantCulture),
             "@" => string.Join(' ', this.Positional),
             "*" => string.Join(this.IfsJoiner, this.Positional),
             "-" => this.OptionFlags,
-            "_" => this._lastArg,
-            "PWD" => this._cwd,
+            "_" => this._state.LastArg,
+            "PWD" => this._state.Vars.Cwd,
             "RANDOM" => this.NextRandom(32768).ToString(CultureInfo.InvariantCulture),
             _ => this.LookUp(name) ?? "",
         };
@@ -410,7 +410,7 @@ public sealed partial class Shell
     private bool IsSet(string name) =>
         name is "?" or "$" or "#" or "@" or "*" or "-" or "_" or "PWD" or "RANDOM" or "0"
         || (char.IsDigit(name[0]) && int.TryParse(name, out var n) && n <= this.Positional.Count)
-        || name == "!" && this._lastBg != 0
+        || name == "!" && this._state.LastBg != 0
         || this.LookUp(name) != null;
 
     // ---------- arrays ----------
@@ -433,7 +433,7 @@ public sealed partial class Shell
         this.CheckWritable(name);
         if (!this.Arrays.TryGetValue(name, out var a))
         {
-            a = new ShellArray(assoc) { Epoch = this._epoch };
+            a = new ShellArray(assoc) { Epoch = this._state.Epoch };
             if (this.Environment.Remove(name, out var scalar))
             {
                 a.Set("0", scalar); // A plain variable becomes element 0.
@@ -441,7 +441,7 @@ public sealed partial class Shell
 
             return this.Arrays[name] = a;
         }
-        return a.Epoch == this._epoch ? a : this.Arrays[name] = a.Clone(this._epoch);
+        return a.Epoch == this._state.Epoch ? a : this.Arrays[name] = a.Clone(this._state.Epoch);
     }
 
     /// <summary>
@@ -451,11 +451,11 @@ public sealed partial class Shell
     internal void DeclareArray(string name, bool assoc, bool local)
     {
         this.CheckWritable(name);
-        if (local && this._localArrays.Count > 0)
+        if (local && this._state.LocalArrays.Count > 0)
         {
-            if (this._localArrays.Peek().TryAdd(name, this.Arrays.GetValueOrDefault(name)))
+            if (this._state.LocalArrays.Peek().TryAdd(name, this.Arrays.GetValueOrDefault(name)))
             {
-                this.StageHides(this._localArrays.Count, name);
+                this.StageHides(this._state.LocalArrays.Count, name);
             }
         }
         else if (this.Arrays.TryGetValue(name, out var old) && old.Assoc == assoc)
@@ -463,13 +463,13 @@ public sealed partial class Shell
             return;
         }
 
-        if (local && this._locals.Count > 0)
+        if (local && this._state.Locals.Count > 0)
         {
             this.DeclareLocal(name, null);
         }
 
         this.Environment.Remove(name);
-        this.Arrays[name] = new ShellArray(assoc) { Epoch = this._epoch };
+        this.Arrays[name] = new ShellArray(assoc) { Epoch = this._state.Epoch };
     }
 
     /// <summary>
@@ -547,11 +547,11 @@ public sealed partial class Shell
         this.Environment.Remove(name);
         this.Arrays.Remove(name);
         this.VarAttrs.Remove(name);
-        this._unexported.Remove(name);
+        this._state.Unexported.Remove(name);
         this.StageDrops(name);
         if (name == "IFS")
         {
-            this._ifsUnset = true;
+            this._state.Vars.IfsUnset = true;
         }
     }
 
@@ -710,7 +710,7 @@ public sealed partial class Shell
         else
         {
             this.CheckWritable(name);
-            target = new ShellArray(this.Arrays.TryGetValue(name, out var old) && old.Assoc) { Epoch = this._epoch };
+            target = new ShellArray(this.Arrays.TryGetValue(name, out var old) && old.Assoc) { Epoch = this._state.Epoch };
             this.Environment.Remove(name);
         }
         foreach (var w in Parser.ParseWords(a.Elements))
