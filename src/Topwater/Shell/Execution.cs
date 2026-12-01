@@ -606,6 +606,15 @@ public sealed partial class Shell
         public List<string>? ForkedPositional;
 
         /// <summary>
+        /// For a stage, what it has written to variables, arrays, aliases, traps and functions since it forked. The values it
+        /// forked with stay with the shell that ran the pipeline, so replacing or unsetting one frees nothing; replacing a
+        /// value the stage wrote itself does.
+        /// </summary>
+        public long Written;
+
+        public readonly HashSet<string> Owned = new(StringComparer.Ordinal);
+
+        /// <summary>
         /// What this stage holds while it waits, counted in the shell's parked total (see Shell.Suspend).
         /// </summary>
         public long Parked;
@@ -649,7 +658,7 @@ public sealed partial class Shell
         if (me.ForkedChars >= 0)
         {
             // What a waiting stage holds beyond the state it forked with counts against the call's limit with every other's.
-            long held = Math.Max(0, this._variableChars - me.ForkedChars) + this._heldArgs
+            long held = me.Written + this._heldArgs
                 + (ReferenceEquals(this.Positional, me.ForkedPositional) ? 0 : this.Positional.Sum(a => (long)a.Length));
             if (this._parkedChars + held > this.Options.MaxStringBytes)
             {
@@ -1064,6 +1073,7 @@ public sealed partial class Shell
 
     private int DefineFunction(FunctionDef d)
     {
+        this.ChargeVariable("function " + d.Name, d.Source.Length, this.Functions.TryGetValue(d.Name, out var old) ? old.Source.Length : 0);
         this.Functions[d.Name] = d;
         this._funcWhere[d.Name] = this._errWhere.Count > 0 && this._errWhere[^1].File ? this._errWhere[^1].Name : "environment";
         return 0;

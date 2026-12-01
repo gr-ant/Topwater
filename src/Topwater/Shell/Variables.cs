@@ -620,6 +620,8 @@ public sealed partial class Shell
             this.SetVar($"{name}[{key}]", value, a.Append);
             return;
         }
+        static long Total(ShellArray? array) => array?.Items.Sum(e => (long)e.Key.Length + e.Value.Length) ?? 0;
+        long added = 0;
         ShellArray target;
         if (a.Append)
         {
@@ -636,16 +638,35 @@ public sealed partial class Shell
             // [key]=value sets that element; anything else is appended, after the usual splitting and globbing.
             if (w.Parts is [LiteralPart { Quoted: false, Text: ['[', ..] }, ..] && Parser.SplitSubscript(w, 1) is var (index, element, _))
             {
-                target.Set(this.ArrayKey(target, await this.ExpandSingleAsync(index, io, ct).ConfigureAwait(false)), await this.ExpandSingleAsync(element, io, ct).ConfigureAwait(false));
+                var key = this.ArrayKey(target, await this.ExpandSingleAsync(index, io, ct).ConfigureAwait(false));
+                var value = await this.ExpandSingleAsync(element, io, ct).ConfigureAwait(false);
+                target.Set(key, value);
+                added += key.Length + value.Length;
             }
             else
             {
                 foreach (var field in await this.ExpandWordsAsync([w], io, ct).ConfigureAwait(false))
                 {
-                    target.Set(target.Next.ToString(CultureInfo.InvariantCulture), field);
+                    var key = target.Next.ToString(CultureInfo.InvariantCulture);
+                    target.Set(key, field);
+                    added += key.Length + field.Length;
                 }
             }
         }
+        if (!a.Append)
+        {
+            this.ChargeVariable(name, added, Total(this.Arrays.GetValueOrDefault(name)));
+        }
+        else
+        {
+            if (this._running is { ForkedChars: >= 0 } stage && stage.Owned.Add(name))
+            {
+                stage.Written += Total(target); // Appending to a forked array copies it first (see Writable).
+            }
+
+            this.ChargeVariable(name, added, 0);
+        }
+
         this.Arrays[name] = target;
     }
 

@@ -54,6 +54,16 @@ public class PipelineTests
     }
 
     [Fact]
+    public async Task AStageThatKeepsReplacingItsOwnVariablesStaysWithinTheLimitAsync()
+    {
+        // A stage counts what it writes; replacing what it wrote itself frees that again.
+        var sh = new Shell(new ShellOptions { MaxStringBytes = 1L << 20 });
+        var r = await sh.RunAsync("seq 90000 | while read l; do x=$l$l$l$l$l$l$l$l; a+=(x); done | cat; echo ok");
+        Assert.Equal("ok\n", r.Stdout);
+        Assert.Equal("", r.Stderr);
+    }
+
+    [Fact]
     public async Task APipelineStillEndsAtTheCallsTimeLimitAsync()
     {
         var sh = new Shell(new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(1) });

@@ -1483,6 +1483,12 @@ public sealed partial class Shell
             throw this.TooLarge($"{name}: value", "write the data to a file instead");
         }
 
+        if (this._running is { ForkedChars: >= 0 } stage)
+        {
+            // A stage's first write to a name leaves the forked value with the shell that ran the pipeline.
+            stage.Written = Math.Max(0, stage.Written + adding - (stage.Owned.Add(name) ? 0 : replacing));
+        }
+
         if ((this._variableChars += adding) + this._parkedChars <= max)
         {
             return;

@@ -261,4 +261,38 @@ public class StreamingPipelineReviewTests
         Assert.Equal(124, r.ExitCode);
         Assert.Equal("yes\n", (await sh.RunAsync("[ -e /tmp/t ] && echo yes || echo no")).Stdout);
     }
+
+    // Ways for a waiting stage to hold a new copy of big data without growing its variable total past what it forked with.
+    // x holds 655,360 characters in the shell; each of 30 stages makes its own copy and then waits on its pipe.
+    [Theory]
+    [InlineData("x=${x/0/1}")] // replaced by a new value of the same length
+    [InlineData("y=${x/0/1}; unset x")] // a new variable, and the forked one unset
+    [InlineData("f() { local x=${x/0/1}; yes; }; f")] // a local over the forked value
+    [InlineData("a=(\"${x/0/1}\"); unset x")] // an array
+    [InlineData("declare -A m=([k]=\"${x/0/1}\"); unset x")] // an associative array
+    [InlineData("read -r y <<< \"${x/0/1}\"; unset x")] // read from a here-string
+    [InlineData("mapfile -t a <<< \"${x/0/1}\"; unset x")] // mapfile
+    [InlineData("export x=${x/0/1}")] // exported
+    [InlineData("set -- \"${x/0/1}\"")] // positional parameters
+    [InlineData("cat <<< \"${x/0/1}\"; :")] // a here-string a waiting program reads
+    [InlineData("eval \"g() { : '${x/0/1}'; }\"; unset x")] // a function body
+    public async Task AWaitingStageCantHideACopyFromTheSharedTotalAsync(string copy)
+    {
+        const long Limit = 1L << 20;
+        var sh = new Shell(new ShellOptions { MaxStringBytes = Limit });
+        long peak = 0;
+        sh.Register("heap", ctx =>
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            peak = GC.GetTotalMemory(forceFullCollection: true);
+            return 0;
+        });
+        await sh.RunAsync("x=0123456789; for i in $(seq 16); do x=$x$x; done");
+        long baseline = GC.GetTotalMemory(forceFullCollection: true);
+        var stage = "{ " + copy + "; yes; }";
+        var r = await sh.RunAsync(stage + string.Concat(Enumerable.Repeat(" | " + stage, 29)) + " | { heap; head -1 >/dev/null; }");
+        long held = peak - baseline;
+        Assert.True(r.Stderr.Contains("too large") || held < 10 * 2 * Limit, $"30 waiting stages held {held / (1 << 20)} MB with a {Limit / (1 << 20)} MB string limit; {r.ToToolOutput()}");
+    }
 }
