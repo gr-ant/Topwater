@@ -18,13 +18,15 @@ namespace Topwater;
 /// The running flow's state is <c>Shell._state</c>; handing the baton to another flow swaps it (see <c>Shell.Enter</c>).
 /// <see cref="Fork"/> gives a new stage its own copy: value fields by the clone, collections by a copy, and the few collections
 /// that are only ever replaced whole are shared and say so with <see cref="SharedOnForkAttribute"/>. A field that is not in a
-/// snapshot says so with <see cref="NotSavedAttribute"/>. ShellStateTests checks both for every field, so a new field can't be
-/// shared or dropped by accident.
+/// snapshot says so with <see cref="NotSavedAttribute"/>. ShellStateTests checks both for every field (a shared one by running
+/// what changes it in a stage), and that a forked collection holds nothing mutable, so a new field can't be shared or dropped
+/// by accident.
 /// </para>
 /// <para>
 /// What all flows share stays on <see cref="Shell"/>: the history, the pid counter, the clock, the random state, the call's
-/// budget and deadline, the loop count, the mounts, web access and the labels' session label. ShellStateTests lists those
-/// fields with the reason each is shared.
+/// budget and deadline, the loop count, the mounts, web access and the labels' session label and floor. ShellStateTests lists
+/// those fields with the reason each is shared, and likewise Shell's statics and the fields of LabelFlow and VirtualFileSystem,
+/// where the running labels and the umask live while a flow runs.
 /// </para>
 /// </remarks>
 internal sealed class ShellState
