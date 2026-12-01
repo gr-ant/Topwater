@@ -1,0 +1,50 @@
+name: Bug report
+description: Topwater behaves differently from real bash, crashes, or breaks a limit
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A sandbox escape or a limit bypass is a security issue: report it privately (see SECURITY.md), not here.
+  - type: input
+    id: version
+    attributes:
+      label: Package and version
+      description: For example Topwater 0.1.0-preview.10, or Topwater.Cli from `topwater --version`.
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: OS and .NET version
+      description: For example Ubuntu 24.04, .NET 10.0.1 (`dotnet --info`).
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: The command
+      description: The command or code that shows the problem, as short as you can make it.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected
+      description: What real bash prints, if you can check (`docker run --rm ubuntu:24.04 bash -c '...'`).
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual
+    validations:
+      required: true
+  - type: textarea
+    id: recording
+    attributes:
+      label: Recording
+      description: |
+        Attach a `.topwater` recording of the session: `topwater export`, or `Shell.Save` / `StartRecording` from code
+        (docs/snapshots-and-recordings.md). Drag the file into this box. Remove anything secret first.
