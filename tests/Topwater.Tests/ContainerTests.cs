@@ -570,6 +570,7 @@ public class ContainerTests
     /// <summary>
     /// Each link to a directory once copied the directory's entries, so 20,000 links took minutes.
     /// </summary>
+    [Trait("Category", "Slow")]
     [Fact]
     public async Task ManyDirectoryLinksImportInLinearTimeAsync()
     {

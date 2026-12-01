@@ -79,7 +79,7 @@ public class McpServerSecurityTests
 
             using var stop = new CancellationTokenSource();
             var waiting = clients.Take(4).Select(c => RunAsync(c, "t drop", stop.Token)).ToList();
-            await Task.Delay(1500);
+            await TestHost.UntilAsync(() => asked.Count >= 2 && waiting.Count(t => t.IsCompleted) >= 2, "two approvals to wait and two calls to be refused");
 
             // Two approvals wait (half the slots); the other two were refused at once, without asking.
             Assert.Equal(2, asked.Count);

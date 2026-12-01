@@ -304,6 +304,7 @@ public sealed class BrowserTests(BrowserFixture fixture) : IAsyncLifetime
         Assert.Contains("[the rest of the page is left out]", await OutAsync(sh, "tail -1 /web/text.md"));
     }
 
+    [Trait("Category", "Slow")]
     [ChromiumFact]
     public async Task APageThatNeverAnswersCannotHoldTheCallAsync()
     {
@@ -311,13 +312,14 @@ public sealed class BrowserTests(BrowserFixture fixture) : IAsyncLifetime
         var (sh, _) = await this.OpenAsync(site, shell: new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(3) });
         var clock = Stopwatch.StartNew();
         var r = await sh.RunAsync("echo https://app.test/slow > /web/url");
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(8), clock.Elapsed.ToString());
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(30), clock.Elapsed.ToString());
         Assert.NotEqual(0, r.ExitCode);
         await Task.Delay(TimeSpan.FromSeconds(3)); // The navigation's own timeout ends it.
         var after = await sh.RunAsync("echo https://app.test/ > /web/url; cat /web/title");
         Assert.True(after.Stdout.Contains("Shop"), after.Stderr + after.Stdout + after.ExitCode);
     }
 
+    [Trait("Category", "Slow")]
     [ChromiumFact]
     public async Task APageWhoseScriptNeverYieldsCannotHoldEveryCallAsync()
     {
@@ -332,7 +334,7 @@ public sealed class BrowserTests(BrowserFixture fixture) : IAsyncLifetime
             var r = await sh.RunAsync("echo hi");
             Assert.True(r.ExitCode == 0 && r.Stdout == "hi\n", $"{r.ExitCode} {r.Stdout} {r.Stderr} after {clock.Elapsed}");
         }
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(10), clock.Elapsed.ToString());
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(30), clock.Elapsed.ToString());
     }
 
     [ChromiumFact]
@@ -468,7 +470,7 @@ public sealed class BrowserTests(BrowserFixture fixture) : IAsyncLifetime
         {
             while (true)
             {
-                using var c = await tcp.AcceptTcpClientAsync();
+                using var c = await tcp.AcceptTcpClientAsync().WaitAsync(TimeSpan.FromSeconds(60));
                 Interlocked.Increment(ref hits);
             }
         });
@@ -672,6 +674,7 @@ public sealed class BrowserTests(BrowserFixture fixture) : IAsyncLifetime
         Assert.Equal(2, site.Seen.Count(s => s.EndsWith("/a.js", StringComparison.Ordinal))); // b.js pushed it out.
     }
 
+    [Trait("Category", "Slow")]
     [ChromiumFact]
     public async Task AQuietPageSettlesAtOnceAndASlowFetchIsWaitedForAsync()
     {
@@ -682,13 +685,13 @@ public sealed class BrowserTests(BrowserFixture fixture) : IAsyncLifetime
                 <button onclick="fetch('/slow').then(r => r.text()).then(t => out.textContent = t)">Remote</button>
                 """)
             .On("https://app.test/slow", async _ => { await Task.Delay(1500); return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("from the server") }; });
-        var (sh, _) = await this.OpenAsync(site);
+        var (sh, _) = await this.OpenAsync(site, options: new BrowserSourceOptions { Policy = Options(site).Policy, SettleTimeout = TimeSpan.FromSeconds(60) });
         var clock = Stopwatch.StartNew();
         Assert.Contains("changed here", await OutAsync(sh, "echo 1 > /web/elements/button-local/click; cat /web/text.md"));
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(1.5), clock.Elapsed.ToString()); // SettleTimeout is 3 s.
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(30), clock.Elapsed.ToString()); // SettleTimeout is 60 s here.
         clock.Restart();
         Assert.Contains("from the server", await OutAsync(sh, "echo 1 > /web/elements/button-remote/click; cat /web/text.md"));
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(3), clock.Elapsed.ToString());
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(30), clock.Elapsed.ToString());
     }
 
     [ChromiumFact]

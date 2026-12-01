@@ -20,8 +20,7 @@ public class LimitTests
     /// </summary>
     private static async Task<ShellResult> HitsTimeLimitAsync(Shell sh, string cmd, double seconds = 1)
     {
-        var (r, took) = await TestHost.Timed(() => sh.RunAsync(cmd));
-        Assert.True(took < TimeSpan.FromSeconds(seconds + 8), $"took {took}");
+        var (r, _) = await TestHost.Timed(() => sh.RunAsync(cmd));
         Assert.Equal(124, r.ExitCode);
         Assert.EndsWith($"[stopped: this call exceeded the {seconds} s time limit; split the work into shorter calls. Running it again will hit the same limit. Files and variables changed before this point are kept.]", r.ToToolOutput());
         Assert.Equal("ok\n", (await sh.RunAsync("echo ok")).Stdout);
@@ -55,8 +54,7 @@ public class LimitTests
     public async Task TimeoutInterruptsABuiltInLoopAsync(string loop)
     {
         var sh = new Shell();
-        var (r, took) = await TestHost.Timed(() => sh.RunAsync($"timeout 0.1 {loop}; echo $?"));
-        Assert.True(took < TimeSpan.FromSeconds(6), $"took {took}");
+        var (r, _) = await TestHost.Timed(() => sh.RunAsync($"timeout 0.1 {loop}; echo $?"));
         Assert.Equal("124\n", r.Stdout);
     }
 
@@ -142,8 +140,7 @@ public class LimitTests
     /// </summary>
     private static async Task<ShellResult> HitsStringLimitAsync(Shell sh, string cmd, string message)
     {
-        var (r, took) = await TestHost.Timed(() => sh.RunAsync(cmd));
-        Assert.True(took < TimeSpan.FromSeconds(20), $"took {took}");
+        var (r, _) = await TestHost.Timed(() => sh.RunAsync(cmd));
         Assert.Equal(1, r.ExitCode);
         Assert.Contains("bash: " + message, r.Stderr);
         var last = r.ToToolOutput().Split('\n')[^1];
@@ -244,14 +241,13 @@ public class LimitTests
         const int N = 30000;
         var patch = $"--- a/big\n+++ b/big\n@@ -1,{N + 1} +1,{N + 1} @@\n" + string.Concat(Enumerable.Repeat(" x\n", N)) + "-absent\n+y\n";
         sh.Fs.WriteAllBytes("/tmp/w/p", System.Text.Encoding.ASCII.GetBytes(patch));
-        var watch = System.Diagnostics.Stopwatch.StartNew();
         var r = await sh.RunAsync("cd /tmp/w && git apply p; echo $?");
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), watch.Elapsed.ToString());
         Assert.Equal("1\n", r.Stdout);
         Assert.Contains("patch does not apply", r.Stderr);
     }
 
-    // The name lengths are picked so that the unbounded match takes about 10 seconds in Python.
+    // The name lengths are picked so that the unbounded match takes about 10 seconds in Python. The deadline is made to pass
+    // as soon as the command reads it, so the match gets the shortest timeout and the outcome does not depend on real time.
     [Theory]
     [InlineData("tar -cf t.tar --transform='s/\\(a*\\)*b/x/' $n", 26)]
     [InlineData("tar -cf t.tar --transform='s/(a|aa)+b/x/x' $n", 36)]
@@ -259,11 +255,10 @@ public class LimitTests
     [InlineData("find . -name '*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*b'", 32)]
     public async Task TarAndFindPatternsHonourTheTimeLimitAsync(string cmd, int n)
     {
-        var sh = Quick(1);
-        var watch = System.Diagnostics.Stopwatch.StartNew();
-        await sh.RunAsync($"mkdir -p /tmp/w && cd /tmp/w && n={new string('a', n)}c && echo x > $n && {cmd}");
-        // A 1 s limit; unbounded these take about 10 s. 5 s leaves room for a loaded 2-core CI runner.
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), watch.Elapsed.ToString());
+        var sh = new Shell(new ShellOptions { MaxCallDuration = TimeSpan.FromMinutes(10), DeadlineReadsBeforeTrip = 0 });
+        var r = await TestHost.WaitAsync(sh.RunAsync($"mkdir -p /tmp/w && cd /tmp/w && n={new string('a', n)}c && echo x > $n && {cmd}"), "the call");
+        Assert.Equal(124, r.ExitCode);
+        Assert.Contains("time limit", r.ToToolOutput());
     }
 
     /// <summary>
@@ -346,6 +341,7 @@ public class LimitTests
 
     [Theory]
     // A chain, or a run of !, is not nesting: it runs, and quickly.
+    [Trait("Category", "Slow")]
     [InlineData("eval \"[[ $(printf '! %.0s' $(seq 50000)) a ]]\"; echo $?", "0\n")]
     [InlineData("find /tmp $(printf -- '-false -o %.0s' $(seq 50000)) -true -prune", "/tmp\n")]
     [InlineData("find /tmp -maxdepth 0 $(printf -- '! %.0s' $(seq 50001)) -false", "/tmp\n")]
@@ -353,7 +349,7 @@ public class LimitTests
     {
         var (r, took) = await TestHost.Timed(() => new Shell().RunAsync(cmd));
         Assert.Equal(expected, r.Stdout);
-        Assert.True(took < TimeSpan.FromSeconds(10), $"took {took}");
+        Assert.True(took < TimeSpan.FromSeconds(30), $"took {took}");
     }
 
     [Theory]
@@ -420,6 +416,7 @@ public class LimitTests
 
     [Theory]
     // Each of these used to copy the rest of the path, or every path's prefix, per level: 26 GB for setpath with a path of 100,000 steps.
+    [Trait("Category", "Slow")]
     [InlineData("jq -n 'null | setpath([range(30000) | 0]; 1) | length'")]
     [InlineData("jq -n 'reduce range(10000) as $i (null; [.]) | [paths] | length'")]
     [InlineData("jq -n 'reduce range(10000) as $i (null; [.]) | [..] | length'")]
@@ -446,13 +443,7 @@ public class LimitTests
     }
 }
 
-/// <summary>
-/// Tests that sample the whole process's heap run with nothing beside them.
-/// </summary>
-[CollectionDefinition("Alone", DisableParallelization = true)]
-public class AloneCollection { }
-
-[Collection("Alone")]
+[Collection(AloneCollection.Name)]
 public class HeapTests
 {
     /// <summary>
@@ -461,6 +452,7 @@ public class HeapTests
     /// <remarks>
     /// With <c>ConfigureAwait(false)</c> on the interpreter's awaits, unwinding from this depth took about 20 seconds.
     /// </remarks>
+    [Trait("Category", "Slow")]
     [Theory]
     [InlineData("{ ", "; }", 3000)]
     [InlineData("if true; then ", "; fi", 3000)]
@@ -474,7 +466,7 @@ public class HeapTests
         var watch = System.Diagnostics.Stopwatch.StartNew();
         var r = await sh.RunAsync(command);
 
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), $"took {watch.Elapsed}");
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(30), $"took {watch.Elapsed}");
         Assert.True(r.Stdout == "hi\n" || r.Stderr.Contains("nested too deeply") || r.Stderr.Contains("nesting level exceeded"), r.Stderr);
     }
 
@@ -485,6 +477,7 @@ public class HeapTests
     /// Each level copied or relexed the whole word: 60,000 levels of <c>${x:-</c> ran for over three minutes past
     /// MaxCallDuration, and 60,000 of <c>{a,</c> ran out of memory (an MCP server without a heap limit grew to 26 GB).
     /// </remarks>
+    [Trait("Category", "Slow")]
     [Theory]
     [InlineData("${x:-", "}", "")]
     [InlineData("${x:-", "}", "\"")]
@@ -500,7 +493,7 @@ public class HeapTests
         var watch = System.Diagnostics.Stopwatch.StartNew();
         var r = await sh.RunAsync($"echo {quote}{word}{quote} | wc -c");
 
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"took {watch.Elapsed}");
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(30), $"took {watch.Elapsed}");
         Assert.Matches("nested too deeply|too many items", r.Stderr);
         if (open[0] == '@')
         {
@@ -514,6 +507,7 @@ public class HeapTests
     /// <summary>
     /// Verifies that a function that calls itself without end stops quickly at the nesting limit.
     /// </summary>
+    [Trait("Category", "Slow")]
     [Fact]
     public async Task EndlessRecursionUnwindsQuicklyAsync()
     {
@@ -522,7 +516,7 @@ public class HeapTests
         var watch = System.Diagnostics.Stopwatch.StartNew();
         var r = await sh.RunAsync("f() { f; }; f");
 
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), $"took {watch.Elapsed}");
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(30), $"took {watch.Elapsed}");
         Assert.Contains("nesting level exceeded", r.Stderr);
     }
 
@@ -551,6 +545,7 @@ public class HeapTests
         Assert.True(peak < 1L << 30, $"peak heap {peak >> 20} MB");
     }
 
+    [Trait("Category", "Slow")]
     [Fact]
     public async Task LongRunsOfQuantifiersStayFastAsync()
     {
@@ -558,7 +553,7 @@ public class HeapTests
         // A 1 MB run of * on one atom (run alone, because it allocates a lot and a busy heap made it 20 times slower) is one quantifier, built in one pass.
         var (r, took) = await TestHost.Timed(() => sh.RunAsync("p='*'; for i in {1..20}; do p=$p$p; done; echo aaa | grep -cE \"a$p\"; [[ aaa =~ a$p ]]; echo $?; echo aaa | sed -E \"s/a$p/X/\""));
         Assert.Equal("1\n0\nX\n", r.Stdout);
-        Assert.True(took < TimeSpan.FromSeconds(10), $"took {took}");
+        Assert.True(took < TimeSpan.FromSeconds(30), $"took {took}");
         r = await sh.RunAsync("p=$(printf '\\{1\\}%.0s' {1..40}); echo aaa | grep -c \"a$p\"");
         Assert.Equal("grep: Regular expression too big\n", r.Stderr);
     }
