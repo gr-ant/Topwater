@@ -7,6 +7,13 @@ Topwater is in preview: APIs and file formats may change between previews. The p
 
 ### Added (.NET)
 
+- **PowerShell in the machine** (`TW016`, experimental, new package `Topwater.PowerShell`).
+  `shell.RegisterPowerShell()` adds a `pwsh` program: `pwsh -c '...'`, `pwsh -File x.ps1 args` or `pwsh x.ps1`.
+  PowerShell's own parser (`System.Management.Automation`, MIT) reads the script and Topwater runs a subset of the
+  language and about thirty cmdlets on the machine's files, mounts and programs, under the shell's limits, labels,
+  approvals and audit trail. A real PowerShell runspace was tried first and rejected: in its most restricted mode a
+  script could still read and write host files through `[xml]`, and neither catastrophic regular expressions nor
+  memory could be bounded. See [docs/design/powershell.md](docs/design/powershell.md).
 - **`Topwater.Mcp.Server` is published on NuGet** (`TW004`, experimental): its security review is in
   [docs/design/mcp-server-security-review.md](docs/design/mcp-server-security-review.md). From that review: calls waiting
   for an effect approval hold at most half the call slots, and past that the effect is refused without asking; a store
@@ -114,6 +121,9 @@ Topwater is in preview: APIs and file formats may change between previews. The p
 - `timeout` now ends a command waiting on a slow mounted source: the fetch before and after a command takes the
   command's token, and `timeout` no longer fetches its command's files before its timer starts. `timeout 1 cat
   /mnt/slow/file` used to wait for the source, up to the call's time limit.
+- The process-wide cache of compiled patterns (`[[ =~ ]]`, `case`, `${var#pattern}`, word splitting, and pwsh's
+  operators) no longer keeps patterns longer than 4,096 characters: a call that matched many large patterns left them in
+  memory after it ended, outside any call's limits. They are built each time instead.
 
 ## 0.1.0-preview.9 (2026-11-30)
 

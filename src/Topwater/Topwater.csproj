@@ -19,6 +19,8 @@
     <InternalsVisibleTo Include="Topwater.Tests" />
     <!-- the browser source sends the page's requests through the same policy and pinned connections as curl -->
     <InternalsVisibleTo Include="Topwater.Browser" />
+    <!-- pwsh runs the machine's programs with its own writers, under the shell's limits and labels -->
+    <InternalsVisibleTo Include="Topwater.PowerShell" />
     <!-- sqlite3 takes its help and messages from the generated command table (CommandSpec) -->
     <InternalsVisibleTo Include="Topwater.Sqlite" />
     <!-- the tool entry points share the shell's one call lock (Shell.RunGatedAsync); Topwater.AI also uses OffContext -->

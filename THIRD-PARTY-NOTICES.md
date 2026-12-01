@@ -561,3 +561,32 @@ SourceGear, LLC, under the Apache License 2.0, https://www.apache.org/licenses/L
 of that package; Topwater copies no code from them. The short error and warning messages `sqlite3` prints (such as
 `Error: in prepare, ...` and `Parse error near line N: ...`) match those of SQLite's own command-line shell, which is
 also in the public domain; its help text is Topwater's own.
+
+## PowerShell
+
+The `Topwater.PowerShell` package (C# only) depends on the `System.Management.Automation` package from
+[PowerShell](https://github.com/PowerShell/PowerShell) and calls only its parser; Topwater's own code runs the scripts.
+No PowerShell source or text is copied into Topwater. PowerShell is distributed under the MIT license:
+
+```
+Copyright (c) Microsoft Corporation.
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
