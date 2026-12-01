@@ -592,6 +592,12 @@ public sealed partial class Shell
             this._errWhere.RemoveAt(this._errWhere.Count - 1);
             this._lineno = line;
             // Shadowed values come back without passing through ChargeVariable, so they are counted again.
+            int depth = this._locals.Count;
+            foreach (var name in this._locals.Peek().Keys.Concat(this._localArrays.Peek().Keys))
+            {
+                this.StageReturns(depth, name);
+            }
+
             foreach (var (k, v) in this._localArrays.Pop())
             {
                 if (v == null) { this.Arrays.Remove(k); } else { this.Arrays[k] = v; this._variableChars += v.Items.Sum(e => (long)e.Key.Length + e.Value.Length); }

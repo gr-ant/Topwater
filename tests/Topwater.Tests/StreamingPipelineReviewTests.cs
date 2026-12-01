@@ -276,6 +276,16 @@ public class StreamingPipelineReviewTests
     [InlineData("set -- \"${x/0/1}\"")] // positional parameters
     [InlineData("cat <<< \"${x/0/1}\"; :")] // a here-string a waiting program reads
     [InlineData("eval \"g() { : '${x/0/1}'; }\"; unset x")] // a function body
+    // Round three: the stage owns a name, a local's return puts the forked value back, and the next write "replaces" it.
+    [InlineData("f() { local x=1; }; f; x=${x/0/1}")]
+    [InlineData("f() { local x=1; }; f; export x=${x/0/1}")]
+    [InlineData("printf -v x %s \"${x/0/1}\"")]
+    [InlineData("read -ra a <<< \"${x/0/1}\"; unset x")]
+    [InlineData("declare -n r=x; r=${x/0/1}")]
+    [InlineData("g() { local -a a; mapfile -t a <<< \"${x/0/1}\"; yes; }; g")]
+    [InlineData("alias k=\"${x/0/1}\"; unset x")]
+    [InlineData("trap \": ${x/0/1}\" USR1; unset x")]
+    [InlineData("IFS=\"${x/0/1}\"")]
     public async Task AWaitingStageCantHideACopyFromTheSharedTotalAsync(string copy)
     {
         const long Limit = 1L << 20;
@@ -294,5 +304,16 @@ public class StreamingPipelineReviewTests
         var r = await sh.RunAsync(stage + string.Concat(Enumerable.Repeat(" | " + stage, 29)) + " | { heap; head -1 >/dev/null; }");
         long held = peak - baseline;
         Assert.True(r.Stderr.Contains("too large") || held < 10 * 2 * Limit, $"30 waiting stages held {held / (1 << 20)} MB with a {Limit / (1 << 20)} MB string limit; {r.ToToolOutput()}");
+    }
+
+    [Theory]
+    // A stage that holds one small value at a time, through a function's local or an unset, over more input than the limit.
+    [InlineData("f() { local v=$1; echo ${#v}; }; seq 60000 | while read l; do f \"$l$l$l$l$l$l$l$l$l$l$l$l$l$l$l$l$l$l$l$l\"; done | tail -1")]
+    [InlineData("seq 60000 | while read l; do v=$l$l$l$l$l$l$l$l$l$l$l$l$l$l$l$l$l$l$l$l; echo ${#v}; unset v; done | tail -1")]
+    public async Task AStageThatHoldsLittleAtATimeIsNotStoppedAsync(string script)
+    {
+        var r = await new Shell(new ShellOptions { MaxStringBytes = 1L << 20 }).RunAsync(script);
+        Assert.Equal("", r.Stderr);
+        Assert.Equal("100\n", r.Stdout);
     }
 }

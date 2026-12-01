@@ -1475,7 +1475,12 @@ public sealed partial class Shell
     /// Charges the variable limit; called before a variable or element takes a value of <paramref name="adding"/> characters
     /// in place of one of <paramref name="replacing"/> characters.
     /// </summary>
-    internal void ChargeVariable(string name, long adding, long replacing)
+    /// <param name="name">What is set, for the message.</param>
+    /// <param name="adding">The characters of the new value.</param>
+    /// <param name="replacing">The characters of the value it replaces.</param>
+    /// <param name="holder">What a pipeline stage holds the value under (see <see cref="StageHolds"/>), when not <paramref name="name"/>.</param>
+    /// <param name="adds">Whether the value is added under <paramref name="holder"/> (an element appended), not put in place of what is there.</param>
+    internal void ChargeVariable(string name, long adding, long replacing, string? holder = null, bool adds = false)
     {
         long max = this.Options.MaxStringBytes;
         if (adding > max)
@@ -1483,10 +1488,13 @@ public sealed partial class Shell
             throw this.TooLarge($"{name}: value", "write the data to a file instead");
         }
 
-        if (this._running is { ForkedChars: >= 0 } stage)
+        if (adds)
         {
-            // A stage's first write to a name leaves the forked value with the shell that ran the pipeline.
-            stage.Written = Math.Max(0, stage.Written + adding - (stage.Owned.Add(name) ? 0 : replacing));
+            this.StageAdds(holder ?? name, adding);
+        }
+        else
+        {
+            this.StageHolds(holder ?? name, adding);
         }
 
         if ((this._variableChars += adding) + this._parkedChars <= max)
@@ -1498,6 +1506,76 @@ public sealed partial class Shell
         if (this._variableChars + this._parkedChars > max) // Waiting pipeline stages hold variables of their own.
         {
             throw this.TooLarge("variables in total", "keep big data in files and unset variables you no longer need");
+        }
+    }
+
+    // The running flow when it is a pipeline stage, which counts what it holds of its own (see Flow.Written).
+    private Flow? Stage => this._running is { ForkedChars: >= 0 } stage ? stage : null;
+
+    /// <summary>
+    /// Records that the running stage now holds <paramref name="length"/> characters of its own under <paramref name="key"/>,
+    /// in place of what it held there; a value it forked with counts as nothing, since the shell that ran the pipeline keeps it.
+    /// </summary>
+    internal void StageHolds(string key, long length)
+    {
+        if (this.Stage is not { } stage)
+        {
+            return;
+        }
+
+        stage.Written += length - (stage.Held.Remove(key, out var old) ? old : 0);
+        if (length > 0)
+        {
+            stage.Held[key] = length;
+        }
+    }
+
+    // Adds to what the running stage holds under `key` (an element appended, or a forked array it had to copy).
+    internal void StageAdds(string key, long length)
+    {
+        if (this.Stage is { } stage && length > 0)
+        {
+            stage.Written += length;
+            stage.Held[key] = stage.Held.GetValueOrDefault(key) + length;
+        }
+    }
+
+    // Lets go of what the running stage holds under a name and its elements, when it is unset or replaced as a whole.
+    internal void StageDrops(string name)
+    {
+        if (this.Stage is not { } stage)
+        {
+            return;
+        }
+
+        this.StageHolds(name, 0);
+        foreach (var key in stage.Held.Keys.Where(k => k.StartsWith(name + "[", StringComparison.Ordinal)).ToList())
+        {
+            this.StageHolds(key, 0);
+        }
+    }
+
+    // A local hides the stage's own value of `name` until the function at `depth` returns; that value is still held.
+    internal void StageHides(int depth, string name)
+    {
+        if (this.Stage is { } stage && !stage.Hidden.ContainsKey((depth, name)))
+        {
+            stage.Hidden[(depth, name)] = stage.Held.Remove(name, out var own) ? own : 0;
+        }
+    }
+
+    // The function at `depth` returns: its local of `name` goes, and the value it hid is the stage's again.
+    internal void StageReturns(int depth, string name)
+    {
+        if (this.Stage is not { } stage)
+        {
+            return;
+        }
+
+        this.StageDrops(name);
+        if (stage.Hidden.Remove((depth, name), out var own) && own > 0)
+        {
+            stage.Held[name] = own; // Still in Written, which counted it all along.
         }
     }
 

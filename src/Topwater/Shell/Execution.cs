@@ -606,13 +606,21 @@ public sealed partial class Shell
         public List<string>? ForkedPositional;
 
         /// <summary>
-        /// For a stage, what it has written to variables, arrays, aliases, traps and functions since it forked. The values it
-        /// forked with stay with the shell that ran the pipeline, so replacing or unsetting one frees nothing; replacing a
-        /// value the stage wrote itself does.
+        /// For a stage, what it holds in values it wrote itself since it forked (variables, elements, aliases, traps,
+        /// functions, and the values its locals hide), the sum of <see cref="Held"/> and <see cref="Hidden"/>. The values it
+        /// forked with stay with the shell that ran the pipeline, so replacing or unsetting one frees nothing.
         /// </summary>
         public long Written;
 
-        public readonly HashSet<string> Owned = new(StringComparer.Ordinal);
+        /// <summary>
+        /// What the stage holds under each name (a variable, <c>a[k]</c>, <c>alias x</c>, ...) in a value it wrote itself.
+        /// </summary>
+        public readonly Dictionary<string, long> Held = new(StringComparer.Ordinal);
+
+        /// <summary>
+        /// The stage's own values that a local hides, by function depth and name, given back when the function returns.
+        /// </summary>
+        public readonly Dictionary<(int Depth, string Name), long> Hidden = [];
 
         /// <summary>
         /// What this stage holds while it waits, counted in the shell's parked total (see Shell.Suspend).

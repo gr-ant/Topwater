@@ -69,6 +69,7 @@ public sealed partial class Shell
         if (this._locals.Peek().TryAdd(name, (this.Environment.TryGetValue(name, out var old) ? old : null, this.VarAttrs.GetValueOrDefault(name))))
         {
             this.VarAttrs.Remove(name);
+            this.StageHides(this._locals.Count, name);
         }
 
         this.MarkShellVariable(name);
@@ -359,6 +360,15 @@ public sealed partial class Shell
     /// <summary>
     /// Gets the array to change. It is created if missing, and copied first if a saved state still shares it.
     /// </summary>
+    // A stage that changes an array it forked with works on its own copy (see Writable), which it then holds.
+    private void StageCopied(string name, ShellArray? before, ShellArray after)
+    {
+        if (before != null && !ReferenceEquals(before, after))
+        {
+            this.StageAdds(name, after.Items.Sum(e => (long)e.Key.Length + e.Value.Length));
+        }
+    }
+
     internal ShellArray Writable(string name, bool assoc = false)
     {
         name = this.Resolve(name);
@@ -385,7 +395,10 @@ public sealed partial class Shell
         this.CheckWritable(name);
         if (local && this._localArrays.Count > 0)
         {
-            this._localArrays.Peek().TryAdd(name, this.Arrays.GetValueOrDefault(name));
+            if (this._localArrays.Peek().TryAdd(name, this.Arrays.GetValueOrDefault(name)))
+            {
+                this.StageHides(this._localArrays.Count, name);
+            }
         }
         else if (this.Arrays.TryGetValue(name, out var old) && old.Assoc == assoc)
         {
@@ -438,9 +451,11 @@ public sealed partial class Shell
 
     internal void SetElement(string name, string subscript, string value)
     {
+        var before = this.Arrays.GetValueOrDefault(name);
         var a = this.Writable(name);
+        this.StageCopied(name, before, a);
         var key = this.ArrayKey(a, subscript, name);
-        this.ChargeVariable(name, key.Length + value.Length, a.Get(key) is { } old ? key.Length + old.Length : 0);
+        this.ChargeVariable(name, key.Length + value.Length, a.Get(key) is { } old ? key.Length + old.Length : 0, $"{name}[{key}]");
         a.Set(key, value);
     }
 
@@ -457,8 +472,12 @@ public sealed partial class Shell
 
         if (ArrayRef(target) is { Keys: false, Tail: "" } r && this.Arrays.ContainsKey(r.Name) && r.Sub is not ("@" or "*"))
         {
+            var before = this.Arrays.GetValueOrDefault(r.Name);
             var a = this.Writable(r.Name);
-            a.Items.Remove(this.ArrayKey(a, Unquote(r.Sub), r.Name));
+            this.StageCopied(r.Name, before, a);
+            var key = this.ArrayKey(a, Unquote(r.Sub), r.Name);
+            a.Items.Remove(key);
+            this.StageHolds($"{r.Name}[{key}]", 0);
             return;
         }
         var name = ArrayRef(target)?.Name ?? target;
@@ -471,6 +490,7 @@ public sealed partial class Shell
         this.Arrays.Remove(name);
         this.VarAttrs.Remove(name);
         this._unexported.Remove(name);
+        this.StageDrops(name);
         if (name == "IFS")
         {
             this._ifsUnset = true;
@@ -625,7 +645,9 @@ public sealed partial class Shell
         ShellArray target;
         if (a.Append)
         {
+            var before = this.Arrays.GetValueOrDefault(name);
             target = this.Writable(name);
+            this.StageCopied(name, before, target);
         }
         else
         {
@@ -655,17 +677,10 @@ public sealed partial class Shell
         }
         if (!a.Append)
         {
-            this.ChargeVariable(name, added, Total(this.Arrays.GetValueOrDefault(name)));
+            this.StageDrops(name);
         }
-        else
-        {
-            if (this._running is { ForkedChars: >= 0 } stage && stage.Owned.Add(name))
-            {
-                stage.Written += Total(target); // Appending to a forked array copies it first (see Writable).
-            }
 
-            this.ChargeVariable(name, added, 0);
-        }
+        this.ChargeVariable(name, added, a.Append ? 0 : Total(this.Arrays.GetValueOrDefault(name)), adds: true);
 
         this.Arrays[name] = target;
     }

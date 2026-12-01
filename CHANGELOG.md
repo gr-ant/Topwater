@@ -113,6 +113,8 @@ Topwater is in preview: APIs and file formats may change between previews. The p
   token has no default, so `RunAsync(commandLine, default)` still picks the overload without input. A recording shell
   refuses it (`InvalidOperationException`), since a recording holds command lines only. An overload with a `DataLabel` (`TW006`) labels
   input from an untrusted or private source; without it the input is trusted and public.
+- Array literals (`a=(...)`, `a+=(...)`, `declare -A m=(...)`) now count toward `MaxStringBytes` like scalars, so
+  `a=("$s")` with a value past the limit now stops with `value too large` where it used to pass.
 - **`yes`** (C# only): prints its arguments, or `y`, until its reader goes (141), the call's time limit or the output
   limit stops it.
 - **Pipelines stream.** The stages of a pipeline run concurrently over 64 KiB pipes instead of each running to the end
