@@ -44,9 +44,11 @@ timeout 60 docker run --rm --log-driver none ubuntu:24.04 bash -c 'timeout 5 ...
 
 ## Source layout
 
-The three ports keep a mirrored layout: the same files, sections and command order, mapped in
-[docs/architecture.md](docs/architecture.md). Keep it when you add or move code; `tools/check_layout.py` enforces it
-against `tools/layout.json`.
+Python and TypeScript are frozen mirrors of each other: the same files, sections and command order, mapped in
+[docs/architecture.md](docs/architecture.md) and enforced by `tools/check_layout.py` against `tools/layout.json`. C# is
+bound only where a row exists in all three ports (then its sections and registrations must match too); a C#-only row,
+file or split (a package, a refactor of the `Shell` partials) needs no mirror and no `layout.json` change. What C# must
+keep is a home for every shared command. Details in [architecture.md §1 and §8](docs/architecture.md).
 
 ## C# style
 
