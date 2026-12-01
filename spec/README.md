@@ -14,6 +14,8 @@ spec/
 tools/spec-gen/gen.py      generator: validates spec/ against the schemas, writes each port's tables
 tools/spec-gen/test_gen.py checks the validation, and that every message a port looks up exists and every shell
                            diagnostic is used by all three ports
+tools/spec-gen/test_docs.py checks that the commands and options README.md and docs/*.md name in code spans are in
+                           spec/commands (test_gen.py runs it)
 ```
 
 The generator writes, and the repository checks in:
