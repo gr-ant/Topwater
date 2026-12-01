@@ -13,7 +13,7 @@ namespace Topwater.Tests;
 /// Review of TW017 (sqlite3): reproductions of the problems found. Each test states the behaviour that should hold; the
 /// ones marked "fails on 1dd9810" show the problem.
 /// </summary>
-[Collection("Alone")] // run alone: the memory cases measure SQLite's process-wide counter
+[Collection(AloneCollection.Name)] // run alone: the memory cases measure SQLite's process-wide counter
 public class SqliteReviewTests
 {
     private static async Task<Shell> MakeAsync(ShellOptions? options = null)

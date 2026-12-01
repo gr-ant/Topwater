@@ -392,6 +392,7 @@ public sealed partial class Shell
     internal int LoopDepth { get; private set; }
 
     private long _totalIterations;
+    private int _deadlineReads;
     private int _scriptDepth;
 
     private DateTime _callDeadline = DateTime.MaxValue;
@@ -1244,7 +1245,7 @@ public sealed partial class Shell
         string? trailer = null;
         var previousUser = this.Fs.RunAs;
         bool nested = this._callBudget is not null; // A call inside a call goes back to its caller, not to the model.
-        this._totalIterations = this._scriptDepth = this._lineno = 0; // Each call is a new bash -c, so its lines count from 1.
+        this._totalIterations = this._scriptDepth = this._lineno = this._deadlineReads = 0; // Each call is a new bash -c, so its lines count from 1.
         if (!nested)
         {
             this._pipedChars = this._parkedChars = 0;
@@ -1685,9 +1686,26 @@ public sealed partial class Shell
         };
     }
 
+    /// <summary>
+    /// Reads the clock the call's deadline is judged by. Production reads <see cref="DateTime.UtcNow"/>; a test sets
+    /// <see cref="ShellOptions.DeadlineReadsBeforeTrip"/> to have the deadline pass after that many reads.
+    /// </summary>
+    private DateTime DeadlineNow() => this.Options.DeadlineReadsBeforeTrip is { } reads ? this.TrippedNow(reads) : DateTime.UtcNow;
+
+    private DateTime TrippedNow(int reads)
+    {
+        if (this._deadlineReads++ < reads)
+        {
+            return DateTime.UtcNow;
+        }
+
+        this._callBudget?.Cancel(); // The call's token trips with the clock, as the real timer would trip it.
+        return this._callDeadline;
+    }
+
     internal void CheckDeadline()
     {
-        if (DateTime.UtcNow >= this._callDeadline)
+        if (this.DeadlineNow() >= this._callDeadline)
         {
             throw new OperationCanceledException();
         }
@@ -1710,7 +1728,7 @@ public sealed partial class Shell
     /// </summary>
     internal Regex Timed(Regex re)
     {
-        var left = this._callDeadline - DateTime.UtcNow;
+        var left = this._callDeadline - this.DeadlineNow();
         if (left >= re.MatchTimeout)
         {
             return re;

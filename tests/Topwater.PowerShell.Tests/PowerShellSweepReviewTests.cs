@@ -11,7 +11,7 @@ namespace Topwater.PowerShell.Tests;
 /// them, so a loop holds far more than the 256 MB budget for one call. Each keeps 300 copies of a 1M-character string
 /// (about 600 MB).
 /// </summary>
-[Collection("Measured")]
+[Collection(AloneCollection.Name)]
 public sealed class PowerShellSweepReviewTests
 {
     [Theory]

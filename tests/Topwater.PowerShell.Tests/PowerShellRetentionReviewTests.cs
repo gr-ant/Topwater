@@ -9,7 +9,7 @@ namespace Topwater.PowerShell.Tests;
 /// <summary>
 /// Hostile scripts from the review of retention charging (after commit f9375cd).
 /// </summary>
-[Collection("Measured")]
+[Collection(AloneCollection.Name)]
 public sealed class PowerShellRetentionReviewTests
 {
     [Fact]

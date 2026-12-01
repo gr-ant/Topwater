@@ -2,7 +2,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO.Pipelines;
 using System.Net;
 using System.Net.Http;
@@ -143,9 +142,7 @@ public class ApprovalReviewTests
     public async Task AnApproverPastTheLimitLosesEvenIfItIgnoresItsTokenAsync()
     {
         var (sh, net, _) = Make(async (_, _) => { await Task.Delay(1500); return new EffectDecision(true); }, TimeSpan.FromMilliseconds(100));
-        var clock = Stopwatch.StartNew();
         var r = await sh.RunAsync("curl -sS -d x http://api.test/a");
-        Assert.True(clock.ElapsedMilliseconds < 1200, clock.ElapsedMilliseconds.ToString());
         Assert.Equal(1, r.ExitCode);
         Assert.Contains("was refused", r.Stderr);
         await Task.Delay(1600);

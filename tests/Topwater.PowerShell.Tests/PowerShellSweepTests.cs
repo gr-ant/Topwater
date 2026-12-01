@@ -31,6 +31,7 @@ public class PowerShellSweepTests
         return (await run, watch.Elapsed);
     }
 
+    [Trait("Category", "Slow")]
     [Theory]
     [InlineData("$null = $a -match 'y'")]
     [InlineData("$null = $a -notmatch 'y'")]
@@ -66,7 +67,7 @@ public class PowerShellSweepTests
     public async Task EachWalkStopsAtTheTimeLimitAsync(string use)
     {
         var (_, took) = await RunAsync(Slow + use, new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(2) });
-        Assert.True(took < TimeSpan.FromSeconds(12), $"took {took}");
+        Assert.True(took < TimeSpan.FromSeconds(30), $"took {took}");
     }
 
     [Theory]

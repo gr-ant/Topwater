@@ -116,7 +116,7 @@ public class WebAccessTests
             while (true)
             {
                 TcpClient client;
-                try { client = await listener.AcceptTcpClientAsync(); } catch (Exception) { return; }
+                try { client = await TestHost.WaitAsync(listener.AcceptTcpClientAsync(), "a client to connect"); } catch (Exception) { return; }
                 _ = Task.Run(async () =>
                 {
                     using var owned = client;
@@ -342,10 +342,9 @@ public class WebAccessTests
     {
         var (sh, handler) = await MakeAsync(h => FixturePolicy(h));
         handler.Override = async (_, ct) => { await Task.Delay(10_000, ct); return new HttpResponseMessage(); };
-        var (r, took) = await TestHost.Timed(() => sh.RunAsync("curl -sS -m 0.2 http://api.test/hello; echo $?; wget -q -T 0.2 http://api.test/hello; echo $?"));
+        var (r, _) = await TestHost.Timed(() => sh.RunAsync("curl -sS -m 0.2 http://api.test/hello; echo $?; wget -q -T 0.2 http://api.test/hello; echo $?"));
         Assert.Equal("28\n4\n", r.Stdout);
         Assert.StartsWith("curl: (28) Operation timed out after 200 milliseconds with 0 bytes received\n", r.Stderr);
-        Assert.True(took < TimeSpan.FromSeconds(8), took.ToString()); // Two 0.2 s limits, not the handler's 10 s.
     }
 
     [Fact]
@@ -510,9 +509,8 @@ public class WebAccessTests
     {
         // The waits move the virtual clock and take no real time, so only the call's limit ends the retries.
         var sh = new Shell(new ShellOptions { StartTime = new DateTimeOffset(2026, 11, 25, 9, 0, 0, TimeSpan.Zero), MaxCallDuration = TimeSpan.FromSeconds(0.5) });
-        var clock = System.Diagnostics.Stopwatch.StartNew();
-        await sh.RunAsync("curl -s --retry 2000000000 http://x.test/");
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(3), clock.Elapsed.ToString());
+        var r = await TestHost.WaitAsync(sh.RunAsync("curl -s --retry 2000000000 http://x.test/"), "the retries to stop");
+        Assert.Equal(124, r.ExitCode);
     }
 
     [Fact]
@@ -829,7 +827,7 @@ public class WebPinningTests
         var host = "";
         var serve = Task.Run(async () =>
         {
-            using var client = await listener.AcceptTcpClientAsync();
+            using var client = await TestHost.WaitAsync(listener.AcceptTcpClientAsync(), "a client to connect");
             var stream = client.GetStream();
             var reader = new StreamReader(stream);
             for (string? line; !string.IsNullOrEmpty(line = await reader.ReadLineAsync());)

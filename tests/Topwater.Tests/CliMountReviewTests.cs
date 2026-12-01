@@ -429,7 +429,7 @@ public sealed class CliMountReviewTests : IAsyncLifetime
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
         var serving = Task.Run(async () =>
         {
-            using var client = await listener.AcceptTcpClientAsync();
+            using var client = await TestHost.WaitAsync(listener.AcceptTcpClientAsync(), "a client to connect");
             var stream = client.GetStream();
             _ = await stream.ReadAsync(new byte[4096]);
             await stream.WriteAsync("HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\nsecret\n"u8.ToArray());
@@ -457,7 +457,7 @@ public sealed class CliMountReviewTests : IAsyncLifetime
         var other = ((IPEndPoint)second.LocalEndpoint).Port;
         var redirecting = Task.Run(async () =>
         {
-            using var client = await first.AcceptTcpClientAsync();
+            using var client = await TestHost.WaitAsync(first.AcceptTcpClientAsync(), "a client to connect");
             var stream = client.GetStream();
             _ = await stream.ReadAsync(new byte[4096]);
             await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes($"HTTP/1.1 302 Found\r\nLocation: http://localhost:{other}/admin\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"));
@@ -465,7 +465,7 @@ public sealed class CliMountReviewTests : IAsyncLifetime
         var reached = false;
         var admin = Task.Run(async () =>
         {
-            using var client = await second.AcceptTcpClientAsync();
+            using var client = await TestHost.WaitAsync(second.AcceptTcpClientAsync(), "a client to connect");
             reached = true;
             var stream = client.GetStream();
             _ = await stream.ReadAsync(new byte[4096]);
@@ -511,7 +511,7 @@ public sealed class CliMountReviewTests : IAsyncLifetime
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
         var serving = Task.Run(async () =>
         {
-            using var client = await listener.AcceptTcpClientAsync();
+            using var client = await TestHost.WaitAsync(listener.AcceptTcpClientAsync(), "a client to connect");
             var stream = client.GetStream();
             _ = await stream.ReadAsync(new byte[4096]);
             await stream.WriteAsync("HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nhi\n"u8.ToArray());

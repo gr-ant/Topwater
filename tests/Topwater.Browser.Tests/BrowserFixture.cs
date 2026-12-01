@@ -58,7 +58,8 @@ public sealed class BrowserFixture : IAsyncLifetime
     }
 }
 
-[CollectionDefinition("browser")]
+// Not parallel: one test reads the process-wide heap size, and the whole project shares this one collection.
+[CollectionDefinition("browser", DisableParallelization = true)]
 public sealed class BrowserCollection : ICollectionFixture<BrowserFixture>;
 
 /// <summary>
