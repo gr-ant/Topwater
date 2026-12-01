@@ -384,6 +384,7 @@ internal sealed class AwkRunner
         }
 
         this._input = this.InputRecords(operands).GetEnumerator();
+        using var dropped = this._ctx.Shell.WhenDropped(this.WriteFiles); // Left waiting in a pipeline when the call stops.
         try
         {
             foreach (var r in rules.Where(r => r.Kind == "BEGIN"))
@@ -406,6 +407,14 @@ internal sealed class AwkRunner
         }
         catch (ExitEx) { }
 
+        dropped?.Dispose();
+        this.WriteFiles();
+        return this._exitCode;
+    }
+
+    // Writes what print > "file" and print >> "file" collected.
+    private void WriteFiles()
+    {
         foreach (var (path, append, text) in this._outputs)
         {
             if (append)
@@ -417,8 +426,6 @@ internal sealed class AwkRunner
                 this._ctx.Fs.WriteAllText(path, text.ToString());
             }
         }
-
-        return this._exitCode;
     }
 
     private bool Assign(string assignment)

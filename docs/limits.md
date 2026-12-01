@@ -97,7 +97,10 @@ arguments to `Shell(...)` in snake_case; TypeScript: the `Shell` constructor's o
   checksums and the archivers). What such commands gather from pipes, and what pipes hold past their 64 KiB (one
   large write by a command that can't wait in the middle), count together, across all stages, against the
   32 MB: past it the call fails with `output too large` even though the data would fit on the disk; filter earlier
-  or raise the option. The history keeps the
+  or raise the option. A pipeline stage that waits on its pipe also holds the variables it set, the parameters of the
+  function it is in and the arguments of the program it runs; that counts, across all waiting stages, with the
+  variables of the shell itself (`variables in total too large`). Stages take turns rather than run at once, so
+  `sleep 1 | sleep 1` takes two seconds, not one, and the call's time limit counts both. The history keeps the
   newest command lines that fit in the limit and drops the oldest, as `HISTSIZE` does, so it never ends a call.
 - **Memory.** Measured on .NET 8 (Release, workstation GC, Linux x64), one `Shell` at the defaults running every
   exhaustion recipe in turn as separate calls (string doubling in bash, awk, sed and jq; `printf '%0999999999d'`;

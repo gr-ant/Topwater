@@ -409,7 +409,7 @@ public sealed partial class Shell
             for (int k = 0; k < n - 1; k++)
             {
                 var pipe = pipes[k] = new Pipe(this, run, me);
-                var flow = flows[k] = new Flow { State = this.ForkFlow(), Output = pipe };
+                var flow = flows[k] = new Flow { State = this.ForkFlow(), Output = pipe, ForkedChars = this._variableChars, ForkedPositional = this.Positional };
                 pipe.Writer = flow;
                 if (k > 0)
                 {
@@ -421,6 +421,7 @@ public sealed partial class Shell
                 this.Enter(flow);
                 _ = this.RunStageAsync(flow, k, p.Commands[k], stage, k > 0 ? pipes[k - 1] : null, pipe, me, run); // Runs here until it first waits.
                 await turn.ConfigureAwait(false);
+                run.ThrowIfFailed(); // A stage that hit a limit ends the pipeline before more start.
                 input = new StdinBuffer(pipe) { Label = pipe.Label }; // What the stage wrote before the next starts; more joins as it is read.
             }
 
@@ -440,7 +441,10 @@ public sealed partial class Shell
         finally
         {
             // The last stage has ended, so its end of the pipe closes: a stage still writing gets a broken pipe, as with SIGPIPE.
-            pipes[n - 2].ReaderClosed = true;
+            if (pipes[n - 2] is { } last)
+            {
+                last.ReaderClosed = true;
+            }
             for (int k = n - 2; k >= 0; k--)
             {
                 // A stage left waiting when the call stops is dropped where it waits: it holds no thread, and nothing it does
@@ -453,7 +457,15 @@ public sealed partial class Shell
 
             foreach (var pipe in pipes)
             {
-                pipe.Discard();
+                pipe?.Discard();
+            }
+
+            foreach (var flow in flows)
+            {
+                if (flow is { Done: false })
+                {
+                    this.Drop(flow, me);
+                }
             }
         }
 
@@ -472,6 +484,29 @@ public sealed partial class Shell
 
         this.LastExitCode = code;
         return code;
+    }
+
+    // A stage left waiting when the call stops: its programs write out their open files, under its own state, and its share of
+    // the parked total goes.
+    private void Drop(Flow flow, Flow me)
+    {
+        this._parkedChars -= flow.Parked;
+        flow.Parked = 0;
+        if (flow.Drops.Count == 0)
+        {
+            return;
+        }
+
+        me.State = this.CaptureFlow();
+        this.ApplyFlow(flow.State!);
+        foreach (var flush in flow.Drops.ToList())
+        {
+            try { flush(); }
+            catch (ShellException) { } // A full disk: what could be written was.
+        }
+
+        this.ApplyFlow(me.State);
+        flow.Done = true;
     }
 
     /// <summary>
@@ -564,6 +599,23 @@ public sealed partial class Shell
         public bool Done;
 
         /// <summary>
+        /// For a stage, what its variables held when it forked (or -1 for a pipeline's own flow), and its parameters then.
+        /// </summary>
+        public long ForkedChars = -1;
+
+        public List<string>? ForkedPositional;
+
+        /// <summary>
+        /// What this stage holds while it waits, counted in the shell's parked total (see Shell.Suspend).
+        /// </summary>
+        public long Parked;
+
+        /// <summary>
+        /// What its programs have to write out if the stage is dropped (see <see cref="WhenDropped"/>).
+        /// </summary>
+        public readonly List<Action> Drops = [];
+
+        /// <summary>
         /// Whether the flow waits with its thread blocked (see <see cref="WaitForTurn"/>), so it can't just be dropped.
         /// </summary>
         public bool Blocking;
@@ -594,6 +646,19 @@ public sealed partial class Shell
     // Saves the running flow's state and makes it wait for the baton; the returned task completes when it gets it back.
     private Task Suspend(Flow me)
     {
+        if (me.ForkedChars >= 0)
+        {
+            // What a waiting stage holds beyond the state it forked with counts against the call's limit with every other's.
+            long held = Math.Max(0, this._variableChars - me.ForkedChars) + this._heldArgs
+                + (ReferenceEquals(this.Positional, me.ForkedPositional) ? 0 : this.Positional.Sum(a => (long)a.Length));
+            if (this._parkedChars + held > this.Options.MaxStringBytes)
+            {
+                throw this.TooLarge("variables in total", "the stages of a pipeline hold too much at once; keep big data in files");
+            }
+
+            this._parkedChars += me.Parked = held;
+        }
+
         var turn = me.Suspend();
         me.State = this.CaptureFlow();
         return turn;
@@ -604,6 +669,29 @@ public sealed partial class Shell
     {
         this.ApplyFlow(next.State!);
         this._running = next;
+        this._parkedChars -= next.Parked;
+        next.Parked = 0;
+    }
+
+    /// <summary>
+    /// Has <paramref name="flush"/> run if the running stage is dropped at the end of the call (see <see cref="RunPipelineAsync"/>),
+    /// so a program that keeps files open (awk's <c>print &gt; "f"</c>) leaves what it wrote, as a killed process does.
+    /// </summary>
+    /// <returns>A registration to dispose of once the program has written its files itself.</returns>
+    internal IDisposable? WhenDropped(Action flush)
+    {
+        if (this._running is not { } flow)
+        {
+            return null;
+        }
+
+        flow.Drops.Add(flush);
+        return new Undo(() => flow.Drops.Remove(flush));
+    }
+
+    private sealed class Undo(Action undo) : IDisposable
+    {
+        public void Dispose() => undo();
     }
 
     /// <summary>
@@ -624,13 +712,10 @@ public sealed partial class Shell
     {
         var me = this._running!;
         var turn = this.Suspend(me);
+        me.Blocking = true; // Before the hand-off: a wake through the pool can reach the pipeline's cleanup first.
         this.Hand(next);
-        if (!turn.IsCompleted)
-        {
-            me.Blocking = true;
-            turn.Wait();
-            me.Blocking = false;
-        }
+        turn.Wait();
+        me.Blocking = false;
     }
 
     // Gives up the baton without waiting for it.
@@ -818,7 +903,7 @@ public sealed partial class Shell
         public required Stack<Dictionary<string, (string? Value, string? Attrs)>> Locals;
         public required Stack<Dictionary<string, ShellArray?>> LocalArrays;
         public int LastExitCode, Lineno, Subshell, Epoch, LoopDepth, CondDepth, ScriptDepth, SourceDepth, ArithDepth, ParamDepth, LastBg;
-        public long ParamChars;
+        public long ParamChars, HeldArgs;
         public string LastArg = "", Arg0 = "";
         public string? HashedFor;
         public int[] PipeStatus = [];
@@ -841,7 +926,7 @@ public sealed partial class Shell
         ScriptDepth = this._scriptDepth, SourceDepth = this.SourceDepth, ArithDepth = this._arithDepth, ParamDepth = this._paramDepth, LastBg = this._lastBg,
         ParamChars = this._paramChars, LastArg = this._lastArg, Arg0 = this._arg0, HashedFor = this._hashedFor, PipeStatus = this._pipeStatus,
         InErrTrap = this._inErrTrap, InDebugTrap = this._inDebugTrap, Getopts = this.GetoptsState, VirtualDeadline = this._virtualDeadline,
-        Labels = this.Labels?.Part ?? default,
+        Labels = this.Labels?.Part ?? default, HeldArgs = this._heldArgs,
     };
 
     private void ApplyFlow(FlowState f)
@@ -853,7 +938,7 @@ public sealed partial class Shell
         (this.LastExitCode, this._lineno, this._subshell, this._epoch, this.LoopDepth, this._condDepth) = (f.LastExitCode, f.Lineno, f.Subshell, f.Epoch, f.LoopDepth, f.CondDepth);
         (this._scriptDepth, this.SourceDepth, this._arithDepth, this._paramDepth, this._lastBg, this._paramChars) = (f.ScriptDepth, f.SourceDepth, f.ArithDepth, f.ParamDepth, f.LastBg, f.ParamChars);
         (this._lastArg, this._arg0, this._hashedFor, this._pipeStatus, this._inErrTrap, this._inDebugTrap) = (f.LastArg, f.Arg0, f.HashedFor, f.PipeStatus, f.InErrTrap, f.InDebugTrap);
-        (this.GetoptsState, this._virtualDeadline) = (f.Getopts, f.VirtualDeadline);
+        (this.GetoptsState, this._virtualDeadline, this._heldArgs) = (f.Getopts, f.VirtualDeadline, f.HeldArgs);
         if (this.Labels is { } labels)
         {
             labels.Part = f.Labels;

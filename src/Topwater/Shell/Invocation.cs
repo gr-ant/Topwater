@@ -245,9 +245,12 @@ public sealed partial class Shell
             this.StateFromArguments(typed);
         }
 
+        long held = argv.Sum(a => (long)a.Length);
+        this._heldArgs += held; // A stage that waits while it runs holds them (see Suspend).
         try { return await this.RunHandlerAsync(cmd, ctx, name, io).ConfigureAwait(false); }
         finally
         {
+            this._heldArgs -= held;
             if (mounts != null && DateTime.UtcNow < this._callDeadline)
             {
                 await mounts.AfterAsync().ConfigureAwait(false);

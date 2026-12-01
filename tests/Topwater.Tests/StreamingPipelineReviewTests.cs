@@ -195,4 +195,70 @@ public class StreamingPipelineReviewTests
         await plain.RunAsync("curl -s --data-binary @- http://api.test/", "hello\n"u8.ToArray(), CancellationToken.None);
         Assert.Single(net2.Sent);
     }
+
+    [Fact]
+    public async Task StagesHoldingVariablesShareOneBudgetAsync()
+    {
+        // Each stage counts its variables on its own (FlowState.Vars.VariableChars), so stages that build a big variable and
+        // then wait on their pipe hold N times the variable limit at once.
+        const long Limit = 1L << 20;
+        var sh = new Shell(new ShellOptions { MaxStringBytes = Limit });
+        long peak = 0;
+        sh.Register("heap", ctx =>
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            peak = GC.GetTotalMemory(forceFullCollection: true);
+            return 0;
+        });
+        long baseline = GC.GetTotalMemory(forceFullCollection: true);
+        const string Stage = "{ s=0123456789; for i in $(seq 16); do s=$s$s; done; yes; }"; // 655,360 characters, then wait
+        var cmd = Stage + string.Concat(Enumerable.Repeat(" | " + Stage, 60)) + " | { heap; head -1; }";
+        var r = await sh.RunAsync(cmd);
+        // 61 stages of 655,360 characters can't fit in a 1 MB limit for the whole call: it stops, and holds about the limit.
+        Assert.Contains("variables in total too large (limit 1 MB)", r.Stderr);
+        long held = peak - baseline;
+        Assert.True(held < 10 * 2 * Limit, $"the pipeline held {held / (1 << 20)} MB with a {Limit / (1 << 20)} MB string limit; {r.ToToolOutput()}");
+        Assert.Equal("y\n", (await sh.RunAsync(Stage + " | head -1")).Stdout); // One stage fits.
+    }
+
+    [Theory]
+    // A big $(...) held as a program's argument or a function's parameter while its stage waits counts too.
+    [InlineData("{ yes \"$(cat big)\"; }")]
+    [InlineData("{ f() { yes; }; f \"$(cat big)\"; }")]
+    public async Task StagesHoldingCapturedOutputShareOneBudgetAsync(string stage)
+    {
+        var sh = new Shell(new ShellOptions { MaxStringBytes = 1L << 20 });
+        await sh.RunAsync("s=0123456789; for i in $(seq 15); do s=$s$s; done; echo $s > big; unset s"); // 327,681 characters
+        var r = await sh.RunAsync(stage + string.Concat(Enumerable.Repeat(" | " + stage, 10)) + " | head -c 1");
+        Assert.Contains("too large (limit 1 MB)", r.Stderr);
+        Assert.Equal("ok\n", (await sh.RunAsync(stage + " | " + stage + " | head -c 0; echo ok")).Stdout);
+    }
+
+    [Fact]
+    public async Task DeepStagesReplayExactlyAsync()
+    {
+        // Stages that recurse and take many turns, so the baton is handed inline up to the depth cap and then through the pool.
+        var sh = new Shell(new ShellOptions { StartTime = new DateTimeOffset(2026, 3, 4, 5, 6, 7, TimeSpan.Zero), RandomSeed = 7 });
+        using var rec = sh.StartRecording();
+        await sh.RunAsync("f() { if [ $1 -gt 0 ]; then f $(($1 - 1)); else while read l; do echo \"$l $RANDOM\"; [ $((l % 997)) = 0 ] && echo \"s$l $RANDOM\" >&2; done; fi; }; " +
+            "c='seq 3000'; for i in $(seq 40); do c=\"$c | f 150\"; done; eval \"$c\" | md5sum");
+        await sh.RunAsync("c='yes'; for i in $(seq 200); do c=\"$c | cat\"; done; eval \"$c | head -3\"; echo ${PIPESTATUS[*]} $RANDOM");
+        rec.Stop();
+        for (int i = 0; i < 3; i++)
+        {
+            var report = await rec.Recording.ReplayAsync();
+            Assert.True(report.Matches, report.ToString());
+        }
+    }
+
+    [Fact]
+    public async Task AStageDroppedAtTheTimeLimitStillLeavesTheFilesItOpenedAsync()
+    {
+        // In bash, awk has created t by the time the call is killed; a dropped stage here never creates it.
+        var sh = new Shell(new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(1) });
+        var r = await sh.RunAsync("cd /tmp; seq 100000 | awk '{ print; print > \"t\" }' | sleep 999");
+        Assert.Equal(124, r.ExitCode);
+        Assert.Equal("yes\n", (await sh.RunAsync("[ -e /tmp/t ] && echo yes || echo no")).Stdout);
+    }
 }

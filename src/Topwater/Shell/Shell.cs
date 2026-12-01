@@ -40,6 +40,8 @@ public sealed partial class Shell
     private int _condDepth;
     private Flow? _running; // The flow that holds the baton while a pipeline runs (see Flow).
     private long _pipedChars; // What pipes and the commands reading them hold in this call (see ChargePipes).
+    private long _parkedChars; // What the waiting stages of this call's pipelines hold (see Suspend).
+    private long _heldArgs; // The arguments of the programs this flow is running, which a waiting stage holds.
 
     /// <summary>
     /// Initializes a new instance of the <see cref="Shell"/> class: a fresh machine with a standard Linux file system, the
@@ -1245,7 +1247,7 @@ public sealed partial class Shell
         this._totalIterations = this._scriptDepth = this._lineno = 0; // Each call is a new bash -c, so its lines count from 1.
         if (!nested)
         {
-            this._pipedChars = 0;
+            this._pipedChars = this._parkedChars = 0;
         }
 
         this.Web?.BeginCall();
@@ -1481,13 +1483,13 @@ public sealed partial class Shell
             throw this.TooLarge($"{name}: value", "write the data to a file instead");
         }
 
-        if ((this._variableChars += adding) <= max)
+        if ((this._variableChars += adding) + this._parkedChars <= max)
         {
             return;
         }
 
         this._variableChars = this.StoredChars() - replacing + adding;
-        if (this._variableChars > max)
+        if (this._variableChars + this._parkedChars > max) // Waiting pipeline stages hold variables of their own.
         {
             throw this.TooLarge("variables in total", "keep big data in files and unset variables you no longer need");
         }
