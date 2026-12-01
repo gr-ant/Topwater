@@ -33,8 +33,8 @@ namespace Topwater.Agents;
 /// must be a JSON array of strings; each reaches the script as one word, never as shell syntax. A <c>.sh</c> script runs
 /// in Topwater's bash. A <c>.py</c>, <c>.js</c> or <c>.ps1</c> script runs through <c>python3</c>, <c>node</c> or
 /// <c>pwsh</c> only if the host gave the shell a program of that name (an <see cref="Shell.Register(string, CommandHandler, string, string?)"/>
-/// command or <see cref="HostCommandExtensions.RegisterHostCommand"/>); otherwise it fails as bash would, with
-/// <c>command not found</c> and exit code 127. Topwater has no Python of its own.
+/// command or <see cref="HostCommandExtensions.RegisterHostCommand"/>, or for Python the sandboxed <c>python3</c> of the
+/// Topwater.Python package); otherwise it fails as bash would, with <c>command not found</c> and exit code 127.
 /// </para>
 /// </remarks>
 [Experimental("TW013")]

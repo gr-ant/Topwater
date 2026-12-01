@@ -117,7 +117,7 @@ the ones found while building this spec) and fix the port that is wrong.
 
 ## Known gaps
 
-- `bc` and `yes` are C# only.
+- `bc` and `yes` are C# only, and so is `sqlite3` (in the `Topwater.Sqlite` package).
 - Some options only TypeScript accepts; they are marked `"ports": ["ts"]` (for example `uniq -f -s -w`,
   `sort -m -S -T`, `wc -L`, `mkdir -m`, `tree -f -F -i`, `nl -n -v -i`, `cp -i -t -T`, `rm -i`, `du -b`, `uname -i -p`,
   `xargs -i --eof`).

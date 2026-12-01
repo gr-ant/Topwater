@@ -49,6 +49,7 @@
       "type": "object", "additionalProperties": { "$ref": "#/$defs/subcommand" },
       "description": "For a command with subcommands (git): one entry per subcommand name. The command uses parser 'custom' and dispatches itself; each subcommand parses with its own generated option table. See spec/README.md."
     },
+    "enabledBy": { "type": "string", "minLength": 1, "description": "The command exists only after the host application turns it on with this call (python3: RegisterPython, in the Topwater.Python package; sqlite3: AddSqlite, in Topwater.Sqlite). Absent: every shell has it. For documentation and the drift tests." },
     "notes": { "type": "string", "description": "Free text for maintainers." }
   },
   "$defs": {

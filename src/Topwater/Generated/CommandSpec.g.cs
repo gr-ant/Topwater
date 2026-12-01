@@ -907,6 +907,15 @@ internal static partial class CommandSpec
             ["noDirectory"] = "{dir}: No such file or directory",
         }),
         ["pwd"] = new("pwd", "Print the working directory", null, "pwd (GNU coreutils) 9.4", true, true, true, "pwd", 1, "Try 'pwd --help' for more information.\n", null, Empty),
+        ["python3"] = new("python3", "Run Python 3 programs in a WebAssembly sandbox", "usage: python3 [option] ... [-c cmd | -m mod | file | -] [arg] ...\nRuns CPython 3.14, compiled to WebAssembly, on this machine's files.\n\n  -c cmd   run the program given as a string (ends the options)\n  -m mod   run a library module as a script (ends the options)\n  file     run the program in a file\n  -        read the program from standard input, as with no file at all\n  arg ...  handed to the program in sys.argv[1:]\n  -W arg   set a warnings filter\n  -x       skip the first line of the program\n  -h       show this help (also -? and --help)\n  -V       show the version (also --version)\n\nAccepted and ignored: -b -B -d -E -i -I -O -P -q -R -s -S -u -v -X opt\nOnly the standard library is there: no pip, subprocesses, threads, sockets or network.\n", "Python 3.14.8", true, false, true, "python3", 1, "Try 'python3 --help' for more information.\n", null, new Dictionary<string, string>
+        {
+            ["unavailable"] = "the Python add-on is not available: {reason}",
+            ["fatal"] = "fatal error: {reason}",
+            ["stackOverflow"] = "fatal error: the interpreter ran out of stack",
+            ["aborted"] = "fatal error: the program called abort()",
+            ["stopped"] = "fatal error: the program was stopped at the time limit",
+            ["writeBack"] = "could not save {file}, which the program left open: {errno}",
+        }),
         ["read"] = new("read", "Split one input line into variables", null, "read (GNU coreutils) 9.4", false, true, false, "read", 1, "Try 'read --help' for more information.\n", ("aers", "diNnptu", ""), Empty),
         ["readarray"] = new("readarray", "Read lines from stdin into an array (-t drops the newlines)", null, "readarray (GNU coreutils) 9.4", true, true, false, "readarray", 1, "Try 'readarray --help' for more information.\n", ("t", "CcdnOsu", ""), Empty),
         ["readlink"] = new("readlink", "Print where a symbolic link points (-f: the full resolved path)", null, "readlink (GNU coreutils) 9.4", true, false, true, "readlink", 1, "Try 'readlink --help' for more information.\n", ("efmnqsvz", "", "canonicalize-existing=e,canonicalize=f,canonicalize-missing=m,no-newline=n,quiet=q,silent=s,verbose=v,zero=z"), new Dictionary<string, string>
@@ -998,6 +1007,40 @@ internal static partial class CommandSpec
         ["source"] = new("source", "Run a script in the current shell", null, "source (GNU coreutils) 9.4", true, true, false, "source", 1, "Try 'source --help' for more information.\n", null, new Dictionary<string, string>
         {
             ["filenameRequired"] = "filename argument required",
+        }),
+        ["sqlite3"] = new("sqlite3", "Run SQL against an SQLite database file in this machine", "Usage: sqlite3 [OPTIONS] [DATABASE [SQL]...]\nRuns SQL against DATABASE, a real SQLite file in this machine. A missing file is created; with no\nDATABASE (or :memory:) the database lives only until sqlite3 exits. Each SQL argument is run in turn;\nwith none, SQL and dot-commands are read from standard input.\n\nOptions:\n  -bail             stop at the first error\n  -batch            accepted and ignored\n  -box, -column, -csv, -json, -line, -list, -markdown, -quote, -table, -tabs\n                    choose how results are printed (default: list)\n  -cmd COMMAND      run COMMAND before anything else\n  -echo             print each statement before running it\n  -header           print column names; -noheader turns them off\n  -newline SEP      end each row with SEP (default: a newline)\n  -nullvalue TEXT   print NULL as TEXT (default: nothing)\n  -readonly         open DATABASE read-only\n  -separator SEP    put SEP between columns (default: |)\n  -version          print the SQLite library version\n  -help             print this help\n\nDot-commands: .tables .schema .indexes .headers .mode .separator .nullvalue .import .read .dump\n.output .once .open .save .databases .print .bail .echo .shell .help .quit .exit (.help lists them).\n\nThe database is loaded into memory and written back to its file when sqlite3 exits, only if it changed.\nNothing outside this machine is reachable: ATTACH, .import, .read, .output and .open use machine files,\n.shell runs this machine's bash, and extensions cannot be loaded. Limits: the call's time limit, 256 MB\nof SQLite memory per call, 32 MB per value or statement, and the machine's disk size.\n", "sqlite3 (GNU coreutils) 9.4", false, false, true, "sqlite3", 1, "Try 'sqlite3 --help' for more information.\n", null, new Dictionary<string, string>
+        {
+            ["unknownOption"] = "sqlite3: Error: unknown option: {option}\nUse -help for a list of options.",
+            ["missingArgument"] = "sqlite3: Error: missing argument to {option}",
+            ["cannotOpenDatabase"] = "Error: unable to open database \"{file}\": unable to open database file",
+            ["prepareError"] = "Error: in prepare, {message}",
+            ["stepError"] = "Error: stepping, {message} ({code})",
+            ["parseError"] = "Parse error near line {line}: {message}",
+            ["runtimeError"] = "Runtime error near line {line}: {message} ({code})",
+            ["dotError"] = "Error: {message}",
+            ["unknownDot"] = "Error: unknown command or invalid arguments:  \"{command}\". Enter \".help\" for help",
+            ["dotUsage"] = "Usage: {usage}",
+            ["notBoolean"] = "ERROR: Not a boolean value: \"{value}\". Assuming \"no\".",
+            ["badMode"] = "Error: mode should be one of: box column csv json line list markdown quote table tabs",
+            ["cannotOpenFile"] = "Error: cannot open \"{file}\"",
+            ["notAvailable"] = "Error: .{command} is not available in this machine: {reason}",
+            ["importExtra"] = "{file}:{line}: expected {expected} columns but found {found} - extras ignored",
+            ["importShort"] = "{file}:{line}: expected {expected} columns but found {found} - filling the rest with NULL",
+            ["readTooDeep"] = "Error: .read is nested more than {depth} deep",
+            ["denied"] = "{what} is not available in this machine{hint}",
+            ["timeLimit"] = "query stopped: the call's time limit passed",
+            ["backstopLimit"] = "query stopped: SQLite in this whole process grew by more than {limit} MB during this call (the limit for all SQLite in the process); work on less data at a time",
+            ["memoryLimit"] = "query stopped: it used more than {limit} MB of memory; work on less data at a time",
+            ["changedMeanwhile"] = "Error: {file} changed while sqlite3 was running, so its changes were not saved (database is locked)",
+            ["systemReturns"] = "System command returns {code}",
+            ["importLongName"] = "Error: {file}: a column name in the first row is longer than {limit} characters",
+            ["importFailed"] = "{file}:{line}: INSERT failed: {message}",
+            ["dotHelp"] = ".backup ?DB? FILE        write database DB (default main) to FILE in this machine\n.bail on|off             stop at the first error, or carry on\n.databases               list the open databases and their files\n.dump ?TABLE?...         write the database (or the tables matching TABLE) as SQL\n.echo on|off             print each input before running it\n.exit ?CODE?             stop now, exiting with CODE\n.headers on|off          print column names, or not\n.help                    print this list\n.import FILE TABLE       load CSV or separated text into TABLE (created from the first row if missing);\n                         options: --csv --ascii --skip N --schema S\n.indexes ?TABLE?         list the indexes (of the tables matching TABLE)\n.load FILE               not available: extensions would run host code\n.mode MODE               print results as box, column, csv, json, line, list, markdown, quote, table or tabs\n.nullvalue TEXT          print NULL as TEXT\n.once FILE               send the next result to FILE\n.open ?--new? ?--readonly? ?FILE?  save this database and open FILE instead\n.output ?FILE?           send results to FILE, or back to standard output\n.print TEXT...           print TEXT\n.quit                    stop reading input\n.read FILE               run the SQL and dot-commands in FILE\n.save FILE               write the main database to FILE\n.schema ?PATTERN?        show the CREATE statements (of the names matching PATTERN)\n.separator COL ?ROW?     set the column and row separators of list and csv modes\n.shell CMD ARGS...       run a command line in this machine's bash (also .system)\n.tables ?PATTERN?        list the tables and views (matching PATTERN)",
+            ["unknownDatabase"] = "Error: unknown database {name}",
+            ["otherProvider"] = "sqlite3: Error: the process uses the SQLite provider {provider}; sqlite3 runs only on the bundled e_sqlite3, whose lockdown it has checked",
+            ["lockdownFailed"] = "sqlite3: Error: could not lock SQLite down ({what}); refusing to run",
+            ["libraryTooOld"] = "sqlite3: Error: SQLite {version} is too old; Topwater.Sqlite needs 3.37 or later",
+            ["writeFailed"] = "Error: could not save {file}: {reason}",
         }),
         ["stat"] = new("stat", "Show file status", null, "stat (GNU coreutils) 9.4", true, false, true, "stat", 1, "Try 'stat --help' for more information.\n", ("Lt", "c", "format=c,dereference=L,terse=t"), new Dictionary<string, string>
         {

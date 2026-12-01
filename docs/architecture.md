@@ -120,6 +120,7 @@ A dash means the port has no such module; §8 records why.
 | `integrations/*` | Python, TS | Per-framework adapters; each list has its own frameworks |
 | `Bc.cs` | C# | Not ported yet |
 | `Yes.cs` | C# | New commands go into C# only (AGENTS.md) |
+| `python3` (`src/Topwater.Python/`: `PythonCommand.cs`, `Wasi.cs`) | C# | Its own package, so the core never references Wasmtime; `tools/layout.json` lists the command with no file in the core. Python and TS are frozen |
 
 ## 3. The shell split
 

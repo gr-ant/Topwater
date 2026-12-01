@@ -10,5 +10,7 @@
   "idioms-052": "yes is C# only (new commands go into C#)",
   "idioms-053": "yes is C# only (new commands go into C#)",
   "idioms-054": "yes is C# only (new commands go into C#)",
-  "idioms-055": "pipelines stream in C# only; this port runs the stages one after another"
+  "idioms-055": "pipelines stream in C# only; this port runs the stages one after another",
+  "python": "python3 is C# only (Topwater.Python)",
+  "sqlite3": "sqlite3 is C# only (the Topwater.Sqlite package)"
 }

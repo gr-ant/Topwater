@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+
+    <PackageId>Topwater.PowerShell</PackageId>
+    <Description>A pwsh program for a Topwater shell: PowerShell scripts run inside the in-process sandbox, on its file system and its programs, under its limits, labels and approvals. PowerShell's own parser reads the script; Topwater runs a subset of the language.</Description>
+    <PackageTags>agents;llm;tool-use;powershell;pwsh;shell;sandbox</PackageTags>
+    <!-- new in this release: there is no earlier package to compare with -->
+    <DisablePackageBaselineValidation>true</DisablePackageBaselineValidation>
+  </PropertyGroup>
+
+  <!-- only the parser (System.Management.Automation.Language.Parser) is called; no runspace is ever opened
+       (docs/design/powershell.md). 7.4 is the PowerShell line built for .NET 8, 7.6 the one built for .NET 10. -->
+  <ItemGroup Condition="'$(TargetFramework)' == 'net8.0'">
+    <PackageReference Include="System.Management.Automation" Version="7.4.22" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
+    <PackageReference Include="System.Management.Automation" Version="7.6.10" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Topwater lets this package use its internals: running a program with its own writers (Shell.InvokeAsync), the
+         shell's limits (LimitExceeded, the regex timeout) and labels (LabelFlow) -->
+    <ProjectReference Include="..\Topwater\Topwater.csproj" />
+  </ItemGroup>
+
+</Project>

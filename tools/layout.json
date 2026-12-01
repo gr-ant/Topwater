@@ -121,6 +121,10 @@
     { "name": "commands.gitcore", "cs": "Builtins/GitCore.cs", "py": "commands/gitcore.py", "ts": "commands/gitcore.ts",
       "sections": ["identity and dates", "objects", "the index", "config", "ignore rules", "line diff", "three-way line merge", "quoting"] },
     { "name": "commands.gitpack", "cs": "Builtins/GitPack.cs", "py": "commands/gitpack.py", "ts": "commands/gitpack.ts" },
-    { "name": "commands.mount", "cs": "Builtins/MountCommands.cs", "py": "commands/mount.py", "ts": "commands/mount.ts", "commands": ["mount"] }
+    { "name": "commands.mount", "cs": "Builtins/MountCommands.cs", "py": "commands/mount.py", "ts": "commands/mount.ts", "commands": ["mount"] },
+    { "name": "commands.python", "cs": null, "py": null, "ts": null, "commands": ["python3"],
+      "note": "C# only and opt-in: the Topwater.Python package registers it (src/Topwater.Python/PythonCommand.cs, RegisterPython), so the core never references Wasmtime" },
+    { "name": "commands.sqlite", "cs": null, "py": null, "ts": null, "commands": ["sqlite3"],
+      "note": "C# only and opt-in: the Topwater.Sqlite package registers it (src/Topwater.Sqlite/SqliteShellExtensions.cs, AddSqlite), so the core never references native SQLite" }
   ]
 }

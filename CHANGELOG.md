@@ -7,6 +7,13 @@ Topwater is in preview: APIs and file formats may change between previews. The p
 
 ### Added (.NET)
 
+- **PowerShell in the machine** (`TW016`, experimental, new package `Topwater.PowerShell`).
+  `shell.RegisterPowerShell()` adds a `pwsh` program: `pwsh -c '...'`, `pwsh -File x.ps1 args` or `pwsh x.ps1`.
+  PowerShell's own parser (`System.Management.Automation`, MIT) reads the script and Topwater runs a subset of the
+  language and about thirty cmdlets on the machine's files, mounts and programs, under the shell's limits, labels,
+  approvals and audit trail. A real PowerShell runspace was tried first and rejected: in its most restricted mode a
+  script could still read and write host files through `[xml]`, and neither catastrophic regular expressions nor
+  memory could be bounded. See [docs/design/powershell.md](docs/design/powershell.md).
 - **`Topwater.Mcp.Server` is published on NuGet** (`TW004`, experimental): its security review is in
   [docs/design/mcp-server-security-review.md](docs/design/mcp-server-security-review.md). From that review: calls waiting
   for an effect approval hold at most half the call slots, and past that the effect is refused without asking; a store
@@ -29,6 +36,29 @@ Topwater is in preview: APIs and file formats may change between previews. The p
 - **`TopwaterMachines` in `Topwater.Mcp.Server`** (`TW019`, experimental) changes one caller's machine between its
   calls, for an operator endpoint with its own authentication: audited as tool `host_mount`, with a note for the
   model's next output. See [docs/mcp-server.md](docs/mcp-server.md#changing-a-machine-while-it-runs).
+- **Python in the machine** (`TW018`, experimental), in the new `Topwater.Python` package:
+  `new Shell().RegisterPython()` adds `python3`, real CPython 3.14.8 compiled to WebAssembly (bashkit's build, pinned
+  by SHA-256) and run in-process with Wasmtime 50 over Topwater's own WASI implementation. `python3 -c`, scripts,
+  `-m`, stdin and the standard library work on the machine's files as the agent's user, under the call's time limit,
+  cancellation, a memory cap (`PythonOptions.MaxMemory`, 256 MB), the disk cap, the output limit, labels and the audit
+  trail. No host file, socket, process or thread is reachable, and there is no network: `urllib` and friends fail
+  with a connection error. `TopwaterSkillScriptRunner` runs `.py` skill scripts through it. The first registration in
+  a process compiles the interpreter (seconds; `PythonOptions.CacheDirectory` keeps it between processes); each call
+  then takes a few milliseconds. The package is 10 MB and depends on `Wasmtime` (native libraries per platform). A new
+  corpus area, `python`, records 82 cases from `python3` on Ubuntu 24.04. See [docs/python.md](docs/python.md).
+- **A real SQL database in the machine** (`TW017`, experimental). The new `Topwater.Sqlite` package adds `sqlite3`:
+  `new Shell().AddSqlite()`. It is real SQLite (through SQLitePCLRaw), run in process on database files that live in
+  the machine's filesystem: the file is loaded with `sqlite3_deserialize` on SQLite's `memdb` VFS and written back whole
+  when the command ends, only if it changed, so what the agent writes is a real SQLite file and a real one put into the
+  machine opens. SQL arguments, stdin, `:memory:`, ten output modes and the dot-commands agents use (`.tables`,
+  `.schema`, `.import`, `.read`, `.dump`, `.output`, `.mode`, `.headers`, ...) behave as sqlite3 3.45.1 does on
+  Ubuntu 24.04 (63 recorded corpus cases). Nothing reaches the host: `ATTACH`, `.import`, `.read`, `.output`, `.open`
+  and `.save` use machine files, `.shell` runs the machine's bash, and `VACUUM INTO`, extensions and the pragmas that
+  touch process-wide state are refused; pragmas are an allowlist, SQLite keeps its temporary data in memory, and it runs only on the bundled
+  e_sqlite3, whose lockdown each connection reads back. The call's time limit and cancellation, a 256 MB memory budget
+  counted per connection (with a 1 GB process-wide backstop), streaming `.import`, `MaxStringBytes` per value and the disk cap apply, and labels, approvals,
+  mounts and the audit trail see the file's read and write like any command's. See [docs/sqlite.md](docs/sqlite.md).
+- In `spec/`, an option without `ports` takes its command's.
 - **One machine per agent session, saved with the session** (`TW014`, experimental). `TopwaterSessionMachines` in
   `Topwater.Agents` gives each Agent Framework `AgentSession` its own Topwater machine:
   `var machines = new TopwaterSessionMachines("machines")` and `tools: [machines.AsAIFunction()]`. The tool finds the
@@ -104,6 +134,15 @@ Topwater is in preview: APIs and file formats may change between previews. The p
   directories), `rm`, `rmdir`, `cp` making a new file, `sed -i`, and git checking out, resetting or removing files.
   Writing into an existing file (`>`, `>>`, `cp` onto a file) no longer does. A snapshot of a machine with mounts no
   longer changes the time of the mount's parent.
+
+### Fixed (.NET)
+
+- `timeout` now ends a command waiting on a slow mounted source: the fetch before and after a command takes the
+  command's token, and `timeout` no longer fetches its command's files before its timer starts. `timeout 1 cat
+  /mnt/slow/file` used to wait for the source, up to the call's time limit.
+- The process-wide cache of compiled patterns (`[[ =~ ]]`, `case`, `${var#pattern}`, word splitting, and pwsh's
+  operators) no longer keeps patterns longer than 4,096 characters: a call that matched many large patterns left them in
+  memory after it ended, outside any call's limits. They are built each time instead.
 
 ## 0.1.0-preview.9 (2026-11-30)
 

@@ -1,6 +1,6 @@
 # Shared test corpus
 
-About 2,000 cases in 32 areas, recorded from real bash and the GNU tools. There is one copy, run by all three
+About 2,100 cases in 33 areas, recorded from real bash and the GNU tools. There is one copy, run by all three
 implementations: C# (`tests/Topwater.Tests/CorpusTests.cs`), Python (`python/tests/test_corpus.py`) and TypeScript
 (`typescript/test/corpus.test.ts`). Change behaviour here, never in a port's own copy, so the implementations cannot
 drift apart.
@@ -35,6 +35,8 @@ tar 1.35, gzip 1.12, Zip 3.0 and UnZip 6.00 (`archives`; compressed bytes differ
 compare listings, messages and round-tripped contents, never sizes), git 2.43.0 with a fixed identity and fixed
 dates, so commit ids are the same everywhere (`git`). These are the versions on Ubuntu 24.04. Exceptions:
 
+- `python` was recorded from Ubuntu's `python3` 3.12 (`--python --agent`) and runs only in C#, with
+  `RegisterPython` ([docs/python.md](../../docs/python.md)); Python and TypeScript skip the area.
 - `error-messages` and `ls-long` were recorded with `--agent` (as the user `agent`, so owners and "Permission denied"
   match Topwater's shell) and send stderr to stdout so the message wording is compared. Their first cases pass bash's
   own messages through `sed 's/^bash: line [0-9]*: /bash: /'`; later ones keep bash's `line N:` prefix as it is.
@@ -54,6 +56,7 @@ python3 tests/corpus/record.py loops --local 'for i in 1 2; do echo $i; done'   
 python3 tests/corpus/record.py quoting --dry-run 'echo hi'          # print the case, don't append
 python3 tests/corpus/record.py ls-long --agent 'touch -d 2020-01-01 f; ls -l'   # as the ordinary user agent, like Topwater
 python3 tests/corpus/record.py git --git 'git init -q r && git -C r status'     # an image with git, fixed identity and dates
+python3 tests/corpus/record.py python --python --agent "python3 -c 'print(1 + 1)'"   # an image with Ubuntu's python3 (the python area)
 ```
 
 The tool runs the script as `bash -c` in an empty `/tmp/w` (`TZ=UTC`, `LC_ALL=C.UTF-8`, no network, a time limit), and
