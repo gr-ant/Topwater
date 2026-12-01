@@ -484,6 +484,43 @@ public class LimitTests
         Assert.Equal("ok\n", after!.Stdout);
     }
 
+    // A unary operator nests through one parser function calling itself, which only the stack check bounds (mutation
+    // testing found these checks had no test that needed them).
+    [Theory]
+    [InlineData("echo $(( $(printf -- '- %.0s' {1..5000})1 ))")]
+    [InlineData("echo \"$(printf -- '- %.0s' {1..5000})1\" | bc")]
+    [InlineData("jq -n \"0 + $(printf -- '- %.0s' {1..5000})1\"")]
+    [InlineData("awk \"BEGIN { print $(printf -- '- %.0s' {1..5000})1 }\"")]
+    public void DeepUnaryOperatorsEndTheCallOnASmallStack(string cmd)
+    {
+        var sh = new Shell();
+        ShellResult? r = null, after = null;
+        Exception? failed = null;
+        var thread = new Thread(() =>
+        {
+            try { r = sh.RunAsync(cmd).GetAwaiter().GetResult(); after = sh.RunAsync("echo ok").GetAwaiter().GetResult(); }
+            catch (Exception e) { failed = e; }
+        }, maxStackSize: 256 * 1024);
+        thread.Start();
+        thread.Join();
+        Assert.Null(failed);
+        if (r!.ExitCode != 0)
+        {
+            Assert.Matches("nest|too deep", r.Stderr);
+        }
+
+        Assert.Equal("ok\n", after!.Stdout);
+    }
+
+    [Fact]
+    public async Task FileOfManyFilesStopsAtTheCallLimitAsync()
+    {
+        // Each file is read whole; 2,000 of 1 MB take about half a minute without a check between them.
+        var sh = Quick();
+        sh.Fs.WriteAllBytes("/tmp/f", System.Text.Encoding.ASCII.GetBytes(string.Concat(Enumerable.Repeat(new string('a', 25) + "\n", 40_000))));
+        await HitsTimeLimitAsync(sh, "file $(printf '/tmp/f %.0s' {1..2000}) > /dev/null");
+    }
+
     [Theory]
     // Each of these used to copy the rest of the path, or every path's prefix, per level: 26 GB for setpath with a path of 100,000 steps.
     [Trait("Category", "Slow")]
