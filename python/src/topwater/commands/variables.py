@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from contextlib import nullcontext
 
 from .._spec import COMMANDS, DIAGNOSTICS, ERRNO, GETOPT
 from ..parser import is_name
@@ -394,22 +395,23 @@ def _declare(ctx):
                 raise ShellError(spec_format(DIAGNOSTICS["notValidIdentifier"], name=arg))
             if local:
                 sh.declare_local(name, None)  # shortcut: `local x` is empty here, unset in bash
-            if "n" in on:
-                # a nameref holds the name of the variable it stands for
-                sh.set_attrs(name, "n")
-                sh.mark_shell_variable(name)
+            with sh.at_global_scope(name) if glob and sh.in_function else nullcontext():
+                if "n" in on:
+                    # a nameref holds the name of the variable it stands for
+                    sh.set_attrs(name, "n")
+                    sh.mark_shell_variable(name)
+                    if value is not None:
+                        sh.env[name] = value
+                    continue
+                target = sh.resolve_name(name)
+                sh.set_attrs(target, on.replace("r", ""), off)
                 if value is not None:
-                    sh.env[name] = value
-                continue
-            target = sh.resolve_name(name)
-            sh.set_attrs(target, on.replace("r", ""), off)
-            if value is not None:
-                sh.set_var(name, value, append)
-            elif target not in sh.env and target not in sh.arrays:
-                sh.mark_shell_variable(target)
-                sh.env[target] = ""
-            if "r" in on:
-                sh.set_attrs(target, "r")
+                    sh.set_var(name, value, append)
+                elif target not in sh.env and target not in sh.arrays:
+                    sh.mark_shell_variable(target)
+                    sh.env[target] = ""
+                if "r" in on:
+                    sh.set_attrs(target, "r")
         except ShellError as e:
             ctx.error(f"{ctx.shell.err_prefix}{ctx.name}: {e}")
             code = 1

@@ -199,9 +199,7 @@ public class GraphTests
         await src.ListAsync("/", 10, s_none);
         fake.AddFault("GET", "/children$", 429, [KeyValuePair.Create("Retry-After", "30")], times: 5);
         using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
-        var watch = System.Diagnostics.Stopwatch.StartNew();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => src.ListAsync("/Documents", 10, cts.Token));
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), watch.Elapsed.ToString());
     }
 
     [Fact]

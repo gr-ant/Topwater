@@ -15,7 +15,7 @@ namespace Topwater.Tests;
 /// <summary>
 /// Tests the "Topwater" ActivitySource and Meter. Listeners are process-wide, so these tests run with nothing beside them.
 /// </summary>
-[Collection("Alone")]
+[Collection(AloneCollection.Name)]
 public sealed class TelemetryTests
 {
     private const string Token = "s3cr3t-T0KEN-value";

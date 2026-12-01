@@ -1,7 +1,7 @@
 {
-  "about": "The target source layout of the three ports (docs/architecture.md). Checked by tools/check_layout.py. Changed by the lead only.",
-  "roots": { "cs": "src/Topwater", "py": "python/src/topwater", "ts": "typescript/src" },
-  "ignore": { "cs": ["bin/", "obj/", "Generated/"], "py": ["_spec.py"], "ts": ["spec.generated.ts"] },
+  "about": "The source layout Python and TypeScript mirror (docs/architecture.md). Checked by tools/check_layout.py. The cs paths are advisory (C# may split and move files freely) and cs_src is only scanned for a home for every command; C#-only code needs no row.",
+  "roots": { "cs_src": "src", "py": "python/src/topwater", "ts": "typescript/src" },
+  "ignore": { "py": ["_spec.py"], "ts": ["spec.generated.ts"] },
   "legacy": {
 
   },
@@ -28,18 +28,7 @@
     { "name": "snapshot", "cs": "ShellSnapshot.cs", "py": "snapshot.py", "ts": "snapshot.ts" },
     { "name": "recording", "cs": "Recording.cs", "py": "recording.py", "ts": "recording.ts" },
     { "name": "webaccess", "cs": "WebAccess.cs", "py": "webaccess.py", "ts": "web.ts" },
-    { "name": "approvals", "cs": "Approvals.cs", "py": null, "ts": null, "note": "C# only: effect approvals (decision 052, I-1)" },
-    { "name": "labels", "cs": "Labels.cs", "py": null, "ts": null, "note": "C# only: information-flow labels, step 1 (decision 052, I-2)" },
-    { "name": "agentvfs", "cs": "AgentVfs.cs", "py": null, "ts": null, "note": "C# only: VFS.md and SKILL.md in the AgentVFS format" },
-    { "name": "audit", "cs": "Audit.cs", "py": null, "ts": null, "note": "C# only: the audit trail (decision 056)" },
-    { "name": "shellstore", "cs": "IShellStore.cs", "py": null, "ts": null, "note": "C# only: the saved-machine store the MCP server and session machines share (decision 061)" },
-    { "name": "fileshellstore", "cs": "FileShellStore.cs", "py": null, "ts": null, "note": "C# only: the file store for saved machines (decision 061)" },
     { "name": "mounts", "cs": "Mounts.cs", "py": "mounts.py", "ts": "mounts.ts", "sections": ["sources", "changes", "mounts"] },
-    { "name": "connectors.common", "cs": "Connectors/ConnectorCommon.cs", "py": null, "ts": null, "note": "C# only: the connectors are C#-first (docs/connectors/README.md)" },
-    { "name": "connectors.graph", "cs": "Connectors/GraphSource.cs", "py": null, "ts": null, "note": "C# only: Microsoft Graph (docs/connectors/graph-design.md)" },
-    { "name": "connectors.mirage", "cs": "Connectors/MirageSource.cs", "py": null, "ts": null, "note": "C# only: a Mirage server (docs/connectors/mirage.md, decision 058)" },
-    { "name": "spec", "cs": "CommandSpec.cs", "py": null, "ts": null,
-      "note": "the lookups over the generated table; Python and TS generate them with the table (_spec.py, spec.generated.ts)" },
     { "name": "bytetext", "cs": "ByteText.cs", "py": "bytetext.py", "ts": "bytes.ts" },
     { "name": "tools", "cs": "ToolCommands.cs", "py": "tools.py", "ts": "tools.ts" },
     { "name": "api", "cs": "ApiCommand.cs", "py": "api.py", "ts": "api.ts" },
@@ -50,7 +39,6 @@
     { "name": "xml", "cs": null, "py": null, "ts": "xml.ts", "note": "a safe XML reader for convert.ts; .NET and Python have one built in" },
     { "name": "host", "cs": "HostCommand.cs", "py": "host.py", "ts": null, "note": "host commands (bubblewrap) aren't offered in TS" },
     { "name": "binder", "cs": "AttributeBinder.cs", "py": "binder.py", "ts": null, "note": "attribute or decorator binding; TS registers plain functions" },
-    { "name": "offcontext", "cs": "OffContext.cs", "py": null, "ts": null, "note": "runs a call off the caller's SynchronizationContext; .NET only" },
     { "name": "containers", "cs": null, "py": "containers.py", "ts": null, "note": "C# has it as the Topwater.Containers project; not offered in TS" },
     { "name": "mcp", "cs": null, "py": "mcp.py", "ts": null, "note": "C# has it as the Topwater.Mcp project; TS mounts MCP through tools.ts" },
     { "name": "web-terminal", "cs": null, "py": "web.py", "ts": null, "note": "python -m topwater.web, the browser terminal; Python only" },
@@ -99,8 +87,6 @@
     { "name": "commands.jq-parse", "cs": null, "py": null, "ts": "commands/jq-parse.ts", "note": "split out in TS only; §7" },
     { "name": "commands.jq-ops", "cs": null, "py": null, "ts": "commands/jq-ops.ts", "note": "split out in TS only; §7" },
     { "name": "commands.jq-values", "cs": null, "py": null, "ts": "commands/jq-values.ts", "note": "split out in TS only; §7" },
-    { "name": "commands.bc", "cs": "Builtins/Bc.cs", "py": null, "ts": null, "note": "not ported yet", "commands": ["bc"] },
-    { "name": "commands.yes", "cs": "Builtins/Yes.cs", "py": null, "ts": null, "note": "C# only: new commands go into C# (AGENTS.md)", "commands": ["yes"] },
     { "name": "commands.binary", "cs": "Builtins/BinaryCommands.cs", "py": "commands/binary.py", "ts": "commands/binary.ts",
       "commands": ["cmp", "xxd", "hexdump", "od", "strings", "base64", "md5sum", "sha1sum", "sha256sum", "sha512sum"] },
     { "name": "commands.archive", "cs": "Builtins/ArchiveCommands.cs", "py": "commands/archive.py", "ts": "commands/archive.ts",
@@ -121,10 +107,6 @@
     { "name": "commands.gitcore", "cs": "Builtins/GitCore.cs", "py": "commands/gitcore.py", "ts": "commands/gitcore.ts",
       "sections": ["identity and dates", "objects", "the index", "config", "ignore rules", "line diff", "three-way line merge", "quoting"] },
     { "name": "commands.gitpack", "cs": "Builtins/GitPack.cs", "py": "commands/gitpack.py", "ts": "commands/gitpack.ts" },
-    { "name": "commands.mount", "cs": "Builtins/MountCommands.cs", "py": "commands/mount.py", "ts": "commands/mount.ts", "commands": ["mount"] },
-    { "name": "commands.python", "cs": null, "py": null, "ts": null, "commands": ["python3"],
-      "note": "C# only and opt-in: the Topwater.Python package registers it (src/Topwater.Python/PythonCommand.cs, RegisterPython), so the core never references Wasmtime" },
-    { "name": "commands.sqlite", "cs": null, "py": null, "ts": null, "commands": ["sqlite3"],
-      "note": "C# only and opt-in: the Topwater.Sqlite package registers it (src/Topwater.Sqlite/SqliteShellExtensions.cs, AddSqlite), so the core never references native SQLite" }
+    { "name": "commands.mount", "cs": "Builtins/MountCommands.cs", "py": "commands/mount.py", "ts": "commands/mount.ts", "commands": ["mount"] }
   ]
 }

@@ -3,6 +3,7 @@
   <PropertyGroup>
     <!-- one target only: each target carries its own 10 MB copy of the interpreter, and net10.0 apps use this one -->
     <TargetFramework>net8.0</TargetFramework>
+    <UsesTopwaterInternals>true</UsesTopwaterInternals>
     <ImplicitUsings>disable</ImplicitUsings>
     <Nullable>enable</Nullable>
 
@@ -38,12 +39,5 @@
     <None Include="..\..\assets\python-wasm\PROVENANCE" Pack="true" PackagePath="python-wasm" Visible="false" />
     <None Include="..\..\assets\python-wasm\MANIFEST" Pack="true" PackagePath="python-wasm" Visible="false" />
   </ItemGroup>
-
-  <!-- the command uses Topwater's internals (InternalsVisibleTo), so the package needs exactly the Topwater it was built with -->
-  <Target Name="ExactTopwaterVersion" AfterTargets="_GetProjectReferenceVersions">
-    <ItemGroup>
-      <_ProjectReferencesWithVersions Update="@(_ProjectReferencesWithVersions)" ProjectVersion="[%(ProjectVersion)]" />
-    </ItemGroup>
-  </Target>
 
 </Project>

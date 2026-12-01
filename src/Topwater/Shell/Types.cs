@@ -58,6 +58,12 @@ public sealed class ShellOptions
     /// are kept.
     /// </remarks>
     public TimeSpan MaxCallDuration { get; init; } = TimeSpan.FromSeconds(120);
+
+    /// <summary>
+    /// Gets a test seam: when set, the call's deadline passes at the first read of the deadline clock after this many reads
+    /// (and the call's token is cancelled then), whatever the real time. Null in production.
+    /// </summary>
+    internal int? DeadlineReadsBeforeTrip { get; init; }
     /// <summary>
     /// Gets the most bytes all files may hold together.
     /// </summary>

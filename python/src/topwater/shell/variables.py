@@ -4,6 +4,7 @@ from __future__ import annotations
 import random
 import re
 import time
+from contextlib import contextmanager, nullcontext
 
 from .. import arith
 from .._spec import DIAGNOSTICS, diagnostic
@@ -58,6 +59,35 @@ class VariablesPart:
             self.var_attrs.pop(name, None)
         self.mark_shell_variable(name)
         self.env[name] = value or ""
+
+    @contextmanager
+    def at_global_scope(self, name: str):
+        """For `declare -g` under a local: the global is the value the outermost local saved, so it is put in place for the
+        write and saved back into that local's frame afterwards, leaving the local's own value as it was."""
+        frames = [(f, a) for f, a in zip(self._locals, self._local_arrays) if name in f or name in a]
+        if not frames:
+            yield
+            return
+        frame, arrays = frames[0]
+        visible = (self.env.get(name), self.arrays.get(name), self.var_attrs.get(name))
+        value, attrs = frame[name] if name in frame else (self.env.get(name), self.var_attrs.get(name))
+
+        def put(v, array, a):
+            for table, x in ((self.env, v), (self.arrays, array), (self.var_attrs, a)):
+                if x is None:
+                    table.pop(name, None)
+                else:
+                    table[name] = x
+
+        put(value, arrays.get(name), attrs)
+        try:
+            yield
+        finally:
+            if name in frame or name not in arrays:
+                frame[name] = (self.env.get(name), self.var_attrs.get(name))
+            if name in arrays or name in self.arrays:
+                arrays[name] = self.arrays.get(name)
+            put(*visible)
 
     @property
     def _option_flags(self) -> str:
@@ -443,15 +473,18 @@ class VariablesPart:
                 continue
             assignment = try_assignment(w)
             if assignment is not None and assignment.elements is not None:
-                self.declare_array(assignment.name, assoc, local)
-                await self._assign_array(assignment, io_)
+                target = assignment.name
             elif assignment is None and (assoc or "a" in flags) and lit and is_name(lit):
-                self.declare_array(lit, assoc, local)
+                target = lit
             else:
                 keep.append(w)
                 continue
-            if attrs:
-                self.set_attrs(assignment.name if assignment is not None else lit, attrs)
+            with self.at_global_scope(target) if "g" in flags and self.in_function else nullcontext():
+                self.declare_array(target, assoc, local)
+                if assignment is not None:
+                    await self._assign_array(assignment, io_)
+                if attrs:
+                    self.set_attrs(target, attrs)
             any_ = True
         return keep if any_ else None
 

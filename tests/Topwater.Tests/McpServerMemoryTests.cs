@@ -22,7 +22,7 @@ namespace Topwater.Tests;
 /// <remarks>
 /// It takes about a minute, so it runs alone. Linux only (it reads the peak from /proc).
 /// </remarks>
-[Collection("Alone")]
+[Collection(AloneCollection.Name)]
 public class McpServerMemoryTests(ITestOutputHelper output)
 {
     private const string Line = "l=$(printf '%01000d' 0)";

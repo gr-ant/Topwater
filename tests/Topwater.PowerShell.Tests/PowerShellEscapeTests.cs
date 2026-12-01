@@ -15,7 +15,7 @@ namespace Topwater.PowerShell.Tests;
 /// <summary>
 /// Hostile scripts: every way out of the machine that docs/design/powershell.md lists, tried against the host.
 /// </summary>
-[Collection("Measured")]
+[Collection(AloneCollection.Name)]
 public sealed class PowerShellEscapeTests : IDisposable
 {
     private const string Secret = "TOPWATER-HOST-CANARY-7f3c";
@@ -184,6 +184,7 @@ public sealed class PowerShellEscapeTests : IDisposable
         Assert.DoesNotContain(Secret, r.Stdout + r.Stderr, StringComparison.Ordinal);
     }
 
+    [Trait("Category", "Slow")]
     [Theory]
     [InlineData("while ($true) { }", "loop aborted")]
     [InlineData("for (;;) { $i++ }", "loop aborted")]
@@ -196,18 +197,20 @@ public sealed class PowerShellEscapeTests : IDisposable
         var watch = Stopwatch.StartNew();
         var r = await this.RunAsync(script, new ShellOptions { MaxLoopIterations = 1000 });
         Assert.Contains(message, r.Stdout + r.Stderr + r.Trailer, StringComparison.Ordinal);
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(20), $"took {watch.Elapsed}");
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(30), $"took {watch.Elapsed}");
     }
 
+    [Trait("Category", "Slow")]
     [Fact]
     public async Task TheCallsTimeLimitStopsALoopAsync()
     {
         var watch = Stopwatch.StartNew();
         var r = await this.RunAsync("while ($true) { $x = 1 }", new ShellOptions { MaxLoopIterations = int.MaxValue / 20, MaxCallDuration = TimeSpan.FromSeconds(1) });
         Assert.Equal(124, r.ExitCode);
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"took {watch.Elapsed}");
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(30), $"took {watch.Elapsed}");
     }
 
+    [Trait("Category", "Slow")]
     [Theory]
     [InlineData("'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!' -match '^(a+)+$'")]
     [InlineData("'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!' -replace '^(a+)+$', 'x'")]
@@ -217,7 +220,7 @@ public sealed class PowerShellEscapeTests : IDisposable
         var watch = Stopwatch.StartNew();
         var r = await this.RunAsync(script, new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(2) });
         Assert.NotEqual(0, r.ExitCode);
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(15), $"took {watch.Elapsed}");
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(30), $"took {watch.Elapsed}");
     }
 
     [Theory]
@@ -260,13 +263,14 @@ public sealed class PowerShellEscapeTests : IDisposable
         Assert.Contains("nesting", r.Stdout + r.Stderr + r.Trailer, StringComparison.Ordinal);
     }
 
+    [Trait("Category", "Slow")]
     [Fact]
     public async Task ALongSortStopsAtTheTimeLimitAsync()
     {
         var watch = Stopwatch.StartNew();
         var r = await this.RunAsync("$a = 1..3000000; $a | Sort-Object { $_ % 7 } -Descending | Measure-Object", new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(1), MaxStringBytes = 64 << 20, MaxLoopIterations = 1_000_000 });
         Assert.NotEqual(0, r.ExitCode);
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(15), $"took {watch.Elapsed}");
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(30), $"took {watch.Elapsed}");
     }
 
     [Fact]

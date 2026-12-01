@@ -31,7 +31,7 @@ missing on purpose. All three implementations behave the same unless a line says
 | Options | `set -e` (exempt in conditions, `&&`/`\|\|` lists, `!` and `$(...)`, as in bash), `-u`, `-x`, `-f`, `-C`, `-o pipefail`, `set -o`, `shopt`; options reset at the end of each tool call |
 | Traps | `EXIT`, `ERR`, `RETURN`, `DEBUG` (before each simple command); other signals are accepted and never arrive |
 | Scripts | `./script.sh args` (needs `chmod +x`), `bash script.sh`, `bash -c`, `bash -euo pipefail ...`, `source`, `eval`, `exit`; a child bash sees only exported variables and `export -f` functions, as in bash |
-| Built-ins | `getopts`, `read -r -a -d -n -N -u -t -s -p`, `printf -v` (`%q` `%b` `%(fmt)T` `%*d`), `echo -neE`, `exec`, `wait`, `jobs`, `kill`, `trap`, `type`, `command`, `builtin`, `hash`, `pushd`/`popd`/`dirs`, `ulimit`, `times` |
+| Built-ins | `getopts`, `read -r -a -d -n -N -u -t -s -p`, `printf -v` (`%q` `%b` `%(fmt)T` `%*d`), `echo -neE`, `exec`, `wait`, `jobs`, `disown`, `kill`, `trap`, `type`, `command`, `builtin`, `hash`, `pushd`/`popd`/`dirs`, `ulimit`, `times` |
 
 The working directory, variables, functions, aliases and files persist between tool calls. `set` and `shopt` options
 do not: they reset after every call, so one stray `set -e` cannot affect later calls.
@@ -41,10 +41,10 @@ do not: they reset after every call, so one stray `set -e` cannot affect later c
 | Group | Programs |
 |---|---|
 | Files | `ls` `cd` `pwd` `cat` `mkdir` `rmdir` `rm` `cp` `mv` `ln` `touch` `find` `tree` `stat` `du` `df` `file` `realpath` `readlink` `basename` `dirname` `mktemp` `chmod` `chown` `chgrp` `umask` `less` `more` |
-| Text | `echo` `printf` `grep` `egrep` `fgrep` `head` `tail` `wc` `sort` `uniq` `cut` `sed` `tr` `tee` `xargs` `awk` `jq` `bc` `diff` `cmp` `comm` `join` `nl` `tac` `rev` `paste` `column` `seq` |
+| Text | `echo` `printf` `grep` `egrep` `fgrep` `head` `tail` `wc` `sort` `uniq` `cut` `sed` `tr` `tee` `xargs` `awk` `jq` `bc` `yes` `diff` `cmp` `comm` `join` `nl` `tac` `rev` `paste` `column` `seq` |
 | Documents and binary | `to-markdown` `xxd` `hexdump` `od` `strings` `base64` `md5sum` `sha1sum` `sha256sum` `sha512sum` |
 | Archives | `tar` (`c` `x` `t`, `-f` `-z` `-v` `-C` `-O` `--strip-components` `--exclude` `--owner` `--group` `--numeric-owner` `--transform`) `gzip` `gunzip` `zcat` (`-c` `-d` `-k` `-f` `-l` `-t` `-v` `-1`..`-9`) `zip` (`-r` `-q`) `unzip` (`-l` `-o` `-n` `-d` `-p` `-q`) |
-| Shell | `export` `unset` `env` `printenv` `set` `shift` `local` `declare` `read` `mapfile` `readarray` `alias` `unalias` `history` `which` `type` `command` `test` `[` `true` `false` `bash` `sh` `source` `eval` `let` `sleep` `timeout` `time` `help` |
+| Shell | `export` `unset` `env` `printenv` `set` `shift` `local` `declare` `read` `mapfile` `readarray` `alias` `unalias` `history` `which` `type` `command` `test` `[` `:` `true` `false` `bash` `sh` `source` `eval` `let` `sleep` `timeout` `time` `help` |
 | System | `uname` `whoami` `hostname` `date` `ps` `id` `uptime` `free` `nproc` `clear` `sudo` `su` `apt` `apt-get` `apt-cache` `dpkg` (the six from `sudo` on only refuse; see [Programs that are not here](#programs-that-are-not-here)) |
 | Version control | `git`: see [git](#git) |
 | Web | `curl` `wget`: offline unless the host allows sites; see [Network](#network) |
@@ -59,6 +59,7 @@ accepts, and which implementation accepts them, are in [`spec/commands`](../spec
 | `ls` | the usual options plus `-s`, `--time-style` (`full-iso`, `long-iso`, `iso`, `+FORMAT`) and `--full-time` |
 | `awk` | patterns, ranges, `BEGIN`/`END`, fields, arrays, control flow, user-defined functions, `getline` from files, `printf` and the string functions. It behaves as Ubuntu's `mawk`: `--version` says so, and dividing by zero gives `inf`, `-inf` or `-nan` |
 | `jq` | a real parser with about 90 builtins: object construction, string interpolation, `select`, `map`, `sort_by`, `group_by`, `to_entries`, `reduce`, `def` (recursive functions, up to 100 calls deep), `@csv`, `--arg`, `-r`, `-e`, `-s` |
+| `yes` | .NET only. Prints until the next stage of the pipeline stops reading or the call's time or output limit stops it |
 | `bc` | .NET only. Arbitrary precision, the full language (variables, arrays, `define`, `if`/`while`/`for`, `print`, `ibase`/`obase`) and the `-l` math library. Output matches GNU bc 1.07.1 digit for digit on `+ - * / % ^` and `sqrt`; the `-l` functions are accurate to the requested scale, within a last digit or two of GNU at large scales. One run stops after 5 s and a number is capped at 100,000 digits. `read()` is not supported |
 
 Error messages follow bash 5.2 and GNU coreutils, grep and sed on Ubuntu 24.04. The shell's own errors start

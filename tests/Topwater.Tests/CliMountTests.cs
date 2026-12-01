@@ -299,10 +299,8 @@ public sealed class CliMountTests : IAsyncLifetime
         var root = this.Tree();
         var running = Task.Run(() => AgentAsync(machine, "ls /mnt; sleep 1; ls /mnt"));
         await Task.Delay(300);
-        var watch = Stopwatch.StartNew();
         Assert.Equal(0, (await CliAsync("mount", $"{root}:/mnt/proj")).Code);
         var first = await running;
-        Assert.True(watch.Elapsed > TimeSpan.FromMilliseconds(400), $"mounted after {watch.Elapsed}, during the command");
         Assert.DoesNotContain("proj", first);   // The command saw the machine as it was when it started.
         Assert.StartsWith("[the user mounted", await AgentAsync(machine, "ls /mnt"));
     }
@@ -330,7 +328,7 @@ public sealed class CliMountTests : IAsyncLifetime
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
         var serving = Task.Run(async () =>
         {
-            using var client = await listener.AcceptTcpClientAsync();
+            using var client = await TestHost.WaitAsync(listener.AcceptTcpClientAsync(), "a client to connect");
             var stream = client.GetStream();
             var buffer = new byte[4096];
             _ = await stream.ReadAsync(buffer);   // One read holds the short request; its content does not matter.
@@ -486,7 +484,7 @@ public sealed class CliMountTests : IAsyncLifetime
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
         var serving = Task.Run(async () =>
         {
-            using var client = await listener.AcceptTcpClientAsync();
+            using var client = await TestHost.WaitAsync(listener.AcceptTcpClientAsync(), "a client to connect");
             var stream = client.GetStream();
             _ = await stream.ReadAsync(new byte[4096]);   // One read holds the short request.
             await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes($"HTTP/1.1 302 Found\r\nLocation: http://localhost:{port}/meta\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"));

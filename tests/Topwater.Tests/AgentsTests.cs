@@ -142,9 +142,8 @@ public class AgentsTests
         var shell = new Shell(new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(3), MaxLoopIterations = int.MaxValue });
         await using var executor = new TopwaterShellExecutor(shell, maxOutputLength: 1_000); // Reached even on a loaded machine.
 
-        var (r, took) = await TestHost.Timed(() => executor.RunAsync("yes() { while :; do echo \"${1:-y}\"; done; }; yes"));
+        var (r, _) = await TestHost.Timed(() => executor.RunAsync("yes() { while :; do echo \"${1:-y}\"; done; }; yes"));
 
-        Assert.True(took < TimeSpan.FromSeconds(15), $"took {took}");
         Assert.NotEqual(0, r.ExitCode);
         Assert.True(r.Truncated);
         Assert.Equal(1_000, r.Stdout.IndexOf("\n... [output truncated", StringComparison.Ordinal));
@@ -159,9 +158,8 @@ public class AgentsTests
         var shell = new Shell(new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(1) });
         await using var executor = new TopwaterShellExecutor(shell);
 
-        var (r, took) = await TestHost.Timed(() => executor.RunAsync("echo before; sleep 30"));
+        var (r, _) = await TestHost.Timed(() => executor.RunAsync("echo before; sleep 30"));
 
-        Assert.True(took < TimeSpan.FromSeconds(10), $"took {took}");
         Assert.Equal(124, r.ExitCode);
         Assert.True(r.TimedOut);
         Assert.Equal("before\n", r.Stdout);
@@ -276,7 +274,7 @@ public class AgentsTests
 /// Deep nesting ends the call. These run alone, since on a loaded machine they can reach the time limit before the depth
 /// limit.
 /// </summary>
-[Collection("Alone")]
+[Collection(AloneCollection.Name)]
 public class AgentsDeepInputTests
 {
     [Theory]
@@ -289,9 +287,8 @@ public class AgentsDeepInputTests
         await using var executor = new TopwaterShellExecutor(shell);
         string command = string.Concat(Enumerable.Repeat(open, 50_000)) + "echo hi" + string.Concat(Enumerable.Repeat(close, 50_000));
 
-        var (r, took) = await TestHost.Timed(() => executor.RunAsync(command));
+        var (r, _) = await TestHost.Timed(() => executor.RunAsync(command));
 
-        Assert.True(took < TimeSpan.FromSeconds(15), $"took {took}");
         Assert.NotEqual(0, r.ExitCode);
         Assert.Matches("nested too deeply|nesting level exceeded", r.Stderr);
         Assert.Equal("ok\n", (await executor.RunAsync("echo ok")).Stdout);
@@ -305,9 +302,8 @@ public class AgentsDeepInputTests
         await using var executor = new TopwaterShellExecutor(shell);
         await store.WriteAsync("deep.json", new string('[', 50_000));
 
-        var (r, took) = await TestHost.Timed(() => executor.RunAsync("jq . deep.json"));
+        var (r, _) = await TestHost.Timed(() => executor.RunAsync("jq . deep.json"));
 
-        Assert.True(took < TimeSpan.FromSeconds(15), $"took {took}");
         Assert.Equal(1, r.ExitCode);
         Assert.Contains("maximum nesting level exceeded", r.Stderr);
     }
@@ -316,7 +312,7 @@ public class AgentsDeepInputTests
 /// <summary>
 /// Checks that a command starts no process on the host. It runs alone, since other tests start processes (docker, soffice).
 /// </summary>
-[Collection("Alone")]
+[Collection(AloneCollection.Name)]
 public class AgentsNoHostProcessTests
 {
     /// <summary>

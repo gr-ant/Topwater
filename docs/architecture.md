@@ -1,9 +1,15 @@
 # Source layout
 
 Topwater has three ports, C# (`src/Topwater/`), Python (`python/src/topwater/`) and TypeScript (`typescript/src/`),
-and they should be laid out the same way: the same files (in each language's casing), the same split of
+and they were laid out the same way: the same files (in each language's casing), the same split of
 responsibilities, the same order of sections in each file and, where the language allows, the same names for the
 main functions. This page is the map. `tools/layout.json` is its machine-readable copy, checked in CI (§8).
+
+**Since decision 074 the mirror binds Python and TypeScript only.** Those two ports are frozen, so they stay twins of
+each other and nothing else is asked of them. C# leads and is free to split, move and add files, for packages, for
+refactors of the `Shell` partials, for a central budget or state type, without anyone editing `layout.json`. The one
+thing C# keeps is a home for every command in `spec/commands`, which §8 checks. The C# column in the tables below shows
+where things are today; it is a guide, no longer a contract.
 
 **Status: phases 0 to 6 done.** Work through §9 one phase at a time and tick off each phase here as it lands (a phase
 is ticked when all three ports have it; the column says which ports have it). All three ports have done their shell,
@@ -31,7 +37,7 @@ git, command and engine phases and are strict in the checker (no `legacy` entry)
   imported from them today keep working through re-exports.
 - **Keep the current order where the ports agree.** All three shell files already share their section order
   (registration → execution → variables → arrays → expansion), so most cuts are contiguous blocks.
-- **Where the ports' current orders differ, Python's is the reference.** C# and TS members are reordered to it inside
+- **Where the frozen ports' current orders differ, Python's is the reference.** C# and TS members are reordered to it inside
   the move commit (member order means nothing to either compiler). Python keeps its order except where §3.2 says so.
 - **§3.2, §5 and `tools/layout.json` are the contract.** An implementer does not edit them. A symbol the tables
   don't list goes where its twin in another port is listed (same root name, §4.2); with no twin, next to its only
@@ -458,50 +464,56 @@ split is five cuts along existing markers:
 
 ## 8. Parity check (`tools/layout.json`, `tools/check_layout.py`)
 
-`layout.json` holds one row per module of the **target** layout. It is written once, in phase 0, from §2, §3.2 and
-§5, and the implementers don't edit it (§1): three people working from one frozen file can't drift apart. Their
-branches still meet in two places, the `legacy` block (each deletes its own line) and the phase table above: a small
-conflict for the lead at merge. Ports are explicit paths, never derived from a naming rule:
+`layout.json` holds one row per module the two frozen ports share (and rows for what only one of them has, with a note).
+C# gets no row of its own: its `cs` paths are advisory and unchecked, and C#-only modules (connectors, approvals,
+`Bc.cs`, `Yes.cs`, ...) are not listed at all. The rows were written once, in phase 0, from §2, §3.2 and §5; the
+frozen ports' implementers don't edit them (§1). Ports are explicit paths, never derived from a naming rule:
 
 ```json
 {
-  "roots": { "cs": "src/Topwater", "py": "python/src/topwater", "ts": "typescript/src" },
-  "ignore": { "cs": ["bin/", "obj/", "Generated/"], "py": ["_spec.py"], "ts": ["spec.generated.ts"] },
+  "roots": { "cs_src": "src", "py": "python/src/topwater", "ts": "typescript/src" },
+  "ignore": { "py": ["_spec.py"], "ts": ["spec.generated.ts"] },
   "legacy": {},
   "modules": [
     { "name": "shell.execution", "cs": "Shell/Execution.cs", "py": "shell/execution.py", "ts": "shell/execution.ts",
       "sections": ["scripts", "lists", "jobs", "pipelines", "compound commands", "conditional expressions"] },
     { "name": "commands.process", "cs": "Builtins/ProcessCommands.cs", "py": "commands/process.py", "ts": "commands/process.ts",
       "commands": ["ps", "wait", "jobs", "disown", "kill", "ulimit", "times", "umask", "sleep", "timeout", "time"] },
-    { "name": "commands.bc", "cs": "Builtins/Bc.cs", "py": null, "ts": null, "note": "not ported yet", "commands": ["bc"] },
-    { "name": "commands.yes", "cs": "Builtins/Yes.cs", "py": null, "ts": null, "note": "C# only: new commands go into C# (AGENTS.md)", "commands": ["yes"] },
     { "name": "regex", "cs": null, "py": null, "ts": "regex.ts", "note": "the platform has no POSIX regex" }
   ]
 }
 ```
 
-`check_layout.py` uses only the Python standard library. It fails when:
+`check_layout.py` uses only the Python standard library. For Python and TypeScript it fails when:
 
 1. A listed file doesn't exist, or a `null` has no `note`.
-2. A `.cs`, `.py` or `.ts` file under a root is neither listed in a row nor in `legacy` (nor ignored). A new file
-   needs its counterparts, or a row with a note explaining why it has none.
+2. A `.py` or `.ts` file under a root is neither listed in a row nor in `legacy` (nor ignored). A new file needs its
+   counterpart, or a row with a note explaining why it has none.
 3. A file of a row with `sections` doesn't have exactly those `---------- name ----------` markers, in that order
-   (a last `helpers` marker is allowed in Python and TS, §3.2). The name is the whole text between the dashes.
+   (a last `helpers` marker is allowed, §3.2). The name is the whole text between the dashes.
 4. A file doesn't register exactly its row's `commands`, in that order (none, for a row without `commands`). A
-   registration is a call `Register("x", …)`, `register_command("x", …)`, `register('x', …)`, `reg('x', …)` or
-   `r("x", …)` whose name is a spec command, or a `for`/`foreach` line over literal names whose body (the next
-   two lines) registers the loop variable; a call whose second argument is a number (jq's own functions) is not one.
-   Every `spec/commands/*.json` name must belong to exactly one row, so a new command must be placed.
+   registration is a call `register_command("x", …)`, `register('x', …)`, `reg('x', …)` or `r("x", …)` whose name
+   is a spec command, or a `for` line over literal names whose body (the next two lines) registers the loop
+   variable; a call whose second argument is a number (jq's own functions) is not one. Every command in
+   `spec/commands` that Python or TypeScript has (its `ports` is absent or names one of them) must belong to exactly
+   one row, so a new shared command must be placed. A command whose `ports` is `["cs"]` needs no row and must not be
+   in one.
 5. A file named in `legacy` doesn't exist.
-6. The registry (`RegisterAll`, `register_all`, `registerAll`) doesn't call the registrars in the order of the rows
-   with `commands` (a call is matched to the row whose name it contains: `RegisterTextCommands`, `text.register`,
-   `registerText`), so a host enumerating the commands sees the same order in every port (§5).
+6. The registry (`register_all`, `registerAll`) doesn't call the registrars in the order of the rows with `commands`
+   (a call is matched to the row whose name it contains: `text.register`, `registerText`), so a host enumerating the
+   commands sees the same order in both ports (§5).
 
-While a port has a `legacy` entry, checks 1, 3, 4 and 6 print its problems as `pending` and don't fail; checks 2, 5
-and the spec-command placement are strict from the start. A port's entry is removed by the port's last commit, and
-the port is strict from then on. `--strict cs` shows a port's problems as errors while it still has the entry,
-which is how an implementer sees what is left. The script runs in the CI `spec` job after `test_gen.py`, with its
-self-test (`--self-test`, on a temporary tree, for checks 2 to 6).
+For C# there is one rule instead:
+
+7. Every command in `spec/commands` whose `ports` includes `cs` has a home under `src/`: a `Register("name", …)` call
+   in some `.cs` file (any project), or, for an opt-in command, a definition of the method its `enabledBy` names
+   (`RegisterPython`, `AddSqlite`). Which file, which order and which sections are C#'s own business. So a shared
+   command can't go missing in C#, and C# can restructure without touching `layout.json`.
+
+While a port has a `legacy` entry, checks 1, 3, 4 and 6 print its problems as `pending` and don't fail; checks 2, 5, 7
+and the spec-command placement are strict from the start. `--strict ts` shows a port's problems as errors while it
+still has the entry. The script runs in the CI `spec` job after `test_gen.py`, with its self-test (`--self-test`, on a
+temporary tree).
 
 ## 9. Order and risks
 
