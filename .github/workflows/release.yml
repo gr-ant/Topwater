@@ -22,10 +22,9 @@ jobs:
             8.0.x
             10.0.x
       - run: dotnet build --configuration Release
-      # same browser setup as ci.yml: Playwright's Chromium, and the user namespaces its sandbox needs
-      - run: pwsh tests/Topwater.Browser.Tests/bin/Release/net10.0/playwright.ps1 install --with-deps chromium
-      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
-      - run: dotnet test --configuration Release --no-build
+      # Topwater.Browser is not released, so its tests (which need Chromium) run in ci.yml only
+      - run: dotnet test tests/Topwater.Tests --configuration Release --no-build --blame-hang --blame-hang-timeout 10m
+      - run: dotnet test tests/Topwater.PowerShell.Tests --configuration Release --no-build --blame-hang --blame-hang-timeout 10m
       - name: Pack (version comes from the tag)
         run: |
           v="${GITHUB_REF_NAME#v}"

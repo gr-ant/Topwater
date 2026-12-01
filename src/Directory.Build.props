@@ -31,6 +31,14 @@
     <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>
   </PropertyGroup>
 
+  <!-- A package that uses Topwater's internals (InternalsVisibleTo in Topwater.csproj) sets UsesTopwaterInternals: it
+       needs exactly the Topwater it was built with, so its nuspec says [version], not "version or newer". -->
+  <Target Name="ExactTopwaterVersion" AfterTargets="_GetProjectReferenceVersions" Condition="'$(UsesTopwaterInternals)' == 'true'">
+    <ItemGroup>
+      <_ProjectReferencesWithVersions Update="@(_ProjectReferencesWithVersions)" ProjectVersion="[%(ProjectVersion)]" />
+    </ItemGroup>
+  </Target>
+
   <ItemGroup>
     <None Include="$(MSBuildThisFileDirectory)..\assets\brand\topwater_icon_128.png" Pack="true" PackagePath="\icon.png" Visible="false" />
     <None Include="README.md" Pack="true" PackagePath="\" />

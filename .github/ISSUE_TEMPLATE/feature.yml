@@ -1,0 +1,26 @@
+name: Feature request
+description: A command, option, connector or integration Topwater should have
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What are you trying to do?
+      description: The task an agent or your application cannot do today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like Topwater to do?
+      description: A command with an example of its output, an API, or a connector. Real bash's behaviour decides a command's details.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What did you try instead?
+  - type: input
+    id: version
+    attributes:
+      label: Package and version
