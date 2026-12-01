@@ -169,24 +169,6 @@ public sealed partial class Shell
     /// </param>
     internal async Task<int> InvokeAsync(IReadOnlyList<string> argv, Io io, CancellationToken ct, bool skipFunctions = false, bool typed = false)
     {
-        // Commands that run commands (timeout, xargs, env, command, time, sudo, exec) nest without a script or function
-        // between them: 5,000 nested timeouts overflowed the stack. Async-local, so each pipeline stage counts its own.
-        if (s_invokeDepth.Value >= MaxInvokeDepth)
-        {
-            throw new LimitExceeded("maximum nesting level exceeded", "nesting");
-        }
-
-        CheckStack();
-        s_invokeDepth.Value++;
-        try { return await this.InvokeCoreAsync(argv, io, ct, skipFunctions, typed).ConfigureAwait(false); }
-        finally { s_invokeDepth.Value--; }
-    }
-
-    private static readonly AsyncLocal<int> s_invokeDepth = new();
-    private const int MaxInvokeDepth = 256;
-
-    private async Task<int> InvokeCoreAsync(IReadOnlyList<string> argv, Io io, CancellationToken ct, bool skipFunctions, bool typed)
-    {
         var name = argv[0];
         if (!skipFunctions && this.Functions.TryGetValue(name, out var fn))
         {
@@ -263,11 +245,22 @@ public sealed partial class Shell
             this.StateFromArguments(typed);
         }
 
+        // Commands that run commands (timeout, xargs, env, command, time, sudo, exec) nest one command's run inside another's,
+        // with no script or function between them: 5,000 nested timeouts overflowed the stack. Only commands count, not
+        // function calls, which have their own limit; async-local, so each pipeline stage counts its own.
+        if (s_commandDepth.Value >= MaxCommandDepth)
+        {
+            throw new LimitExceeded("maximum nesting level exceeded", "nesting");
+        }
+
+        CheckStack();
         long held = argv.Sum(a => (long)a.Length);
         this._heldArgs += held; // A stage that waits while it runs holds them (see Suspend).
+        s_commandDepth.Value++;
         try { return await this.RunHandlerAsync(cmd, ctx, name, io).ConfigureAwait(false); }
         finally
         {
+            s_commandDepth.Value--;
             this._heldArgs -= held;
             this.Budget.Release(ctx.HeldInput);
             if (mounts != null && DateTime.UtcNow < this._callDeadline && !ct.IsCancellationRequested)
@@ -276,6 +269,9 @@ public sealed partial class Shell
             }
         }
     }
+
+    private static readonly AsyncLocal<int> s_commandDepth = new();
+    private const int MaxCommandDepth = 256;
 
     /// <summary>
     /// Raises the call floor by the running command's label before a shell builtin or a function that another program runs

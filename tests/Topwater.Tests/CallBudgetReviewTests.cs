@@ -1,6 +1,7 @@
 // Copyright (c) Grant Miller. Licensed under the MIT License.
 
 using System;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 
@@ -41,11 +42,37 @@ public class CallBudgetReviewTests
 
     // tar builds the whole archive in memory from every file it is given, uncounted: 30 copies of a 21 MB file peak at
     // 2.8 GB with the default options, and the count of operands, not the disk, bounds it.
+    // Second round: bounded by the disk rather than the string limit, since the archive it writes must fit there anyway
+    // (see the next test).
     [Fact]
     public async Task TarCountsTheFilesItKeepsAsync()
     {
-        var r = await SmallStrings().RunAsync(ThreeHundredK + "tar cf /dev/null f f f f f f f f f f");
-        Assert.Contains("too large (limit 1 MB)", r.Stderr);
+        var r = await new Shell(new ShellOptions { MaxFileSystemBytes = 2L << 20 }).RunAsync(ThreeHundredK + "tar cf /dev/null f f f f f f f f f f");
+        Assert.Contains("too large", r.Stderr);
+    }
+
+    // Second round. tar and zip now count every file they archive against MaxStringBytes, so a project bigger than it can't
+    // be archived although it fits on the disk: at the default limits a 38 MB directory fails with `tar: input too large`
+    // and ends the call. bash archives it.
+    [Theory]
+    [InlineData("tar czf p.tgz proj && tar tzf p.tgz | grep -c f")]
+    [InlineData("zip -qr p.zip proj && unzip -l p.zip | grep -c proj/f")]
+    public async Task AnArchiveOfADirectoryBiggerThanTheStringLimitFitsOnTheDiskAsync(string cmd)
+    {
+        var r = await SmallStrings().RunAsync("mkdir proj; cd proj; " + ThreeHundredK + "cp f f2; cp f f3; cp f f4; cp f f5; cp f f6; cd ..; " + cmd);
+        Assert.Equal("", r.Stderr);
+        Assert.Equal("6\n", r.Stdout);
+    }
+
+    // Second round. The 256 levels meant for commands that run commands (timeout, env, xargs) count every invocation,
+    // functions too, so a recursion the function limit (200) allows plus a few wrappers ends the call. bash runs it.
+    [Fact]
+    public async Task FunctionLevelsDoNotSpendTheWrapperNestingAsync()
+    {
+        var r = await new Shell().RunAsync("f() { if [ $1 -gt 0 ]; then f $(($1 - 1)); else "
+            + string.Concat(Enumerable.Repeat("env ", 80)) + "echo deep; fi; }; f 190");
+        Assert.Equal("", r.Stderr);
+        Assert.Equal("deep\n", r.Stdout);
     }
 
     // jq leaves the call's budget in a [ThreadStatic], which holds the whole shell (and its file system) alive on a pool

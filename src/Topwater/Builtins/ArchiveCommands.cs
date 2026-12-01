@@ -25,6 +25,20 @@ namespace Topwater;
 internal static partial class Builtins
 {
     /// <summary>
+    /// Counts a file that tar or zip put in the archive they build in memory. The archive has to fit on the disk anyway, so
+    /// the files count against <see cref="ShellOptions.MaxFileSystemBytes"/>, not the string limit.
+    /// </summary>
+    private static void Archived(CommandContext ctx, ref long total, long bytes)
+    {
+        ctx.Budget.Check(ctx.CancellationToken); // A file can be large, so the clock at every one.
+        long limit = ctx.Shell.Options.MaxFileSystemBytes;
+        if ((total += bytes) > limit)
+        {
+            throw Shell.TooLarge($"{ctx.Name}: input", limit, "the archive would not fit on the disk; archive fewer files at a time");
+        }
+    }
+
+    /// <summary>
     /// Tracks what one extraction or decompression may still produce.
     /// </summary>
     private sealed class ExtractBudget(ShellOptions o, int exitCode)
@@ -482,6 +496,7 @@ internal static partial class Builtins
             var unrecoverable = CommandSpec.Message("tar", "unrecoverable");
             var owner = TarIds(a.Value('\u0003'), ctx.Shell.Options.User, unrecoverable);
             var group = TarIds(a.Value('\u0004'), ctx.Shell.Options.User, unrecoverable);
+            long archived = 0;
             using (var w = new TarWriter(ms, TarEntryFormat.Gnu, leaveOpen: true))
             {
                 void Add(string name, string path)
@@ -549,7 +564,7 @@ internal static partial class Builtins
                         if (type == TarEntryType.RegularFile)
                         {
                             var data = fs.ReadAllBytes(path);
-                            ctx.TakeInput(data.Length, streams: false); // The archive is built in memory, so it keeps every file.
+                            Archived(ctx, ref archived, data.Length);
                             entry.DataStream = new MemoryStream(data);
                         }
 
@@ -983,6 +998,7 @@ internal static partial class Builtins
         }
 
         int added = 0;
+        long archived = 0;
         ms.Position = 0;
         new ExtractBudget(ctx.Shell.Options, 4).ZipEntries(ms);
         try
@@ -1002,7 +1018,7 @@ internal static partial class Builtins
                 if (entryName != "/")
                 {
                     var data = st.IsDirectory ? [] : fs.ReadAllBytes(path);
-                    ctx.TakeInput(data.Length, streams: false); // The archive is built in memory, so it keeps every file.
+                    Archived(ctx, ref archived, data.Length);
                     var deflated = data.Length == 0 ? 0 : DeflatedLength(data);
                     bool stored = deflated == 0 || deflated >= data.Length;
                     var old = zip.GetEntry(entryName);

@@ -48,7 +48,7 @@ arguments to `Shell(...)` in snake_case; TypeScript: the `Shell` constructor's o
 | One loop | 100,000 iterations | `MaxLoopIterations` | `bash: loop aborted after 100000 iterations (the limit for one loop); process the whole input with one command (awk, sed, xargs) instead of a shell loop`, and trailer | 1 | yes |
 | All loops in one call | 10 × `MaxLoopIterations` | `MaxLoopIterations` | `bash: loop aborted after 1000000 iterations in this call (the limit for all loops in one call); ...`, and trailer | 1 | yes |
 | One archive extraction or decompression | 64 MB, 100,000 entries | `MaxExtractBytes`, `MaxExtractEntries` | `tar: output exceeds the 67108864-byte extraction limit; stopping` (and the entry-count form) | 2 or 1, as the real program | no |
-| Nesting | scripts 100, functions 200, arithmetic 100, extglob patterns 100, parameter expansions 100 (holding at most `MaxStringBytes` characters together), `[[ ( ... ) ]]` 1,000, and the .NET stack (`test`, `find`, `awk`, `bc`, `jq` programs, and jq helpers on deep values), checked as it is used, so a host thread with a small stack is safe | none | `bash: maximum script nesting level exceeded (100)`, `bash: f: maximum function nesting level exceeded (200)`, `bash: arithmetic is nested too deeply`, `bash: pattern is nested too deeply`, `bash: parameter expansion is nested too deeply`, `bash: maximum nesting level exceeded`, and trailer | 1 | yes |
+| Nesting | scripts 100, functions 200, arithmetic 100, extglob patterns 100, parameter expansions 100 (holding at most `MaxStringBytes` characters together), `[[ ( ... ) ]]` 1,000, commands that run commands (`timeout`, `env`, `xargs`, `command`, `time`, `exec`) 256, and the .NET stack (`test`, `find`, `awk`, `bc`, `jq` programs, and jq helpers on deep values), checked as it is used, so a host thread with a small stack is safe | none | `bash: maximum script nesting level exceeded (100)`, `bash: f: maximum function nesting level exceeded (200)`, `bash: arithmetic is nested too deeply`, `bash: pattern is nested too deeply`, `bash: parameter expansion is nested too deeply`, `bash: maximum nesting level exceeded`, and trailer | 1 | yes |
 | One regular-expression match | 5 s | none | `bash: pattern matching took too long`, and trailer | 1 | yes |
 | One `awk`, `sed`, `jq` run | 10M loop iterations, 10M steps, 20M steps | none | `awk: loop iteration limit exceeded`, `sed: too many steps (a branch loops forever?)`, `jq: error (at <unknown>): too many steps (possible infinite loop)` | 2, 1, 5 | no |
 | One `bc` run | 5 s, and 100000 digits per number | none | `bc: computation stopped: exceeded the 5 s limit (lower scale or use smaller operands)`, `bc: number too large` | 1 | no |
@@ -98,9 +98,9 @@ arguments to `Shell(...)` in snake_case; TypeScript: the `Shell` constructor's o
   large write by a command that can't wait in the middle), count together, across all stages, against the
   32 MB: past it the call fails with `output too large` even though the data would fit on the disk; filter earlier
   or raise the option. Files count the same way: one input file of any size can be read, but a command that keeps the
-  files it read while it reads the next (`sort`, `paste`, `column`, `comm`, `join`, `jq`, `base64`, `od`, `cmp`, `bc`,
-  and `tar c` and `zip`, which build the archive in memory) counts all but the one it is working on, and fails with
-  `sort: input too large`. Commands done with each file before the next (`cat`, `grep`, `wc`, `cut`, `head`, `tail`,
+  files it read while it reads the next (`sort`, `paste`, `column`, `comm`, `join`, `jq`, `base64`, `od`, `cmp`, `bc`)
+  counts all but the one it is working on, and fails with `sort: input too large`. `tar c` and `zip` build the archive
+  in memory, so the files they put in it count against `MaxFileSystemBytes`, which the archive must fit in anyway. Commands done with each file before the next (`cat`, `grep`, `wc`, `cut`, `head`, `tail`,
   `sed`, `nl`, `rev`, `tac`, `strings`, the checksums) read any number. A script (`bash file`, `source`, `.`, a script
   on standard input, `pwsh -File`) counts its text while it runs, as it is parsed whole: past the limit,
   `script too large`. A pipeline stage that waits on its pipe also holds the variables it set, the parameters of the

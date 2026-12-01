@@ -148,6 +148,7 @@ internal static class Jq
     private static void Write(StringBuilder sb, object? v, string indent, bool sortKeys, bool asciiOnly, int level)
     {
         Shell.CheckStack(); // A deep value or program must not overflow the host's stack.
+        TooDeep(level);
         switch (v)
         {
             case null: sb.Append("null"); return;
@@ -207,13 +208,24 @@ internal static class Jq
         _ => 6,
     };
 
+    // A fixed cap on the levels of a value printed or compared, as for parsed input, so a deep value fails the same way
+    // whatever stack the host gives the call: 50,000 levels printed on a big stack and failed on a small one.
+    private static void TooDeep(int level)
+    {
+        if (level > MaxDepth)
+        {
+            throw new LimitExceeded("maximum nesting level exceeded", "nesting");
+        }
+    }
+
     /// <summary>
     /// Compares two values in jq's total order: null &lt; false &lt; true &lt; numbers &lt; strings &lt; arrays &lt;
     /// objects.
     /// </summary>
-    internal static int Compare(object? a, object? b)
+    internal static int Compare(object? a, object? b, int level = 0)
     {
         Shell.CheckStack();
+        TooDeep(level);
         int ra = Rank(a), rb = Rank(b);
         if (ra != rb)
         {
@@ -228,7 +240,7 @@ internal static class Jq
                 var lb = (List<object?>)b!;
                 for (int i = 0; i < Math.Min(la.Count, lb.Count); i++)
                 {
-                    int c = Compare(la[i], lb[i]);
+                    int c = Compare(la[i], lb[i], level + 1);
                     if (c != 0)
                     {
                         return c;
@@ -247,7 +259,7 @@ internal static class Jq
 
                 foreach (var k in oa.Keys.OrderBy(k => k, StringComparer.Ordinal))
                 {
-                    int c = Compare(oa[k], ob[k]);
+                    int c = Compare(oa[k], ob[k], level + 1);
                     if (c != 0)
                     {
                         return c;
@@ -258,7 +270,7 @@ internal static class Jq
         return 0;
     }
 
-    private static readonly IComparer<object?> s_order = Comparer<object?>.Create(Compare);
+    private static readonly IComparer<object?> s_order = Comparer<object?>.Create((a, b) => Compare(a, b));
 
     /// <summary>
     /// Sorts in jq's order. The framework's sort wraps any exception from the comparer, which used to hide the depth limit on

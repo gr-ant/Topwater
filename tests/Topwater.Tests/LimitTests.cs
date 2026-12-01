@@ -227,7 +227,6 @@ public class LimitTests
     [InlineData("column f f f f f f f f f f > /dev/null", "column")]
     [InlineData("base64 f f f f f f f f f f > /dev/null", "base64")]
     [InlineData("od f f f f f f f f f f > /dev/null", "od")]
-    [InlineData("tar cf /dev/null f f f f f f f f f f", "tar")]
     [InlineData("bc f f f f f f f f f f > /dev/null", "bc")]
     public async Task CommandsThatKeepTheirInputFilesCountThemAsync(string cmd, string name) =>
         await HitsStringLimitAsync(SmallStrings(), "awk 'BEGIN { for (i = 0; i < 300; i++) printf \"%01000d\\n\", 0 }' > f; " + cmd, name + ": input too large (limit 1 MB)");
