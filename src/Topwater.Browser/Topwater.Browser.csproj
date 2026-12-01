@@ -8,6 +8,8 @@
     <PackageId>Topwater.Browser</PackageId>
     <Description>Mount a live web page in a Topwater shell as a sysfs-like tree: the agent reads the page, fills fields and clicks with cat and echo. Backed by Microsoft Playwright; every request the page makes goes through Topwater's web policy.</Description>
     <PackageTags>agents;llm;bash;shell;browser;playwright;web-automation</PackageTags>
+    <!-- not released yet: release.yml's pack loop and tools/check_packages.py leave it out -->
+    <IsPackable>false</IsPackable>
     <!-- new in this release: there is no earlier package to compare with -->
     <DisablePackageBaselineValidation>true</DisablePackageBaselineValidation>
   </PropertyGroup>
