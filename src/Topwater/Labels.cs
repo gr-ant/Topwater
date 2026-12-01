@@ -431,6 +431,10 @@ internal sealed class LabelFlow(Shell shell, LabelOptions options)
     /// Stamps the writes of the returned scope with <paramref name="label"/>, even outside a call (mount code that writes
     /// what it holds back into the tree).
     /// </summary>
+    /// <remarks>
+    /// Keep everything inside the scope synchronous, with no pipe reads: pipeline stages switch only at an await or a
+    /// pipe read, and a switch inside the scope would let one stage's label leak into another (LabelAttackTests).
+    /// </remarks>
     public Scope As(Taint label)
     {
         var scope = new Scope(this, this.Current, this.Active);
