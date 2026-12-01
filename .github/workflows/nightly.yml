@@ -1,0 +1,68 @@
+name: Nightly
+
+# The resource-limit hunt (decision 074): a long run of the grammar fuzzer every night, and once a week the mutation
+# test of the limit calls (tools/mutate_limits.py), which takes hours. Both can be started by hand.
+on:
+  schedule:
+    - cron: '17 3 * * *'   # fuzz, every night
+    - cron: '41 4 * * 0'   # mutation test, Sundays
+  workflow_dispatch:
+    inputs:
+      job:
+        description: 'fuzz, mutate or both'
+        default: fuzz
+      fuzz_cases:
+        description: 'scripts the fuzzer generates'
+        default: '20000'
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    if: (github.event_name == 'workflow_dispatch' && inputs.job != 'mutate') || github.event.schedule == '17 3 * * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - run: dotnet build tests/Topwater.Tests -c Release -f net10.0
+      # a new seed every night, printed in a failure so it replays: TOPWATER_FUZZ_SEED=<seed> dotnet test ...
+      - run: >-
+          dotnet test tests/Topwater.Tests -c Release -f net10.0 --no-build
+          --filter "FullyQualifiedName~GrammarFuzzTests|FullyQualifiedName~BudgetInvariantTests"
+          --logger "console;verbosity=detailed"
+        env:
+          TOPWATER_FUZZ_SEED: ${{ github.run_number }}
+          TOPWATER_FUZZ_CASES: ${{ inputs.fuzz_cases || '20000' }}
+
+  # About 120 mutants at 2-9 min each (a mutant that hangs waits for the probe's watchdog): eight shards of about 15
+  # keep each well under the six-hour job limit.
+  mutate:
+    if: (github.event_name == 'workflow_dispatch' && inputs.job != 'fuzz') || github.event.schedule == '41 4 * * 0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - run: dotnet restore tests/Topwater.Tests
+      # fails when a mutant survives: a limit call whose removal no test notices
+      - run: python3 tools/mutate_limits.py --shard ${{ matrix.shard }}/8 --json mutants.json
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mutants-${{ matrix.shard }}
+          path: mutants.json
+          if-no-files-found: ignore
