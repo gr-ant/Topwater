@@ -297,18 +297,21 @@ export function registerVariables(shell: Shell) {
         if (!isName(name)) throw new ShellError(specFormat(DIAGNOSTICS.notValidIdentifier, { name: arg }));
         if (local && !sh.arrays.has(name)) sh.declareLocal(name, null); // shortcut: `local x` is empty here, unset in bash
         else if (local && sh.arrays.has(name) && value !== null) sh.declareLocal(name, null);
-        if (on.includes('n')) {
-          // a nameref holds the name of the variable it stands for
-          sh.setAttrs(name, 'n');
-          sh.markShellVariable(name);
-          if (value !== null) sh.environment.set(name, value);
-          continue;
-        }
-        const target = sh.resolve(name);
-        sh.setAttrs(target, on.replace('r', ''), off);
-        if (value !== null) sh.setVar(name, value, append);
-        else if (!sh.environment.has(target) && !sh.arrays.has(target)) { sh.markShellVariable(target); sh.environment.set(target, ''); }
-        if (on.includes('r')) sh.setAttrs(target, 'r');
+        const end = global && sh.inFunction ? sh.enterGlobalScope(name) : undefined;
+        try {
+          if (on.includes('n')) {
+            // a nameref holds the name of the variable it stands for
+            sh.setAttrs(name, 'n');
+            sh.markShellVariable(name);
+            if (value !== null) sh.environment.set(name, value);
+            continue;
+          }
+          const target = sh.resolve(name);
+          sh.setAttrs(target, on.replace('r', ''), off);
+          if (value !== null) sh.setVar(name, value, append);
+          else if (!sh.environment.has(target) && !sh.arrays.has(target)) { sh.markShellVariable(target); sh.environment.set(target, ''); }
+          if (on.includes('r')) sh.setAttrs(target, 'r');
+        } finally { end?.(); }
       } catch (e) {
         if (!(e instanceof ShellError)) throw e;
         ctx.stderr.write(`${ctx.shell.errPrefix}${ctx.name}: ${e.message}\n`);

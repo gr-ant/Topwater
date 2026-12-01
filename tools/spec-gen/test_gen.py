@@ -4,6 +4,7 @@ import re
 import unittest
 
 import gen
+from test_docs import DocsMatchSpec  # noqa: F401  (run with these tests, so the CI spec job covers docs against the spec)
 
 SCHEMA = gen.read_json(gen.SPEC / "command.schema.json")
 HEAD = gen.read_json(gen.SPEC / "commands" / "head.json")

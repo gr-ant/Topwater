@@ -46,6 +46,27 @@ export class VariablesPart {
     this.environment.set(name, value ?? '');
   }
 
+  /** @internal For `declare -g` under a local: the global is the value the outermost local saved, so it is put in place for
+   *  the write and saved back into that local's frame by the returned function, which also restores the local's own value. */
+  enterGlobalScope(this: Shell, name: string): () => void {
+    const i = this.locals.findIndex((f, j) => f.has(name) || this.localArrays[j].has(name));
+    if (i < 0) return () => {};
+    const frame = this.locals[i], arrays = this.localArrays[i];
+    const visible = { value: this.environment.get(name), array: this.arrays.get(name), attrs: this.varAttrs.get(name) };
+    const saved = frame.get(name) ?? { value: this.environment.get(name), attrs: this.varAttrs.get(name) };
+    const put = (value?: string, array?: ShellArray, attrs?: string) => {
+      if (value === undefined) this.environment.delete(name); else this.environment.set(name, value);
+      if (array === undefined) this.arrays.delete(name); else this.arrays.set(name, array);
+      if (attrs === undefined) this.varAttrs.delete(name); else this.varAttrs.set(name, attrs);
+    };
+    put(saved.value, arrays.get(name), saved.attrs);
+    return () => {
+      if (frame.has(name) || !arrays.has(name)) frame.set(name, { value: this.environment.get(name), attrs: this.varAttrs.get(name) });
+      if (arrays.has(name) || this.arrays.has(name)) arrays.set(name, this.arrays.get(name));
+      put(visible.value, visible.array, visible.attrs);
+    };
+  }
+
   // ---------- scalars ----------
 
   /** @internal */
@@ -382,12 +403,16 @@ export class VariablesPart {
       const l = literal(w);
       if (l?.startsWith('-')) continue;
       const assignment = w.assign;
-      if (assignment?.elements !== undefined) {
-        this.declareArray(assignment.name, assoc, local);
-        await this.assignArray(assignment, io);
-      } else if (!assignment && (assoc || flags.includes('a')) && l !== null && isName(l)) this.declareArray(l, assoc, local);
+      let target: string;
+      if (assignment?.elements !== undefined) target = assignment.name;
+      else if (!assignment && (assoc || flags.includes('a')) && l !== null && isName(l)) target = l;
       else { keep.push(w); continue; }
-      if (attrs.length > 0) this.setAttrs(assignment?.name ?? l!, attrs);
+      const end = flags.includes('g') && this.inFunction ? this.enterGlobalScope(target) : undefined;
+      try {
+        this.declareArray(target, assoc, local);
+        if (assignment) await this.assignArray(assignment, io);
+        if (attrs.length > 0) this.setAttrs(target, attrs);
+      } finally { end?.(); }
       any = true;
     }
     return any ? keep : null;

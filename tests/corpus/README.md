@@ -36,7 +36,7 @@ compare listings, messages and round-tripped contents, never sizes), git 2.43.0 
 dates, so commit ids are the same everywhere (`git`). These are the versions on Ubuntu 24.04. Exceptions:
 
 - `python` was recorded from Ubuntu's `python3` 3.12 (`--python --agent`) and runs only in C#, with
-  `RegisterPython` ([docs/python.md](../../docs/python.md)); Python and TypeScript skip the area.
+  `RegisterPython` ([docs/python.md](../../docs/python.md)); Python and TypeScript skip the area on their own (below).
 - `error-messages` and `ls-long` were recorded with `--agent` (as the user `agent`, so owners and "Permission denied"
   match Topwater's shell) and send stderr to stdout so the message wording is compared. Their first cases pass bash's
   own messages through `sed 's/^bash: line [0-9]*: /bash: /'`; later ones keep bash's `line N:` prefix as it is.
@@ -72,6 +72,11 @@ implementation does not pass it yet:
 ```json
 { "bc": "bc is not ported yet", "archives-042": "zip prints zlib's compression ratio, not Info-ZIP's" }
 ```
+
+The Python and TypeScript runners also skip, on their own, every case whose script (or `setup`) starts a command that
+port does not have: a spec command whose `ports` leaves the port out, or an opt-in one (`enabledBy`: `python3`,
+`sqlite3`), found by reading the command words of the script, and `#!` interpreters. So a skip list holds real bugs
+only; C#-only commands (`yes`, `bc`, ...) need no entry.
 
 Never change an expected value to make a port pass; fix the port or skip the case with a reason. Each runner fails if a
 skip key names no case or area.
