@@ -495,11 +495,9 @@ class Repo:
             if not self.fs.exists(p, follow=False):
                 self.fs.mkdir(p)
         full = self.wt(rel)
-        if self.fs.is_symlink(full) or self.fs.is_dir(full, follow=False):
-            self.fs.delete(full, recursive=True)
+        if self.fs.exists(full, follow=False):
+            self.fs.delete(full, recursive=True)  # as git does: the old entry goes and a new one is made, which changes the directory
         if mode == "120000":
-            if self.fs.exists(full, follow=False):
-                self.fs.delete(full)
             self.fs.create_symlink(full, data.decode("utf-8", "surrogateescape"))
             return
         self.fs.write_bytes(full, data)

@@ -161,23 +161,18 @@ internal static class McpServerCommand
         typeof(McpServerCommand).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0";
 
     /// <summary>
-    /// Wraps the shell's <see cref="AIFunction"/> and writes the state file after each call, while no other call can change
-    /// the machine.
+    /// Wraps the shell's <see cref="AIFunction"/> and writes the state file after each call, under the shell's call lock so
+    /// neither another call nor <c>topwater mount</c> can change the machine meanwhile. What the user mounted since the last
+    /// call is noted at the start of the output.
     /// </summary>
     private sealed class SavingFunction(Machine machine) : DelegatingAIFunction(machine.Shell.AsAIFunction(McpServerCommand.Description))
     {
-        private readonly SemaphoreSlim _gate = new(1, 1);
-
-        protected override async ValueTask<object?> InvokeCoreAsync(AIFunctionArguments arguments, CancellationToken cancellationToken)
-        {
-            await this._gate.WaitAsync(cancellationToken);
-            try
+        protected override async ValueTask<object?> InvokeCoreAsync(AIFunctionArguments arguments, CancellationToken cancellationToken) =>
+            await machine.Shell.RunGatedAsync(async () =>
             {
                 var result = await base.InvokeCoreAsync(arguments, cancellationToken);
                 machine.Save();
-                return result;
-            }
-            finally { this._gate.Release(); }
-        }
+                return machine.TakeNotes() is { Length: > 0 } notes && result is string text ? notes + text : result;
+            }, cancellationToken);
     }
 }

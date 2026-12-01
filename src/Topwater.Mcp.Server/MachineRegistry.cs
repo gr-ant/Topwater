@@ -25,6 +25,7 @@ internal sealed class MachineRegistry : IHostedService, IAsyncDisposable
     internal const string Busy = "server busy: too many commands are running; try again in a few seconds";
     internal const string AtCapacity = "server at capacity: no room for a new machine right now; try again later";
     internal const string NotReady = "server error: this machine could not be prepared; try again shortly";
+    internal const string ApprovalsFull = "not asked: too many approvals are already waiting on this server";
     internal const string ResetLine = "[this machine was reset: it was idle too long (or the server restarted), so earlier files and variables are gone]";
 
     // shortcut: remembers at most this many evicted principals for the reset line, then starts over; a bigger server would
@@ -43,6 +44,7 @@ internal sealed class MachineRegistry : IHostedService, IAsyncDisposable
     private readonly SemaphoreSlim _reads = new(2, 2);
     private TaskCompletionSource _slotFreed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int _running;
+    private int _approving;
     private bool _braked;
     private DateTime _lastPrune = DateTime.MinValue;
     private Task? _loop;
@@ -102,6 +104,7 @@ internal sealed class MachineRegistry : IHostedService, IAsyncDisposable
         public DateTime LastUsed;
         public bool Evicting;
         public bool ResetNote;           // the next call's output starts with the reset line
+        public string? HostNotes;        // what the host changed since the last call (TopwaterMachines), under the gate
         public long Resident;            // Shell.AccountedBytes after the last call
         public long Worst;               // what its limits let it hold: files and strings, two bytes per character
         // Saving: the fields below change under the machine's gate, except the writer's, which change under the entry.
@@ -176,8 +179,9 @@ internal sealed class MachineRegistry : IHostedService, IAsyncDisposable
             {
                 machine = await entry.Ready.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
             }
-            catch (Exception e) when (e is not OperationCanceledException)
+            catch (Exception) when (!cancellationToken.IsCancellationRequested)
             {
+                // Setup that ran out of time fails with a cancellation too; only the caller's own going away is not a refusal.
                 return (NotReady, true);
             }
 
@@ -201,6 +205,12 @@ internal sealed class MachineRegistry : IHostedService, IAsyncDisposable
                     this.MarkDirty(entry);
                 }
 
+                if (entry.HostNotes is { } notes)
+                {
+                    entry.HostNotes = null;
+                    text = notes + text;
+                }
+
                 if (entry.ResetNote)
                 {
                     entry.ResetNote = false;
@@ -220,6 +230,50 @@ internal sealed class MachineRegistry : IHostedService, IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Runs host work on the principal's machine when it is loaded, under its call lock and audited, then notes
+    /// <paramref name="note"/> for its next call and schedules a save (see <see cref="TopwaterMachines"/>).
+    /// </summary>
+    /// <returns><see langword="false"/> when the principal has no loaded machine.</returns>
+    public async Task<bool> ChangeAsync(string principal, string action, string? note, Func<TopwaterMachine, CancellationToken, Task> change, CancellationToken cancellationToken)
+    {
+        Entry? entry;
+        lock (this._lock)
+        {
+            if (!this._entries.TryGetValue(principal, out entry) || entry.Machine is null || entry.Evicting)
+            {
+                return false;
+            }
+
+            entry.Active++;   // Kept from eviction while the change runs.
+        }
+
+        try
+        {
+            var machine = entry.Machine;
+            await machine.Shell.RunAuditedAsync("host_mount", action, async () =>
+            {
+                await change(machine, cancellationToken).ConfigureAwait(false);
+                if (!string.IsNullOrEmpty(note))
+                {
+                    entry.HostNotes += note.TrimEnd('\n') + "\n";
+                }
+
+                entry.Resident = machine.Shell.AccountedBytes;
+                this.MarkDirty(entry);
+                return "";
+            }, cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+        finally
+        {
+            lock (this._lock)
+            {
+                entry.Active--;
+            }
+        }
+    }
+
     private ShellOptions OptionsFor(string principal)
     {
         var options = this._options.CreateOptions?.Invoke(principal) ?? new ShellOptions
@@ -235,8 +289,43 @@ internal sealed class MachineRegistry : IHostedService, IAsyncDisposable
             throw new InvalidOperationException("CreateOptions must not set ShellOptions.FileSystem: machines would share it; add starting files in ConfigureMachine");
         }
 
+        if (options.EffectApprover is { } approver)
+        {
+            options = options.WithApprover(this.Bounded(approver));
+        }
+
         return options.OnHostError is null ? options.WithHostError(e => this._logger.LogError(e, "Topwater host error")) : options;
     }
+
+    /// <summary>
+    /// Wraps the host's approver so that calls waiting for an answer hold at most half the call slots (at least one): a call
+    /// keeps its slot while it waits, up to <see cref="ShellOptions.MaxApprovalWait"/>, and callers whose approvals never
+    /// come back must not leave none for everyone else. Past that share the effect is refused without asking.
+    /// </summary>
+    private EffectApprover Bounded(EffectApprover approver) => async (request, cancellationToken) =>
+    {
+        lock (this._lock)
+        {
+            if (this._approving >= Math.Max(1, this.AllowedCalls() / 2))
+            {
+                return new EffectDecision(false, ApprovalsFull);
+            }
+
+            this._approving++;
+        }
+
+        try
+        {
+            return await approver(request, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            lock (this._lock)
+            {
+                this._approving--;
+            }
+        }
+    };
 
     /// <summary>
     /// Decides, under the lock, whether a new machine fits, evicting idle machines (least recently used first) to make
@@ -359,8 +448,10 @@ internal sealed class MachineRegistry : IHostedService, IAsyncDisposable
                         this._reads.Release();
                     }
                 }
-                catch (Exception e) when (e is not OperationCanceledException)
+                catch (Exception e) when (e is InvalidDataException or NotSupportedException)
                 {
+                    // Only a saved machine that is there but cannot be loaded is set aside. A store that cannot be read now
+                    // fails the load (the outer catch), so a fresh machine is never saved over what is still there.
                     this.Report(options, e);
                     (store as FileShellStore)?.MoveAside(entry.Key);
                     bad = true;

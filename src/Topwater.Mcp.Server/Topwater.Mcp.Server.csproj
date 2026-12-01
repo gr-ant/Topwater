@@ -8,10 +8,10 @@
     <PackageId>Topwater.Mcp.Server</PackageId>
     <Description>Serve Topwater machines to MCP clients over Streamable HTTP from an ASP.NET Core app: one private sandboxed bash machine per signed-in user, with caps, idle eviction, a memory budget and an optional state store.</Description>
     <PackageTags>agents;llm;mcp;model-context-protocol;tool-use;bash;shell;aspnetcore</PackageTags>
-    <!-- new: there is no earlier package to compare with. Left out of the release job until the NuGet ID is approved (decision 049) -->
+    <!-- new: there is no earlier package to compare with -->
     <DisablePackageBaselineValidation>true</DisablePackageBaselineValidation>
-    <!-- the package is experimental as a whole (TW004); its own code uses its types -->
-    <NoWarn>$(NoWarn);TW004</NoWarn>
+    <!-- the package is experimental as a whole (TW004); its own code uses its types, and bounds the host's approver (TW005) -->
+    <NoWarn>$(NoWarn);TW004;TW005</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>

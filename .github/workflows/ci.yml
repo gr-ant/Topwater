@@ -18,6 +18,8 @@ jobs:
       - run: python3 tools/spec-gen/test_gen.py
       # the three ports keep the same files, sections and command order (docs/architecture.md)
       - run: python3 tools/check_layout.py --self-test && python3 tools/check_layout.py
+      # Topwater.Python's gzipped interpreter is exactly what the script writes from the vendored, hash-pinned xz (docs/python.md)
+      - run: python3 tools/python_wasm_gz.py --check
 
   dotnet:
     runs-on: ubuntu-latest

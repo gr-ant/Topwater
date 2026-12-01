@@ -137,11 +137,19 @@ internal sealed class RequestGuard
                 // Only the identity the guard made counts, not a claim of the same name from elsewhere.
                 return user.Identities.FirstOrDefault(i => i.AuthenticationType == ApiKeyAuthenticationType)?.FindFirst(PrincipalClaim)?.Value;
             default:
-                // Both are GUIDs in Entra ID; parsing them keeps a colon in one from making two users' names alike.
-                return Guid.TryParse(user.FindFirst("tid")?.Value ?? user.FindFirst(TenantClaim)?.Value, out var tenant)
-                    && Guid.TryParse(user.FindFirst("oid")?.Value ?? user.FindFirst(ObjectClaim)?.Value, out var id)
-                    ? $"entra:{tenant:D}:{id:D}"
-                    : null;
+                // Both from one signed-in identity, so a second identity on the user (another scheme, a claims
+                // transformation) cannot lend its tenant or object id to a caller's token.
+                foreach (var identity in user.Identities.Where(i => i.IsAuthenticated))
+                {
+                    // Both are GUIDs in Entra ID; parsing them keeps a colon in one from making two users' names alike.
+                    if (Guid.TryParse(identity.FindFirst("tid")?.Value ?? identity.FindFirst(TenantClaim)?.Value, out var tenant)
+                        && Guid.TryParse(identity.FindFirst("oid")?.Value ?? identity.FindFirst(ObjectClaim)?.Value, out var id))
+                    {
+                        return $"entra:{tenant:D}:{id:D}";
+                    }
+                }
+
+                return null;
         }
     }
 

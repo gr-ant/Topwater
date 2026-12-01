@@ -21,9 +21,13 @@
     <InternalsVisibleTo Include="Topwater.Browser" />
     <!-- pwsh runs the machine's programs with its own writers, under the shell's limits and labels -->
     <InternalsVisibleTo Include="Topwater.PowerShell" />
+    <!-- sqlite3 takes its help and messages from the generated command table (CommandSpec) -->
+    <InternalsVisibleTo Include="Topwater.Sqlite" />
     <!-- the tool entry points share the shell's one call lock (Shell.RunGatedAsync); Topwater.AI also uses OffContext -->
     <InternalsVisibleTo Include="Topwater.AI" />
     <InternalsVisibleTo Include="Topwater.Agents" />
+    <!-- python3 (Topwater.Python) runs over the shell's files, mounts and limits like a built-in, from its own package -->
+    <InternalsVisibleTo Include="Topwater.Python" />
     <InternalsVisibleTo Include="Topwater.Mcp.Server" />
     <!-- topwater mcp and Topwater.Mcp.Server describe the bash tool with the same text (BashTool.NoProgramsDescription) -->
     <InternalsVisibleTo Include="Topwater.Cli" />

@@ -125,7 +125,7 @@ def load():
 def check_command(c, where):
     """The rules the schema cannot express: ports nest, templates use known quoting, option tables have no clashes."""
     for o in c.get("options", []):
-        if not set(o.get("ports", PORTS)) <= set(c.get("ports", PORTS)):
+        if not set(o.get("ports", c.get("ports", PORTS))) <= set(c.get("ports", PORTS)):
             raise SpecError(f"{where}: option {o}: ports outside the command's")
     for key, text in c.get("messages", {}).items():
         check_template(f"{where}: messages.{key}", text)

@@ -13,11 +13,14 @@ and say where each implementation differs.
 | [Information-flow labels](labels.md) | Where data came from decides where it may go (.NET, experimental): sources, sinks, the call floor, the session label, and what labels can't see |
 | [Connectors](connectors/README.md) | OneDrive and SharePoint through Microsoft Graph, with its [Purview sensitivity labels](connectors/purview-labels.md), and a Mirage server's integrations ([mirage.md](connectors/mirage.md)) (.NET) |
 | [A web page as files](browser.md) | A live page in a real browser, mounted like a device under `/sys` (.NET): the tree, actions, safety |
+| [SQLite in the machine](sqlite.md) | `sqlite3` on database files in the machine (.NET, `Topwater.Sqlite`): what works, what is refused, limits |
 | [Connect to a model](integrations.md) | The tool definition, and the adapters for agent frameworks |
 | [Agent Skills scripts](agent-skills.md) | A skill's scripts run in the shell through Agent Framework's `AgentSkillsProvider` (.NET, experimental) |
+| [Python](python.md) | `python3`: real CPython in WebAssembly over the machine's files, no host access or network (.NET, `Topwater.Python`, experimental) |
+| [PowerShell](design/powershell.md) | `pwsh`: PowerShell scripts in the machine, parsed by PowerShell's own parser and run by Topwater over the machine's files and programs; why, the escape surface, limits (.NET, `Topwater.PowerShell`, experimental) |
 | [Session machines](session-machines.md) | One machine per Agent Framework session, saved with the session and its workflow checkpoints (.NET, experimental) |
 | [Command line and MCP server](cli.md) | The `topwater` command: install, commands, options, MCP clients |
-| [HTTP MCP server](mcp-server.md) | `Topwater.Mcp.Server`: one machine per caller over HTTP, for Copilot Studio and hosted agents |
+| [HTTP MCP server](mcp-server.md) | `Topwater.Mcp.Server`: one machine per caller over HTTP, for hosted agents (Copilot Studio not tried yet) |
 | [Snapshots and recordings](snapshots-and-recordings.md) | Undo, fork, save and load; deterministic runs; record and replay; the `.topwater` file |
 | [Containers](containers.md) | A machine as a Docker image, and a container as a machine |
 | [Limits and safety](limits.md) | What is simulated, what is real, and every limit |

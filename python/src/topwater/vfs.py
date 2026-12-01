@@ -596,7 +596,7 @@ class VirtualFileSystem:
             f = _File(owner=self.run_as or d.owner, mode=self._new_mode(0o666, DEFAULT_FILE_MODE))
             f.store(content, False, lambda delta: self._reserve(delta, path))
             d.children[name] = f
-        d.modified = utc_now()
+            d.modified = utc_now()  # only a new name changes the directory; writing into a file leaves it alone
 
     def set_modified(self, path: str, when: datetime, recursive: bool = False) -> None:
         """Back-dates a path (and optionally everything under it), so system files don't all look brand new."""
@@ -684,6 +684,7 @@ class VirtualFileSystem:
         self._require(parent, 2, path)
         self._require_not_sticky(parent, n, path)
         del parent.children[spot.name]
+        parent.modified = utc_now()
         self.used_bytes -= _unlink(n)
 
     # shortcut: all or nothing, naming the first entry that can't go; real rm -r removes what it can.
@@ -795,6 +796,7 @@ class VirtualFileSystem:
             if old is not None:
                 self.used_bytes += old_size - _unlink(old)
             parent.children[place.name] = copied
+            parent.modified = utc_now()
 
     def move(self, source: str, dest: str) -> None:
         """Renames an entry; a symbolic link is moved itself, and a link at `dest` is replaced, not followed."""
@@ -829,6 +831,7 @@ class VirtualFileSystem:
         if existing is not None:
             self.used_bytes -= _unlink(existing)
         target.children[to.name] = n
+        origin.parent.modified = target.modified = utc_now()
 
     def chmod(self, path: str, mode: int) -> None:
         """Changes permission bits. While restricted, only the owner may do this."""

@@ -430,9 +430,8 @@ export class Repo {
       if (!this.fs.exists(p, false)) this.fs.mkdir(p);
     }
     const full = this.wt(rel);
-    if (this.fs.isSymlink(full) || this.fs.isDirectory(full, false)) this.fs.delete(full, true);
+    if (this.fs.exists(full, false)) this.fs.delete(full, true); // as git does: the old entry goes and a new one is made, which changes the directory
     if (mode === '120000') {
-      if (this.fs.exists(full, false)) this.fs.delete(full);
       this.fs.createSymlink(full, decodeBytes(data));
       return;
     }

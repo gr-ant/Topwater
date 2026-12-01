@@ -1,4 +1,6 @@
 {
   "bc": "bc is not ported yet",
-  "archives-084": "zip prints zlib's compression ratio (55%), not Info-ZIP's (53%)"
+  "archives-084": "zip prints zlib's compression ratio (55%), not Info-ZIP's (53%)",
+  "python": "python3 is C# only (Topwater.Python)",
+  "sqlite3": "sqlite3 is C# only (the Topwater.Sqlite package)"
 }

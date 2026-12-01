@@ -1,12 +1,17 @@
 // Copyright (c) Grant Miller. Licensed under the MIT License.
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Topwater.Cli;
+
+#pragma warning disable TW006 // a copy can carry an information-flow label (experimental)
 
 /// <summary>
 /// Holds the options every subcommand accepts: limits, a state file, and copies in from and out to the host.
@@ -19,6 +24,15 @@ internal sealed class MachineOptions
     public List<(string Vfs, string Host)> Exports { get; } = [];
     public double? TimeoutSeconds { get; set; }
     public long? DiskMegabytes { get; set; }
+    /// <summary>
+    /// Gets or sets the session name that <c>topwater mount</c> reaches the running machine by, or <see langword="null"/> for
+    /// no control channel.
+    /// </summary>
+    public string? Session { get; set; }
+    /// <summary>
+    /// Gets the host folders that <c>topwater mount</c> may copy or mount from; empty means any.
+    /// </summary>
+    public List<string> AllowMount { get; } = [];
 
     public ShellOptions ToShellOptions()
     {
@@ -83,7 +97,7 @@ internal sealed class Machine
 
         foreach (var (host, vfs) in options.Imports)
         {
-            Import(shell, host, vfs);
+            Import(shell, host, vfs, warn: log.WriteLine);
         }
 
         return new Machine(options, shell, log);
@@ -162,6 +176,36 @@ internal sealed class Machine
     }
 
     /// <summary>
+    /// Saves under the shell's call lock, so a mount from the control channel can't change the machine while it is written.
+    /// </summary>
+    /// <param name="cancellationToken">A token that cancels the wait for the lock.</param>
+    /// <returns>What <see cref="Save"/> returns.</returns>
+    public Task<bool> SaveGatedAsync(CancellationToken cancellationToken) => this.Shell.RunGatedAsync(() => Task.FromResult(this.Save()), cancellationToken);
+
+    private readonly ConcurrentQueue<string> _notes = new();
+
+    /// <summary>
+    /// Adds a line the agent sees before its next command's output, such as what the user mounted meanwhile.
+    /// </summary>
+    /// <param name="line">The line, without a newline.</param>
+    public void Note(string line) => this._notes.Enqueue(line);
+
+    /// <summary>
+    /// Takes the waiting notes, each followed by a newline, or an empty string when there are none.
+    /// </summary>
+    /// <returns>The notes.</returns>
+    public string TakeNotes()
+    {
+        var sb = new StringBuilder();
+        while (this._notes.TryDequeue(out var line))
+        {
+            sb.Append(line).Append('\n');
+        }
+
+        return sb.ToString();
+    }
+
+    /// <summary>
     /// Saves the state, then copies each <c>--export</c> path out to the host.
     /// </summary>
     /// <returns><see langword="false"/> if the save or an export failed; otherwise, <see langword="true"/>.</returns>
@@ -193,87 +237,192 @@ internal sealed class Machine
     }
 
     /// <summary>
-    /// Copies a host file or directory into the virtual file system. Symbolic links are skipped, never followed.
+    /// Copies a host file or directory into the virtual file system, owned by the agent.
     /// </summary>
+    /// <remarks>
+    /// The host side is read through <see cref="LocalFolderSource"/>, so only regular files and directories are copied:
+    /// symbolic links, FIFOs and devices are skipped, never followed or opened. The copy is refused when it holds more than
+    /// <see cref="ShellOptions.MaxExtractEntries"/> entries, is deeper than <see cref="MaxDepth"/>, would not fit on the
+    /// simulated disk, or would write through a symbolic link that is already in the machine.
+    /// </remarks>
     /// <param name="shell">The shell whose file system receives the copy.</param>
     /// <param name="host">The host file or directory.</param>
     /// <param name="vfs">The destination path in the virtual file system.</param>
-    /// <exception cref="CliException">The host path does not exist, does not fit on the simulated disk, or cannot be written.</exception>
-    public static void Import(Shell shell, string host, string vfs)
+    /// <param name="label">The label to give what is copied, or <see langword="null"/> to leave the default.</param>
+    /// <param name="what">The word error messages start with.</param>
+    /// <param name="warn">
+    /// Receives a line for each file or folder inside that is skipped because it can't be read or its name can't be used
+    /// (a <c>\</c> anywhere; on Windows also reserved names), or <see langword="null"/> to skip them silently.
+    /// </param>
+    /// <exception cref="CliException">The copy is refused, or the file or folder named can't be read.</exception>
+    public static void Import(Shell shell, string host, string vfs, DataLabel? label = null, string what = "--import", Action<string>? warn = null)
     {
         var fs = shell.Fs;
         vfs = shell.ResolvePath(vfs);
-        var files = new List<(string Host, string Vfs)>();
-        var dirs = new List<string>();
-        if (File.Exists(host) && new FileInfo(host).LinkTarget == null)
+        var full = Path.GetFullPath(host);
+        LocalFolderSource source;
+        string top;
+        if (Directory.Exists(full) && new DirectoryInfo(full).LinkTarget == null)
         {
-            files.Add((host, vfs));
+            (source, top) = (new LocalFolderSource(full), "/");
         }
-        else if (Directory.Exists(host) && new DirectoryInfo(host).LinkTarget == null)
+        else if (File.Exists(full) && new FileInfo(full).LinkTarget == null)
         {
-            void Walk(string dir, string target)
-            {
-                dirs.Add(target);
-                foreach (var entry in new DirectoryInfo(dir).EnumerateFileSystemInfos())
-                {
-                    if (entry.LinkTarget != null)
-                    {
-                        continue;
-                    }
-
-                    var child = target == "/" ? "/" + entry.Name : target + "/" + entry.Name;
-                    if (entry is DirectoryInfo)
-                    {
-                        Walk(entry.FullName, child);
-                    }
-                    else if (entry is FileInfo)
-                    {
-                        files.Add((entry.FullName, child));
-                    }
-                }
-            }
-            Walk(host, vfs);
+            (source, top) = (new LocalFolderSource(Path.GetDirectoryName(full)!), "/" + Path.GetFileName(full));
         }
         else
         {
-            throw new CliException($"--import: {host}: no such file or directory");
+            throw new CliException($"{what}: {host}: no such file or directory");
         }
 
-        long total = files.Sum(f => new FileInfo(f.Host).Length);
+        // The source reads the local disk and finishes synchronously; the async shape is the interface's.
+        T Sync<T>(Func<CancellationToken, Task<T>> call)
+        {
+            try
+            {
+                return call(CancellationToken.None).GetAwaiter().GetResult();
+            }
+            catch (MountSourceException e)
+            {
+                throw new CliException($"{what}: {host}: {e.Message}");
+            }
+        }
+
+        var files = new List<(string Source, string Vfs, long Size)>();
+        var dirs = new List<string>();
+        int entries = 0, cap = shell.Options.MaxExtractEntries;
+        if (Sync(ct => source.StatAsync(top, ct)) is not { } first)
+        {
+            throw new CliException($"{what}: {host}: not a regular file or directory");
+        }
+
+        if (!first.IsDir)
+        {
+            files.Add((top, vfs, first.Size ?? 0));
+        }
+        else
+        {
+            void Walk(string dir, string target, int depth)
+            {
+                if (depth > MaxDepth)
+                {
+                    throw new CliException($"{what}: {host}: more than {MaxDepth} directories deep");
+                }
+
+                IReadOnlyList<MountEntry> list;
+                try
+                {
+                    list = source.ListAsync(dir, cap - entries + 1, CancellationToken.None).GetAwaiter().GetResult();
+                }
+                catch (MountSourceException e)
+                {
+                    if (dir == top)
+                    {
+                        throw new CliException($"{what}: {host}: {e.Message}");
+                    }
+
+                    warn?.Invoke($"{what}: skipped {dir[1..]}: {e.Message}");
+                    return;
+                }
+
+                dirs.Add(target);
+                foreach (var e in list)
+                {
+                    if (++entries > cap)
+                    {
+                        throw new CliException($"{what}: {host}: more than {cap} files and directories");
+                    }
+
+                    var child = target == "/" ? "/" + e.Name : target + "/" + e.Name;
+                    var path = dir == "/" ? "/" + e.Name : dir + "/" + e.Name;
+                    if (e.IsDir)
+                    {
+                        Walk(path, child, depth + 1);
+                    }
+                    else
+                    {
+                        files.Add((path, child, e.Size ?? 0));
+                    }
+                }
+            }
+            Walk(top, vfs, 0);
+        }
+
+        long total = files.Sum(f => f.Size);
         if (fs.UsedBytes + total > fs.Capacity)
         {
-            throw new CliException($"--import: {host} holds {total} bytes, more than the {fs.Capacity - fs.UsedBytes} free on the simulated disk (raise --disk)");
+            throw new CliException($"{what}: {host} holds {total} bytes, more than the {fs.Capacity - fs.UsedBytes} free on the simulated disk (raise --disk)");
         }
 
+        // A link already in the machine (the agent may have made it) must not send the copy somewhere else.
+        void NoLink(string path)
+        {
+            if (fs.IsSymlink(path))
+            {
+                throw new CliException($"{what}: {path} is a symbolic link in the machine; a copy never writes through one");
+            }
+        }
+
+        var hostRoot = first.IsDir ? full : Path.GetDirectoryName(full)!;
         try
         {
             foreach (var d in dirs)
             {
+                NoLink(d);
                 if (!fs.IsDirectory(d))
                 {
                     fs.CreateDirectory(d, parents: true);
                 }
             }
 
-            foreach (var (h, v) in files)
+            foreach (var (s, v, _) in files)
             {
+                NoLink(v);
                 var parent = VirtualFileSystem.GetParent(v);
                 if (!fs.IsDirectory(parent))
                 {
                     fs.CreateDirectory(parent, parents: true);
                 }
 
-                WriteFile(fs, v, File.ReadAllBytes(h));
-                if (!OperatingSystem.IsWindows() && (File.GetUnixFileMode(h) & UnixFileMode.UserExecute) != 0)
+                byte[] data;
+                try
+                {
+                    data = source.ReadAsync(s, Math.Max(0, fs.Capacity - fs.UsedBytes), CancellationToken.None).GetAwaiter().GetResult();
+                }
+                catch (MountSourceException e)
+                {
+                    if (s == top)
+                    {
+                        throw new CliException($"{what}: {host}: {e.Message}");
+                    }
+
+                    warn?.Invoke($"{what}: skipped {s[1..]}: {e.Message}");
+                    continue;
+                }
+
+                WriteFile(fs, v, data);
+                if (!OperatingSystem.IsWindows() && (File.GetUnixFileMode(Path.Combine(hostRoot, s[1..])) & UnixFileMode.UserExecute) != 0)
                 {
                     fs.Chmod(v, fs.Stat(v).Mode | 0b001_001_001);
                 }
             }
             // The agent can edit what it was given.
             fs.SetOwner(vfs, shell.Options.User, recursive: true);
+            if (label is { } l)
+            {
+                fs.SetLabel(vfs, l, recursive: true);
+            }
         }
-        catch (ShellException e) { throw new CliException($"--import: {e.Message}"); }
+        catch (ShellException e)
+        {
+            throw new CliException($"{what}: {e.Message}");
+        }
     }
+
+    /// <summary>
+    /// The deepest directory a copy goes into, counted from the folder copied.
+    /// </summary>
+    internal const int MaxDepth = 64;
 
     private static readonly UTF8Encoding s_strictUtf8 = new(false, throwOnInvalidBytes: true);
 
@@ -287,7 +436,7 @@ internal sealed class Machine
     }
 
     // Windows and macOS file systems ignore case by default, so C:\Out and c:\out are the same folder there.
-    private static readonly StringComparison s_hostPathComparison =
+    internal static readonly StringComparison HostPathComparison =
         OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
     /// <summary>
@@ -316,7 +465,7 @@ internal sealed class Machine
         var top = fs.RealPath(vfs, out _) ?? vfs;
         void Copy(string v, string h)
         {
-            if (h != root && (!Path.GetFullPath(h).StartsWith(root + Path.DirectorySeparatorChar, s_hostPathComparison) || IsLink(h))) { log.WriteLine($"topwater: export: skipped {v} (would write outside {root} or through a link)"); return; }
+            if (h != root && (!Path.GetFullPath(h).StartsWith(root + Path.DirectorySeparatorChar, HostPathComparison) || IsLink(h))) { log.WriteLine($"topwater: export: skipped {v} (would write outside {root} or through a link)"); return; }
             // A virtual link is never followed into a directory, since it could loop, fan out or reach the whole machine.
             // It goes out as a copy of its file only when that file is inside what is exported, and no host link is made.
             if (v != vfs && fs.IsSymlink(v) && !(fs.IsFile(v) && fs.RealPath(v, out _) is { } real && real.StartsWith(top + "/", StringComparison.Ordinal)))

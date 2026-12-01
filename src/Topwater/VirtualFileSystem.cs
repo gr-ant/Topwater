@@ -1042,8 +1042,8 @@ public sealed class VirtualFileSystem
             file.Store(content, data, false, d => this.Reserve(d, path));
             dir.Children[spot.Name] = file;
             dir.Label |= this.Stamp;
+            dir.Modified = this.Clock(); // Only a new name changes the directory; writing into a file leaves it alone.
         }
-        dir.Modified = this.Clock();
     }
 
     /// <summary>
@@ -1225,6 +1225,7 @@ public sealed class VirtualFileSystem
         this.CheckWrite(spot.Real, this.Stamp);
         parent.Children.Remove(spot.Name);
         parent.Label |= this.Stamp;
+        parent.Modified = this.Clock();
         this.UsedBytes -= Unlink(node);
     }
 
@@ -1400,6 +1401,7 @@ public sealed class VirtualFileSystem
 
             parent.Children[place.Name] = clone;
             parent.Label |= this.Stamp;
+            parent.Modified = this.Clock();
         }
     }
 
@@ -1479,6 +1481,7 @@ public sealed class VirtualFileSystem
         target.Children[to.Name] = node;
         from.Parent!.Label |= this.Stamp;
         target.Label |= this.Stamp;
+        from.Parent.Modified = target.Modified = this.Clock();
     }
 
     // ---------- snapshots ----------

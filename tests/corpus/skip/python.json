@@ -1,3 +1,5 @@
 {
-  "bc": "bc is not ported to Python yet"
+  "bc": "bc is not ported to Python yet",
+  "python": "python3 is C# only (Topwater.Python)",
+  "sqlite3": "sqlite3 is C# only (the Topwater.Sqlite package)"
 }

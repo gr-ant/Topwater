@@ -5,7 +5,7 @@ the machine: on its files and mounts, with its programs, under its limits, label
 reaches the host.
 
 ```bash
-# Not on NuGet yet: dotnet add reference path/to/Topwater/src/Topwater.PowerShell
+dotnet add package Topwater.PowerShell --prerelease
 ```
 
 ```csharp

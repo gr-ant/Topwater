@@ -23,7 +23,7 @@ public class GitTests
     private const string Ident = "export GIT_AUTHOR_NAME=A GIT_AUTHOR_EMAIL=a@example.com GIT_COMMITTER_NAME=A GIT_COMMITTER_EMAIL=a@example.com "
         + "GIT_AUTHOR_DATE='2026-01-02T03:04:05Z' GIT_COMMITTER_DATE='2026-01-02T03:04:05Z'";
 
-    private static async Task<Shell> RepoAsync(ShellOptions? options = null)
+    internal static async Task<Shell> RepoAsync(ShellOptions? options = null)
     {
         var sh = new Shell(options);
         var r = await sh.RunAsync($"{Ident}; mkdir -p /tmp/w && cd /tmp/w && git init -q && echo a > f && git add f && git commit -qm one");
@@ -261,63 +261,6 @@ public class GitTests
         Assert.Contains(r.ExitCode, new[] { 0, 124 });
         r = await sh.RunAsync("git log --oneline | wc -l");
         Assert.Contains(r.ExitCode, new[] { 0, 124 });
-    }
-
-    public static TheoryData<string> PackCases()
-    {
-        var data = new TheoryData<string>();
-        foreach (var c in JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "git", "packs.json"))).RootElement.EnumerateArray())
-        {
-            data.Add(c.GetProperty("name").GetString()!);
-        }
-
-        return data;
-    }
-
-    /// <summary>
-    /// Runs tests/git/packs.json (made by tests/git/make_packs.py), which the other ports share.
-    /// </summary>
-    [Theory]
-    [MemberData(nameof(PackCases))]
-    public async Task PackfilesGoodAndHostileAsync(string name)
-    {
-        var c = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "git", "packs.json"))).RootElement
-            .EnumerateArray().First(x => x.GetProperty("name").GetString() == name);
-        bool bound = c.TryGetProperty("cacheBound", out var cb) && cb.GetBoolean();
-        // The cache case builds twenty 32 MB objects, which is slow under load.
-        double limit = c.TryGetProperty("timeLimit", out var tl) ? tl.GetDouble() : bound ? 60 : 10;
-        var sh = await RepoAsync(new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(limit) });
-        sh.Fs.CreateDirectory("/tmp/w/.git/objects/pack", true);
-        foreach (var f in c.GetProperty("files").EnumerateObject())
-        {
-            using var gz = new GZipStream(new MemoryStream(Convert.FromBase64String(f.Value.GetString()!)), CompressionMode.Decompress);
-            var ms = new MemoryStream();
-            gz.CopyTo(ms);
-            sh.Fs.WriteAllBytes($"/tmp/w/.git/objects/pack/{f.Name}", ms.ToArray());
-        }
-        GitObjectCache.Peak = 0;
-        long baseline = GC.GetTotalMemory(true), peak = 0;
-        using var sampler = bound ? new Timer(_ => { var m = GC.GetTotalMemory(true); if (m > Interlocked.Read(ref peak)) { Interlocked.Exchange(ref peak, m); } }, null, 0, 50) : null;  // Live memory: a forced collection per sample.
-        var watch = System.Diagnostics.Stopwatch.StartNew();
-        var r = await sh.RunAsync(c.GetProperty("script").GetString()!);
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(bound ? 30 : (c.TryGetProperty("timeLimit", out _) ? limit : 2) + 3));
-        Assert.True(c.GetProperty("exitCode").GetInt32() == r.ExitCode, r.Stderr);
-        if (bound)
-        {
-            // Every cache of the repository shares one budget, so twenty 32 MB objects are never all held at once.
-            Assert.InRange(GitObjectCache.Peak, 1, GitPack.CacheBytes);
-            Assert.True(Interlocked.Read(ref peak) - baseline < 400L << 20, $"{(Interlocked.Read(ref peak) - baseline) >> 20} MB");
-        }
-        if (c.TryGetProperty("stdout", out var stdout))
-        {
-            Assert.Equal(stdout.GetString(), r.Stdout);
-        }
-
-        if (c.TryGetProperty("stderr", out var stderr))
-        {
-            Assert.Contains(stderr.GetString()!, r.Stderr);
-            Assert.StartsWith("fatal: ", r.Stderr);
-        }
     }
 
     [Fact]
@@ -582,5 +525,69 @@ public class GitTests
         Assert.False(sh.Fs.Exists("/tmp/w/esc1") || sh.Fs.Exists("/esc") || sh.Fs.Exists("/tmp/esc"));
         Assert.Equal("fine\n", sh.Fs.ReadAllText("/tmp/w/a/b/c/esc/ok.txt"));
         Assert.Equal("secret\n", sh.Fs.ReadAllText("/tmp/w/victim"));
+    }
+}
+
+/// <summary>
+/// Runs the shared pack cases alone: the cache-budget case samples the whole process's heap.
+/// </summary>
+[Collection("Alone")]
+public class GitPackTests
+{
+    public static TheoryData<string> PackCases()
+    {
+        var data = new TheoryData<string>();
+        foreach (var c in JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "git", "packs.json"))).RootElement.EnumerateArray())
+        {
+            data.Add(c.GetProperty("name").GetString()!);
+        }
+
+        return data;
+    }
+
+    /// <summary>
+    /// Runs tests/git/packs.json (made by tests/git/make_packs.py), which the other ports share.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(PackCases))]
+    public async Task PackfilesGoodAndHostileAsync(string name)
+    {
+        var c = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "git", "packs.json"))).RootElement
+            .EnumerateArray().First(x => x.GetProperty("name").GetString() == name);
+        bool bound = c.TryGetProperty("cacheBound", out var cb) && cb.GetBoolean();
+        // The cache case builds twenty 32 MB objects, which is slow under load.
+        double limit = c.TryGetProperty("timeLimit", out var tl) ? tl.GetDouble() : bound ? 60 : 10;
+        var sh = await GitTests.RepoAsync(new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(limit) });
+        sh.Fs.CreateDirectory("/tmp/w/.git/objects/pack", true);
+        foreach (var f in c.GetProperty("files").EnumerateObject())
+        {
+            using var gz = new GZipStream(new MemoryStream(Convert.FromBase64String(f.Value.GetString()!)), CompressionMode.Decompress);
+            var ms = new MemoryStream();
+            gz.CopyTo(ms);
+            sh.Fs.WriteAllBytes($"/tmp/w/.git/objects/pack/{f.Name}", ms.ToArray());
+        }
+        GitObjectCache.Peak = 0;
+        long baseline = GC.GetTotalMemory(true), peak = 0;
+        using var sampler = bound ? new Timer(_ => { var m = GC.GetTotalMemory(true); if (m > Interlocked.Read(ref peak)) { Interlocked.Exchange(ref peak, m); } }, null, 0, 50) : null;  // Live memory: a forced collection per sample.
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var r = await sh.RunAsync(c.GetProperty("script").GetString()!);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(bound ? 30 : (c.TryGetProperty("timeLimit", out _) ? limit : 2) + 3));
+        Assert.True(c.GetProperty("exitCode").GetInt32() == r.ExitCode, r.Stderr);
+        if (bound)
+        {
+            // Every cache of the repository shares one budget, so twenty 32 MB objects are never all held at once.
+            Assert.InRange(GitObjectCache.Peak, 1, GitPack.CacheBytes);
+            Assert.True(Interlocked.Read(ref peak) - baseline < 400L << 20, $"{(Interlocked.Read(ref peak) - baseline) >> 20} MB");
+        }
+        if (c.TryGetProperty("stdout", out var stdout))
+        {
+            Assert.Equal(stdout.GetString(), r.Stdout);
+        }
+
+        if (c.TryGetProperty("stderr", out var stderr))
+        {
+            Assert.Contains(stderr.GetString()!, r.Stderr);
+            Assert.StartsWith("fatal: ", r.Stderr);
+        }
     }
 }

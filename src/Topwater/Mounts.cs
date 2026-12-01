@@ -2015,7 +2015,8 @@ internal sealed class MountManager(Shell shell)
 
     // Commands that never read a file's content: nothing is fetched before them, though they may still list a directory.
     private static readonly HashSet<string> s_noContent = ["ls", "find", "stat", "du", "df", "tree", "cd", "pwd", "test", "[", "mkdir", "rmdir", "rm", "mv", "touch",
-        "mount", "chmod", "chown", "chgrp", "ln", "realpath", "readlink", "basename", "dirname", "echo", "printf", "true", "false", "date", "sleep", "seq"];
+        "mount", "chmod", "chown", "chgrp", "ln", "realpath", "readlink", "basename", "dirname", "echo", "printf", "true", "false", "date", "sleep", "seq",
+        "timeout"]; // timeout's command fetches its own files, inside the time limit
     // Commands that walk a directory they are given: everything below it is listed first.
     private static readonly HashSet<string> s_deep = ["find", "du", "tree", "grep", "egrep", "fgrep", "rg", "cp", "tar", "zip", "rm", "diff", "chmod", "chown", "chgrp",
         "to-markdown", "wc", "cat"];
@@ -2030,6 +2031,29 @@ internal sealed class MountManager(Shell shell)
     /// source call also honors.
     /// </summary>
     public CancellationToken HostToken => this._hostToken.Value;
+
+    /// <summary>
+    /// Makes the source calls of the calling async method (a command's fetches) also end when <paramref name="cancellationToken"/>
+    /// is canceled, as by <c>timeout</c>. An AsyncLocal set here reaches the method's callees, not its caller.
+    /// </summary>
+    private CancellationTokenSource? CommandScope(CancellationToken cancellationToken)
+    {
+        if (!cancellationToken.CanBeCanceled)
+        {
+            return null;
+        }
+
+        var outer = this._hostToken.Value;
+        if (!outer.CanBeCanceled)
+        {
+            this._hostToken.Value = cancellationToken;
+            return null;
+        }
+
+        var linked = CancellationTokenSource.CreateLinkedTokenSource(outer, cancellationToken);
+        this._hostToken.Value = linked.Token;
+        return linked;
+    }
     public List<MountExchange>? ReplayAnswers; // A replay's recorded exchanges, which answer instead of any source.
     private List<MountExchange> _log = [];
 
@@ -2349,8 +2373,9 @@ internal sealed class MountManager(Shell shell)
     /// Commands that read no content only list. A file moved out of its mount by <c>mv</c> is fetched first, so its
     /// content is never lost.
     /// </remarks>
-    public async Task BeforeAsync(string name, IReadOnlyList<string> argv, TextWriter? err = null, string? redirect = null)
+    public async Task BeforeAsync(string name, IReadOnlyList<string> argv, TextWriter? err = null, string? redirect = null, CancellationToken cancellationToken = default)
     {
+        using var scope = this.CommandScope(cancellationToken);
         var fs = this.Shell.Fs;
         var words = redirect != null ? [redirect] : argv.Skip(1);
         var paths = words.SelectMany(this.Named).ToList();
@@ -2397,8 +2422,10 @@ internal sealed class MountManager(Shell shell)
     /// <summary>
     /// After a command, lists and fetches what it missed.
     /// </summary>
-    public async Task AfterAsync()
+    /// <param name="cancellationToken">The command's token (<c>timeout</c> cancels it): source calls end when it is canceled.</param>
+    public async Task AfterAsync(CancellationToken cancellationToken = default)
     {
+        using var scope = this.CommandScope(cancellationToken);
         foreach (var m in this.Items.ToList())
         {
             if (!m.HasMisses || !m.Available)
@@ -2479,7 +2506,10 @@ internal sealed class MountManager(Shell shell)
         {
             if (copy.Exists(m.Path, follow: false))
             {
+                var parent = VirtualFileSystem.GetParent(m.Path);
+                var when = copy.Stat(parent).Modified;
                 copy.Delete(m.Path, recursive: true); // A copy's directories are all listed.
+                copy.SetModified(parent, when); // Taking the mount out of the copy is not a change to the machine.
             }
         }
 
