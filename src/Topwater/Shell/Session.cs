@@ -139,19 +139,19 @@ public sealed partial class Shell
     /// Gets the registered commands that are not built-ins, which a replay target must register again.
     /// </summary>
     internal IEnumerable<string> AppCommandNames() => this._commands.Keys.Where(k => this._builtinNames?.Contains(k) != true).Order(StringComparer.Ordinal);
-    private ShellState CaptureState()
+    private SavedState CaptureState()
     {
-        this._epoch = NextEpoch(); // The arrays are now shared with the snapshot, so each is copied before its next write.
+        this._state.Epoch = NextEpoch(); // The arrays are now shared with the snapshot, so each is copied before its next write.
         return new()
         {
-            Cwd = this._cwd, Variables = new(this.Environment, StringComparer.Ordinal), Attributes = new(this.VarAttrs, StringComparer.Ordinal),
-            Unexported = new(this._unexported, StringComparer.Ordinal), Arrays = new(this.Arrays, StringComparer.Ordinal),
+            Cwd = this._state.Vars.Cwd, Variables = new(this.Environment, StringComparer.Ordinal), Attributes = new(this.VarAttrs, StringComparer.Ordinal),
+            Unexported = new(this._state.Unexported, StringComparer.Ordinal), Arrays = new(this.Arrays, StringComparer.Ordinal),
             Functions = new(this.Functions, StringComparer.Ordinal), ExportedFunctions = new(this.ExportedFunctions, StringComparer.Ordinal),
             Aliases = new(this.Aliases, StringComparer.Ordinal), Traps = new(this.Traps, StringComparer.Ordinal),
-            SetOptions = [.. this.OptionList.Where(o => o.On && SnapshotSetOptions.Contains(o.Name)).Select(o => o.Name)], IfsUnset = this._ifsUnset, Shopts = [.. this.Shopts],
+            SetOptions = [.. this.OptionList.Where(o => o.On && SnapshotSetOptions.Contains(o.Name)).Select(o => o.Name)], IfsUnset = this._state.Vars.IfsUnset, Shopts = [.. this.Shopts],
             Positional = [.. this.Positional], DirStack = [.. this.DirStack], History = [.. this._history], LastExitCode = this.LastExitCode,
-            SecondsBase = this._secondsBase, LastArg = this._lastArg, PipeStatus = [.. this._pipeStatus], Getopts = this.GetoptsState, Jobs = new(this._jobs),
-            LastBackgroundPid = this._lastBg, NextPid = this._nextPid, Clock = this._virtualNow, Random = this._random, Mounts = this._mounts.Capture(),
+            SecondsBase = this._secondsBase, LastArg = this._state.LastArg, PipeStatus = [.. this._state.PipeStatus], Getopts = this.GetoptsState, Jobs = new(this._state.Jobs),
+            LastBackgroundPid = this._state.LastBg, NextPid = this._nextPid, Clock = this._virtualNow, Random = this._random, Mounts = this._mounts.Capture(),
             SessionLabel = this.Labels?.Session.Bits,
         };
     }
@@ -164,12 +164,12 @@ public sealed partial class Shell
     /// <summary>
     /// Copies <paramref name="s"/> into this shell, so that the snapshot it belongs to stays as it was.
     /// </summary>
-    private void ApplyState(ShellState s)
+    private void ApplyState(SavedState s)
     {
-        this._epoch = NextEpoch();
+        this._state.Epoch = NextEpoch();
         this.Environment = new(s.Variables, StringComparer.Ordinal);
         this.VarAttrs = new(s.Attributes, StringComparer.Ordinal);
-        this._unexported.Clear(); this._unexported.UnionWith(s.Unexported);
+        this._state.Unexported.Clear(); this._state.Unexported.UnionWith(s.Unexported);
         this.Arrays = new(s.Arrays, StringComparer.Ordinal);
         this.Functions = new(s.Functions, StringComparer.Ordinal);
         this.ExportedFunctions.Clear(); this.ExportedFunctions.UnionWith(s.ExportedFunctions);
@@ -177,7 +177,7 @@ public sealed partial class Shell
         this.Traps = new(s.Traps, StringComparer.Ordinal);
         (this.Errexit, this.Pipefail, this.Nounset, this.Noglob, this.Xtrace, this.Noclobber) = (On("errexit"), On("pipefail"), On("nounset"), On("noglob"), On("xtrace"), On("noclobber"));
         bool On(string name) => s.SetOptions.Contains(name);
-        this._ifsUnset = s.IfsUnset;
+        this._state.Vars.IfsUnset = s.IfsUnset;
         this.Shopts = [.. s.Shopts];
         this.Positional = [.. s.Positional];
         this.DirStack.Clear(); this.DirStack.AddRange(s.DirStack);
@@ -185,15 +185,15 @@ public sealed partial class Shell
         this._historyChars = this._history.Sum(h => (long)h.Length);
         this.LastExitCode = s.LastExitCode;
         this._secondsBase = s.SecondsBase;
-        this._lastArg = s.LastArg;
-        this._pipeStatus = [.. s.PipeStatus];
+        this._state.LastArg = s.LastArg;
+        this._state.PipeStatus = [.. s.PipeStatus];
         this.GetoptsState = s.Getopts;
-        this._jobs.Clear(); foreach (var (pid, code) in s.Jobs)
+        this._state.Jobs.Clear(); foreach (var (pid, code) in s.Jobs)
         {
-            this._jobs[pid] = code;
+            this._state.Jobs[pid] = code;
         }
 
-        this._lastBg = s.LastBackgroundPid;
+        this._state.LastBg = s.LastBackgroundPid;
         this._nextPid = s.NextPid;
         // A deterministic shell picks up the time and random state where the snapshot left them; any other shell keeps its own.
         if (this._virtualNow != null && s.Clock is { } clock)
@@ -217,7 +217,7 @@ public sealed partial class Shell
             }
         }
 
-        this._variableChars = this.StoredChars();
-        this._cwd = this.Fs.IsDirectory(s.Cwd) || this._mounts.Find(s.Cwd) != null ? s.Cwd : "/"; // A mount is listed at the next call.
+        this._state.Vars.VariableChars = this.StoredChars();
+        this._state.Vars.Cwd = this.Fs.IsDirectory(s.Cwd) || this._mounts.Find(s.Cwd) != null ? s.Cwd : "/"; // A mount is listed at the next call.
     }
 }

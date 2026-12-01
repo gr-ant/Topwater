@@ -53,7 +53,7 @@ public sealed class ShellSnapshot
     public const int FormatVersion = 4;
     private const string FormatName = "topwater-snapshot";
 
-    internal ShellSnapshot(VirtualFileSystem fs, ShellState state, string user, string hostname, DateTime created)
+    internal ShellSnapshot(VirtualFileSystem fs, SavedState state, string user, string hostname, DateTime created)
     {
         this._fs = fs; this._state = state; this.User = user; this.Hostname = hostname; this.Created = created;
     }
@@ -69,13 +69,13 @@ public sealed class ShellSnapshot
     }
 
     private VirtualFileSystem? _fs;
-    private ShellState? _state;
+    private SavedState? _state;
     private Func<ShellSnapshot>? _load;
     private readonly Kept? _kept;
 
     // Never handed out: Restore copies from it.
     internal VirtualFileSystem Fs => this._fs ?? this.Built()._fs!;
-    internal ShellState State => this._state ?? this.Built()._state!;
+    internal SavedState State => this._state ?? this.Built()._state!;
 
     /// <summary>
     /// Builds the machine now, if it has not been read yet.
@@ -693,7 +693,7 @@ public sealed class ShellSnapshot
         return fs;
     }
 
-    private static ShellState ReadState(Manifest m, ShellOptions o)
+    private static SavedState ReadState(Manifest m, ShellOptions o)
     {
         long chars = 0;
         void Charge(string what, long n)
@@ -844,7 +844,7 @@ public sealed class ShellSnapshot
         }
 
         static List<string> Strings(List<string>? list, string what) => list?.Contains(null!) == true ? throw Bad($"null in {what}") : list ?? [];
-        return new ShellState
+        return new SavedState
         {
             Cwd = cwd, Variables = variables, Attributes = attributes, Unexported = unexported, Arrays = arrays,
             Functions = functions, ExportedFunctions = exportedFunctions,
@@ -1126,7 +1126,7 @@ public sealed class ShellSnapshot
 /// Holds the session part of a snapshot: copies of the shell's collections. Arrays and function definitions are shared, since
 /// arrays are copied on their next write and definitions never change.
 /// </summary>
-internal sealed class ShellState
+internal sealed class SavedState
 {
     public required string Cwd { get; init; }
     public required Dictionary<string, string> Variables { get; init; }

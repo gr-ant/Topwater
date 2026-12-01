@@ -19,15 +19,15 @@ public sealed partial class Shell
 
     private async Task<int> ExecSimpleAsync(SimpleCommand c, Io io, CancellationToken ct)
     {
-        this._lineno = c.Line;
-        if (this.Traps.Count > 0 && !this._inDebugTrap && this.Traps.TryGetValue("DEBUG", out var debug) && debug.Length > 0)
+        this._state.Lineno = c.Line;
+        if (this.Traps.Count > 0 && !this._state.InDebugTrap && this.Traps.TryGetValue("DEBUG", out var debug) && debug.Length > 0)
         {
             // shortcut: the DEBUG trap runs only before simple commands, not before (( )), [[ ]], for and case.
-            this._inDebugTrap = true;
+            this._state.InDebugTrap = true;
             var status = this.LastExitCode;
             var statusLabel = this.Labels?.Status ?? default;
             try { await this.RunScriptTextAsync(debug, io, subshell: false, ct).ConfigureAwait(false); }
-            finally { this._inDebugTrap = false; this.LastExitCode = status; this.RestoreStatusLabel(statusLabel); }
+            finally { this._state.InDebugTrap = false; this.LastExitCode = status; this.RestoreStatusLabel(statusLabel); }
         }
         var words = c.Words;
         bool declaration = words.Count > 1 && IsDeclaration(words[0]);
@@ -129,7 +129,7 @@ public sealed partial class Shell
                 }
             }
         }
-        finally { this._lastArg = argv[^1]; }
+        finally { this._state.LastArg = argv[^1]; }
     }
 
     /// <summary>
@@ -255,13 +255,13 @@ public sealed partial class Shell
 
         CheckStack();
         long held = argv.Sum(a => (long)a.Length);
-        this._heldArgs += held; // A stage that waits while it runs holds them (see Suspend).
+        this._state.HeldArgs += held; // A stage that waits while it runs holds them (see Suspend).
         s_commandDepth.Value++;
         try { return await this.RunHandlerAsync(cmd, ctx, name, io).ConfigureAwait(false); }
         finally
         {
             s_commandDepth.Value--;
-            this._heldArgs -= held;
+            this._state.HeldArgs -= held;
             this.Budget.Release(ctx.HeldInput);
             if (mounts != null && DateTime.UtcNow < this._callDeadline && !ct.IsCancellationRequested)
             {
@@ -359,13 +359,13 @@ public sealed partial class Shell
                 // runs between levels, so ExecCommandAsync's stack check would never see this recursion.
                 CheckStack();
 
-                if (++this._scriptDepth > MaxScriptDepth)
+                if (++this._state.ScriptDepth > MaxScriptDepth)
                 {
                     throw new LimitExceeded($"maximum script nesting level exceeded ({MaxScriptDepth})", "nesting");
                 }
 
                 try { return await this.RunInterpreterAsync(name, line, argv, io, ct).ConfigureAwait(false); }
-                finally { this._scriptDepth--; }
+                finally { this._state.ScriptDepth--; }
             }
         }
         return await this.RunScriptTextAsync(text, io, subshell: true, ct, argv.Skip(1).ToList(), new NewProcess(name, name)).ConfigureAwait(false);
@@ -526,7 +526,7 @@ public sealed partial class Shell
     internal void SyncHashed()
     {
         var path = this.Environment.GetValueOrDefault("PATH");
-        if (path != this._hashedFor) { this.Hashed.Clear(); this._hashedFor = path; }
+        if (path != this._state.HashedFor) { this.Hashed.Clear(); this._state.HashedFor = path; }
     }
 
     /// <summary>
@@ -583,7 +583,7 @@ public sealed partial class Shell
 
     private async Task<int> CallFunctionAsync(Command body, IReadOnlyList<string> argv, Io io, CancellationToken ct)
     {
-        if (this._locals.Count >= 200)
+        if (this._state.Locals.Count >= 200)
         {
             throw new LimitExceeded($"{argv[0]}: maximum function nesting level exceeded (200)", "nesting");
         }
@@ -591,33 +591,33 @@ public sealed partial class Shell
         var savedPos = this.Positional;
         var onReturn = this.Traps.GetValueOrDefault("RETURN");
         this.Positional = argv.Skip(1).ToList();
-        this._locals.Push([]);
-        this._localArrays.Push(new Dictionary<string, ShellArray?>());
-        this._funcNames.Add(argv[0]);
-        var where = this._funcWhere.GetValueOrDefault(argv[0], "environment");
-        this._errWhere.Add((where, where != "environment"));
-        int code, line = this._lineno;
+        this._state.Locals.Push([]);
+        this._state.LocalArrays.Push(new Dictionary<string, ShellArray?>());
+        this._state.FuncNames.Add(argv[0]);
+        var where = this._state.FuncWhere.GetValueOrDefault(argv[0], "environment");
+        this._state.ErrWhere.Add((where, where != "environment"));
+        int code, line = this._state.Lineno;
         try { code = await this.ExecCommandAsync(body, io, ct).ConfigureAwait(false); }
         catch (ReturnSignal r) { code = r.Code; }
         finally
         {
-            this._errWhere.RemoveAt(this._errWhere.Count - 1);
-            this._lineno = line;
+            this._state.ErrWhere.RemoveAt(this._state.ErrWhere.Count - 1);
+            this._state.Lineno = line;
             // Shadowed values come back without passing through ChargeVariable, so they are counted again.
-            int depth = this._locals.Count;
-            foreach (var name in this._locals.Peek().Keys.Concat(this._localArrays.Peek().Keys))
+            int depth = this._state.Locals.Count;
+            foreach (var name in this._state.Locals.Peek().Keys.Concat(this._state.LocalArrays.Peek().Keys))
             {
                 this.StageReturns(depth, name);
             }
 
-            foreach (var (k, v) in this._localArrays.Pop())
+            foreach (var (k, v) in this._state.LocalArrays.Pop())
             {
-                if (v == null) { this.Arrays.Remove(k); } else { this.Arrays[k] = v; this._variableChars += v.Items.Sum(e => (long)e.Key.Length + e.Value.Length); }
+                if (v == null) { this.Arrays.Remove(k); } else { this.Arrays[k] = v; this._state.Vars.VariableChars += v.Items.Sum(e => (long)e.Key.Length + e.Value.Length); }
             }
 
-            foreach (var (k, (v, attrs)) in this._locals.Pop())
+            foreach (var (k, (v, attrs)) in this._state.Locals.Pop())
             {
-                if (v == null) { this.Environment.Remove(k); } else { this.Environment[k] = v; this._variableChars += v.Length; }
+                if (v == null) { this.Environment.Remove(k); } else { this.Environment[k] = v; this._state.Vars.VariableChars += v.Length; }
                 if (attrs == null)
                 {
                     this.VarAttrs.Remove(k);
@@ -628,7 +628,7 @@ public sealed partial class Shell
                 }
             }
             this.Positional = savedPos;
-            this._funcNames.RemoveAt(this._funcNames.Count - 1);
+            this._state.FuncNames.RemoveAt(this._state.FuncNames.Count - 1);
         }
         // A RETURN trap set inside the function runs as the function returns.
         if (this.Traps.TryGetValue("RETURN", out var trap) && trap != onReturn && trap.Length > 0)
@@ -641,7 +641,7 @@ public sealed partial class Shell
         return this.LastExitCode = code;
     }
 
-    internal bool InFunction => this._locals.Count > 0;
+    internal bool InFunction => this._state.Locals.Count > 0;
 
     /// <summary>
     /// Returns whether <paramref name="name"/> is a built-in command, not one the app registered or replaced.

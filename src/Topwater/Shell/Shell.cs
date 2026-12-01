@@ -29,22 +29,17 @@ public sealed partial class Shell
 
     private readonly Dictionary<string, RegisteredCommand> _commands = new(StringComparer.Ordinal);
     private readonly List<string> _history = [];
-    private Stack<Dictionary<string, (string? Value, string? Attrs)>> _locals = new();
-    private Stack<Dictionary<string, ShellArray?>> _localArrays = new();
-    internal Dictionary<string, ShellArray> Arrays = new(StringComparer.Ordinal);
     // Epochs are unique across all shells, so an array that a snapshot or fork shares is never written in place (see Writable).
     private static int s_epochs;
-    private static int NextEpoch() => Interlocked.Increment(ref s_epochs);
-    private int _epoch = NextEpoch();
-    private string _cwd = "/";
-    private int _condDepth;
+    internal static int NextEpoch() => Interlocked.Increment(ref s_epochs);
+    private ShellState _state = new() { Epoch = NextEpoch() }; // The running flow's (see ShellState).
+    internal Dictionary<string, ShellArray> Arrays { get => this._state.Vars.Arrays; set => this._state.Vars.Arrays = value; }
     private Flow? _running; // The flow that holds the baton while a pipeline runs (see Flow).
     private CallBudget? _budget;
     /// <summary>
     /// Gets the budget of the running call, or of the last one: what it holds, its steps (docs/limits.md).
     /// </summary>
     internal CallBudget Budget => this._budget ??= new CallBudget(this);
-    private long _heldArgs; // The arguments of the programs this flow is running, which a waiting stage holds.
 
     /// <summary>
     /// Initializes a new instance of the <see cref="Shell"/> class: a fresh machine with a standard Linux file system, the
@@ -280,11 +275,11 @@ public sealed partial class Shell
     /// <summary>
     /// Gets the shell's environment variables, by name.
     /// </summary>
-    public Dictionary<string, string> Environment { get; internal set; } = new(StringComparer.Ordinal);
+    public Dictionary<string, string> Environment { get => this._state.Vars.Environment; internal set => this._state.Vars.Environment = value; }
     /// <summary>
     /// Gets the aliases defined with <c>alias</c>, by name.
     /// </summary>
-    public Dictionary<string, string> Aliases { get; private set; } = new(StringComparer.Ordinal);
+    public Dictionary<string, string> Aliases { get => this._state.Vars.Aliases; private set => this._state.Vars.Aliases = value; }
     /// <summary>
     /// Gets the command lines run so far, oldest first.
     /// </summary>
@@ -296,68 +291,57 @@ public sealed partial class Shell
     /// <summary>
     /// Gets the exit status of the last command line (<c>$?</c>).
     /// </summary>
-    public int LastExitCode { get; private set; }
+    public int LastExitCode { get => this._state.LastExitCode; private set => this._state.LastExitCode = value; }
 
-    internal Dictionary<string, FunctionDef> Functions { get; private set; } = new(StringComparer.Ordinal);
+    internal Dictionary<string, FunctionDef> Functions { get => this._state.Vars.Functions; private set => this._state.Vars.Functions = value; }
     /// <summary>
     /// Gets bash's hash table: where each command name was found on PATH, and how often it was looked up since.
     /// </summary>
-    internal Dictionary<string, (string Path, int Hits)> Hashed { get; private set; } = new(StringComparer.Ordinal);
-    private string? _hashedFor; // The PATH the table was filled from; any change to PATH empties the table.
-    internal List<string> Positional { get; set; } = [];
-    internal bool Errexit { get; set; }
-    internal bool Pipefail { get; set; }
-    internal bool Nounset { get; set; }
-    internal bool Noglob { get; set; }
-    internal bool Xtrace { get; set; }
-    internal bool Noclobber { get; set; }
+    internal Dictionary<string, (string Path, int Hits)> Hashed { get => this._state.Vars.Hashed; private set => this._state.Vars.Hashed = value; }
+    internal List<string> Positional { get => this._state.Vars.Positional; set => this._state.Vars.Positional = value; }
+    internal bool Errexit { get => this._state.Vars.Errexit; set => this._state.Vars.Errexit = value; }
+    internal bool Pipefail { get => this._state.Vars.Pipefail; set => this._state.Vars.Pipefail = value; }
+    internal bool Nounset { get => this._state.Vars.Nounset; set => this._state.Vars.Nounset = value; }
+    internal bool Noglob { get => this._state.Vars.Noglob; set => this._state.Vars.Noglob = value; }
+    internal bool Xtrace { get => this._state.Vars.Xtrace; set => this._state.Vars.Xtrace = value; }
+    internal bool Noclobber { get => this._state.Vars.Noclobber; set => this._state.Vars.Noclobber = value; }
     /// <summary>
     /// Gets the <c>declare</c> attributes by variable name: i integer, r readonly, l/u lower/upper case, n nameref, x exported.
     /// </summary>
-    internal Dictionary<string, string> VarAttrs { get; set; } = new(StringComparer.Ordinal);
+    internal Dictionary<string, string> VarAttrs { get => this._state.Vars.VarAttrs; set => this._state.Vars.VarAttrs = value; }
     /// <summary>
     /// Gets how many <c>source</c> or <c>.</c> files are running, so <c>return</c> knows whether it may end one.
     /// </summary>
-    internal int SourceDepth { get; set; }
+    internal int SourceDepth { get => this._state.SourceDepth; set => this._state.SourceDepth = value; }
     /// <summary>
     /// Gets the file descriptors 3 and up opened by <c>exec 3&gt;file</c> or <c>exec 3&lt;file</c>: each a TextWriter or a StdinBuffer.
     /// </summary>
-    internal Dictionary<int, object> Fds { get; private set; } = [];
-    internal List<string> DirStack { get; private set; } = [];
-    internal (int Optind, int Pos) GetoptsState;
-    private bool _ifsUnset;
-    private int _subshell, _lineno, _lastBg, _nextPid = 4300;
-    private string _lastArg = "";
-    private int[] _pipeStatus = [];
-    private List<string> _funcNames = [];
-    private List<string> _sources = [];
-    private List<(string Name, bool File)> _errWhere = []; // Whose name starts bash's own errors: a script file, bash -c, or a function's origin.
-    private Dictionary<string, string> _funcWhere = [];
+    internal Dictionary<int, object> Fds => this._state.Fds;
+    internal List<string> DirStack => this._state.DirStack;
+    internal ref (int Optind, int Pos) GetoptsState => ref this._state.Getopts;
+    private int _nextPid = 4300;
 
     /// <summary>
     /// Gets bash's prefix for its own errors: "bash: line 3: ", "./s.sh: line 2: ", or "environment: line 1: " in a
     /// function defined in a bash -c string.
     /// </summary>
-    internal string ErrPrefix => $"{(this._errWhere.Count > 0 ? this._errWhere[^1].Name : "bash")}: line {Math.Max(this._lineno, 1)}: ";
-    private string _arg0 = "bash";
+    internal string ErrPrefix => $"{(this._state.ErrWhere.Count > 0 ? this._state.ErrWhere[^1].Name : "bash")}: line {Math.Max(this._state.Lineno, 1)}: ";
     /// <summary>
     /// Gets the functions marked with <c>export -f name</c>, which a child bash (bash -c, a script) also gets.
     /// </summary>
-    internal HashSet<string> ExportedFunctions { get; private set; } = [];
-    private Dictionary<int, int> _jobs = [];
+    internal HashSet<string> ExportedFunctions => this._state.ExportedFunctions;
     private DateTime _secondsBase;
-    private DateTime? _virtualNow, _virtualDeadline;
+    private DateTime? _virtualNow;
     private ulong? _random;
 
     /// <summary>
     /// Gets the names set with <c>shopt -s</c>, such as nullglob, dotglob and globstar.
     /// </summary>
-    internal HashSet<string> Shopts { get; private set; } =
-        ["cmdhist", "complete_fullquote", "extquote", "force_fignore", "globasciiranges", "globskipdots", "hostcomplete", "interactive_comments", "patsub_replacement", "progcomp", "promptvars", "sourcepath"];
+    internal HashSet<string> Shopts { get => this._state.Vars.Shopts; private set => this._state.Vars.Shopts = value; }
     /// <summary>
     /// Gets the traps by signal name. Only EXIT runs; it fires when the tool call (or script) ends.
     /// </summary>
-    internal Dictionary<string, string> Traps { get; private set; } = [];
+    internal Dictionary<string, string> Traps { get => this._state.Vars.Traps; private set => this._state.Vars.Traps = value; }
 
     /// <summary>
     /// Gets the recording in progress (<see cref="StartRecording"/>), to which every <see cref="RunAsync(string, CancellationToken)"/> call is added.
@@ -375,8 +359,6 @@ public sealed partial class Shell
     private readonly MountManager _mounts;
     internal MountManager MountTable => this._mounts;
 
-    // An upper bound on the characters that variables, aliases and traps hold, recounted exactly whenever it passes the limit.
-    private long _variableChars;
     private long _historyChars;
 
     /// <summary>
@@ -385,18 +367,15 @@ public sealed partial class Shell
     /// <remarks>
     /// The variable count is an upper bound, so this may overstate. Topwater.Mcp.Server admits machines by it.
     /// </remarks>
-    internal long AccountedBytes => 2 * (this.Fs.UsedBytes + this._variableChars);
-
-    private bool _inErrTrap, _inDebugTrap;
+    internal long AccountedBytes => 2 * (this.Fs.UsedBytes + this._state.Vars.VariableChars);
 
     /// <summary>
     /// Gets how many loops are running; <c>break</c> outside any loop is a warning, not an error.
     /// </summary>
-    internal int LoopDepth { get; private set; }
+    internal int LoopDepth { get => this._state.LoopDepth; private set => this._state.LoopDepth = value; }
 
     private long _totalIterations;
     private int _deadlineReads;
-    private int _scriptDepth;
     private const int MaxScriptDepth = 100; // Scripts, sourced files and #! hand-offs, nested.
 
     private DateTime _callDeadline = DateTime.MaxValue;
@@ -456,13 +435,6 @@ public sealed partial class Shell
     /// </summary>
     internal MountPoint? MountFor(string path) => this._mounts.Items.Count == 0 ? null : this._mounts.Find(path);
 
-    // The variables the shell itself created. Anything else in Environment came from the host and is exported.
-    private HashSet<string> _unexported = new(StringComparer.Ordinal);
-
-    private int _arithDepth;
-    private int _paramDepth;
-    private long _paramChars;
-
     private readonly Dictionary<(string, bool), Word> _paramWords = [];
 
     /// <summary>
@@ -471,7 +443,7 @@ public sealed partial class Shell
     /// <exception cref="ShellException">The value set is not a directory.</exception>
     public string Cwd
     {
-        get => this._cwd;
+        get => this._state.Vars.Cwd;
         set
         {
             var abs = this.ResolvePath(value);
@@ -480,7 +452,7 @@ public sealed partial class Shell
                 throw new ShellException($"{value}: No such file or directory");
             }
 
-            this._cwd = abs;
+            this._state.Vars.Cwd = abs;
             this.Environment["PWD"] = abs;
         }
     }
@@ -493,7 +465,7 @@ public sealed partial class Shell
     /// </remarks>
     /// <param name="path">The path to resolve, absolute or relative.</param>
     /// <returns>The absolute path.</returns>
-    public string ResolvePath(string path) => this.Fs.NormalizePhysical(this._cwd, path);
+    public string ResolvePath(string path) => this.Fs.NormalizePhysical(this._state.Vars.Cwd, path);
 
     // ---------- clock and random ----------
 
@@ -514,7 +486,7 @@ public sealed partial class Shell
             return Task.Delay(duration, ct);
         }
 
-        if (this._virtualDeadline is { } deadline && now + duration >= deadline) { this._virtualNow = deadline; throw new VirtualTimeout(); }
+        if (this._state.VirtualDeadline is { } deadline && now + duration >= deadline) { this._virtualNow = deadline; throw new VirtualTimeout(); }
         this._virtualNow = now + duration;
         return Task.CompletedTask;
     }
@@ -530,16 +502,16 @@ public sealed partial class Shell
             return await body().ConfigureAwait(false);
         }
 
-        var saved = this._virtualDeadline;
+        var saved = this._state.VirtualDeadline;
         var mine = now + limit;
         if (saved is null || mine < saved)
         {
-            this._virtualDeadline = mine;
+            this._state.VirtualDeadline = mine;
         }
 
         try { return await body().ConfigureAwait(false); }
         catch (VirtualTimeout) when (this._virtualNow >= mine) { return null; }
-        finally { this._virtualDeadline = saved; }
+        finally { this._state.VirtualDeadline = saved; }
     }
 
     private sealed class VirtualTimeout : OperationCanceledException;
@@ -1249,7 +1221,7 @@ public sealed partial class Shell
         string? trailer = null;
         var previousUser = this.Fs.RunAs;
         bool nested = this._callBudget is not null; // A call inside a call goes back to its caller, not to the model.
-        this._totalIterations = this._scriptDepth = this._lineno = this._deadlineReads = 0; // Each call is a new bash -c, so its lines count from 1.
+        this._totalIterations = this._state.ScriptDepth = this._state.Lineno = this._deadlineReads = 0; // Each call is a new bash -c, so its lines count from 1.
         if (!nested)
         {
             this._budget = new CallBudget(this);
@@ -1502,13 +1474,13 @@ public sealed partial class Shell
             this.StageHolds(holder ?? name, adding);
         }
 
-        if ((this._variableChars += adding) + this.Budget.Parked <= max)
+        if ((this._state.Vars.VariableChars += adding) + this.Budget.Parked <= max)
         {
             return;
         }
 
-        this._variableChars = this.StoredChars() - replacing + adding;
-        if (this._variableChars + this.Budget.Parked > max) // Waiting pipeline stages hold variables of their own.
+        this._state.Vars.VariableChars = this.StoredChars() - replacing + adding;
+        if (this._state.Vars.VariableChars + this.Budget.Parked > max) // Waiting pipeline stages hold variables of their own.
         {
             throw this.TooLarge("variables in total", "keep big data in files and unset variables you no longer need");
         }

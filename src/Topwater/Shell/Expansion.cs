@@ -34,13 +34,13 @@ public sealed partial class Shell
     private async Task<long> EvalArithAsync(string expr, Io io, CancellationToken ct)
     {
         // Each level of $(( $(( ... )) )) rereads what is inside it, so unbounded nesting would be quadratic work.
-        if (++this._arithDepth > 100) { this._arithDepth = 0; throw new LimitExceeded("arithmetic is nested too deeply", "nesting"); }
+        if (++this._state.ArithDepth > 100) { this._state.ArithDepth = 0; throw new LimitExceeded("arithmetic is nested too deeply", "nesting"); }
         try { return Arith.Eval(this, expr.IndexOfAny(['$', '`']) < 0 ? expr : await this.ExpandSingleAsync(new Word(new Lexer(expr).LexQuoted(null)), io, ct).ConfigureAwait(false)); }
         finally
         {
-            if (this._arithDepth > 0)
+            if (this._state.ArithDepth > 0)
             {
-                this._arithDepth--;
+                this._state.ArithDepth--;
             }
         }
     }
@@ -111,7 +111,7 @@ public sealed partial class Shell
     private ExitSignal Fatal(Io io, string message, int code)
     {
         io.Err.WriteLine($"{this.ErrPrefix}{message}");
-        return new ExitSignal(this._subshell > 0 ? 1 : code);
+        return new ExitSignal(this._state.Subshell > 0 ? 1 : code);
     }
 
     private static readonly Regex s_paramRe = new(@"^([A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*#?$!-])(.*)$", RegexOptions.Singleline);
@@ -210,19 +210,19 @@ public sealed partial class Shell
         // Each level of ${x:-${x#${x/a/...}}} relexes and holds what is inside it, so unbounded nesting would be quadratic
         // work, and even 100 levels of a 1 MB word would hold hundreds of megabytes: both the levels and the characters
         // they hold together are capped.
-        this._paramChars = this._paramDepth == 0 ? expr.Length : this._paramChars + expr.Length;
-        if (++this._paramDepth > 100 || this._paramChars > this.Options.MaxStringBytes)
+        this._state.ParamChars = this._state.ParamDepth == 0 ? expr.Length : this._state.ParamChars + expr.Length;
+        if (++this._state.ParamDepth > 100 || this._state.ParamChars > this.Options.MaxStringBytes)
         {
-            this._paramDepth = 0;
+            this._state.ParamDepth = 0;
             throw new LimitExceeded(CommandSpec.Diagnostics.ParameterNested, "nesting");
         }
 
         try { return await this.ExpandParameterCoreAsync(expr, io, ct, quoted).ConfigureAwait(false); }
         finally
         {
-            if (this._paramDepth > 0)
+            if (this._state.ParamDepth > 0)
             {
-                this._paramDepth--;
+                this._state.ParamDepth--;
             }
         }
     }
@@ -625,7 +625,7 @@ public sealed partial class Shell
     private string? TildeValue(string user) => user switch
     {
         "" => this.Environment.GetValueOrDefault("HOME", "/"),
-        "+" => this._cwd,
+        "+" => this._state.Vars.Cwd,
         "-" => this.Environment.GetValueOrDefault("OLDPWD"),
         "root" => "/root",
         _ when user == this.Options.User => "/home/" + user,
