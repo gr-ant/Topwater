@@ -3416,8 +3416,8 @@ internal static class Jq
             catch (CompileError e) { throw new ShellException($"error: {e.Message}\njq: 1 compile error", 3); }
             catch (InsufficientExecutionStackException)
             {
-                output.Add((true, "jq: error: recursion too deep\n"));
-                code = 5;
+                // The same end as every other check of the stack, whichever one the stack runs out at first.
+                throw new LimitExceeded("maximum nesting level exceeded", "nesting");
             }
         }
         foreach (var (err, text) in output)
