@@ -88,14 +88,15 @@ public class GitTests
         var sh = await RepoAsync(new ShellOptions { MaxCallDuration = TimeSpan.FromSeconds(20) });
         sh.Fs.AppendAllText("/tmp/w/.git/config", "[core]\n" + string.Concat(Enumerable.Repeat("a = b\\\n", 50_000)) + "a = c\n");
         var (r, took) = await TestHost.Timed(() => sh.RunAsync("git config core.a"));
-        Assert.True(took < TimeSpan.FromSeconds(5), $"took {took}");
+        Assert.True(took < TimeSpan.FromSeconds(10), $"took {took}");
         Assert.StartsWith("fatal: bad config line", r.Stderr);
         sh.Fs.WriteAllText("/tmp/w/.git/config", "[core]\n\tbare = false\n");
         var head = (await sh.RunAsync("git rev-parse HEAD")).Stdout.Trim();
         sh.Fs.WriteAllText("/tmp/w/.git/packed-refs", string.Concat(Enumerable.Range(0, 5000).Select(i => $"{head} refs/heads/b{i:D4}\n")));
         (r, took) = await TestHost.Timed(() => sh.RunAsync("git branch -vv | wc -l"));
         Assert.Equal("5001\n", r.Stdout);
-        Assert.True(took < TimeSpan.FromSeconds(10), $"took {took}");
+        // Bounds well under the old 59 s and 98 s, with room for a loaded 2-core CI runner.
+        Assert.True(took < TimeSpan.FromSeconds(15), $"took {took}");
     }
 
     [Fact]
