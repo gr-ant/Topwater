@@ -86,7 +86,7 @@ Requires .NET 8 or later (the package targets net8.0 and net10.0).
 dotnet add package Topwater --prerelease
 ```
 
-This installs `0.1.0-preview.9`; [CHANGELOG.md](CHANGELOG.md) says what changed.
+This installs `0.1.0-preview.10`; [CHANGELOG.md](CHANGELOG.md) says what changed.
 
 ```csharp
 using Topwater;
@@ -393,9 +393,9 @@ TypeScript packages are frozen at their current features and still get fixes. [C
 
 | | Where | State |
 |---|---|---|
-| **.NET** | NuGet: [Topwater](https://www.nuget.org/packages/Topwater), [Topwater.Mcp](https://www.nuget.org/packages/Topwater.Mcp), [Topwater.AI](https://www.nuget.org/packages/Topwater.AI), [Topwater.Agents](https://www.nuget.org/packages/Topwater.Agents), [Topwater.Containers](https://www.nuget.org/packages/Topwater.Containers), [Topwater.Replay](https://www.nuget.org/packages/Topwater.Replay), [Topwater.Cli](https://www.nuget.org/packages/Topwater.Cli) | `0.1.0-preview.9` |
-| **Python** | PyPI: [topwater](https://pypi.org/project/topwater/) | `0.1.0a9` (`pip install --pre topwater`) |
-| **TypeScript** | npm: [topwater](https://www.npmjs.com/package/topwater) | `0.1.0-preview.9` (`npm install topwater@next`) |
+| **.NET** | NuGet: [Topwater](https://www.nuget.org/packages/Topwater), [Topwater.Mcp](https://www.nuget.org/packages/Topwater.Mcp), [Topwater.AI](https://www.nuget.org/packages/Topwater.AI), [Topwater.Agents](https://www.nuget.org/packages/Topwater.Agents), [Topwater.Containers](https://www.nuget.org/packages/Topwater.Containers), [Topwater.Replay](https://www.nuget.org/packages/Topwater.Replay), [Topwater.Cli](https://www.nuget.org/packages/Topwater.Cli), [Topwater.Mcp.Server](https://www.nuget.org/packages/Topwater.Mcp.Server), [Topwater.Python](https://www.nuget.org/packages/Topwater.Python), [Topwater.Sqlite](https://www.nuget.org/packages/Topwater.Sqlite), [Topwater.PowerShell](https://www.nuget.org/packages/Topwater.PowerShell) | `0.1.0-preview.10` |
+| **Python** | PyPI: [topwater](https://pypi.org/project/topwater/) | `0.1.0a10` (`pip install --pre topwater`) |
+| **TypeScript** | npm: [topwater](https://www.npmjs.com/package/topwater) | `0.1.0-preview.10` (`npm install topwater@next`) |
 | **Browser** | [demo](https://gr-ant.github.io/Topwater/), [`typescript/`](typescript/README.md#in-the-browser) | the TypeScript build in a Web Worker |
 
 The `bc` calculator is in .NET only, and the tables above show what Python and TypeScript do not have yet.
