@@ -1555,6 +1555,50 @@ public sealed partial class Shell
         }
     }
 
+    // For declare -g under a local: the global's entries take the place of the local's for the write (see AtGlobalScopeAsync).
+    internal Dictionary<string, long>? StageSwapIn(int depth, string name)
+    {
+        if (this.Stage is not { } stage)
+        {
+            return null;
+        }
+
+        var visible = stage.Held.Where(e => e.Key == name || e.Key.StartsWith(name + "[", StringComparison.Ordinal)).ToDictionary();
+        foreach (var key in visible.Keys)
+        {
+            stage.Held.Remove(key);
+        }
+
+        if (stage.Hidden.Remove((depth, name), out var global) && global > 0)
+        {
+            stage.Held[name] = global;
+        }
+
+        return visible;
+    }
+
+    // After the write: what the stage now holds in the global is hidden again, and the local's entries come back.
+    internal void StageSwapOut(int depth, string name, Dictionary<string, long>? visible)
+    {
+        if (this.Stage is not { } stage || visible is null)
+        {
+            return;
+        }
+
+        long global = 0;
+        foreach (var key in stage.Held.Keys.Where(k => k == name || k.StartsWith(name + "[", StringComparison.Ordinal)).ToList())
+        {
+            global += stage.Held[key];
+            stage.Held.Remove(key);
+        }
+
+        stage.Hidden[(depth, name)] = global;
+        foreach (var (key, length) in visible)
+        {
+            stage.Held[key] = length;
+        }
+    }
+
     // A local hides the stage's own value of `name` until the function at `depth` returns; that value is still held.
     internal void StageHides(int depth, string name)
     {

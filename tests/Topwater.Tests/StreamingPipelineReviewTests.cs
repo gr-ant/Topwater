@@ -286,6 +286,17 @@ public class StreamingPipelineReviewTests
     [InlineData("alias k=\"${x/0/1}\"; unset x")]
     [InlineData("trap \": ${x/0/1}\" USR1; unset x")]
     [InlineData("IFS=\"${x/0/1}\"")]
+    // Round four, around the per-name map.
+    [InlineData("f() { local x=${x/0/1}; g; }; g() { x=${x/1/2}; yes; }; f")] // an inner function writes the caller's local
+    [InlineData("f() { local x=$1; if [ \"$2\" ]; then f \"${x/0/1}\"; else yes; fi; }; f \"$x\" again")] // the same local, nested
+    [InlineData("f() { local x=1; f2; }; f2() { local x=2; }; f; f; x=${x/0/1}")] // nested locals, then the forked value comes back
+    [InlineData("x() { :; }; x=${x/0/1}; unset -f x")] // unset -f must not drop the variable's share
+    [InlineData("eval \"g() { : '${x/0/1}'; }\"; g=1; unset -v g; unset x")] // unset -v must not drop the function's share
+    [InlineData("f() { local x=1; declare -g x=\"${1/0/1}\"; }; f \"$x\"")] // declare -g past a local of the same name
+    [InlineData("b[1]=${x/0/1}")] // an element added to a forked array
+    [InlineData("b[0]=${b[0]/0/1}${b[0]/0/1}")] // a forked element replaced
+    [InlineData("b[0]=1; unset 'b[0]'; b[0]=${x/0/1}")] // an element written, unset, written again
+    [InlineData("b+=(\"${x/0/1}\"); unset 'b[0]'")] // appended to a forked array
     public async Task AWaitingStageCantHideACopyFromTheSharedTotalAsync(string copy)
     {
         const long Limit = 1L << 20;
@@ -298,7 +309,7 @@ public class StreamingPipelineReviewTests
             peak = GC.GetTotalMemory(forceFullCollection: true);
             return 0;
         });
-        await sh.RunAsync("x=0123456789; for i in $(seq 16); do x=$x$x; done");
+        await sh.RunAsync("x=0123456789; for i in $(seq 16); do x=$x$x; done; b=(\"${x:0:300000}\")");
         long baseline = GC.GetTotalMemory(forceFullCollection: true);
         var stage = "{ " + copy + "; yes; }";
         var r = await sh.RunAsync(stage + string.Concat(Enumerable.Repeat(" | " + stage, 29)) + " | { heap; head -1 >/dev/null; }");

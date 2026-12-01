@@ -77,6 +77,64 @@ public sealed partial class Shell
     }
 
     /// <summary>
+    /// Runs <paramref name="write"/> on the global <paramref name="name"/>, for <c>declare -g</c>: when a function's local
+    /// hides it, the global's value is the one that local saved, so it is put in place for the write and saved back after.
+    /// </summary>
+    internal async Task AtGlobalScopeAsync(string name, Func<Task> write)
+    {
+        int depth = 0, d = this._locals.Count;
+        Dictionary<string, (string? Value, string? Attrs)>? frame = null;
+        Dictionary<string, ShellArray?>? arrays = null;
+        foreach (var (f, a) in this._locals.Zip(this._localArrays))
+        {
+            if (f.ContainsKey(name) || a.ContainsKey(name))
+            {
+                (depth, frame, arrays) = (d, f, a); // The outermost local is the one that saved the global.
+            }
+
+            d--;
+        }
+
+        if (frame == null || arrays == null)
+        {
+            await write().ConfigureAwait(false);
+            return;
+        }
+
+        var visible = (Value: this.Environment.GetValueOrDefault(name), Array: this.Arrays.GetValueOrDefault(name), Attrs: this.VarAttrs.GetValueOrDefault(name));
+        (string? Value, string? Attrs) global = frame.TryGetValue(name, out var saved) ? saved : (this.Environment.GetValueOrDefault(name), this.VarAttrs.GetValueOrDefault(name));
+        var globalArray = arrays.TryGetValue(name, out var savedArray) ? savedArray : null;
+        var hidden = this.StageSwapIn(depth, name);
+        Put(global.Value, globalArray, global.Attrs);
+        try { await write().ConfigureAwait(false); }
+        finally
+        {
+            if (frame.ContainsKey(name) || !arrays.ContainsKey(name))
+            {
+                frame[name] = (this.Environment.GetValueOrDefault(name), this.VarAttrs.GetValueOrDefault(name));
+            }
+
+            if (arrays.ContainsKey(name) || this.Arrays.ContainsKey(name))
+            {
+                arrays[name] = this.Arrays.GetValueOrDefault(name);
+            }
+
+            this.StageSwapOut(depth, name, hidden);
+            Put(visible.Value, visible.Array, visible.Attrs);
+        }
+
+        void Put(string? value, ShellArray? array, string? attrs)
+        {
+            if (value == null) { this.Environment.Remove(name); } else { this.Environment[name] = value; }
+            if (array == null) { this.Arrays.Remove(name); } else { this.Arrays[name] = array; }
+            if (attrs == null) { this.VarAttrs.Remove(name); } else { this.VarAttrs[name] = attrs; }
+        }
+    }
+
+    internal void AtGlobalScope(string name, Action write) =>
+        this.AtGlobalScopeAsync(name, () => { write(); return Task.CompletedTask; }).GetAwaiter().GetResult();
+
+    /// <summary>
     /// Gets the single-letter options that are on, for <c>$-</c>.
     /// </summary>
     private string OptionFlags => (this.Errexit ? "e" : "") + (this.Noglob ? "f" : "") + "h" + (this.Nounset ? "u" : "") + (this.Xtrace ? "x" : "") + "B" + (this.Noclobber ? "C" : "") + "c";
@@ -710,19 +768,34 @@ public sealed partial class Shell
             }
 
             var assignment = Parser.TryAssignment(w);
-            if (assignment is { Elements: not null })
+            var target = assignment?.Name ?? w.UnquotedLiteral;
+            if (!(assignment is { Elements: not null } || assignment == null && (assoc || flags.Contains('a')) && target is { } && Parser.IsName(target)))
             {
-                this.DeclareArray(assignment.Name, assoc, local);
-                await this.AssignArrayAsync(assignment, io, ct).ConfigureAwait(false);
+                keep.Add(w);
+                continue;
             }
-            else if (assignment == null && (assoc || flags.Contains('a')) && w.UnquotedLiteral is { } name && Parser.IsName(name))
+
+            async Task DeclareAsync()
             {
-                this.DeclareArray(name, assoc, local);
+                this.DeclareArray(target!, assoc, local);
+                if (assignment is { Elements: not null })
+                {
+                    await this.AssignArrayAsync(assignment, io, ct).ConfigureAwait(false);
+                }
+
+                if (attrs.Length > 0)
+                {
+                    this.SetAttrs(target!, attrs);
+                }
             }
-            else { keep.Add(w); continue; }
-            if (attrs.Length > 0)
+
+            if (flags.Contains('g') && this.InFunction)
             {
-                this.SetAttrs(assignment?.Name ?? w.UnquotedLiteral!, attrs);
+                await this.AtGlobalScopeAsync(target!, DeclareAsync).ConfigureAwait(false);
+            }
+            else
+            {
+                await DeclareAsync().ConfigureAwait(false);
             }
 
             any = true;

@@ -480,16 +480,28 @@ internal static partial class Builtins
 
                         continue;
                     }
-                    var target = sh.Resolve(name);
-                    sh.SetAttrs(target, on.Replace("r", ""), off);
-                    if (value != null)
+                    void Declare()
                     {
-                        sh.SetVar(name, value, append);
+                        var target = sh.Resolve(name);
+                        sh.SetAttrs(target, on.Replace("r", ""), off);
+                        if (value != null)
+                        {
+                            sh.SetVar(name, value, append);
+                        }
+                        else if (!sh.Environment.ContainsKey(target) && !sh.Arrays.ContainsKey(target)) { sh.MarkShellVariable(target); sh.Environment[target] = ""; }
+                        if (on.Contains('r'))
+                        {
+                            sh.SetAttrs(target, "r");
+                        }
                     }
-                    else if (!sh.Environment.ContainsKey(target) && !sh.Arrays.ContainsKey(target)) { sh.MarkShellVariable(target); sh.Environment[target] = ""; }
-                    if (on.Contains('r'))
+
+                    if (global && sh.InFunction)
                     {
-                        sh.SetAttrs(target, "r");
+                        sh.AtGlobalScope(name, Declare); // The global, also when a local hides it, as in bash.
+                    }
+                    else
+                    {
+                        Declare();
                     }
                 }
                 catch (ShellException e) { ctx.Stderr.WriteLine($"{ctx.Shell.ErrPrefix}{ctx.Name}: {e.Message}"); code = 1; }
