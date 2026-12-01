@@ -9,8 +9,8 @@ jobs:
   spec:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.12'
       # spec/ must satisfy its JSON schemas, and the ports' generated tables must match it (see spec/README.md)
@@ -21,26 +21,102 @@ jobs:
       # Topwater.Python's gzipped interpreter is exactly what the script writes from the vendored, hash-pinned xz (docs/python.md)
       - run: python3 tools/python_wasm_gz.py --check
 
-  dotnet:
+  # Style and known-vulnerable dependencies, once. The libraries and tests target net8.0 and net10.0; the test jobs below
+  # split by project and target framework so they run in parallel. A test that hangs is named in the log and fails the
+  # job instead of holding it for hours.
+  hygiene:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
           dotnet-version: |
             8.0.x
             10.0.x
-      - run: dotnet build --configuration Release
       # the C# code keeps the style in .editorconfig (AGENTS.md, "C# style"): run `dotnet format` before committing
-      - run: dotnet format Topwater.sln --verify-no-changes --no-restore
+      - run: dotnet format Topwater.sln --verify-no-changes
+      # dotnet list always exits 0: fail on a High or Critical advisory in any direct or transitive package
+      - name: Vulnerable packages
+        run: |
+          dotnet list Topwater.sln package --vulnerable --include-transitive | tee vulnerable.txt
+          ! grep -E '\b(High|Critical)\b' vulnerable.txt
+
+  core-net10:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - run: dotnet test tests/Topwater.Tests --configuration Release --framework net10.0 --blame-hang --blame-hang-timeout 10m
+
+  core-net8:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - run: dotnet test tests/Topwater.Tests --configuration Release --framework net8.0 --blame-hang --blame-hang-timeout 10m
+
+  powershell:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      # both target frameworks
+      - run: dotnet test tests/Topwater.PowerShell.Tests --configuration Release --blame-hang --blame-hang-timeout 10m
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - run: dotnet build tests/Topwater.Browser.Tests --configuration Release
       # the browser tests drive a real Chromium (docs/browser.md): Playwright installs it with the system libraries it needs
       - run: pwsh tests/Topwater.Browser.Tests/bin/Release/net10.0/playwright.ps1 install --with-deps chromium
       # BrowserSource.LaunchAsync runs Chromium's sandbox, which needs unprivileged user namespaces (Ubuntu restricts them)
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
-      # the libraries and the tests target net8.0 and net10.0; one run tests both. A test that hangs is named in the log
-      # and fails the run instead of holding the job for hours
-      - run: dotnet test --configuration Release --no-build --blame-hang --blame-hang-timeout 10m
+      - run: dotnet test tests/Topwater.Browser.Tests --configuration Release --no-build --blame-hang --blame-hang-timeout 10m
+
+  # Every packable project packs, and the packages hold up for nuget.org (tools/check_packages.py): a license id it
+  # refuses, a missing readme, icon or repository. The ci suffix keeps package validation running against the baseline.
+  pack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - name: Pack every project release.yml packs
+        run: |
+          for p in $(grep -oE 'for p in [^;]*' .github/workflows/release.yml | cut -d' ' -f4-); do
+            dotnet pack "$p" -c Release -o out -p:VersionSuffix=ci
+          done
+      - run: python3 tools/check_packages.py out
 
   python:
     runs-on: ubuntu-latest
@@ -48,8 +124,8 @@ jobs:
       run:
         working-directory: python
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.12'
       - run: pip install pytest
@@ -61,8 +137,8 @@ jobs:
       run:
         working-directory: typescript
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -82,8 +158,8 @@ jobs:
           - { os: ubuntu-24.04-arm, rid: linux-arm64, arch: arm64 }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
           dotnet-version: 10.0.x
       - name: Build the image
@@ -101,8 +177,8 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
           dotnet-version: 10.0.x
       - name: Standalone binary runs
