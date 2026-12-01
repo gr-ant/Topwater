@@ -136,9 +136,7 @@ def check(root, layout, names, strict=()):
 
 
 def spec_names(root):
-    # a command a separate package adds (sqlite3, in src/Topwater.Sqlite) lives outside the three roots
-    specs = [json.loads(p.read_text(encoding="utf-8")) for p in (root / "spec/commands").glob("*.json")]
-    return {c["name"] for c in specs if "package" not in c}
+    return {json.loads(p.read_text(encoding="utf-8"))["name"] for p in (root / "spec/commands").glob("*.json")}
 
 
 def main(argv):

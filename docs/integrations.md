@@ -153,9 +153,9 @@ AIAgent agent = chatClient.AsAIAgent(new ChatClientAgentOptions { AIContextProvi
 
 The skill's folder is copied read-only to `/skills/<name>/` (bounded, links not followed, copied again only when it
 changes), each argument reaches the script as one literal word, and the shell's limits, approvals, labels and audit
-trail apply. A `.sh` script runs in Topwater's bash. **Python runs only through a `python3` you register**, such as a
-host Python in bubblewrap; without one a `.py` script fails with `python3: command not found` (exit code 127).
-Topwater is not a Python sandbox. See [Agent Skills scripts](agent-skills.md) for the setup, the framework's
+trail apply. A `.sh` script runs in Topwater's bash. **Python runs only through a `python3` you register**: the
+sandboxed one from `Topwater.Python` ([Python](python.md)), or a host Python in bubblewrap; without one a `.py` script
+fails with `python3: command not found` (exit code 127). See [Agent Skills scripts](agent-skills.md) for the setup, the framework's
 approvals, and the limits.
 
 ### One machine per session
@@ -270,6 +270,6 @@ Clients that speak MCP (Claude Desktop, Claude Code, Cursor, VS Code, or your ow
 code: run [`topwater mcp`](cli.md), which serves the same `bash` tool over stdio. `Topwater.Mcp`
 is the other direction: it mounts MCP servers inside the shell.
 
-A client that cannot start a local process (Copilot Studio, a hosted agent) reaches the same tool over HTTP from
+A client that cannot start a local process (a hosted agent, or Copilot Studio, which has not been tried yet) reaches the same tool over HTTP from
 `Topwater.Mcp.Server`, an ASP.NET Core package that gives each caller its own machine. See
 [HTTP MCP server](mcp-server.md).

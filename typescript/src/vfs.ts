@@ -438,8 +438,8 @@ export class VirtualFileSystem {
       const file = Object.assign(new FileNode(), { modified: this.store.clock(), owner: this.runAs ?? dir.owner, mode: 0o666 & ~this.umask });
       file.store(content, data, false, d => this.reserve(d, path));
       dir.children.set(spot.name, file);
+      dir.modified = this.store.clock(); // only a new name changes the directory; writing into a file leaves it alone
     }
-    dir.modified = this.store.clock();
   }
 
   /** Back-dates a path (and optionally everything under it). Unchecked: for setting up the machine. */
@@ -626,6 +626,7 @@ export class VirtualFileSystem {
     this.require(parent, 2, path);
     this.requireNotSticky(parent, node, path);
     parent.children.delete(name);
+    parent.modified = this.store.clock();
     this.usedBytes -= unlink(node);
   }
 
@@ -708,6 +709,7 @@ export class VirtualFileSystem {
       this.reserve(treeSize(c) - oldSize, dest);
       if (old) this.usedBytes += oldSize - unlink(old);
       parent.children.set(place.name, c);
+      parent.modified = this.store.clock();
     }
   }
 
@@ -743,6 +745,7 @@ export class VirtualFileSystem {
     from.parent.children.delete(from.name);
     if (existing) this.usedBytes -= unlink(existing);
     target.children.set(to.name, node);
+    from.parent.modified = target.modified = this.store.clock();
   }
 
   /** Changes permission bits. While restricted, only the owner may. */

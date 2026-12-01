@@ -872,18 +872,13 @@ internal static partial class Git
                 }
             }
             var full = this.Wt(rel);
-            if (this.Fs.IsSymlink(full) || this.Fs.IsDirectory(full, false))
+            if (this.Fs.Exists(full, false))
             {
-                this.Fs.Delete(full, recursive: true);
+                this.Fs.Delete(full, recursive: true); // As git does: the old entry goes and a new one is made, which changes the directory.
             }
 
             if (mode == "120000")
             {
-                if (this.Fs.Exists(full, false))
-                {
-                    this.Fs.Delete(full);
-                }
-
                 this.Fs.CreateSymlink(full, ByteText.Decode(data));
                 return;
             }

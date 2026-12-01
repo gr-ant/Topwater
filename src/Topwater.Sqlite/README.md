@@ -5,7 +5,7 @@ files that live in the machine's in-memory filesystem. A database the agent writ
 export and open anywhere, and a real SQLite file you put into the machine opens. Nothing reaches the host disk.
 
 ```bash
-# Not on NuGet yet: dotnet add reference path/to/Topwater/src/Topwater.Sqlite
+dotnet add package Topwater.Sqlite --prerelease
 ```
 
 ```csharp

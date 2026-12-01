@@ -50,7 +50,6 @@ Nothing reads `spec/` at run time: no file IO, no new dependencies, and the brow
 |---|---|
 | `name`, `category`, `summary` | `help` lists `summary`; the default `--help` is `Usage: NAME [OPTION]... [ARG]...` then `SUMMARY.` |
 | `ports` | the ports that have the command, when not all three (`bc` is C# only) |
-| `package` | the NuGet package that adds the command to a shell, when a plain `new Shell()` lacks it (`sqlite3`, in `Topwater.Sqlite`); its help and messages still come from here |
 | `shellBuiltin` | part of bash itself: `type` says "shell builtin", errors get the `bash: ` prefix |
 | `programFile` | `false` for builtins that have no `/usr/bin/NAME` on a real system |
 | `standardOptions` | `false` when a lone `--help` / `--version` is just an argument (`echo --help`) |

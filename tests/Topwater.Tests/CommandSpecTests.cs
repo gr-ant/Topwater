@@ -18,10 +18,13 @@ public class CommandSpecTests
 {
     private static readonly string s_dir = Path.Combine(AppContext.BaseDirectory, "spec");
 
-    private static readonly Dictionary<string, JsonElement> s_spec = Directory.GetFiles(Path.Combine(s_dir, "commands"), "*.json")
+    private static readonly Dictionary<string, JsonElement> s_all = Directory.GetFiles(Path.Combine(s_dir, "commands"), "*.json")
         .Select(f => JsonDocument.Parse(File.ReadAllText(f)).RootElement)
         .Where(c => !c.TryGetProperty("ports", out var p) || p.EnumerateArray().Any(x => x.GetString() == "cs"))
         .ToDictionary(c => c.GetProperty("name").GetString()!);
+
+    // What every shell has; the rest exist once the host turns them on (enabledBy: python3's RegisterPython).
+    private static readonly Dictionary<string, JsonElement> s_spec = s_all.Where(c => !c.Value.TryGetProperty("enabledBy", out _)).ToDictionary();
 
     private static readonly JsonElement s_defaults = JsonDocument.Parse(File.ReadAllText(Path.Combine(s_dir, "shell.json"))).RootElement.GetProperty("defaults");
 
@@ -69,27 +72,44 @@ public class CommandSpecTests
         }
     }
 
-    /// <summary>
-    /// A shell with the command: a new one, plus the package that adds it when the spec names one.
-    /// </summary>
-    private static Shell ShellWith(JsonElement c) => Str(c, "package") switch
-    {
-        null => new Shell(),
-        "Topwater.Sqlite" => new Shell().AddSqlite(),
-        var p => throw new InvalidOperationException($"add {p} to ShellWith"),
-    };
-
     [Fact]
     public void BuiltinsAreExactlyTheSpecCommands()
     {
         var registered = new Shell().Commands.Keys.ToHashSet();
-        Assert.Empty(s_spec.Where(c => Str(c.Value, "package") is null).Select(c => c.Key).Where(n => !registered.Contains(n)));   // In the spec, but not registered.
+        Assert.Empty(s_spec.Keys.Where(n => !registered.Contains(n)));   // In the spec, but not registered.
         Assert.Empty(registered.Where(n => !s_spec.ContainsKey(n)));     // Registered, but not in the spec: add it, or mark the port missing.
-        foreach (var (name, c) in s_spec.Where(c => Str(c.Value, "package") is not null))
+    }
+
+    /// <summary>
+    /// A shell with an opt-in command turned on by its spec's enabledBy call.
+    /// </summary>
+    private static Shell Enabled(string enabledBy) => enabledBy switch
+    {
+        "RegisterPython" => Python.PythonShellExtensions.RegisterPython(new Shell()),
+        "AddSqlite" => new Shell().AddSqlite(),
+        _ => throw new InvalidOperationException($"add {enabledBy} to Enabled"),
+    };
+
+    [Fact]
+    public async Task OptInCommandsExistOnlyOnceEnabledAsync()
+    {
+        var optIn = s_all.Keys.Where(n => !s_spec.ContainsKey(n)).Order(StringComparer.Ordinal).ToList();
+        Assert.Equal(["python3", "sqlite3"], optIn); // a new one needs its enabling call in Enabled
+        foreach (var name in optIn)
         {
-            Assert.DoesNotContain(name, registered);                     // A package's command comes only with the package.
-            Assert.Contains(name, ShellWith(c).Commands.Keys);
+            var spec = s_all[name];
+            Assert.DoesNotContain(name, new Shell().Commands.Keys);
+            var cmd = Enabled(Str(spec, "enabledBy")!).Commands[name];
+            Assert.Equal(Str(spec, "summary"), cmd.Description);
+            Assert.Equal(Lines(spec.GetProperty("help"), name, Str(spec, "summary")!), cmd.Usage);
         }
+
+        var sh = Enabled("RegisterPython");
+        var c = s_all["python3"];
+        var help = Lines(c.GetProperty("help"), "python3", Str(c, "summary")!);
+        Assert.Equal(Str(c, "summary"), sh.Commands["python3"].Description);
+        Assert.Equal(help, (await sh.RunAsync("python3 --help")).Stdout);
+        Assert.Equal(Str(c, "version") + "\n", (await sh.RunAsync("python3 --version")).Stdout);
     }
 
     [Theory]
@@ -97,7 +117,7 @@ public class CommandSpecTests
     public async Task HelpAndVersionComeFromTheSpecAsync(string name)
     {
         var c = s_spec[name];
-        var cmd = ShellWith(c).Commands[name];
+        var cmd = new Shell().Commands[name];
         var summary = Str(c, "summary")!;
         var help = c.TryGetProperty("help", out var h) ? Lines(h, name, summary) : null;
         Assert.Equal(summary, cmd.Description);

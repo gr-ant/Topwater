@@ -11,7 +11,7 @@
 
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
-    <NoWarn>$(NoWarn);TW001;TW003;TW004;TW005;TW006;TW007;TW008;TW009;TW010;TW013;TW014;TW015;TW017;MAAI001</NoWarn>
+    <NoWarn>$(NoWarn);TW001;TW003;TW004;TW005;TW006;TW007;TW008;TW009;TW010;TW013;TW014;TW015;TW017;TW018;MAAI001</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
@@ -51,6 +51,7 @@
     <ProjectReference Include="..\..\src\Topwater.Containers\Topwater.Containers.csproj" />
     <ProjectReference Include="..\..\src\Topwater.Replay\Topwater.Replay.csproj" />
     <ProjectReference Include="..\..\src\Topwater.Sqlite\Topwater.Sqlite.csproj" />
+    <ProjectReference Include="..\..\src\Topwater.Python\Topwater.Python.csproj" />
   </ItemGroup>
 
   <!-- the CLI is net10.0 only, so its tests run on net10.0. So do the HTTP server's: on net8.0 they would need the
@@ -63,8 +64,11 @@
   </ItemGroup>
   <ItemGroup Condition="'$(TargetFramework)' != 'net10.0'">
     <Compile Remove="CliTests.cs" />
+    <Compile Remove="CliMountTests.cs" />
+    <Compile Remove="CliMountReviewTests.cs" />
     <Compile Remove="McpServerTests.cs" />
     <Compile Remove="McpServerMemoryTests.cs" />
+    <Compile Remove="McpServerSecurityTests.cs" />
   </ItemGroup>
 
 </Project>

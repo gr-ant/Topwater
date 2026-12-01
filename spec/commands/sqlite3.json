@@ -4,7 +4,7 @@
   "category": "language",
   "summary": "Run SQL against an SQLite database file in this machine",
   "ports": ["cs"],
-  "package": "Topwater.Sqlite",
+  "enabledBy": "AddSqlite",
   "standardOptions": false,
   "help": [
     "Usage: sqlite3 [OPTIONS] [DATABASE [SQL]...]",

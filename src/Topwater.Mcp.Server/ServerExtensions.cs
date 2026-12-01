@@ -49,6 +49,9 @@ public static class TopwaterServerExtensions
         services.AddSingleton(options);
         services.AddSingleton<MachineRegistry>();
         services.AddHostedService(sp => sp.GetRequiredService<MachineRegistry>());
+#pragma warning disable TW019 // the operator's way to change a running machine (docs/mcp-server.md)
+        services.AddSingleton(sp => new TopwaterMachines(sp.GetRequiredService<MachineRegistry>()));
+#pragma warning restore TW019
         services.AddHostedService<StartupCheck>();
         // Kestrel's default is no limit on connections.
         services.PostConfigure<KestrelServerOptions>(k => k.Limits.MaxConcurrentConnections ??= 1000);

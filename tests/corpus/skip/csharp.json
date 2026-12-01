@@ -1,3 +1,4 @@
 {
-  "sqlite3-044": "a file that is not a database fails at its first statement, even one that reads no table: sqlite3_deserialize reads the header first"
+  "sqlite3-044": "a file that is not a database fails at its first statement, even one that reads no table: sqlite3_deserialize reads the header first",
+  "python-077": "sys.executable is empty in the WebAssembly build (docs/python.md, differences)"
 }

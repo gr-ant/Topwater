@@ -5,13 +5,19 @@ client that cannot start a local process (Copilot Studio, a hosted agent, a team
 model a sandboxed `bash` tool. Each caller gets one private machine, which lasts across calls. It is the HTTP twin of
 [`topwater mcp`](cli.md#mcp-server), which serves one machine over stdio.
 
-The package is experimental (`TW004`), .NET 8 and .NET 10, and not yet published on NuGet. The design and the
-board's review are in [mcp-server-design.md](mcp-server-design.md).
+The package is experimental (`TW004`), .NET 8 and .NET 10: `dotnet add package Topwater.Mcp.Server --prerelease`. The design and the
+board's review are in [mcp-server-design.md](mcp-server-design.md), and the security review in
+[design/mcp-server-security-review.md](design/mcp-server-security-review.md).
+
+**Copilot Studio has not been tried with it yet.** It is a target, and the notes below say which of its options each
+mode is meant for, but nobody has connected Copilot Studio to this server so far. The server is tested with the MCP
+C# SDK's own client (both protocol versions) and with MCP Inspector.
 
 - [Quick start](#quick-start)
 - [Who may connect](#who-may-connect)
 - [One machine per caller](#one-machine-per-caller)
 - [Setting up each machine](#setting-up-each-machine)
+- [Changing a machine while it runs](#changing-a-machine-while-it-runs)
 - [Limits and memory](#limits-and-memory)
 - [Saving machines](#saving-machines)
 - [What the model sees](#what-the-model-sees)
@@ -49,8 +55,8 @@ protocol (2026-07-28, no sessions) and older clients (`initialize`, 2025-11-25) 
 | `Authentication` | Listens on | The caller is | For |
 |---|---|---|---|
 | `None` (default) | loopback only | `local` | one person on their own computer |
-| `ApiKey` | anything | `key:` and the key's name | a service, or one key per person; Copilot Studio's API key option |
-| `Host` | anything | `entra:TENANT:OBJECT` from the `tid` and `oid` claims | many users signed in with Entra ID; Copilot Studio with OAuth 2.0 |
+| `ApiKey` | anything | `key:` and the key's name | a service, or one key per person; meant for Copilot Studio's API key option (not tried yet) |
+| `Host` | anything | `entra:TENANT:OBJECT` from the `tid` and `oid` claims | many users signed in with Entra ID; meant for Copilot Studio with OAuth 2.0 (not tried yet) |
 
 **None.** The server refuses to start when Kestrel has bound anything but a loopback address (`0.0.0.0`, `+`, `*`, a
 LAN address), and it also refuses every request whose connection is not loopback on both ends or whose `Host` header
@@ -135,6 +141,31 @@ builder.Services.AddTopwaterMcpServer(o =>
   A credential registered on every machine gives every user the same access.
 - Host programs (`RegisterHostCommand`) start real processes on the server's computer for every user who has them.
 
+## Changing a machine while it runs
+
+`TopwaterMachines` (experimental, `TW019`) changes one caller's machine between its calls: mount a folder, write files
+in, register a program. It is for your own admin endpoint or job, behind authentication of its own; the MCP endpoint
+never calls it, so a caller's model can't ask for a host folder.
+
+```csharp
+var machines = app.Services.GetRequiredService<TopwaterMachines>();
+app.MapPost("/admin/machines/{principal}/docs", async (string principal, CancellationToken ct) =>
+    await machines.ChangeAsync(principal, "mount team-docs /mnt/docs read-only",
+        "[the operator mounted the team's docs at /mnt/docs, read-only]",
+        (machine, token) => machine.Shell.MountAsync("/mnt/docs", DocsSource(), MountMode.ReadOnly, token), ct)
+        ? Results.Ok() : Results.NotFound())
+   .RequireAuthorization("operators");   // your own policy, not the MCP callers'
+```
+
+- The principal is `local`, `key:` and an API key's name, or `entra:TENANT:OBJECT`, as in [Who may connect](#who-may-connect).
+- It returns false when that caller has no loaded machine (no call yet, or dropped while idle).
+- The change waits for the running call and runs before the next, under the machine's call lock. With
+  `ShellOptions.Audit` on it is recorded as tool `host_mount` with your action text as its command line.
+- The model's next output starts with your note, so it learns what changed.
+- Files written in are saved with the machine. A mount source or program is not, so after the machine is dropped and
+  loaded again, only what `ConfigureMachine` sets up is there: add what must stay in `ConfigureMachine`, from your own
+  per-caller list.
+
 ## Limits and memory
 
 Each machine has smaller limits than the library's defaults unless `CreateOptions` says otherwise:
@@ -160,6 +191,11 @@ and `DOTNET_GCHeapHardLimit`) is spent like this:
   one always runs. A call that waits longer than `CallSlotWait` (10 s) is refused with `server busy: too many commands
   are running; try again in a few seconds`. A machine may have `MaxQueuedCallsPerMachine` (4) calls waiting or
   running; past that the call is refused at once.
+- **Approvals.** A call that waits for `ShellOptions.EffectApprover` keeps its slot for the whole wait (up to
+  `MaxApprovalWait`, 5 minutes by default). Calls waiting for an approver may hold at most half the slots (at least
+  one); past that the effect is refused at once without asking, with the reason `not asked: too many approvals are
+  already waiting on this server` (the refusal holds for the rest of that call, as any refusal does). So callers whose
+  approvals never come back cannot leave nothing for everyone else.
 - **Brake.** Every 15 seconds the server reads the garbage collector's heap size. Above 90% of the budget it drops idle
   machines and runs one call at a time until the heap is under 80%.
 
@@ -211,8 +247,8 @@ descriptions are fixed per server:
 | `ConfigureMachine` set | `BashTool.Description`, with "the network only where this server's operator allowed it" instead of "no network" | "...commands run in memory on the server. Programs, folders and web access this server's operator added act on real systems; `help` lists the programs." |
 
 The server cannot know what one machine was given, so with host setup it never promises there is no network.
-`ToolDescription` replaces the tool text when all your machines look alike. Paste the server description into Copilot
-Studio's "Server description".
+`ToolDescription` replaces the tool text when all your machines look alike. For Copilot Studio, the server description
+is meant to go into its "Server description" field (not tried yet).
 
 ## Isolation
 
@@ -224,6 +260,9 @@ This is **soft multi-tenancy**: one process, one heap, one thread pool. A bug in
 process (a stack overflow cannot be caught in .NET) ends every user's call in flight and up to 30 seconds of unsaved
 work. For users who must not affect each other at all, such as different customers, run one server process (container)
 per tenant.
+
+An `EffectApprover` does not say whose machine is asking. Make it inside `CreateOptions`, which gets the principal,
+so that each approval goes to the right person; one approver shared by all machines cannot tell users apart.
 
 The server logs no commands, outputs, API keys, tokens or principals. Exceptions from host code and the store go to
 `OnHostError`, or to the log when none is set.

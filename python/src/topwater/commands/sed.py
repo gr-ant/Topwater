@@ -7,7 +7,7 @@ import re
 from .._spec import COMMANDS, GETOPT
 from ..format import unescape
 from ..shell import TimedPattern
-from ..vfs import ShellError
+from ..vfs import ShellError, get_parent, utc_now
 from . import inputs, spec_format, spec_message, split_lines
 from .text import CLASS_SYNTAX, _Errors, posix_regex_error, posix_to_python
 
@@ -747,6 +747,7 @@ def _sed(ctx):
             if ctx.fs.is_symlink(path):
                 ctx.fs.delete(path)  # like GNU sed -i, the edited text replaces the link; its target stays as it was
             ctx.fs.write_text(path, buf.getvalue())
+            ctx.fs.set_modified(get_parent(path), utc_now())  # GNU sed -i renames a new file into place, a change to the directory
             if quit_code is not None:
                 return quit_code
         return code

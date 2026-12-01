@@ -124,7 +124,7 @@ public sealed class ShellOptions
     /// </para>
     /// </remarks>
     [Experimental("TW005")]
-    public EffectApprover? EffectApprover { get; init; }
+    public EffectApprover? EffectApprover { get => this._effectApprover; init => this._effectApprover = value; }
 
     /// <summary>
     /// Gets the longest time the approver may take for one effect; past it, the answer is no. The default is 5 minutes.
@@ -166,6 +166,7 @@ public sealed class ShellOptions
     public OutputOverflowOptions? OutputOverflow { get; init; }
 
     private Action<Exception>? _onHostError;
+    private EffectApprover? _effectApprover;
 
     /// <summary>
     /// Copies these options with <paramref name="onHostError"/> as the <see cref="OnHostError"/> callback.
@@ -174,6 +175,16 @@ public sealed class ShellOptions
     {
         var copy = (ShellOptions)this.MemberwiseClone();
         copy._onHostError = onHostError;
+        return copy;
+    }
+
+    /// <summary>
+    /// Copies these options with <paramref name="approver"/> as the <see cref="EffectApprover"/>.
+    /// </summary>
+    internal ShellOptions WithApprover(EffectApprover approver)
+    {
+        var copy = (ShellOptions)this.MemberwiseClone();
+        copy._effectApprover = approver;
         return copy;
     }
 }

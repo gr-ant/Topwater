@@ -1,5 +1,6 @@
 import { ShellError, cannotRead, specFormat, specMessage, specOf, splitLines, reason, tooLarge, type CommandContext } from '../command.js';
 import { GETOPT } from '../spec.generated.js';
+import { VirtualFileSystem } from '../vfs.js';
 import { CLASS_SYNTAX, posixRegexError, posixToJs } from '../regex.js';
 
 type Addr =
@@ -594,6 +595,7 @@ export function run(ctx: CommandContext): number {
       if (suffix) ctx.fs.writeText(ctx.resolvePath(suffix.includes('*') ? suffix.replaceAll('*', f.slice(f.lastIndexOf('/') + 1)) : f + suffix), original);
       if (ctx.fs.isSymlink(path)) ctx.fs.delete(path); // like GNU sed -i, the edited text replaces the link; its target stays as it was
       ctx.fs.writeText(path, result);
+      ctx.fs.setModified(VirtualFileSystem.getParent(path), ctx.fs.clock()); // GNU sed -i renames a new file into place, a change to the directory
       if (q !== null) return q;
     }
     return code;
