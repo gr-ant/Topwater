@@ -37,6 +37,11 @@ public sealed class ShellOptions
     /// </summary>
     public int MaxLoopIterations { get; init; } = 100_000;
     /// <summary>
+    /// Gets the most commands one pipeline may have. Each stage holds a copy of the shell's state and up to a pipe's worth of
+    /// text while it waits, so a pipeline of thousands of stages ends with an error instead of using up memory.
+    /// </summary>
+    public int MaxPipelineStages { get; init; } = 256;
+    /// <summary>
     /// Gets the most bytes one tar or unzip extraction or gzip decompression may produce, so that an archive bomb ends with
     /// an error instead of filling memory.
     /// </summary>
@@ -303,12 +308,14 @@ public sealed record RegisteredCommand(string Name, string Description, string? 
 internal sealed class StdinBuffer(string text)
 {
     private int _pos;
+    private readonly Shell.Pipe? _source;
     private Shell.Pipe? _pipe;
+    private long _charged; // What this buffer holds from its pipe, counted against the call's limit (Shell.ChargePipes).
 
     public StdinBuffer(Shell.Pipe pipe)
         : this("")
     {
-        this._pipe = pipe;
+        this._pipe = this._source = pipe;
     }
 
     /// <summary>
@@ -331,7 +338,7 @@ internal sealed class StdinBuffer(string text)
     // Takes the next piece of the pipe's text; false at its end.
     private bool Fill()
     {
-        if (this._pipe is not { } pipe || pipe.Read(text.Length - this._pos) is not { } chunk)
+        if (this._pipe is not { } pipe || pipe.Read() is not { } chunk)
         {
             this._pipe = null;
             return false;
@@ -339,9 +346,21 @@ internal sealed class StdinBuffer(string text)
 
         text = this._pos < text.Length ? string.Concat(text.AsSpan(this._pos), chunk) : chunk;
         this._pos = 0;
+        this.Hold(Math.Max(0, text.Length - Shell.Pipe.Capacity)); // A piece is bounded; a line that runs on past one is not.
         this.Label = this.Label.Join(pipe.Label);
         return true;
     }
+
+    private void Hold(long chars)
+    {
+        this._source?.Charge(chars - this._charged);
+        this._charged = chars;
+    }
+
+    /// <summary>
+    /// Stops counting what this buffer took from its pipe, when the command that read it has ended.
+    /// </summary>
+    public void Release() => this.Hold(0);
 
     public string ReadAll()
     {
@@ -354,8 +373,9 @@ internal sealed class StdinBuffer(string text)
 
         var all = new StringBuilder().Append(text, this._pos, text.Length - this._pos);
         (text, this._pos) = ("", 0);
-        while (this._pipe is { } pipe && pipe.Read(all.Length) is { } chunk)
+        while (this._pipe is { } pipe && pipe.Read() is { } chunk)
         {
+            this.Hold(all.Length + chunk.Length); // The command keeps all of it.
             all.Append(chunk);
             this.Label = this.Label.Join(pipe.Label);
         }

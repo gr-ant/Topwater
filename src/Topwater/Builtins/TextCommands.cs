@@ -812,7 +812,7 @@ internal static partial class Builtins
 
     private static void RegisterTextCommands(Shell shell)
     {
-        shell.Register("grep", ctx =>
+        shell.Register("grep", async ctx =>
         {
             // --include, --exclude, --exclude-dir, -e and -f may repeat, so pull them out before getopt-style parsing.
             var include = new List<Regex>(); var exclude = new List<Regex>(); var excludeDir = new List<Regex>();
@@ -950,6 +950,63 @@ internal static partial class Builtins
             }
 
             bool showName = !a.Has('h') && (a.Has('H') || files.Count > 1 || walked);
+            if (files is [] or ["-"] && !(a.Has('c') || a.Has('l') || a.Has('L')) && before == 0 && after == 0)
+            {
+                // Standard input alone is read a line at a time as it arrives, so -m and -q end a pipeline's writer as in bash.
+                var name = a.Value('\u0007') ?? "(standard input)";
+                var prefix = showName ? name : null;
+                long number = 0, hits = 0;
+                while (hits < maxCount && ctx.StdinBuffer.ReadLine() is { } line)
+                {
+                    ctx.CancellationToken.ThrowIfCancellationRequested();
+                    number++;
+                    if (re.IsMatch(line) == a.Has('v'))
+                    {
+                        continue;
+                    }
+
+                    hits++;
+                    code = 0;
+                    if (a.Has('q'))
+                    {
+                        return 0;
+                    }
+
+                    if (line.Contains('\0') && !a.Has('a'))
+                    {
+                        if (!a.Has('I'))
+                        {
+                            ctx.Stdout.WriteLine("grep: " + CommandSpec.Message("grep", "binaryFileMatches", ("file", name)));
+                        }
+
+                        return a.Has('I') ? 1 : 0;
+                    }
+
+                    var head = (prefix != null ? prefix + ":" : "") + (a.Has('n') ? $"{number}:" : "");
+                    if (a.Has('o'))
+                    {
+                        foreach (Match mt in re.Matches(line))
+                        {
+                            if (mt.Length > 0)
+                            {
+                                ctx.Stdout.WriteLine(head + mt.Value);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        ctx.Stdout.WriteLine(head + line);
+                    }
+
+                    if (hits % 256 == 0)
+                    {
+                        await Shell.YieldAsync(ctx.Stdout).ConfigureAwait(false);
+                    }
+                }
+
+                return code;
+            }
+
             foreach (var (input, text) in Inputs(ctx, files, () => error = true, quiet: a.Has('s')))
             {
                 var name = input == "(standard input)" && a.Value('\u0007') is { } label ? label : input; // --label.
@@ -1176,7 +1233,7 @@ internal static partial class Builtins
             return 0;
         });
 
-        shell.Register("cut", ctx =>
+        shell.Register("cut", async ctx =>
         {
             var a = Args.Parse(ctx.Args, CommandSpec.Of("cut"));
             var delim = a.Value('d') ?? "\t";
@@ -1192,23 +1249,23 @@ internal static partial class Builtins
             var outDelim = a.Value('\u0002'); // --output-delimiter, which has only a long form.
             IEnumerable<string> Pick(IReadOnlyList<string> items) =>
                 items.Where((_, i) => (i + 1 >= openFrom || wantedSet.Contains(i + 1)) != complement);
-            int code = 0;
-            var sb = new StringBuilder();
-            foreach (var (_, text) in Inputs(ctx, a.Positional, () => code = 1))
+            int code = 0, seen = 0;
+            foreach (var raw in InputLines(ctx, a.Positional, () => code = 1))
             {
-                foreach (var line in SplitLines(text))
+                var line = raw.EndsWith('\n') ? raw[..^1] : raw;
+                if (chars != null) { ctx.Stdout.Write(string.Join(outDelim ?? "", Pick(line.Select(ch => ch.ToString()).ToList())) + "\n"); }
+                else if (!line.Contains(delim[0])) { if (!a.Has('s')) { ctx.Stdout.Write(line + "\n"); } }
+                else { ctx.Stdout.Write(string.Join(outDelim ?? delim, Pick(line.Split(delim[0]))) + "\n"); }
+                if (++seen % 256 == 0)
                 {
-                    if (chars != null) { sb.Append(string.Join(outDelim ?? "", Pick(line.Select(ch => ch.ToString()).ToList()))).Append('\n'); continue; }
-                    if (!line.Contains(delim[0])) { if (!a.Has('s')) { sb.Append(line).Append('\n'); } continue; }
-                    sb.Append(string.Join(outDelim ?? delim, Pick(line.Split(delim[0])))).Append('\n');
+                    await Shell.YieldAsync(ctx.Stdout).ConfigureAwait(false); // A line at a time, so cut can stream a pipe.
                 }
             }
 
-            ctx.Stdout.Write(sb.ToString());
             return code;
         });
 
-        shell.Register("tr", ctx =>
+        shell.Register("tr", async ctx =>
         {
             var a = Args.Parse(ctx.Args, CommandSpec.Of("tr"));
             if (a.Positional.Count == 0)
@@ -1227,24 +1284,32 @@ internal static partial class Builtins
             bool InSet1(char ch) => set1.Contains(ch) != complement;
             bool translate = set2.Length > 0 && !a.Has('d');
             Func<char, bool> squeeze = set2.Length > 0 ? set2.Contains : InSet1; // -s applies to the last set given.
-            var sb = new StringBuilder();
-            foreach (var ch in ctx.StdinText)
+            char? last = null; // The last character written, which -s compares with across pieces.
+            while (ctx.StdinBuffer.ReadSome() is { } piece) // A piece at a time, so tr can stream a pipe.
             {
-                bool hit = InSet1(ch);
-                if (a.Has('d') && hit)
+                var sb = new StringBuilder(piece.Length);
+                foreach (var ch in piece)
                 {
-                    continue;
+                    bool hit = InSet1(ch);
+                    if (a.Has('d') && hit)
+                    {
+                        continue;
+                    }
+
+                    var outCh = translate && hit ? (complement ? set2[^1] : set2[Math.Min(set1.IndexOf(ch), set2.Length - 1)]) : ch;
+                    if (a.Has('s') && last == outCh && squeeze(outCh))
+                    {
+                        continue;
+                    }
+
+                    sb.Append(outCh);
+                    last = outCh;
                 }
 
-                var outCh = translate && hit ? (complement ? set2[^1] : set2[Math.Min(set1.IndexOf(ch), set2.Length - 1)]) : ch;
-                if (a.Has('s') && sb.Length > 0 && sb[^1] == outCh && squeeze(outCh))
-                {
-                    continue;
-                }
-
-                sb.Append(outCh);
+                ctx.Stdout.Write(sb.ToString());
+                await Shell.YieldAsync(ctx.Stdout).ConfigureAwait(false);
             }
-            ctx.Stdout.Write(sb.ToString());
+
             return 0;
         });
 
@@ -1387,7 +1452,7 @@ internal static partial class Builtins
             return code;
         });
 
-        shell.Register("sed", ctx => Sed.Run(ctx));
+        shell.Register("sed", Sed.RunAsync);
 
         shell.Register("nl", ctx =>
         {
@@ -1506,7 +1571,7 @@ internal static partial class Builtins
             return code;
         });
 
-        shell.Register("seq", ctx =>
+        shell.Register("seq", async ctx =>
         {
             var args = ctx.Args;
             var nums = new List<string>();
@@ -1582,9 +1647,10 @@ internal static partial class Builtins
                     // Printed as it goes, so a pipe's reader, the output limit or the call's time ends a long run (seq 1e12 | head -1).
                     ctx.Stdout.Write(printed ? Unescape(sep) + item : item);
                     printed = true;
-                    if ((k & 0xFFFF) == 0)
+                    if ((k & 0x3FF) == 0)
                     {
                         ctx.CancellationToken.ThrowIfCancellationRequested();
+                        await Shell.YieldAsync(ctx.Stdout).ConfigureAwait(false);
                     }
 
                     continue;

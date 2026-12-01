@@ -39,6 +39,7 @@ public sealed partial class Shell
     private string _cwd = "/";
     private int _condDepth;
     private Flow? _running; // The flow that holds the baton while a pipeline runs (see Flow).
+    private long _pipedChars; // What pipes and the commands reading them hold in this call (see ChargePipes).
 
     /// <summary>
     /// Initializes a new instance of the <see cref="Shell"/> class: a fresh machine with a standard Linux file system, the
@@ -995,7 +996,10 @@ public sealed partial class Shell
     /// The shell is recording (<see cref="StartRecording"/>): a recording holds command lines only, so the call could not be replayed.
     /// </exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
-    public Task<ShellResult> RunAsync(string commandLine, ReadOnlyMemory<byte> stdin, CancellationToken cancellationToken)
+    public Task<ShellResult> RunAsync(string commandLine, ReadOnlyMemory<byte> stdin, CancellationToken cancellationToken) =>
+        this.RunWithInputAsync(commandLine, stdin, 0, cancellationToken);
+
+    private Task<ShellResult> RunWithInputAsync(string commandLine, ReadOnlyMemory<byte> stdin, byte label, CancellationToken cancellationToken)
     {
         if (stdin.Length > this.Options.MaxStringBytes)
         {
@@ -1007,8 +1011,8 @@ public sealed partial class Shell
             throw new InvalidOperationException("A recording holds command lines only, so a call with standard input can't be recorded.");
         }
 
-        var text = ByteText.Decode(stdin.ToArray());
-        return OffContext.Run(() => TelemetryEnabled ? this.RunObservedAsync(commandLine, cancellationToken, text) : this.RunRecordedAsync(commandLine, cancellationToken, text));
+        var input = new StdinBuffer(ByteText.Decode(stdin.ToArray())) { Label = Taint.Of(label, "the call's standard input") };
+        return OffContext.Run(() => TelemetryEnabled ? this.RunObservedAsync(commandLine, cancellationToken, input) : this.RunRecordedAsync(commandLine, cancellationToken, input));
     }
 
     /// <summary>
@@ -1046,7 +1050,7 @@ public sealed partial class Shell
     /// </summary>
     private string? _callFault;
 
-    private async Task<ShellResult> RunObservedAsync(string commandLine, CancellationToken cancellationToken, string stdin = "")
+    private async Task<ShellResult> RunObservedAsync(string commandLine, CancellationToken cancellationToken, StdinBuffer? stdin = null)
     {
         long started = Stopwatch.GetTimestamp();
         using var activity = s_activitySource.StartActivity(ActivityKind.Internal, tags: s_spanTags, name: "execute_tool " + BashTool.Name);
@@ -1139,7 +1143,7 @@ public sealed partial class Shell
         }
     }
 
-    private async Task<ShellResult> RunRecordedAsync(string commandLine, CancellationToken cancellationToken, string stdin = "")
+    private async Task<ShellResult> RunRecordedAsync(string commandLine, CancellationToken cancellationToken, StdinBuffer? stdin = null)
     {
         // A call run inside a running one (an approver or command handler re-entering the shell) must leave the outer
         // call's time limit, request count and refusals as they were.
@@ -1208,7 +1212,7 @@ public sealed partial class Shell
 
     private sealed record OuterCall(CancellationTokenSource Budget, DateTime Deadline, (int, List<WebExchange>)? Web, Dictionary<string, string?> Refused);
 
-    private async Task<ShellResult> RunCallAsync(string commandLine, CancellationToken cancellationToken, string stdin = "")
+    private async Task<ShellResult> RunCallAsync(string commandLine, CancellationToken cancellationToken, StdinBuffer? stdin = null)
     {
         this.AddHistory(commandLine);
         var stdout = new CappedWriter(this);
@@ -1218,6 +1222,11 @@ public sealed partial class Shell
         var previousUser = this.Fs.RunAs;
         bool nested = this._callBudget is not null; // A call inside a call goes back to its caller, not to the model.
         this._totalIterations = this._scriptDepth = this._lineno = 0; // Each call is a new bash -c, so its lines count from 1.
+        if (!nested)
+        {
+            this._pipedChars = 0;
+        }
+
         this.Web?.BeginCall();
         this.Effects.BeginCall();
         this.Labels?.BeginCall();
@@ -1227,7 +1236,7 @@ public sealed partial class Shell
         this._callDeadline = this.Options.MaxCallDuration < TimeSpan.FromDays(365) ? DateTime.UtcNow + this.Options.MaxCallDuration : DateTime.MaxValue;
         var callToken = budget.Token; // Everything below, built-ins included, sees the call's time limit.
         this.Fs.RunAs = this.Options.User; // The agent's commands run as a regular user.
-        var io = new Io(new StdinBuffer(stdin), new SwitchWriter(stdout), new SwitchWriter(stderr));
+        var io = new Io(stdin ?? new StdinBuffer(""), new SwitchWriter(stdout), new SwitchWriter(stderr));
         try
         {
             // shortcut: EXIT traps fire when the tool call ends (like `set -e`, they last one call), not at logout.

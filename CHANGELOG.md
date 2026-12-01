@@ -89,10 +89,13 @@ Topwater is in preview: APIs and file formats may change between previews. The p
   that writes after its reader has gone ends with status 141 (SIGPIPE), which `PIPESTATUS` and `pipefail` report; a
   program killed that way ends alone, a builtin's write ends its whole stage. The stages take turns (one runs until it
   waits on a pipe), so a run, its stderr order and its replay are the same every time. Each stage but the last is still
-  a subshell, and the last still runs in the current shell. `head` reads standard input only as far as it prints, and
-  `seq` prints as it goes (no 1M cap, except with `-w`). A command that reads all of its input still holds it, up to
-  `MaxStringBytes`. With labels on, a stage starts with the label of what was written to it so far, and
-  what it reads later joins in as it reads. Python and TypeScript are unchanged.
+  a subshell, and the last still runs in the current shell. A waiting stage holds no thread, and a pipeline costs about
+  what it did before. `cat`, `head`, `tr`, `cut`, `awk`, `grep` and `sed` read standard input as it arrives, so
+  `yes | grep -m1 y` or `yes | sed 1q` end the writer with 141 as in bash, and `seq` prints as it goes (no 1M cap,
+  except with `-w`). Commands that read all of their input still hold it; that, and what pipes hold past 64 KiB, count
+  together against `MaxStringBytes` for the whole call. A pipeline has at most `MaxPipelineStages` (256) commands. With
+  labels on, a stage starts with the label of what was written to it so far, and what it reads later joins in as it
+  reads. Python and TypeScript are unchanged.
 
 ### Fixed (all ports)
 

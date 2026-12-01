@@ -6,6 +6,7 @@ using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 
 namespace Topwater;
 
@@ -24,7 +25,7 @@ namespace Topwater;
 /// </remarks>
 internal static class Awk
 {
-    public static void Register(Shell shell) => shell.Register("awk", ctx => new AwkRunner(ctx).Run());
+    public static void Register(Shell shell) => shell.Register("awk", ctx => new AwkRunner(ctx).RunAsync());
 }
 
 internal readonly struct AV
@@ -308,7 +309,7 @@ internal sealed class AwkRunner
 
     // ---------- driver ----------
 
-    public int Run()
+    public async Task<int> RunAsync()
     {
         var args = this._ctx.Args;
         string? program = null;
@@ -392,7 +393,7 @@ internal sealed class AwkRunner
 
             if (rules.Any(r => r.Kind != "BEGIN"))
             {
-                this.ProcessInput(rules);
+                await this.ProcessInputAsync(rules).ConfigureAwait(false);
             }
         }
         catch (ExitEx) { }
@@ -450,7 +451,14 @@ internal sealed class AwkRunner
             string name, text;
             if (op == "-")
             {
-                (name, text) = ("", this._ctx.StdinText);
+                this._vars["FILENAME"] = AV.Str("");
+                this._vars["FNR"] = AV.Num(0);
+                foreach (var r in this.StdinRecords())
+                {
+                    yield return r;
+                }
+
+                continue;
             }
             else
             {
@@ -473,18 +481,41 @@ internal sealed class AwkRunner
         if (!readAny)
         {
             this._vars["FILENAME"] = AV.Str("");
-            foreach (var r in this.Records(this._ctx.StdinText))
+            foreach (var r in this.StdinRecords())
             {
                 yield return r;
             }
         }
     }
 
-    private void ProcessInput(List<Rule> rules)
+    /// <summary>
+    /// Gets standard input's records. One per line is read as it arrives, so a program that exits early (<c>NR == 1 { print;
+    /// exit }</c>) ends a pipeline's writer as in bash.
+    /// </summary>
+    private IEnumerable<string> StdinRecords()
+    {
+        if (this._vars["RS"].ToStr() != "\n")
+        {
+            foreach (var r in this.Records(this._ctx.StdinText))
+            {
+                yield return r;
+            }
+
+            yield break;
+        }
+
+        while (this._ctx.StdinBuffer.ReadLine() is { } line)
+        {
+            yield return line;
+        }
+    }
+
+    private async Task ProcessInputAsync(List<Rule> rules)
     {
         var main = rules.Where(r => r.Kind == "main").ToList();
         while (this._input.MoveNext())
         {
+            await Shell.YieldAsync(this._ctx.Stdout).ConfigureAwait(false); // What it printed so far goes to a pipe's reader first.
             this._ctx.CancellationToken.ThrowIfCancellationRequested(); // Slow patterns over many records stop at the call's time limit.
             this._vars["NR"] = AV.Num(this._vars["NR"].ToNum() + 1);
             this._vars["FNR"] = AV.Num(this._vars["FNR"].ToNum() + 1);

@@ -44,6 +44,7 @@ arguments to `Shell(...)` in snake_case; TypeScript: the `Shell` constructor's o
 | A directory's real path | 4,095 characters | none | `mkdir: cannot create directory 'x': File name too long` (also `mv` and `cp -r` of a tree that would end up deeper) | 1, for that command | no |
 | All files together | 128 MB | `MaxFileSystemBytes` | the real error: `bash: /path: No space left on device` (redirects), `cp: error writing 'x': No space left on device`, `tar: x: Cannot open: No space left on device`, `<cmd>: /path: No space left on device` | 1, for that command | no |
 | One string; all variables, aliases and traps together; the history | 32 MB | `MaxStringBytes` | `bash: <what> too large (limit 32 MB); <what to do instead>` on stderr, and the same text in the trailer (see below) | 1 | yes |
+| Commands in one pipeline | 256 | `MaxPipelineStages` | `bash: pipeline has too many commands (300; the limit is 256); split it or write to a file between parts`, and trailer | 1 | yes |
 | One loop | 100,000 iterations | `MaxLoopIterations` | `bash: loop aborted after 100000 iterations (the limit for one loop); process the whole input with one command (awk, sed, xargs) instead of a shell loop`, and trailer | 1 | yes |
 | All loops in one call | 10 × `MaxLoopIterations` | `MaxLoopIterations` | `bash: loop aborted after 1000000 iterations in this call (the limit for all loops in one call); ...`, and trailer | 1 | yes |
 | One archive extraction or decompression | 64 MB, 100,000 entries | `MaxExtractBytes`, `MaxExtractEntries` | `tar: output exceeds the 67108864-byte extraction limit; stopping` (and the entry-count form) | 2 or 1, as the real program | no |
@@ -87,10 +88,16 @@ arguments to `Shell(...)` in snake_case; TypeScript: the `Shell` constructor's o
   (one word, all the words of one command together, or `${x//pat/rep}`), `awk: string`, `sed: pattern space`,
   `jq: value` (strings, and arrays at 8 bytes per element). Each message names what to do instead, such as
   `write the data to a file instead`. A redirect (`> file`) is not limited by it: the shell writes through to
-  the file every megabyte, so files are bounded by the disk cap. A pipe holds 64 KiB, so the stages of
-  a pipeline stream and memory doesn't grow with what a stage prints: `seq 1 1e12 | head -1` prints `1`. A command
-  that reads all of its input (`sort`, `wc`, `tail`) still holds all of it, so past 32 MB it fails even though the
-  data would fit on the disk; filter earlier or raise the option. The history keeps the
+  the file every megabyte, so files are bounded by the disk cap. Pipelines stream (.NET): a stage
+  waits once its pipe holds 64 KiB, so memory doesn't grow with what a stage prints and `seq 1 1e12 | head -1` prints
+  `1`. These read standard input a line or a piece at a time: `cat`, `head`, `tr`, `cut`, `awk` (with the default
+  `RS`), `grep` (standard input alone, without `-c`, `-l`, `-L` or context lines), `sed` (standard input alone), and
+  the shell's `read`, `mapfile` and `while read` loops. Every other command reads all of its input before it starts
+  (among them `sort`, `uniq`, `wc`, `tail`, `tac`, `rev`, `nl`, `paste`, `tee`, `xargs`, `jq`, `od`, `base64`, the
+  checksums and the archivers). What such commands gather from pipes, and what pipes hold past their 64 KiB (one
+  large write by a command that can't wait in the middle), count together, across all stages, against the
+  32 MB: past it the call fails with `output too large` even though the data would fit on the disk; filter earlier
+  or raise the option. The history keeps the
   newest command lines that fit in the limit and drops the oldest, as `HISTSIZE` does, so it never ends a call.
 - **Memory.** Measured on .NET 8 (Release, workstation GC, Linux x64), one `Shell` at the defaults running every
   exhaustion recipe in turn as separate calls (string doubling in bash, awk, sed and jq; `printf '%0999999999d'`;

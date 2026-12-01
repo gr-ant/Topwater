@@ -302,50 +302,74 @@ internal static partial class Builtins
             return code;
         });
 
-        shell.Register("cat", ctx =>
+        shell.Register("cat", async ctx =>
         {
             var a = Args.Parse(ctx.Args, CommandSpec.Of("cat"));
             bool ends = a.Has('A') || a.Has('E') || a.Has('e'), tabs = a.Has('A') || a.Has('T'), nonprint = a.Has('A') || a.Has('v') || a.Has('e');
             bool plain = !(a.Has('n') || a.Has('b') || a.Has('s') || ends || tabs || nonprint);
-            int code = 0, lineNo = 0;
+            int code = 0, lineNo = 0, written = 0;
             bool prevBlank = false;
-            foreach (var (_, text) in Inputs(ctx, a.Positional, () => code = 1))
+            // Copied a piece at a time, letting a pipe drain in between, so cat holds at most a pipe's worth of a big input.
+            if (plain)
             {
-                if (plain) { ctx.Stdout.Write(text); continue; }
-                var sb = new StringBuilder();
-                foreach (var raw in SplitLines(text))
+                foreach (var f in a.Positional.Count == 0 ? ["-"] : a.Positional)
                 {
-                    var line = raw;
-                    if (a.Has('s') && line.Length == 0 && prevBlank)
+                    if (f == "-")
                     {
+                        while (ctx.StdinBuffer.ReadSome() is { } piece)
+                        {
+                            ctx.Stdout.Write(piece);
+                            await Shell.YieldAsync(ctx.Stdout).ConfigureAwait(false);
+                        }
+
                         continue;
                     }
 
-                    prevBlank = line.Length == 0;
-                    if (nonprint)
+                    foreach (var (_, text) in Inputs(ctx, [f], () => code = 1))
                     {
-                        line = ShowNonprinting(line);
+                        for (int at = 0; at < text.Length; at += Shell.Pipe.Capacity)
+                        {
+                            ctx.Stdout.Write(text.AsSpan(at, Math.Min(Shell.Pipe.Capacity, text.Length - at)));
+                            await Shell.YieldAsync(ctx.Stdout).ConfigureAwait(false);
+                        }
                     }
-
-                    if (tabs)
-                    {
-                        line = line.Replace("\t", "^I");
-                    }
-
-                    if (!(a.Has('b') && line.Length == 0) && (a.Has('n') || a.Has('b')))
-                    {
-                        sb.Append($"{++lineNo,6}\t");
-                    }
-
-                    sb.Append(line).Append(ends ? "$\n" : "\n");
-                }
-                if (sb.Length > 0 && !text.EndsWith('\n'))
-                {
-                    sb.Length -= ends ? 2 : 1; // An unterminated last line gets neither a newline nor a $.
                 }
 
-                ctx.Stdout.Write(sb.ToString());
+                return code;
             }
+
+            foreach (var raw in InputLines(ctx, a.Positional, () => code = 1))
+            {
+                bool terminated = raw.EndsWith('\n');
+                var line = terminated ? raw[..^1] : raw;
+                if (a.Has('s') && line.Length == 0 && prevBlank)
+                {
+                    continue;
+                }
+
+                prevBlank = line.Length == 0;
+                if (nonprint)
+                {
+                    line = ShowNonprinting(line);
+                }
+
+                if (tabs)
+                {
+                    line = line.Replace("\t", "^I");
+                }
+
+                if (!(a.Has('b') && line.Length == 0) && (a.Has('n') || a.Has('b')))
+                {
+                    ctx.Stdout.Write($"{++lineNo,6}\t");
+                }
+
+                ctx.Stdout.Write(terminated ? line + (ends ? "$\n" : "\n") : line); // An unterminated last line gets neither a newline nor a $.
+                if (++written % 256 == 0)
+                {
+                    await Shell.YieldAsync(ctx.Stdout).ConfigureAwait(false);
+                }
+            }
+
             return code;
         });
 

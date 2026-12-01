@@ -12,9 +12,9 @@ namespace Topwater;
 /// </summary>
 internal static class Yes
 {
-    public static void Register(Shell shell) => shell.Register("yes", Run);
+    public static void Register(Shell shell) => shell.Register("yes", RunAsync);
 
-    private static Task<int> Run(CommandContext ctx)
+    private static async Task<int> RunAsync(CommandContext ctx)
     {
         var a = Args.Parse(ctx.Args, CommandSpec.Of("yes"));
         var line = (a.Positional.Count == 0 ? "y" : string.Join(' ', a.Positional)) + "\n";
@@ -22,7 +22,7 @@ internal static class Yes
         while (true)
         {
             ctx.CancellationToken.ThrowIfCancellationRequested();
-            ctx.Stdout.Write(block);
+            await ctx.Stdout.WriteAsync(block).ConfigureAwait(false); // Waits while the pipe is full.
         }
     }
 }

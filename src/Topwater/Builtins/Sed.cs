@@ -9,6 +9,7 @@ using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace Topwater;
 
@@ -47,7 +48,7 @@ internal static class Sed
     // The help text (spec/commands/sed.json) is also printed after a usage error.
     private static string Usage => CommandSpec.Of("sed").Help!;
 
-    public static int Run(CommandContext ctx)
+    public static async Task<int> RunAsync(CommandContext ctx)
     {
         // For a bad command line, print the complaint and then the whole usage text on stderr.
         int Bad(string message) { ctx.Stderr.Write((message.Length > 0 ? $"sed: {message}\n" : "") + Usage); return 1; }
@@ -170,7 +171,7 @@ internal static class Sed
                 catch (ShellException) when (ctx.Fs.IsDirectory(path)) { ctx.Stderr.WriteLine("sed: " + CommandSpec.Message("sed", "notRegularFile", ("file", f))); code = 4; continue; }
                 catch (ShellException e) { ctx.Stderr.WriteLine("sed: " + CommandSpec.Message("sed", "openFailed", ("file", f), ("errno", e.Message[(e.Message.LastIndexOf(':') + 2)..]))); code = 2; continue; }
                 var output = new StringWriter();
-                var quitCode = Execute(cmds, original, output, quiet, ctx.CancellationToken, ctx.Shell.Options.MaxStringBytes, ReadFile);
+                var quitCode = await ExecuteAsync(cmds, new Input(original), output, quiet, ctx.CancellationToken, ctx.Shell.Options.MaxStringBytes, ReadFile).ConfigureAwait(false);
                 if (suffix.Length > 0)
                 {
                     ctx.Fs.WriteAllText(ctx.ResolvePath(suffix.Contains('*') ? suffix.Replace("*", f[(f.LastIndexOf('/') + 1)..]) : f + suffix), original);
@@ -191,12 +192,18 @@ internal static class Sed
             return code;
         }
         bool error = false;
+        if (files is [] or ["-"])
+        {
+            // Standard input alone is read a line at a time as it arrives, so `q` ends a pipeline's writer as in bash.
+            return await ExecuteAsync(cmds, new Input(ctx.StdinBuffer), ctx.Stdout, quiet, ctx.CancellationToken, ctx.Shell.Options.MaxStringBytes, ReadFile).ConfigureAwait(false) ?? 0;
+        }
+
         var texts = Builtins.Inputs(ctx, files, () => error = true).Select(i => i.Text).ToList();
         if (separate)
         {
             foreach (var t in texts)
             {
-                if (Execute(cmds, t, ctx.Stdout, quiet, ctx.CancellationToken, ctx.Shell.Options.MaxStringBytes, ReadFile) is { } q)
+                if (await ExecuteAsync(cmds, new Input(t), ctx.Stdout, quiet, ctx.CancellationToken, ctx.Shell.Options.MaxStringBytes, ReadFile).ConfigureAwait(false) is { } q)
                 {
                     return q;
                 }
@@ -205,7 +212,7 @@ internal static class Sed
         else
         {
             var joined = string.Concat(texts.Select((t, k) => t.EndsWith('\n') || k == texts.Count - 1 ? t : t + "\n"));
-            if (Execute(cmds, joined, ctx.Stdout, quiet, ctx.CancellationToken, ctx.Shell.Options.MaxStringBytes, ReadFile) is { } q)
+            if (await ExecuteAsync(cmds, new Input(joined), ctx.Stdout, quiet, ctx.CancellationToken, ctx.Shell.Options.MaxStringBytes, ReadFile).ConfigureAwait(false) is { } q)
             {
                 return q;
             }
@@ -825,24 +832,70 @@ internal static class Sed
     }
 
     /// <summary>
-    /// Runs a parsed script over text.
+    /// sed's input: the lines of a text, or of standard input as they arrive. It reads one line ahead, to know the last one.
+    /// </summary>
+    private sealed class Input
+    {
+        private readonly List<string>? _lines;
+        private readonly bool _trailing;
+        private readonly StdinBuffer? _stdin;
+        private int _at;
+        private string? _next;
+        private bool _nextTerminated, _lastTerminated = true, _ended;
+
+        public Input(string text) => (this._lines, this._trailing) = (Builtins.SplitLines(text), text.EndsWith('\n'));
+
+        public Input(StdinBuffer stdin) => this._stdin = stdin;
+
+        public bool AtEnd => this._lines != null ? this._at >= this._lines.Count : this.Peek() == null;
+
+        /// <summary>
+        /// Gets whether the last line taken ended with a newline.
+        /// </summary>
+        public bool Trailing => this._lines != null ? this._trailing : this._lastTerminated;
+
+        public string Next()
+        {
+            if (this._lines != null)
+            {
+                return this._lines[this._at++];
+            }
+
+            var line = this.Peek()!;
+            (this._next, this._lastTerminated) = (null, this._nextTerminated);
+            return line;
+        }
+
+        private string? Peek()
+        {
+            if (this._next == null && !this._ended)
+            {
+                this._next = this._stdin!.ReadLine();
+                this._nextTerminated = this._stdin.LastTerminated;
+                this._ended = this._next == null;
+            }
+
+            return this._next;
+        }
+    }
+
+    /// <summary>
+    /// Runs a parsed script over its input.
     /// </summary>
     /// <param name="readFile">
     /// Returns a file's text for <c>r</c> and <c>R</c>, or <see langword="null"/> when it can't be read (sed then adds nothing).
     /// </param>
     /// <returns>The <c>q</c> or <c>Q</c> exit code if the script quit; otherwise, <see langword="null"/>.</returns>
-    private static int? Execute(List<Cmd> cmds, string text, TextWriter output, bool quiet, CancellationToken ct, long maxString, Func<string, string?> readFile)
+    private static async Task<int?> ExecuteAsync(List<Cmd> cmds, Input input, TextWriter output, bool quiet, CancellationToken ct, long maxString, Func<string, string?> readFile)
     {
         var rLines = new Dictionary<string, Queue<string>>(); // For R, each file's lines that are not used yet.
-        var lines = Builtins.SplitLines(text);
-        bool trailing = text.EndsWith('\n');
         foreach (var c in cmds)
         {
             c.InRange = false;
         }
 
         var hold = "";
-        int idx = 0, n = 0;
+        int n = 0;
         bool pendingNewline = false;
 
         void Write(string s, bool fromInput = false)
@@ -850,7 +903,7 @@ internal static class Sed
             if (pendingNewline) { output.Write('\n'); pendingNewline = false; }
             output.Write(s);
             // The last input line had no newline, so don't invent one (unless more output follows).
-            if (fromInput && idx >= lines.Count && !trailing)
+            if (fromInput && input.AtEnd && !input.Trailing)
             {
                 pendingNewline = true;
             }
@@ -868,12 +921,13 @@ internal static class Sed
         {
             if (reread)
             {
-                if (idx >= lines.Count)
+                await Shell.YieldAsync(output).ConfigureAwait(false); // What it printed so far goes to a pipe's reader first.
+                if (input.AtEnd)
                 {
                     break;
                 }
 
-                ps = lines[idx++];
+                ps = input.Next();
                 n++;
             }
             reread = true;
@@ -897,7 +951,7 @@ internal static class Sed
                 }
 
                 var c = cmds[pc++];
-                if (!Matches(c, ps, n, idx >= lines.Count))
+                if (!Matches(c, ps, n, input.AtEnd))
                 {
                     if (c.Op == '{')
                     {
@@ -928,19 +982,19 @@ internal static class Sed
                         if (ps.Contains('\n')) { ps = ps[(ps.IndexOf('\n') + 1)..]; reread = false; }
                         break;
                     case 'n':
-                        if (idx >= lines.Count) { stop = true; break; } // With no next line, GNU sed ends here and prints the pattern space.
+                        if (input.AtEnd) { stop = true; break; } // With no next line, GNU sed ends here and prints the pattern space.
                         if (!quiet)
                         {
                             Write(ps, true);
                         }
 
                         WriteAppends(appends);
-                        ps = lines[idx++];
+                        ps = input.Next();
                         n++;
                         break;
                     case 'N':
-                        if (idx >= lines.Count) { stop = true; break; }
-                        ps += "\n" + lines[idx++];
+                        if (input.AtEnd) { stop = true; break; }
+                        ps += "\n" + input.Next();
                         n++;
                         break;
                     case 'g': ps = hold; break;

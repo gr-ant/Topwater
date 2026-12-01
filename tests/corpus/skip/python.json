@@ -5,5 +5,10 @@
   "idioms-047": "yes is C# only (new commands go into C#)",
   "idioms-048": "yes is C# only (new commands go into C#)",
   "idioms-049": "yes is C# only (new commands go into C#)",
-  "idioms-050": "yes is C# only (new commands go into C#)"
+  "idioms-050": "yes is C# only (new commands go into C#)",
+  "idioms-051": "yes is C# only (new commands go into C#)",
+  "idioms-052": "yes is C# only (new commands go into C#)",
+  "idioms-053": "yes is C# only (new commands go into C#)",
+  "idioms-054": "yes is C# only (new commands go into C#)",
+  "idioms-055": "pipelines stream in C# only; this port runs the stages one after another"
 }

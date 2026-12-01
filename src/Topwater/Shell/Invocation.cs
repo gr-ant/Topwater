@@ -273,7 +273,13 @@ public sealed partial class Shell
     {
         try
         {
-            return await cmd.Handler(ctx).ConfigureAwait(false);
+            int code = await cmd.Handler(ctx).ConfigureAwait(false);
+            if (!Builtins.IsShellBuiltin(this, name))
+            {
+                await YieldAsync(ctx.Stdout).ConfigureAwait(false); // A program's last write fails if its reader goes before taking it.
+            }
+
+            return code;
         }
         catch (OperationCanceledException) { throw; }
         catch (BrokenPipe) when (!Builtins.IsShellBuiltin(this, name)) { return 141; } // SIGPIPE ends the program, not the shell that ran it.
