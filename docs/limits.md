@@ -44,6 +44,7 @@ arguments to `Shell(...)` in snake_case; TypeScript: the `Shell` constructor's o
 | A directory's real path | 4,095 characters | none | `mkdir: cannot create directory 'x': File name too long` (also `mv` and `cp -r` of a tree that would end up deeper) | 1, for that command | no |
 | All files together | 128 MB | `MaxFileSystemBytes` | the real error: `bash: /path: No space left on device` (redirects), `cp: error writing 'x': No space left on device`, `tar: x: Cannot open: No space left on device`, `<cmd>: /path: No space left on device` | 1, for that command | no |
 | One string; all variables, aliases and traps together; the history | 32 MB | `MaxStringBytes` | `bash: <what> too large (limit 32 MB); <what to do instead>` on stderr, and the same text in the trailer (see below) | 1 | yes |
+| Commands in one pipeline | 256 | `MaxPipelineStages` | `bash: pipeline has too many commands (300; the limit is 256); split it or write to a file between parts`, and trailer | 1 | yes |
 | One loop | 100,000 iterations | `MaxLoopIterations` | `bash: loop aborted after 100000 iterations (the limit for one loop); process the whole input with one command (awk, sed, xargs) instead of a shell loop`, and trailer | 1 | yes |
 | All loops in one call | 10 × `MaxLoopIterations` | `MaxLoopIterations` | `bash: loop aborted after 1000000 iterations in this call (the limit for all loops in one call); ...`, and trailer | 1 | yes |
 | One archive extraction or decompression | 64 MB, 100,000 entries | `MaxExtractBytes`, `MaxExtractEntries` | `tar: output exceeds the 67108864-byte extraction limit; stopping` (and the entry-count form) | 2 or 1, as the real program | no |
@@ -51,7 +52,7 @@ arguments to `Shell(...)` in snake_case; TypeScript: the `Shell` constructor's o
 | One regular-expression match | 5 s | none | `bash: pattern matching took too long`, and trailer | 1 | yes |
 | One `awk`, `sed`, `jq` run | 10M loop iterations, 10M steps, 20M steps | none | `awk: loop iteration limit exceeded`, `sed: too many steps (a branch loops forever?)`, `jq: error (at <unknown>): too many steps (possible infinite loop)` | 2, 1, 5 | no |
 | One `bc` run | 5 s, and 100000 digits per number | none | `bc: computation stopped: exceeded the 5 s limit (lower scale or use smaller operands)`, `bc: number too large` | 1 | no |
-| Brace expansion, `seq`, `diff` | 10,000 items, 1M numbers, 25M table cells | none | `bash: brace expansion: too many items`, `seq: too many numbers`, `diff: files too large to compare` | 1 (2 for diff) | no |
+| Brace expansion, `seq -w`, `diff` | 10,000 items, 1M numbers, 25M table cells | none | `bash: brace expansion: too many items`, `seq: too many numbers`, `diff: files too large to compare` | 1 (2 for diff) | no |
 | Tool output | 30,000 characters of stdout, 5,000 of stderr | `ToToolOutput(maxChars)` | `... [output truncated, N more characters]` | | |
 | Replay on real bash (`DockerTarget`) | `CallTimeout` 30 s, 64 MiB each of stdout and stderr per docker command | `DockerTargetOptions.CallTimeout`, `MaxOutputBytes` | (host side) the call is killed and returns 124; past the output cap the docker command is killed and `RunAsync` throws `InvalidOperationException` | 124 | the replay |
 | Host programs | 120 s, 1 MB of output | `HostCommandOptions.Timeout`, `MaxOutputBytes` | `prog: timed out after 120s` (the program is killed; the call goes on) | 124 | no |
@@ -82,13 +83,24 @@ arguments to `Shell(...)` in snake_case; TypeScript: the `Shell` constructor's o
   are counted but never refused, so the agent may find the disk already full. A filesystem shared between
   shells takes its cap from the last `Shell` created on it.
 - **Strings.** Counted in characters (one per byte for ASCII text; in memory .NET uses two bytes per
-  character). `<what>` names what grew: `output` (a command's buffered output: the call's stdout or stderr, a
-  pipeline stage, `$(...)`, `<(...)`), `x: value` (one variable or element), `variables in total` (variables, arrays, aliases and traps together), `expansion`
+  character). `<what>` names what grew: `output` (a command's buffered output: the call's stdout or stderr,
+  `$(...)`, `<(...)`, or what one command has read from a pipe), `x: value` (one variable or element), `variables in total` (variables, arrays, aliases and traps together), `expansion`
   (one word, all the words of one command together, or `${x//pat/rep}`), `awk: string`, `sed: pattern space`,
   `jq: value` (strings, and arrays at 8 bytes per element). Each message names what to do instead, such as
   `write the data to a file instead`. A redirect (`> file`) is not limited by it: the shell writes through to
-  the file every megabyte, so files are bounded by the disk cap. A pipeline whose stage outputs more than
-  32 MB fails even though the file fits on the disk; filter earlier or raise the option. The history keeps the
+  the file every megabyte, so files are bounded by the disk cap. Pipelines stream (.NET): a stage
+  waits once its pipe holds 64 KiB, so memory doesn't grow with what a stage prints and `seq 1 1e12 | head -1` prints
+  `1`. These read standard input a line or a piece at a time: `cat`, `head`, `tr`, `cut`, `awk` (with the default
+  `RS`), `grep` (standard input alone, without `-c`, `-l`, `-L` or context lines), `sed` (standard input alone), and
+  the shell's `read`, `mapfile` and `while read` loops. Every other command reads all of its input before it starts
+  (among them `sort`, `uniq`, `wc`, `tail`, `tac`, `rev`, `nl`, `paste`, `tee`, `xargs`, `jq`, `od`, `base64`, the
+  checksums and the archivers). What such commands gather from pipes, and what pipes hold past their 64 KiB (one
+  large write by a command that can't wait in the middle), count together, across all stages, against the
+  32 MB: past it the call fails with `output too large` even though the data would fit on the disk; filter earlier
+  or raise the option. A pipeline stage that waits on its pipe also holds the variables it set, the parameters of the
+  function it is in and the arguments of the program it runs; that counts, across all waiting stages, with the
+  variables of the shell itself (`variables in total too large`). Stages take turns rather than run at once, so
+  `sleep 1 | sleep 1` takes two seconds, not one, and the call's time limit counts both. The history keeps the
   newest command lines that fit in the limit and drops the oldest, as `HISTSIZE` does, so it never ends a call.
 - **Memory.** Measured on .NET 8 (Release, workstation GC, Linux x64), one `Shell` at the defaults running every
   exhaustion recipe in turn as separate calls (string doubling in bash, awk, sed and jq; `printf '%0999999999d'`;
@@ -130,3 +142,6 @@ differences:
 - **Nesting** is bounded by Python's recursion limit, or the JavaScript stack, instead of the .NET stack.
 - **Memory** has been measured in .NET only.
 - **`bc`** is .NET only, so its limits are too.
+- **Pipelines** stream in .NET only. In Python and TypeScript each stage still runs to the end before the next one
+  starts, so a stage's whole output is held (up to `max_string_bytes` / `maxStringBytes`), an endless writer such as
+  `while :; do echo; done | head -1` stops at a limit instead of at `head`, and `seq` stops at 1M numbers.

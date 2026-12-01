@@ -115,13 +115,13 @@ public sealed partial class Shell
     /// <returns>The recorder, which is stopped with <see cref="ShellRecorder.Stop"/>.</returns>
     /// <remarks>
     /// <para>
-    /// The machine as it is now becomes the start of the recording, and every <see cref="RunAsync"/> call until
+    /// The machine as it is now becomes the start of the recording, and every <see cref="RunAsync(string, System.Threading.CancellationToken)"/> call until
     /// <see cref="ShellRecorder.Stop"/> is added to it.
     /// </para>
     /// <para>
     /// For a recording that replays exactly, create the shell with <see cref="ShellOptions.StartTime"/> and
     /// <see cref="ShellOptions.RandomSeed"/>. Stop the recording before running your own checks, since they also go through
-    /// <see cref="RunAsync"/>.
+    /// <see cref="RunAsync(string, System.Threading.CancellationToken)"/>.
     /// </para>
     /// </remarks>
     /// <exception cref="InvalidOperationException">This shell is already recording.</exception>

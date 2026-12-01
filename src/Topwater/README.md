@@ -21,6 +21,8 @@ shell.Fs.WriteAllText("/home/agent/notes.txt", "hello");
 string output = await BashTool.ExecuteAsync(shell, "grep -c hello notes.txt");
 ```
 
+A call can also be given its standard input, as bytes: `await shell.RunAsync("jq .total", body, cancellationToken)`.
+
 Register your own methods and the model finds them with `help` and `--help`, and pipes them into `jq` like any program:
 
 ```csharp

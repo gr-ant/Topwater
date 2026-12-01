@@ -57,6 +57,8 @@ source is never asked, and a source that labels nothing leaves the machine exact
   in. Its output carries that label to the next stage of a pipe, into the file it is redirected to, or into a
   `$(...)`. A command that read nothing private writes public data, even next to one that did:
   `grep x private | jq . > out; echo done` makes `out` private and `done` public.
+  Pipeline stages stream (.NET): a stage starts with the label of what the stage before it had written by then, and
+  each piece it reads later joins in as it reads it.
 - **Directory listings.** A directory's list of names has a label too. Listing a private mount gives private names, and
   adding or removing a name while a command holds private data marks the directory's listing. A redirect's target is
   command text, so `> out` adds a public name. A symbolic link's target is labeled like a file's content: reading it

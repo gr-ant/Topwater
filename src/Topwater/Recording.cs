@@ -1268,7 +1268,7 @@ public sealed class RecordingOptions
 }
 
 /// <summary>
-/// Records every <see cref="Shell.RunAsync"/> call (and so also <see cref="BashTool.ExecuteAsync"/> and AsAIFunction) until stopped.
+/// Records every <see cref="Shell.RunAsync(string, CancellationToken)"/> call (and so also <see cref="BashTool.ExecuteAsync"/> and AsAIFunction) until stopped.
 /// </summary>
 public sealed class ShellRecorder : IDisposable
 {

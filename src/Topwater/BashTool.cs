@@ -12,7 +12,7 @@ using System.Threading.Tasks;
 namespace Topwater;
 
 /// <summary>
-/// Provides the single tool definition to give the model. Wire its <c>command</c> input to <see cref="Shell.RunAsync"/>.
+/// Provides the single tool definition to give the model. Wire its <c>command</c> input to <see cref="Shell.RunAsync(string, CancellationToken)"/>.
 /// </summary>
 public static partial class BashTool
 {
@@ -186,7 +186,7 @@ public static partial class BashTool
     /// </summary>
     /// <remarks>
     /// Calls on one shell run one at a time, in the order they arrive, together with the calls that Topwater.AI and
-    /// Topwater.Agents make on it. Calls made with <see cref="Shell.RunAsync"/> directly are not serialized.
+    /// Topwater.Agents make on it. Calls made with <see cref="Shell.RunAsync(string, CancellationToken)"/> directly are not serialized.
     /// </remarks>
     /// <param name="shell">The shell that runs the command.</param>
     /// <param name="command">The command line the model asked to run.</param>

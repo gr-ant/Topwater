@@ -50,3 +50,5 @@
 {"id":"scripts-050","script":"OPTIND=1; parse() { local OPTIND opt; while getopts \"n:\" opt; do echo \"n=$OPTARG\"; done; }; parse -n 1; parse -n 2","stdout":"n=1\nn=2\n","exitCode":0,"quiet":true}
 {"id":"scripts-051","script":"select opt in apple banana; do echo \"picked $opt ($REPLY)\"; break; done <<< \"1\"","stdout":"picked apple (1)\n","exitCode":0,"quiet":false}
 {"id":"scripts-052","script":"for job in 1 2 3; do ( echo \"job $job\" ) & done; wait; echo all done","stdout":"job 1\njob 2\njob 3\nall done\n","exitCode":0,"quiet":true}
+{"id":"scripts-053","script":"x=1; f() { local x=2; declare -g x=3; echo in $x; }; f; echo out $x","stdout":"in 2\nout 3\n","exitCode":0,"quiet":true,"notes":"declare -g writes the global under a same-named local"}
+{"id":"scripts-054","script":"a=(1); k() { local a=(2); declare -ga a=(9); echo in ${a[0]}; }; k; echo out ${a[0]}","stdout":"in 2\nout 9\n","exitCode":0,"quiet":true,"notes":"declare -g writes the global under a same-named local"}

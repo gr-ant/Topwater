@@ -480,16 +480,28 @@ internal static partial class Builtins
 
                         continue;
                     }
-                    var target = sh.Resolve(name);
-                    sh.SetAttrs(target, on.Replace("r", ""), off);
-                    if (value != null)
+                    void Declare()
                     {
-                        sh.SetVar(name, value, append);
+                        var target = sh.Resolve(name);
+                        sh.SetAttrs(target, on.Replace("r", ""), off);
+                        if (value != null)
+                        {
+                            sh.SetVar(name, value, append);
+                        }
+                        else if (!sh.Environment.ContainsKey(target) && !sh.Arrays.ContainsKey(target)) { sh.MarkShellVariable(target); sh.Environment[target] = ""; }
+                        if (on.Contains('r'))
+                        {
+                            sh.SetAttrs(target, "r");
+                        }
                     }
-                    else if (!sh.Environment.ContainsKey(target) && !sh.Arrays.ContainsKey(target)) { sh.MarkShellVariable(target); sh.Environment[target] = ""; }
-                    if (on.Contains('r'))
+
+                    if (global && sh.InFunction)
                     {
-                        sh.SetAttrs(target, "r");
+                        sh.AtGlobalScope(name, Declare); // The global, also when a local hides it, as in bash.
+                    }
+                    else
+                    {
+                        Declare();
                     }
                 }
                 catch (ShellException e) { ctx.Stderr.WriteLine($"{ctx.Shell.ErrPrefix}{ctx.Name}: {e.Message}"); code = 1; }
@@ -512,7 +524,6 @@ internal static partial class Builtins
                 input = int.TryParse(u, out var fd) && (ctx.Fds?.GetValueOrDefault(fd) as StdinBuffer ?? sh.InputFd(fd)) is { } fdInput ? fdInput : throw new ShellException(CommandSpec.Message(ctx.Name, "badFileDescriptor", ("fd", u)));
             }
 
-            sh.InputToState(input);
             var delim = a.Value('d') is { } dv ? (dv.Length == 0 ? '\0' : dv[0]) : '\n';
             string? line;
             if (a.Value('N') is { } exact)
@@ -532,6 +543,7 @@ internal static partial class Builtins
                     line = line[..^1] + more;
                 }
             }
+            sh.InputToState(input); // After the read: a pipe's label grows as its writer goes on.
             if (line == null) { foreach (var n in names) { sh.SetVar(n, ""); } return 1; }
             if (!a.Has('r'))
             {
@@ -544,7 +556,7 @@ internal static partial class Builtins
                 // With read -a NAME, every field becomes an element.
                 sh.Unset(names[0]);
                 var array = sh.Writable(names[0]);
-                foreach (var field in Shell.SplitFields(line, ifs)) { sh.ChargeVariable(names[0], field.Length, 0); array.Set(array.Next.ToString(), field); }
+                foreach (var field in Shell.SplitFields(line, ifs)) { sh.ChargeVariable(names[0], field.Length, 0, adds: true); array.Set(array.Next.ToString(), field); }
             }
             else if (a.Positional.Count == 0)
             {
@@ -573,7 +585,6 @@ internal static partial class Builtins
                 input = int.TryParse(u, out var fd) && (ctx.Fds?.GetValueOrDefault(fd) as StdinBuffer ?? sh.InputFd(fd)) is { } fdInput ? fdInput : throw new ShellException(CommandSpec.Message(ctx.Name, "badFileDescriptor", ("fd", u)));
             }
 
-            sh.InputToState(input);
             var delim = a.Value('d') is { } dv ? (dv.Length == 0 ? '\0' : dv[0]) : '\n';
             long max = a.Value('n') is { } n ? long.Parse(n) : 0, skip = a.Value('s') is { } sk ? long.Parse(sk) : 0;
             long index = a.Value('O') is { } origin ? long.Parse(origin) : 0;
@@ -587,10 +598,11 @@ internal static partial class Builtins
             {
                 if (skip > 0) { skip--; continue; }
                 var item = a.Has('t') || !input.LastTerminated ? line : line + delim;
-                sh.ChargeVariable(name, item.Length, 0);
+                sh.ChargeVariable(name, item.Length, 0, adds: true);
                 array.Set((index++).ToString(), item);
                 count++;
             }
+            sh.InputToState(input); // After the reads: a pipe's label grows as its writer goes on.
             return Task.FromResult(0);
         };
         shell.Register("mapfile", mapfile);

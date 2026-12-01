@@ -1238,6 +1238,7 @@ internal static partial class CommandSpec
             ["invalidNumber"] = "invalid number '{value}'",
             ["invalidColumns"] = "invalid number of columns",
         }),
+        ["yes"] = new("yes", "Print a line over and over until stopped", "Usage: yes [STRING]...\n  or:  yes OPTION\nPrints its arguments, joined by spaces, as one line again and again (just 'y' when\nthere are none) until whatever reads the output stops, or the call's time or output\nlimit is reached.\n\n      --help     print this message\n      --version  print the version and exit\n", "yes (GNU coreutils) 9.4", true, false, true, "yes", 1, "Try 'yes --help' for more information.\n", ("", "", ""), Empty),
         ["zcat"] = new("zcat", "Decompress .gz files to stdout (gzip -dc)", null, "gzip 1.12", true, false, true, "zcat", 1, "Try 'zcat --help' for more information.\n", ("123456789cdfklnqtv", "", "fast=1,best=9,stdout=c,to-stdout=c,decompress=d,uncompress=d,force=f,keep=k,list=l,no-name=n,quiet=q,test=t,verbose=v"), Empty),
         ["zip"] = new("zip", "Package files into a zip archive (-r, -q)", null, "zip (GNU coreutils) 9.4", true, false, true, "zip", 1, "Try 'zip --help' for more information.\n", ("qr", "", "quiet=q,recurse-paths=r"), new Dictionary<string, string>
         {

@@ -180,7 +180,7 @@ public sealed partial class Shell
         this.RestoreStatusLabel(savedStatus);
     }
 
-    private sealed record State(string Cwd, Dictionary<string, string> Env, Dictionary<string, string> Aliases,
+    internal sealed record State(string Cwd, Dictionary<string, string> Env, Dictionary<string, string> Aliases,
         Dictionary<string, FunctionDef> Functions, List<string> Positional, bool Errexit, bool Pipefail, bool Nounset,
         HashSet<string> Shopts, Dictionary<string, string> Traps, Dictionary<string, ShellArray> Arrays)
     {
@@ -197,14 +197,23 @@ public sealed partial class Shell
     {
         this._epoch = NextEpoch();
         this._subshell++;
-        return new(this._cwd, new(this.Environment), new(this.Aliases), new(this.Functions), this.Positional, this.Errexit, this.Pipefail, this.Nounset, [.. this.Shopts], new(this.Traps), new(this.Arrays))
-        { Flags = (this.Noglob, this.Xtrace, this.Noclobber, this._ifsUnset), Attrs = new(this.VarAttrs), VariableChars = this._variableChars, Hashed = new(this.Hashed), Umask = this.Fs.Umask };
+        return this.CopyVars();
     }
+
+    private State CopyVars() =>
+        new(this._cwd, new(this.Environment), new(this.Aliases), new(this.Functions), this.Positional, this.Errexit, this.Pipefail, this.Nounset, [.. this.Shopts], new(this.Traps), new(this.Arrays))
+        { Flags = (this.Noglob, this.Xtrace, this.Noclobber, this._ifsUnset), Attrs = new(this.VarAttrs), VariableChars = this._variableChars, Hashed = new(this.Hashed), Umask = this.Fs.Umask };
 
     private void RestoreState(State s)
     {
         this._epoch = NextEpoch();
         this._subshell--;
+        this.ApplyVars(s);
+        this._cwd = this.Fs.IsDirectory(s.Cwd) ? s.Cwd : "/";
+    }
+
+    private void ApplyVars(State s)
+    {
         this.Fs.Umask = s.Umask;
         (this.Noglob, this.Xtrace, this.Noclobber, this._ifsUnset) = s.Flags;
         this._variableChars = s.VariableChars; // This was a bound for the state coming back.
@@ -220,7 +229,6 @@ public sealed partial class Shell
         this.Shopts = s.Shopts;
         this.Traps = s.Traps;
         this.Hashed = s.Hashed;
-        this._cwd = this.Fs.IsDirectory(s.Cwd) ? s.Cwd : "/";
     }
 
     // ---------- lists ----------
@@ -371,63 +379,606 @@ public sealed partial class Shell
     private async Task<int> RunPipelineAsync(Pipeline p, Io io, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        var input = io.Stdin;
-        int code = 0, failed = 0;
-        var statuses = new int[p.Commands.Count];
+        int n = p.Commands.Count;
+        if (n > this.Options.MaxPipelineStages)
+        {
+            throw new LimitExceeded($"pipeline has too many commands ({n}; the limit is {this.Options.MaxPipelineStages}); split it or write to a file between parts", "pipeline_stages");
+        }
+
         this.TruncateAhead(p.Commands);
         var labels = this.Labels;
-        Taint stages = default;
-        for (int k = 0; k < p.Commands.Count; k++)
+        int code;
+        if (n == 1)
         {
-            bool last = k == p.Commands.Count - 1;
-            // shortcut: Pipeline stages run one after another with buffered text; stream if huge outputs or infinite producers matter.
-            var output = last ? io.Out : new CappedWriter(this);
-            var stage = io with { Stdin = input, Out = output };
-            if (p.Commands.Count == 1)
+            code = await this.ExecCommandAsync(p.Commands[0], io, ct).ConfigureAwait(false);
+            labels?.EndPipeline(labels.LastCommand);
+            this._pipeStatus = [code];
+            return this.LastExitCode = code;
+        }
+
+        // Every stage but the last runs in its own flow, a subshell, as a process in bash; the last runs here, so it keeps its
+        // variables (bash's lastpipe) and `cmd | while read` loops can count. Only `exit` is contained.
+        var me = this._running ??= new Flow();
+        var run = new PipelineRun(n, ct);
+        var flows = new Flow[n - 1];
+        var pipes = new Pipe[n - 1];
+        var input = io.Stdin;
+        bool abandon = false;
+        try
+        {
+            for (int k = 0; k < n - 1; k++)
             {
-                code = await this.ExecCommandAsync(p.Commands[k], stage, ct).ConfigureAwait(false);
-            }
-            else if (last)
-            {
-                // shortcut: The last stage keeps its variables (bash's lastpipe), so `cmd | while read` loops can count; only `exit` is contained.
-                try { code = await this.ExecCommandAsync(p.Commands[k], stage, ct).ConfigureAwait(false); }
-                catch (ExitSignal e) { code = e.Code; }
-                catch (LineAbort) { code = 1; }
-            }
-            else
-            {
-                // Every stage but the last is a subshell, so `exit`, `cd` and assignments stay inside it.
-                var saved = this.SaveState();
-                try { code = await this.ExecCommandAsync(p.Commands[k], stage, ct).ConfigureAwait(false); }
-                catch (ExitSignal e) { code = e.Code; }
-                catch (LineAbort) { code = 1; }
-                finally { this.RestoreState(saved); }
-            }
-            if (code != 0)
-            {
-                failed = code;
+                var pipe = pipes[k] = new Pipe(this, run, me);
+                var flow = flows[k] = new Flow { State = this.ForkFlow(), Output = pipe, ForkedChars = this._variableChars, ForkedPositional = this.Positional };
+                pipe.Writer = flow;
+                if (k > 0)
+                {
+                    pipes[k - 1].Reader = flow;
+                }
+
+                var stage = io with { Stdin = input, Out = new PipeWriter(pipe) };
+                var turn = this.Suspend(me);
+                this.Enter(flow);
+                _ = this.RunStageAsync(flow, k, p.Commands[k], stage, k > 0 ? pipes[k - 1] : null, pipe, me, run); // Runs here until it first waits.
+                await turn.ConfigureAwait(false);
+                run.ThrowIfFailed(); // A stage that hit a limit ends the pipeline before more start.
+                input = new StdinBuffer(pipe) { Label = pipe.Label }; // What the stage wrote before the next starts; more joins as it is read.
             }
 
-            statuses[k] = code;
-            if (labels != null)
+            try { code = await this.ExecCommandAsync(p.Commands[n - 1], io with { Stdin = input }, ct).ConfigureAwait(false); }
+            catch (ExitSignal e) { code = e.Code; }
+            catch (LineAbort) { code = 1; }
+            catch (Exception e) when (e is OperationCanceledException or LimitExceeded)
             {
-                stages = stages.Join(labels.LastCommand);
+                abandon = true;
+                throw;
             }
-
-            if (!last)
+            finally
             {
-                input = new StdinBuffer(output.ToString()!) { Label = ((CappedWriter)output).Label };
+                input.Release();
             }
         }
-        labels?.EndPipeline(stages);
-        this._pipeStatus = statuses;
+        finally
+        {
+            // The last stage has ended, so its end of the pipe closes: a stage still writing gets a broken pipe, as with SIGPIPE.
+            if (pipes[n - 2] is { } last)
+            {
+                last.ReaderClosed = true;
+            }
+            for (int k = n - 2; k >= 0; k--)
+            {
+                // A stage left waiting when the call stops is dropped where it waits: it holds no thread, and nothing it does
+                // from here on would be seen.
+                while (flows[k] is { Done: false } flow && (flow.Blocking || !(abandon || run.Failed)))
+                {
+                    await this.SwitchAsync(flow).ConfigureAwait(false);
+                }
+            }
+
+            foreach (var pipe in pipes)
+            {
+                pipe?.Discard();
+            }
+
+            foreach (var flow in flows)
+            {
+                if (flow is { Done: false })
+                {
+                    this.Drop(flow, me);
+                }
+            }
+        }
+
+        run.ThrowIfFailed();
+        run.Statuses[n - 1] = code;
+        if (labels != null)
+        {
+            labels.EndPipeline(run.Labels.Aggregate(default(Taint), (all, one) => all.Join(one)).Join(labels.LastCommand));
+        }
+
+        this._pipeStatus = run.Statuses;
         if (this.Pipefail)
         {
-            code = failed;
+            code = run.Statuses.LastOrDefault(c => c != 0);
         }
 
         this.LastExitCode = code;
         return code;
+    }
+
+    // A stage left waiting when the call stops: its programs write out their open files, under its own state, and its share of
+    // the parked total goes.
+    private void Drop(Flow flow, Flow me)
+    {
+        this._parkedChars -= flow.Parked;
+        flow.Parked = 0;
+        if (flow.Drops.Count == 0)
+        {
+            return;
+        }
+
+        me.State = this.CaptureFlow();
+        this.ApplyFlow(flow.State!);
+        foreach (var flush in flow.Drops.ToList())
+        {
+            try { flush(); }
+            catch (ShellException) { } // A full disk: what could be written was.
+        }
+
+        this.ApplyFlow(me.State);
+        flow.Done = true;
+    }
+
+    /// <summary>
+    /// Runs one stage of a pipeline in its own flow, and hands the baton on when it ends.
+    /// </summary>
+    private async Task RunStageAsync(Flow flow, int index, Command command, Io stage, Pipe? input, Pipe output, Flow main, PipelineRun run)
+    {
+        int code;
+        try { code = await this.ExecCommandAsync(command, stage, run.Token).ConfigureAwait(false); }
+        catch (ExitSignal e) { code = e.Code; }
+        catch (LineAbort) { code = 1; }
+        catch (BrokenPipe) { code = 141; } // Killed by SIGPIPE, as bash reports it.
+        catch (Exception e)
+        {
+            run.Error ??= e; // A limit or the call's time ran out: the pipeline ends with it.
+            code = 1;
+        }
+
+        if (input != null)
+        {
+            stage.Stdin.Release();
+        }
+
+        run.Statuses[index] = code;
+        run.Labels[index] = this.Labels?.LastCommand ?? default;
+        output.WriterClosed = true;
+        if (input != null)
+        {
+            input.ReaderClosed = true;
+        }
+
+        flow.Done = true;
+        this.Hand(output.LastReader is { Done: false } reader ? reader : output.Reader.Done ? main : output.Reader);
+    }
+
+    /// <summary>
+    /// What the stages of one pipeline share: their statuses and labels, the call's token, and the first error that ended a stage.
+    /// </summary>
+    internal sealed class PipelineRun(int stages, CancellationToken token)
+    {
+        public readonly int[] Statuses = new int[stages];
+        public readonly Taint[] Labels = new Taint[stages - 1];
+        public readonly CancellationToken Token = token;
+        public Exception? Error;
+
+        public bool Failed => this.Error != null || this.Token.IsCancellationRequested;
+
+        /// <summary>
+        /// Throws in every flow of the pipeline once one of them was stopped by a limit or the call's time.
+        /// </summary>
+        public void ThrowIfFailed()
+        {
+            this.Token.ThrowIfCancellationRequested();
+            if (this.Error is { } e)
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(e);
+            }
+        }
+    }
+
+    /// <summary>
+    /// One flow of execution: the code that runs a pipeline (and its last stage), or one stage of it.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Stages run concurrently, but only the flow that holds the baton runs: it hands it on when it has to wait on a pipe (to
+    /// the other end) or ends (to whoever reads what it wrote), and every flow that wakes checks again what it was waiting for.
+    /// So a run is the same every time, and no two flows ever touch the machine at once.
+    /// </para>
+    /// <para>
+    /// A waiting flow holds no thread: it awaits its turn, and the flow that hands it the baton runs it on its own thread until
+    /// it waits again. Only a command that waits for a pipe in the middle of synchronous code (a read) keeps its thread, and
+    /// even then the writer usually runs on it too.
+    /// </para>
+    /// </remarks>
+    internal sealed class Flow
+    {
+        private TaskCompletionSource? _turn;
+
+        /// <summary>
+        /// The shell's state as this flow left it when it handed the baton on, or, for a flow not started yet, its subshell's.
+        /// </summary>
+        public FlowState? State;
+
+        /// <summary>
+        /// The pipe this stage writes to, which it lets drain between commands.
+        /// </summary>
+        public Pipe? Output;
+
+        public bool Done;
+
+        /// <summary>
+        /// For a stage, what its variables held when it forked (or -1 for a pipeline's own flow), and its parameters then.
+        /// </summary>
+        public long ForkedChars = -1;
+
+        public List<string>? ForkedPositional;
+
+        /// <summary>
+        /// For a stage, what it holds in values it wrote itself since it forked (variables, elements, aliases, traps,
+        /// functions, and the values its locals hide), the sum of <see cref="Held"/> and <see cref="Hidden"/>. The values it
+        /// forked with stay with the shell that ran the pipeline, so replacing or unsetting one frees nothing.
+        /// </summary>
+        public long Written;
+
+        /// <summary>
+        /// What the stage holds under each name (a variable, <c>a[k]</c>, <c>alias x</c>, ...) in a value it wrote itself.
+        /// </summary>
+        public readonly Dictionary<string, long> Held = new(StringComparer.Ordinal);
+
+        /// <summary>
+        /// The stage's own values that a local hides, by function depth and name, given back when the function returns.
+        /// </summary>
+        public readonly Dictionary<(int Depth, string Name), long> Hidden = [];
+
+        /// <summary>
+        /// What this stage holds while it waits, counted in the shell's parked total (see Shell.Suspend).
+        /// </summary>
+        public long Parked;
+
+        /// <summary>
+        /// What its programs have to write out if the stage is dropped (see <see cref="WhenDropped"/>).
+        /// </summary>
+        public readonly List<Action> Drops = [];
+
+        /// <summary>
+        /// Whether the flow waits with its thread blocked (see <see cref="WaitForTurn"/>), so it can't just be dropped.
+        /// </summary>
+        public bool Blocking;
+
+        // Continuations run where the baton is handed on, so a flow resumes on the thread of the one that wakes it.
+        public Task Suspend() => (this._turn = new TaskCompletionSource()).Task;
+
+        public void Wake()
+        {
+            var turn = this._turn!;
+            this._turn = null;
+            if (s_wakeDepth < MaxInlineWakes && System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+            {
+                s_wakeDepth++;
+                try { turn.SetResult(); }
+                finally { s_wakeDepth--; }
+            }
+            else
+            {
+                ThreadPool.UnsafeQueueUserWorkItem(t => t.SetResult(), turn, preferLocal: false); // A long chain of wakes would grow the stack.
+            }
+        }
+
+        private const int MaxInlineWakes = 16;
+        [ThreadStatic] private static int s_wakeDepth;
+    }
+
+    // Saves the running flow's state and makes it wait for the baton; the returned task completes when it gets it back.
+    private Task Suspend(Flow me)
+    {
+        if (me.ForkedChars >= 0)
+        {
+            // What a waiting stage holds beyond the state it forked with counts against the call's limit with every other's.
+            long held = me.Written + this._heldArgs
+                + (ReferenceEquals(this.Positional, me.ForkedPositional) ? 0 : this.Positional.Sum(a => (long)a.Length));
+            if (this._parkedChars + held > this.Options.MaxStringBytes)
+            {
+                throw this.TooLarge("variables in total", "the stages of a pipeline hold too much at once; keep big data in files");
+            }
+
+            this._parkedChars += me.Parked = held;
+        }
+
+        var turn = me.Suspend();
+        me.State = this.CaptureFlow();
+        return turn;
+    }
+
+    // Makes `next` the running flow, with its state, without starting it.
+    private void Enter(Flow next)
+    {
+        this.ApplyFlow(next.State!);
+        this._running = next;
+        this._parkedChars -= next.Parked;
+        next.Parked = 0;
+    }
+
+    /// <summary>
+    /// Has <paramref name="flush"/> run if the running stage is dropped at the end of the call (see <see cref="RunPipelineAsync"/>),
+    /// so a program that keeps files open (awk's <c>print &gt; "f"</c>) leaves what it wrote, as a killed process does.
+    /// </summary>
+    /// <returns>A registration to dispose of once the program has written its files itself.</returns>
+    internal IDisposable? WhenDropped(Action flush)
+    {
+        if (this._running is not { } flow)
+        {
+            return null;
+        }
+
+        flow.Drops.Add(flush);
+        return new Undo(() => flow.Drops.Remove(flush));
+    }
+
+    private sealed class Undo(Action undo) : IDisposable
+    {
+        public void Dispose() => undo();
+    }
+
+    /// <summary>
+    /// Gives the baton to <paramref name="next"/> and waits, holding no thread, until it comes back.
+    /// </summary>
+    private async Task SwitchAsync(Flow next)
+    {
+        var turn = this.Suspend(this._running!);
+        this.Hand(next);
+        await turn.ConfigureAwait(false); // No token: the baton always comes back, and the flows see the call's.
+    }
+
+    /// <summary>
+    /// Waits, inside synchronous code (a read), for the other end of a pipe: the other flow runs on this thread until it waits
+    /// again, and only if it went off to wait for something else (a timer, the network) does this thread block.
+    /// </summary>
+    private void WaitForTurn(Flow next)
+    {
+        var me = this._running!;
+        var turn = this.Suspend(me);
+        me.Blocking = true; // Before the hand-off: a wake through the pool can reach the pipeline's cleanup first.
+        this.Hand(next);
+        turn.Wait();
+        me.Blocking = false;
+    }
+
+    // Gives up the baton without waiting for it.
+    private void Hand(Flow next)
+    {
+        this.Enter(next);
+        next.Wake();
+    }
+
+    /// <summary>
+    /// A pipe between two stages. Its writer waits for the reader once it holds <see cref="Capacity"/> characters (a Linux
+    /// pipe's 64 KiB), at the next point where it can wait: an asynchronous write, a flush, or the end of a shell command; a
+    /// reader takes one piece of at most that size at a time. What pipes hold past their 64 KiB (one big write), and what
+    /// commands that read all of their input gathered, count together against <see cref="ShellOptions.MaxStringBytes"/>.
+    /// </summary>
+    internal sealed class Pipe
+    {
+        public const int Capacity = 65536;
+        private readonly Shell _shell;
+        private readonly PipelineRun _run;
+        private readonly Queue<string> _pieces = new();
+        private int _length;
+
+        internal Pipe(Shell shell, PipelineRun run, Flow reader)
+        {
+            this._shell = shell;
+            this._run = run;
+            this.Reader = reader;
+        }
+
+        /// <summary>
+        /// The flows that own each end, which close it when they end; until the reading stage starts, the pipeline's flow.
+        /// </summary>
+        public Flow Writer = null!, Reader;
+
+        /// <summary>
+        /// The flows that last wrote and read, which may be ones inside a stage (<c>{ a | b; } | c</c>).
+        /// </summary>
+        public Flow? LastWriter, LastReader;
+
+        public bool WriterClosed, ReaderClosed;
+
+        /// <summary>
+        /// The join of the labels of what was written here (Labels.cs).
+        /// </summary>
+        public Taint Label;
+
+        public bool Full => this._length >= Capacity && !this.ReaderClosed;
+
+        public void Write(ReadOnlySpan<char> text)
+        {
+            if (this._shell.Labels is { Active: true } labels)
+            {
+                this.Label = this.Label.Join(labels.Current);
+            }
+
+            if (this.ReaderClosed)
+            {
+                throw new BrokenPipe();
+            }
+
+            this.LastWriter = this._shell._running;
+            this.Resize(this._length + text.Length);
+            for (int at = 0; at < text.Length; at += Capacity)
+            {
+                this._pieces.Enqueue(new string(text.Slice(at, Math.Min(Capacity, text.Length - at))));
+            }
+        }
+
+        // A pipe's own 64 KiB is bounded by the number of stages; only what a writer put in past it counts against the limit.
+        private void Resize(int length)
+        {
+            this._shell.ChargePipes(Math.Max(0, length - Capacity) - Math.Max(0, this._length - Capacity));
+            this._length = length;
+        }
+
+        /// <summary>
+        /// Writes <paramref name="text"/> a piece at a time, waiting for the reader whenever the pipe is full.
+        /// </summary>
+        public async Task WriteAsync(string text)
+        {
+            for (int at = 0; at < text.Length; at += Capacity)
+            {
+                this.Write(text.AsSpan(at, Math.Min(Capacity, text.Length - at)));
+                await this.DrainAsync().ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Waits, holding no thread, while the pipe is full and its reader is still there.
+        /// </summary>
+        public async Task DrainAsync()
+        {
+            var me = this._shell._running;
+            while (this.Full)
+            {
+                var next = this.LastReader is { Done: false } r && r != me ? r : this.Reader;
+                if (next == me || next.Done)
+                {
+                    return; // Only this flow could read it (a stage writing to its own pipeline): keep it, as a big buffer.
+                }
+
+                await this._shell.SwitchAsync(next).ConfigureAwait(false);
+                this._run.ThrowIfFailed();
+            }
+
+            if (this.ReaderClosed && this._length > 0)
+            {
+                throw new BrokenPipe(); // The reader went before taking what was written: the write fails, as with SIGPIPE.
+            }
+        }
+
+        /// <summary>
+        /// Takes the next piece written, waiting for the writer when nothing is there.
+        /// </summary>
+        /// <returns>The text, or <see langword="null"/> once the writer has closed its end and everything was read.</returns>
+        public string? Read()
+        {
+            var me = this.LastReader = this._shell._running;
+            while (this._length == 0 && !this.WriterClosed)
+            {
+                var next = this.LastWriter is { Done: false } w && w != me ? w : this.Writer;
+                if (next == me || next.Done)
+                {
+                    break;
+                }
+
+                this._shell.WaitForTurn(next);
+                this._run.ThrowIfFailed();
+            }
+
+            if (this._shell.Labels is { Active: true } labels)
+            {
+                labels.Current = labels.Current.Join(this.Label); // The reading command now holds what was written, or knows it ended.
+            }
+
+            if (this._length == 0)
+            {
+                return null;
+            }
+
+            var piece = this._pieces.Dequeue();
+            this.Resize(this._length - piece.Length);
+            return piece;
+        }
+
+        public void Charge(long chars) => this._shell.ChargePipes(chars);
+
+        /// <summary>
+        /// Drops what nobody will read, when the pipeline has ended.
+        /// </summary>
+        public void Discard()
+        {
+            this.Resize(0);
+            this._pieces.Clear();
+        }
+    }
+
+    /// <summary>
+    /// Counts characters held in pipes, or gathered from them by a command that reads all of its input, against the call's
+    /// string limit, which all the stages of all pipelines share.
+    /// </summary>
+    internal void ChargePipes(long chars)
+    {
+        this._pipedChars += chars;
+        if (chars > 0 && this._pipedChars > this.Options.MaxStringBytes)
+        {
+            this._pipedChars -= chars;
+            throw this.TooLarge("output", "the pipeline holds too much at once; filter earlier in the pipeline, or write the data to a file and read it from there");
+        }
+    }
+
+    /// <summary>
+    /// The part of the shell's state that belongs to one flow: what a subshell has of its own, and where it is in its script.
+    /// </summary>
+    internal sealed class FlowState
+    {
+        public required State Vars;
+        public required Dictionary<int, object> Fds;
+        public required List<string> DirStack, FuncNames, Sources;
+        public required List<(string Name, bool File)> ErrWhere;
+        public required Dictionary<string, string> FuncWhere;
+        public required Dictionary<int, int> Jobs;
+        public required HashSet<string> ExportedFunctions, Unexported;
+        public required Stack<Dictionary<string, (string? Value, string? Attrs)>> Locals;
+        public required Stack<Dictionary<string, ShellArray?>> LocalArrays;
+        public int LastExitCode, Lineno, Subshell, Epoch, LoopDepth, CondDepth, ScriptDepth, SourceDepth, ArithDepth, ParamDepth, LastBg;
+        public long ParamChars, HeldArgs;
+        public string LastArg = "", Arg0 = "";
+        public string? HashedFor;
+        public int[] PipeStatus = [];
+        public bool InErrTrap, InDebugTrap;
+        public (int Optind, int Pos) Getopts;
+        public DateTime? VirtualDeadline;
+        public (Taint Current, Taint LastCommand, Taint Status, int Pipelines) Labels;
+    }
+
+    // The flow's state as it is now, by reference.
+    private FlowState CaptureFlow() => new()
+    {
+        Vars = new(this._cwd, this.Environment, this.Aliases, this.Functions, this.Positional, this.Errexit, this.Pipefail, this.Nounset, this.Shopts, this.Traps, this.Arrays)
+        {
+            Flags = (this.Noglob, this.Xtrace, this.Noclobber, this._ifsUnset), Attrs = this.VarAttrs, VariableChars = this._variableChars, Hashed = this.Hashed, Umask = this.Fs.Umask,
+        },
+        Fds = this.Fds, DirStack = this.DirStack, FuncNames = this._funcNames, Sources = this._sources, ErrWhere = this._errWhere, FuncWhere = this._funcWhere,
+        Jobs = this._jobs, ExportedFunctions = this.ExportedFunctions, Unexported = this._unexported, Locals = this._locals, LocalArrays = this._localArrays,
+        LastExitCode = this.LastExitCode, Lineno = this._lineno, Subshell = this._subshell, Epoch = this._epoch, LoopDepth = this.LoopDepth, CondDepth = this._condDepth,
+        ScriptDepth = this._scriptDepth, SourceDepth = this.SourceDepth, ArithDepth = this._arithDepth, ParamDepth = this._paramDepth, LastBg = this._lastBg,
+        ParamChars = this._paramChars, LastArg = this._lastArg, Arg0 = this._arg0, HashedFor = this._hashedFor, PipeStatus = this._pipeStatus,
+        InErrTrap = this._inErrTrap, InDebugTrap = this._inDebugTrap, Getopts = this.GetoptsState, VirtualDeadline = this._virtualDeadline,
+        Labels = this.Labels?.Part ?? default, HeldArgs = this._heldArgs,
+    };
+
+    private void ApplyFlow(FlowState f)
+    {
+        this.ApplyVars(f.Vars);
+        this._cwd = f.Vars.Cwd;
+        (this.Fds, this.DirStack, this._funcNames, this._sources, this._errWhere, this._funcWhere) = (f.Fds, f.DirStack, f.FuncNames, f.Sources, f.ErrWhere, f.FuncWhere);
+        (this._jobs, this.ExportedFunctions, this._unexported, this._locals, this._localArrays) = (f.Jobs, f.ExportedFunctions, f.Unexported, f.Locals, f.LocalArrays);
+        (this.LastExitCode, this._lineno, this._subshell, this._epoch, this.LoopDepth, this._condDepth) = (f.LastExitCode, f.Lineno, f.Subshell, f.Epoch, f.LoopDepth, f.CondDepth);
+        (this._scriptDepth, this.SourceDepth, this._arithDepth, this._paramDepth, this._lastBg, this._paramChars) = (f.ScriptDepth, f.SourceDepth, f.ArithDepth, f.ParamDepth, f.LastBg, f.ParamChars);
+        (this._lastArg, this._arg0, this._hashedFor, this._pipeStatus, this._inErrTrap, this._inDebugTrap) = (f.LastArg, f.Arg0, f.HashedFor, f.PipeStatus, f.InErrTrap, f.InDebugTrap);
+        (this.GetoptsState, this._virtualDeadline, this._heldArgs) = (f.Getopts, f.VirtualDeadline, f.HeldArgs);
+        if (this.Labels is { } labels)
+        {
+            labels.Part = f.Labels;
+        }
+    }
+
+    /// <summary>
+    /// Makes the state of a new stage: a subshell, with copies of everything it could change.
+    /// </summary>
+    private FlowState ForkFlow()
+    {
+        this._epoch = NextEpoch(); // The stage shares the arrays: either side copies one before writing it (see Writable).
+        var f = this.CaptureFlow();
+        f.Vars = this.CopyVars();
+        f.Fds = new(this.Fds);
+        (f.DirStack, f.FuncNames, f.Sources, f.ErrWhere) = ([.. this.DirStack], [.. this._funcNames], [.. this._sources], [.. this._errWhere]);
+        (f.FuncWhere, f.Jobs) = (new(this._funcWhere), new(this._jobs));
+        (f.ExportedFunctions, f.Unexported) = ([.. this.ExportedFunctions], new(this._unexported, StringComparer.Ordinal));
+        f.Locals = new(this._locals.Reverse().Select(d => new Dictionary<string, (string? Value, string? Attrs)>(d)));
+        f.LocalArrays = new(this._localArrays.Reverse().Select(d => new Dictionary<string, ShellArray?>(d)));
+        f.Subshell++;
+        f.Epoch = NextEpoch();
+        return f;
     }
 
     // ---------- compound commands ----------
@@ -440,7 +991,20 @@ public sealed partial class Shell
             throw new LimitExceeded("maximum nesting level exceeded", "nesting");
         }
 
-        return this.Labels is { } labels ? this.ExecLabeledAsync(labels, cmd, io, ct) : this.ExecCommandCoreAsync(cmd, io, ct);
+        var run = this.Labels is { } labels ? this.ExecLabeledAsync(labels, cmd, io, ct) : this.ExecCommandCoreAsync(cmd, io, ct);
+        return this._running?.Output is { } output ? DrainAfterAsync(run, output) : run;
+    }
+
+    // A pipeline stage lets its pipe drain after each command, so a shell loop that prints waits for its reader.
+    private static async Task<int> DrainAfterAsync(Task<int> run, Pipe output)
+    {
+        int code = await run.ConfigureAwait(false);
+        if (output.Full)
+        {
+            await output.DrainAsync().ConfigureAwait(false);
+        }
+
+        return code;
     }
 
     /// <summary>
@@ -517,6 +1081,7 @@ public sealed partial class Shell
 
     private int DefineFunction(FunctionDef d)
     {
+        this.ChargeVariable("function " + d.Name, d.Source.Length, this.Functions.TryGetValue(d.Name, out var old) ? old.Source.Length : 0);
         this.Functions[d.Name] = d;
         this._funcWhere[d.Name] = this._errWhere.Count > 0 && this._errWhere[^1].File ? this._errWhere[^1].Name : "environment";
         return 0;

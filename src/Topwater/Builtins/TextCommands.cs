@@ -404,6 +404,23 @@ internal static partial class Builtins
             : throw new ShellException(CommandSpec.Message(cmd, "invalidCount", ("what", what), ("value", spec)));
     }
 
+    /// <summary>
+    /// Reads standard input until it holds <paramref name="lines"/> whole lines or <paramref name="chars"/> characters (a
+    /// negative count is no limit), the way head reads a pipe: in the pieces its writer wrote, keeping all of the last one.
+    /// </summary>
+    private static string StdinPrefix(StdinBuffer input, int lines, int chars)
+    {
+        var text = new StringBuilder();
+        int seen = 0;
+        while ((lines < 0 || seen < lines) && (chars < 0 || text.Length < chars) && input.ReadSome() is { } piece)
+        {
+            seen += piece.AsSpan().Count('\n');
+            text.Append(piece);
+        }
+
+        return text.ToString();
+    }
+
     private static Regex BuildRegex(List<string> patterns, bool extended, bool fixedString, bool ignoreCase, bool word = false, bool line = false, bool perl = false)
     {
         // .NET has no \K ("keep"); a leading X\KY means the same as (?<=X)Y.
@@ -795,7 +812,7 @@ internal static partial class Builtins
 
     private static void RegisterTextCommands(Shell shell)
     {
-        shell.Register("grep", ctx =>
+        shell.Register("grep", async ctx =>
         {
             // --include, --exclude, --exclude-dir, -e and -f may repeat, so pull them out before getopt-style parsing.
             var include = new List<Regex>(); var exclude = new List<Regex>(); var excludeDir = new List<Regex>();
@@ -933,6 +950,63 @@ internal static partial class Builtins
             }
 
             bool showName = !a.Has('h') && (a.Has('H') || files.Count > 1 || walked);
+            if (files is [] or ["-"] && !(a.Has('c') || a.Has('l') || a.Has('L')) && before == 0 && after == 0)
+            {
+                // Standard input alone is read a line at a time as it arrives, so -m and -q end a pipeline's writer as in bash.
+                var name = a.Value('\u0007') ?? "(standard input)";
+                var prefix = showName ? name : null;
+                long number = 0, hits = 0;
+                while (hits < maxCount && ctx.StdinBuffer.ReadLine() is { } line)
+                {
+                    ctx.CancellationToken.ThrowIfCancellationRequested();
+                    number++;
+                    if (re.IsMatch(line) == a.Has('v'))
+                    {
+                        continue;
+                    }
+
+                    hits++;
+                    code = 0;
+                    if (a.Has('q'))
+                    {
+                        return 0;
+                    }
+
+                    if (line.Contains('\0') && !a.Has('a'))
+                    {
+                        if (!a.Has('I'))
+                        {
+                            ctx.Stdout.WriteLine("grep: " + CommandSpec.Message("grep", "binaryFileMatches", ("file", name)));
+                        }
+
+                        return a.Has('I') ? 1 : 0;
+                    }
+
+                    var head = (prefix != null ? prefix + ":" : "") + (a.Has('n') ? $"{number}:" : "");
+                    if (a.Has('o'))
+                    {
+                        foreach (Match mt in re.Matches(line))
+                        {
+                            if (mt.Length > 0)
+                            {
+                                ctx.Stdout.WriteLine(head + mt.Value);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        ctx.Stdout.WriteLine(head + line);
+                    }
+
+                    if (hits % 256 == 0)
+                    {
+                        await Shell.YieldAsync(ctx.Stdout).ConfigureAwait(false);
+                    }
+                }
+
+                return code;
+            }
+
             foreach (var (input, text) in Inputs(ctx, files, () => error = true, quiet: a.Has('s')))
             {
                 var name = input == "(standard input)" && a.Value('\u0007') is { } label ? label : input; // --label.
@@ -1023,7 +1097,11 @@ internal static partial class Builtins
             }
 
             int code = 0;
-            var inputs = InputBytes(ctx, a.Positional, () => code = 1).ToList();
+            var byteCount = a.Value('c');
+            // From standard input, head reads only as far as it prints, so it can end a pipeline early (yes | head -1).
+            List<(string Name, byte[] Text)> inputs = head && a.Positional is [] or ["-"] && (byteCount ?? a.Value('n'))?.StartsWith('-') != true
+                ? [("(standard input)", ByteText.Encode(StdinPrefix(ctx.StdinBuffer, byteCount is null ? CountArg(ctx.Name, a.Value('n') ?? "10", "lines") : -1, byteCount is null ? -1 : CountArg(ctx.Name, byteCount, "bytes"))))]
+                : InputBytes(ctx, a.Positional, () => code = 1).ToList();
             for (int k = 0; k < inputs.Count; k++)
             {
                 var (name, data) = inputs[k];
@@ -1155,7 +1233,7 @@ internal static partial class Builtins
             return 0;
         });
 
-        shell.Register("cut", ctx =>
+        shell.Register("cut", async ctx =>
         {
             var a = Args.Parse(ctx.Args, CommandSpec.Of("cut"));
             var delim = a.Value('d') ?? "\t";
@@ -1171,23 +1249,23 @@ internal static partial class Builtins
             var outDelim = a.Value('\u0002'); // --output-delimiter, which has only a long form.
             IEnumerable<string> Pick(IReadOnlyList<string> items) =>
                 items.Where((_, i) => (i + 1 >= openFrom || wantedSet.Contains(i + 1)) != complement);
-            int code = 0;
-            var sb = new StringBuilder();
-            foreach (var (_, text) in Inputs(ctx, a.Positional, () => code = 1))
+            int code = 0, seen = 0;
+            foreach (var raw in InputLines(ctx, a.Positional, () => code = 1))
             {
-                foreach (var line in SplitLines(text))
+                var line = raw.EndsWith('\n') ? raw[..^1] : raw;
+                if (chars != null) { ctx.Stdout.Write(string.Join(outDelim ?? "", Pick(line.Select(ch => ch.ToString()).ToList())) + "\n"); }
+                else if (!line.Contains(delim[0])) { if (!a.Has('s')) { ctx.Stdout.Write(line + "\n"); } }
+                else { ctx.Stdout.Write(string.Join(outDelim ?? delim, Pick(line.Split(delim[0]))) + "\n"); }
+                if (++seen % 256 == 0)
                 {
-                    if (chars != null) { sb.Append(string.Join(outDelim ?? "", Pick(line.Select(ch => ch.ToString()).ToList()))).Append('\n'); continue; }
-                    if (!line.Contains(delim[0])) { if (!a.Has('s')) { sb.Append(line).Append('\n'); } continue; }
-                    sb.Append(string.Join(outDelim ?? delim, Pick(line.Split(delim[0])))).Append('\n');
+                    await Shell.YieldAsync(ctx.Stdout).ConfigureAwait(false); // A line at a time, so cut can stream a pipe.
                 }
             }
 
-            ctx.Stdout.Write(sb.ToString());
             return code;
         });
 
-        shell.Register("tr", ctx =>
+        shell.Register("tr", async ctx =>
         {
             var a = Args.Parse(ctx.Args, CommandSpec.Of("tr"));
             if (a.Positional.Count == 0)
@@ -1206,24 +1284,32 @@ internal static partial class Builtins
             bool InSet1(char ch) => set1.Contains(ch) != complement;
             bool translate = set2.Length > 0 && !a.Has('d');
             Func<char, bool> squeeze = set2.Length > 0 ? set2.Contains : InSet1; // -s applies to the last set given.
-            var sb = new StringBuilder();
-            foreach (var ch in ctx.StdinText)
+            char? last = null; // The last character written, which -s compares with across pieces.
+            while (ctx.StdinBuffer.ReadSome() is { } piece) // A piece at a time, so tr can stream a pipe.
             {
-                bool hit = InSet1(ch);
-                if (a.Has('d') && hit)
+                var sb = new StringBuilder(piece.Length);
+                foreach (var ch in piece)
                 {
-                    continue;
+                    bool hit = InSet1(ch);
+                    if (a.Has('d') && hit)
+                    {
+                        continue;
+                    }
+
+                    var outCh = translate && hit ? (complement ? set2[^1] : set2[Math.Min(set1.IndexOf(ch), set2.Length - 1)]) : ch;
+                    if (a.Has('s') && last == outCh && squeeze(outCh))
+                    {
+                        continue;
+                    }
+
+                    sb.Append(outCh);
+                    last = outCh;
                 }
 
-                var outCh = translate && hit ? (complement ? set2[^1] : set2[Math.Min(set1.IndexOf(ch), set2.Length - 1)]) : ch;
-                if (a.Has('s') && sb.Length > 0 && sb[^1] == outCh && squeeze(outCh))
-                {
-                    continue;
-                }
-
-                sb.Append(outCh);
+                ctx.Stdout.Write(sb.ToString());
+                await Shell.YieldAsync(ctx.Stdout).ConfigureAwait(false);
             }
-            ctx.Stdout.Write(sb.ToString());
+
             return 0;
         });
 
@@ -1366,7 +1452,7 @@ internal static partial class Builtins
             return code;
         });
 
-        shell.Register("sed", ctx => Sed.Run(ctx));
+        shell.Register("sed", Sed.RunAsync);
 
         shell.Register("nl", ctx =>
         {
@@ -1485,7 +1571,7 @@ internal static partial class Builtins
             return code;
         });
 
-        shell.Register("seq", ctx =>
+        shell.Register("seq", async ctx =>
         {
             var args = ctx.Args;
             var nums = new List<string>();
@@ -1546,6 +1632,7 @@ internal static partial class Builtins
 
             int decimals = nums.Max(x => x.Contains('.') ? x.Length - x.IndexOf('.') - 1 : 0);
             var items = new List<string>();
+            bool printed = false;
             for (long k = 0; ; k++)
             {
                 double x = first + k * step; // Not a running sum, so 0.1 steps don't drift.
@@ -1554,14 +1641,29 @@ internal static partial class Builtins
                     break;
                 }
 
-                items.Add(fmt != null ? Printf.Format(fmt, [x.ToString("R", CultureInfo.InvariantCulture)]) : x.ToString("F" + decimals, CultureInfo.InvariantCulture));
+                var item = fmt != null ? Printf.Format(fmt, [x.ToString("R", CultureInfo.InvariantCulture)]) : x.ToString("F" + decimals, CultureInfo.InvariantCulture);
+                if (!equalWidth)
+                {
+                    // Printed as it goes, so a pipe's reader, the output limit or the call's time ends a long run (seq 1e12 | head -1).
+                    ctx.Stdout.Write(printed ? Unescape(sep) + item : item);
+                    printed = true;
+                    if ((k & 0x3FF) == 0)
+                    {
+                        ctx.CancellationToken.ThrowIfCancellationRequested();
+                        await Shell.YieldAsync(ctx.Stdout).ConfigureAwait(false);
+                    }
+
+                    continue;
+                }
+
+                items.Add(item);
                 if (items.Count > 1_000_000)
                 {
                     throw new ShellException(CommandSpec.Message("seq", "tooManyNumbers"));
                 }
             }
             if (equalWidth && items.Count > 0) { int w = items.Max(s => s.Length); items = items.Select(s => s.PadLeft(w, '0')).ToList(); }
-            if (items.Count > 0)
+            if (items.Count > 0 || printed)
             {
                 ctx.Stdout.Write(string.Join(Unescape(sep), items) + "\n");
             }

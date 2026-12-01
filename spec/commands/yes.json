@@ -1,0 +1,19 @@
+{
+  "$schema": "../command.schema.json",
+  "name": "yes",
+  "category": "text",
+  "summary": "Print a line over and over until stopped",
+  "ports": ["cs"],
+  "help": [
+    "Usage: yes [STRING]...",
+    "  or:  yes OPTION",
+    "Prints its arguments, joined by spaces, as one line again and again (just 'y' when",
+    "there are none) until whatever reads the output stops, or the call's time or output",
+    "limit is reached.",
+    "",
+    "      --help     print this message",
+    "      --version  print the version and exit"
+  ],
+  "parser": "args",
+  "options": []
+}

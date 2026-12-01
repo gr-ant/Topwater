@@ -18,7 +18,7 @@ using Topwater.Parsing;
 namespace Topwater;
 
 /// <summary>
-/// A simulated bash session. Give the model a single "bash" tool and pass each of its commands to <see cref="RunAsync"/>.
+/// A simulated bash session. Give the model a single "bash" tool and pass each of its commands to <see cref="RunAsync(string, CancellationToken)"/>.
 /// </summary>
 /// <remarks>
 /// The shell's state (working directory, environment, aliases, functions and files) persists from one call to the next.
@@ -29,8 +29,8 @@ public sealed partial class Shell
 
     private readonly Dictionary<string, RegisteredCommand> _commands = new(StringComparer.Ordinal);
     private readonly List<string> _history = [];
-    private readonly Stack<Dictionary<string, (string? Value, string? Attrs)>> _locals = new();
-    private readonly Stack<Dictionary<string, ShellArray?>> _localArrays = new();
+    private Stack<Dictionary<string, (string? Value, string? Attrs)>> _locals = new();
+    private Stack<Dictionary<string, ShellArray?>> _localArrays = new();
     internal Dictionary<string, ShellArray> Arrays = new(StringComparer.Ordinal);
     // Epochs are unique across all shells, so an array that a snapshot or fork shares is never written in place (see Writable).
     private static int s_epochs;
@@ -38,6 +38,10 @@ public sealed partial class Shell
     private int _epoch = NextEpoch();
     private string _cwd = "/";
     private int _condDepth;
+    private Flow? _running; // The flow that holds the baton while a pipeline runs (see Flow).
+    private long _pipedChars; // What pipes and the commands reading them hold in this call (see ChargePipes).
+    private long _parkedChars; // What the waiting stages of this call's pipelines hold (see Suspend).
+    private long _heldArgs; // The arguments of the programs this flow is running, which a waiting stage holds.
 
     /// <summary>
     /// Initializes a new instance of the <see cref="Shell"/> class: a fresh machine with a standard Linux file system, the
@@ -315,17 +319,17 @@ public sealed partial class Shell
     /// <summary>
     /// Gets the file descriptors 3 and up opened by <c>exec 3&gt;file</c> or <c>exec 3&lt;file</c>: each a TextWriter or a StdinBuffer.
     /// </summary>
-    internal Dictionary<int, object> Fds { get; } = [];
-    internal List<string> DirStack { get; } = [];
+    internal Dictionary<int, object> Fds { get; private set; } = [];
+    internal List<string> DirStack { get; private set; } = [];
     internal (int Optind, int Pos) GetoptsState;
     private bool _ifsUnset;
     private int _subshell, _lineno, _lastBg, _nextPid = 4300;
     private string _lastArg = "";
     private int[] _pipeStatus = [];
-    private readonly List<string> _funcNames = [];
-    private readonly List<string> _sources = [];
-    private readonly List<(string Name, bool File)> _errWhere = []; // Whose name starts bash's own errors: a script file, bash -c, or a function's origin.
-    private readonly Dictionary<string, string> _funcWhere = [];
+    private List<string> _funcNames = [];
+    private List<string> _sources = [];
+    private List<(string Name, bool File)> _errWhere = []; // Whose name starts bash's own errors: a script file, bash -c, or a function's origin.
+    private Dictionary<string, string> _funcWhere = [];
 
     /// <summary>
     /// Gets bash's prefix for its own errors: "bash: line 3: ", "./s.sh: line 2: ", or "environment: line 1: " in a
@@ -336,8 +340,8 @@ public sealed partial class Shell
     /// <summary>
     /// Gets the functions marked with <c>export -f name</c>, which a child bash (bash -c, a script) also gets.
     /// </summary>
-    internal HashSet<string> ExportedFunctions { get; } = [];
-    private readonly Dictionary<int, int> _jobs = [];
+    internal HashSet<string> ExportedFunctions { get; private set; } = [];
+    private Dictionary<int, int> _jobs = [];
     private DateTime _secondsBase;
     private DateTime? _virtualNow, _virtualDeadline;
     private ulong? _random;
@@ -353,7 +357,7 @@ public sealed partial class Shell
     internal Dictionary<string, string> Traps { get; private set; } = [];
 
     /// <summary>
-    /// Gets the recording in progress (<see cref="StartRecording"/>), to which every <see cref="RunAsync"/> call is added.
+    /// Gets the recording in progress (<see cref="StartRecording"/>), to which every <see cref="RunAsync(string, CancellationToken)"/> call is added.
     /// </summary>
     public ShellRecorder? Recorder { get; internal set; }
 
@@ -448,7 +452,7 @@ public sealed partial class Shell
     internal MountPoint? MountFor(string path) => this._mounts.Items.Count == 0 ? null : this._mounts.Find(path);
 
     // The variables the shell itself created. Anything else in Environment came from the host and is exported.
-    private readonly HashSet<string> _unexported = new(StringComparer.Ordinal);
+    private HashSet<string> _unexported = new(StringComparer.Ordinal);
 
     private int _arithDepth;
     private int _paramDepth;
@@ -973,6 +977,68 @@ public sealed partial class Shell
         OffContext.Run(() => TelemetryEnabled ? this.RunObservedAsync(commandLine, cancellationToken) : this.RunRecordedAsync(commandLine, cancellationToken));
 
     /// <summary>
+    /// Runs one command line with <paramref name="stdin"/> as its standard input, as <c>printf ... | bash -c</c> would.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The bytes may be anything, binary included; commands read them as they read a pipe or a file. They come from the host,
+    /// so they are trusted and public data; give untrusted or private bytes their label with the overload that takes one. The
+    /// audit trail records the command line, not the input.
+    /// </para>
+    /// <para>
+    /// The cancellation token has no default, so that <c>RunAsync(commandLine, default)</c> still means the overload
+    /// without input.
+    /// </para>
+    /// </remarks>
+    /// <param name="commandLine">The command line to run.</param>
+    /// <param name="stdin">The call's standard input, at most <see cref="ShellOptions.MaxStringBytes"/> bytes.</param>
+    /// <param name="cancellationToken">A token that cancels the call.</param>
+    /// <returns>The call's standard output, standard error and exit code.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="stdin"/> is longer than <see cref="ShellOptions.MaxStringBytes"/>.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The shell is recording (<see cref="StartRecording"/>): a recording holds command lines only, so the call could not be replayed.
+    /// </exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
+    public Task<ShellResult> RunAsync(string commandLine, ReadOnlyMemory<byte> stdin, CancellationToken cancellationToken) =>
+        this.RunWithInputAsync(commandLine, stdin, 0, cancellationToken);
+
+    /// <summary>
+    /// Runs one command line with <paramref name="stdin"/> as its standard input, labeled <paramref name="stdinLabel"/> (see
+    /// <see cref="LabelOptions"/>): with labels on, what reads it carries that label, as data read from a labeled file does.
+    /// </summary>
+    /// <remarks>
+    /// The same as <see cref="RunAsync(string, ReadOnlyMemory{byte}, CancellationToken)"/> otherwise. With labels off the label
+    /// changes nothing.
+    /// </remarks>
+    /// <param name="commandLine">The command line to run.</param>
+    /// <param name="stdin">The call's standard input, at most <see cref="ShellOptions.MaxStringBytes"/> bytes.</param>
+    /// <param name="stdinLabel">The input's label, such as <see cref="DataLabel.Untrusted"/> for bytes from a web page.</param>
+    /// <param name="cancellationToken">A token that cancels the call.</param>
+    /// <returns>The call's standard output, standard error and exit code.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="stdin"/> is longer than <see cref="ShellOptions.MaxStringBytes"/>.</exception>
+    /// <exception cref="InvalidOperationException">The shell is recording (<see cref="StartRecording"/>).</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
+    [Experimental("TW006")]
+    public Task<ShellResult> RunAsync(string commandLine, ReadOnlyMemory<byte> stdin, DataLabel stdinLabel, CancellationToken cancellationToken) =>
+        this.RunWithInputAsync(commandLine, stdin, stdinLabel.Bits, cancellationToken);
+
+    private Task<ShellResult> RunWithInputAsync(string commandLine, ReadOnlyMemory<byte> stdin, byte label, CancellationToken cancellationToken)
+    {
+        if (stdin.Length > this.Options.MaxStringBytes)
+        {
+            throw new ArgumentOutOfRangeException(nameof(stdin), $"The input is {stdin.Length} bytes; the limit is {this.Options.MaxStringBytes} (ShellOptions.MaxStringBytes).");
+        }
+
+        if (this.Recorder is not null && !stdin.IsEmpty)
+        {
+            throw new InvalidOperationException("A recording holds command lines only, so a call with standard input can't be recorded.");
+        }
+
+        var input = new StdinBuffer(ByteText.Decode(stdin.ToArray())) { Label = Taint.Of(label, "the call's standard input") };
+        return OffContext.Run(() => TelemetryEnabled ? this.RunObservedAsync(commandLine, cancellationToken, input) : this.RunRecordedAsync(commandLine, cancellationToken, input));
+    }
+
+    /// <summary>
     /// Gets whether anyone listens; this check is all that telemetry costs a call when nobody does.
     /// </summary>
     internal static bool TelemetryEnabled => s_activitySource.HasListeners() || s_callDuration.Enabled || s_limitHits.Enabled;
@@ -1007,7 +1073,7 @@ public sealed partial class Shell
     /// </summary>
     private string? _callFault;
 
-    private async Task<ShellResult> RunObservedAsync(string commandLine, CancellationToken cancellationToken)
+    private async Task<ShellResult> RunObservedAsync(string commandLine, CancellationToken cancellationToken, StdinBuffer? stdin = null)
     {
         long started = Stopwatch.GetTimestamp();
         using var activity = s_activitySource.StartActivity(ActivityKind.Internal, tags: s_spanTags, name: "execute_tool " + BashTool.Name);
@@ -1016,7 +1082,7 @@ public sealed partial class Shell
         string? errorType = null;
         try
         {
-            var result = await this.RunRecordedAsync(commandLine, cancellationToken).ConfigureAwait(false);
+            var result = await this.RunRecordedAsync(commandLine, cancellationToken, stdin).ConfigureAwait(false);
             errorType = this._callLimit ?? this._callFault;
             if (activity is { IsAllDataRequested: true })
             {
@@ -1100,7 +1166,7 @@ public sealed partial class Shell
         }
     }
 
-    private async Task<ShellResult> RunRecordedAsync(string commandLine, CancellationToken cancellationToken)
+    private async Task<ShellResult> RunRecordedAsync(string commandLine, CancellationToken cancellationToken, StdinBuffer? stdin = null)
     {
         // A call run inside a running one (an approver or command handler re-entering the shell) must leave the outer
         // call's time limit, request count and refusals as they were.
@@ -1128,13 +1194,13 @@ public sealed partial class Shell
 
             if (this.Recorder is not { } recorder)
             {
-                result = await this.RunCallAsync(commandLine, cancellationToken).ConfigureAwait(false);
+                result = await this.RunCallAsync(commandLine, cancellationToken, stdin).ConfigureAwait(false);
                 return result;
             }
 
             var started = this.NowUtc;
             var watch = System.Diagnostics.Stopwatch.StartNew();
-            result = await this.RunCallAsync(commandLine, cancellationToken).ConfigureAwait(false);
+            result = await this.RunCallAsync(commandLine, cancellationToken, stdin).ConfigureAwait(false);
             web = audit is null ? null : this.Web?.SaveCall().Log; // Before the recorder takes the log.
             recorder.Add(commandLine, result, watch.Elapsed, started, this.Web?.TakeLog(), this._mounts.TakeLog());
             return result;
@@ -1169,7 +1235,7 @@ public sealed partial class Shell
 
     private sealed record OuterCall(CancellationTokenSource Budget, DateTime Deadline, (int, List<WebExchange>)? Web, Dictionary<string, string?> Refused);
 
-    private async Task<ShellResult> RunCallAsync(string commandLine, CancellationToken cancellationToken)
+    private async Task<ShellResult> RunCallAsync(string commandLine, CancellationToken cancellationToken, StdinBuffer? stdin = null)
     {
         this.AddHistory(commandLine);
         var stdout = new CappedWriter(this);
@@ -1179,6 +1245,11 @@ public sealed partial class Shell
         var previousUser = this.Fs.RunAs;
         bool nested = this._callBudget is not null; // A call inside a call goes back to its caller, not to the model.
         this._totalIterations = this._scriptDepth = this._lineno = 0; // Each call is a new bash -c, so its lines count from 1.
+        if (!nested)
+        {
+            this._pipedChars = this._parkedChars = 0;
+        }
+
         this.Web?.BeginCall();
         this.Effects.BeginCall();
         this.Labels?.BeginCall();
@@ -1188,7 +1259,7 @@ public sealed partial class Shell
         this._callDeadline = this.Options.MaxCallDuration < TimeSpan.FromDays(365) ? DateTime.UtcNow + this.Options.MaxCallDuration : DateTime.MaxValue;
         var callToken = budget.Token; // Everything below, built-ins included, sees the call's time limit.
         this.Fs.RunAs = this.Options.User; // The agent's commands run as a regular user.
-        var io = new Io(new StdinBuffer(""), new SwitchWriter(stdout), new SwitchWriter(stderr));
+        var io = new Io(stdin ?? new StdinBuffer(""), new SwitchWriter(stdout), new SwitchWriter(stderr));
         try
         {
             // shortcut: EXIT traps fire when the tool call ends (like `set -e`, they last one call), not at logout.
@@ -1404,7 +1475,12 @@ public sealed partial class Shell
     /// Charges the variable limit; called before a variable or element takes a value of <paramref name="adding"/> characters
     /// in place of one of <paramref name="replacing"/> characters.
     /// </summary>
-    internal void ChargeVariable(string name, long adding, long replacing)
+    /// <param name="name">What is set, for the message.</param>
+    /// <param name="adding">The characters of the new value.</param>
+    /// <param name="replacing">The characters of the value it replaces.</param>
+    /// <param name="holder">What a pipeline stage holds the value under (see <see cref="StageHolds"/>), when not <paramref name="name"/>.</param>
+    /// <param name="adds">Whether the value is added under <paramref name="holder"/> (an element appended), not put in place of what is there.</param>
+    internal void ChargeVariable(string name, long adding, long replacing, string? holder = null, bool adds = false)
     {
         long max = this.Options.MaxStringBytes;
         if (adding > max)
@@ -1412,15 +1488,138 @@ public sealed partial class Shell
             throw this.TooLarge($"{name}: value", "write the data to a file instead");
         }
 
-        if ((this._variableChars += adding) <= max)
+        if (adds)
+        {
+            this.StageAdds(holder ?? name, adding);
+        }
+        else
+        {
+            this.StageHolds(holder ?? name, adding);
+        }
+
+        if ((this._variableChars += adding) + this._parkedChars <= max)
         {
             return;
         }
 
         this._variableChars = this.StoredChars() - replacing + adding;
-        if (this._variableChars > max)
+        if (this._variableChars + this._parkedChars > max) // Waiting pipeline stages hold variables of their own.
         {
             throw this.TooLarge("variables in total", "keep big data in files and unset variables you no longer need");
+        }
+    }
+
+    // The running flow when it is a pipeline stage, which counts what it holds of its own (see Flow.Written).
+    private Flow? Stage => this._running is { ForkedChars: >= 0 } stage ? stage : null;
+
+    /// <summary>
+    /// Records that the running stage now holds <paramref name="length"/> characters of its own under <paramref name="key"/>,
+    /// in place of what it held there; a value it forked with counts as nothing, since the shell that ran the pipeline keeps it.
+    /// </summary>
+    internal void StageHolds(string key, long length)
+    {
+        if (this.Stage is not { } stage)
+        {
+            return;
+        }
+
+        stage.Written += length - (stage.Held.Remove(key, out var old) ? old : 0);
+        if (length > 0)
+        {
+            stage.Held[key] = length;
+        }
+    }
+
+    // Adds to what the running stage holds under `key` (an element appended, or a forked array it had to copy).
+    internal void StageAdds(string key, long length)
+    {
+        if (this.Stage is { } stage && length > 0)
+        {
+            stage.Written += length;
+            stage.Held[key] = stage.Held.GetValueOrDefault(key) + length;
+        }
+    }
+
+    // Lets go of what the running stage holds under a name and its elements, when it is unset or replaced as a whole.
+    internal void StageDrops(string name)
+    {
+        if (this.Stage is not { } stage)
+        {
+            return;
+        }
+
+        this.StageHolds(name, 0);
+        foreach (var key in stage.Held.Keys.Where(k => k.StartsWith(name + "[", StringComparison.Ordinal)).ToList())
+        {
+            this.StageHolds(key, 0);
+        }
+    }
+
+    // For declare -g under a local: the global's entries take the place of the local's for the write (see AtGlobalScopeAsync).
+    internal Dictionary<string, long>? StageSwapIn(int depth, string name)
+    {
+        if (this.Stage is not { } stage)
+        {
+            return null;
+        }
+
+        var visible = stage.Held.Where(e => e.Key == name || e.Key.StartsWith(name + "[", StringComparison.Ordinal)).ToDictionary();
+        foreach (var key in visible.Keys)
+        {
+            stage.Held.Remove(key);
+        }
+
+        if (stage.Hidden.Remove((depth, name), out var global) && global > 0)
+        {
+            stage.Held[name] = global;
+        }
+
+        return visible;
+    }
+
+    // After the write: what the stage now holds in the global is hidden again, and the local's entries come back.
+    internal void StageSwapOut(int depth, string name, Dictionary<string, long>? visible)
+    {
+        if (this.Stage is not { } stage || visible is null)
+        {
+            return;
+        }
+
+        long global = 0;
+        foreach (var key in stage.Held.Keys.Where(k => k == name || k.StartsWith(name + "[", StringComparison.Ordinal)).ToList())
+        {
+            global += stage.Held[key];
+            stage.Held.Remove(key);
+        }
+
+        stage.Hidden[(depth, name)] = global;
+        foreach (var (key, length) in visible)
+        {
+            stage.Held[key] = length;
+        }
+    }
+
+    // A local hides the stage's own value of `name` until the function at `depth` returns; that value is still held.
+    internal void StageHides(int depth, string name)
+    {
+        if (this.Stage is { } stage && !stage.Hidden.ContainsKey((depth, name)))
+        {
+            stage.Hidden[(depth, name)] = stage.Held.Remove(name, out var own) ? own : 0;
+        }
+    }
+
+    // The function at `depth` returns: its local of `name` goes, and the value it hid is the stage's again.
+    internal void StageReturns(int depth, string name)
+    {
+        if (this.Stage is not { } stage)
+        {
+            return;
+        }
+
+        this.StageDrops(name);
+        if (stage.Hidden.Remove((depth, name), out var own) && own > 0)
+        {
+            stage.Held[name] = own; // Still in Written, which counted it all along.
         }
     }
 

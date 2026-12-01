@@ -144,6 +144,7 @@ internal static partial class Builtins
         Awk.Register(shell);
         Jq.Register(shell);
         Bc.Register(shell);
+        Yes.Register(shell);
         RegisterBinaryCommands(shell);
         RegisterArchiveCommands(shell);
         RegisterDocumentCommands(shell);
@@ -199,6 +200,37 @@ internal static partial class Builtins
     /// </summary>
     internal static IEnumerable<(string Name, string Text)> Inputs(CommandContext ctx, IReadOnlyList<string> files, Action onError, bool quiet = false) =>
         Inputs(ctx, files, onError, ctx.Fs.ReadPipeText, () => ctx.StdinText, quiet);
+
+    /// <summary>
+    /// Reads each file argument, or standard input when there are none or for <c>-</c>, a line at a time; standard input's lines
+    /// as they arrive, so a filter in a pipeline holds one line, not all of its input. Each line keeps its newline, so a last
+    /// line without one can be told apart.
+    /// </summary>
+    internal static IEnumerable<string> InputLines(CommandContext ctx, IReadOnlyList<string> files, Action onError)
+    {
+        foreach (var f in files.Count == 0 ? ["-"] : files)
+        {
+            if (f == "-")
+            {
+                while (ctx.StdinBuffer.ReadLine() is { } line)
+                {
+                    yield return ctx.StdinBuffer.LastTerminated ? line + "\n" : line;
+                }
+
+                continue;
+            }
+
+            foreach (var (_, text) in Inputs(ctx, [f], onError))
+            {
+                for (int at = 0; at < text.Length;)
+                {
+                    int nl = text.IndexOf('\n', at), end = nl < 0 ? text.Length : nl + 1;
+                    yield return text[at..end];
+                    at = end;
+                }
+            }
+        }
+    }
 
     /// <summary>
     /// Works like <see cref="Inputs(CommandContext, IReadOnlyList{string}, Action, bool)"/>, but yields the exact bytes,

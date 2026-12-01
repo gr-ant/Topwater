@@ -245,9 +245,12 @@ public sealed partial class Shell
             this.StateFromArguments(typed);
         }
 
+        long held = argv.Sum(a => (long)a.Length);
+        this._heldArgs += held; // A stage that waits while it runs holds them (see Suspend).
         try { return await this.RunHandlerAsync(cmd, ctx, name, io).ConfigureAwait(false); }
         finally
         {
+            this._heldArgs -= held;
             if (mounts != null && DateTime.UtcNow < this._callDeadline && !ct.IsCancellationRequested)
             {
                 await mounts.AfterAsync(ct).ConfigureAwait(false);
@@ -273,9 +276,16 @@ public sealed partial class Shell
     {
         try
         {
-            return await cmd.Handler(ctx).ConfigureAwait(false);
+            int code = await cmd.Handler(ctx).ConfigureAwait(false);
+            if (!Builtins.IsShellBuiltin(this, name))
+            {
+                await YieldAsync(ctx.Stdout).ConfigureAwait(false); // A program's last write fails if its reader goes before taking it.
+            }
+
+            return code;
         }
         catch (OperationCanceledException) { throw; }
+        catch (BrokenPipe) when (!Builtins.IsShellBuiltin(this, name)) { return 141; } // SIGPIPE ends the program, not the shell that ran it.
         catch (ControlFlow) { throw; }
         catch (UsageException e) when (!Builtins.IsShellBuiltin(this, name))
         {
@@ -582,6 +592,12 @@ public sealed partial class Shell
             this._errWhere.RemoveAt(this._errWhere.Count - 1);
             this._lineno = line;
             // Shadowed values come back without passing through ChargeVariable, so they are counted again.
+            int depth = this._locals.Count;
+            foreach (var name in this._locals.Peek().Keys.Concat(this._localArrays.Peek().Keys))
+            {
+                this.StageReturns(depth, name);
+            }
+
             foreach (var (k, v) in this._localArrays.Pop())
             {
                 if (v == null) { this.Arrays.Remove(k); } else { this.Arrays[k] = v; this._variableChars += v.Items.Sum(e => (long)e.Key.Length + e.Value.Length); }

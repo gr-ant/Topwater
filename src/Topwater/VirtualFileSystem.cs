@@ -437,7 +437,7 @@ public sealed class VirtualFileSystem
     /// Gets or sets the user the agent's commands run as, or <see langword="null"/> for unrestricted access (your app).
     /// </summary>
     /// <remarks>
-    /// The value flows with the async call that sets it: <see cref="Shell.RunAsync"/> and the commands it runs see the agent,
+    /// The value flows with the async call that sets it: <see cref="Shell.RunAsync(string, CancellationToken)"/> and the commands it runs see the agent,
     /// and your other code doesn't.
     /// </remarks>
     public string? RunAs { get => this._runAs.Value; set => this._runAs.Value = value; }

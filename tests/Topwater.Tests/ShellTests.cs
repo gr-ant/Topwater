@@ -3,6 +3,7 @@
 using System;
 using System.ComponentModel;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace Topwater.Tests;
@@ -208,5 +209,21 @@ public class ShellTests
         Assert.Equal("bash: line 1: /nofile: No such file or directory\n", r.Stderr);
         r = await sh.RunAsync("true\ntrue\nif true; then :; fi > /nope/z");
         Assert.Equal("bash: line 3: /nope/z: No such file or directory\n", r.Stderr);
+    }
+
+    [Fact]
+    public async Task ACallCanBeGivenItsStandardInputAsync()
+    {
+        var sh = new Shell(new ShellOptions { MaxStringBytes = 1000 });
+        var none = CancellationToken.None;
+        Assert.Equal("2\n", (await sh.RunAsync("wc -l", "a\nb\n"u8.ToArray(), none)).Stdout);
+        Assert.Equal("a b\n", (await sh.RunAsync("read x; read y; echo $x $y", "a\nb\n"u8.ToArray(), none)).Stdout);
+        // Bytes, not text: every byte value arrives as it is.
+        var all = Enumerable.Range(0, 256).Select(i => (byte)i).ToArray();
+        Assert.Equal("256 e2c865db4162bed963bfaa9ef6ac18f0\n", (await sh.RunAsync("cat > f; echo $(wc -c < f) $(md5sum < f | cut -c1-32)", all, none)).Stdout);
+        Assert.Equal("", (await sh.RunAsync("cat", default)).Stdout); // The overload without input is still the one default picks.
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => sh.RunAsync("cat", new byte[1001], none));
+        sh.StartRecording();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => sh.RunAsync("cat", "x"u8.ToArray(), none));
     }
 }

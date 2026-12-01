@@ -42,3 +42,14 @@
 {"id":"idioms-042","script":"mkdir zeta alpha && touch beta.txt Cfile && ls -d zeta alpha beta.txt /tmp Cfile","stdout":"/tmp\nCfile\nalpha\nbeta.txt\nzeta\n","exitCode":0,"quiet":true}
 {"id":"idioms-043","script":"mkdir zeta alpha && touch beta.txt && ls -dr zeta alpha beta.txt /tmp","stdout":"zeta\nbeta.txt\nalpha\n/tmp\n","exitCode":0,"quiet":true}
 {"id":"idioms-044","script":"mkdir zeta alpha && touch beta.txt Cfile && ls zeta beta.txt alpha Cfile","stdout":"Cfile\nbeta.txt\n\nalpha:\n\nzeta:\n","exitCode":0,"quiet":true}
+{"id":"idioms-045","script":"yes | head -3; echo ${PIPESTATUS[*]}","stdout":"y\ny\ny\n141 0\n","exitCode":0,"quiet":true,"tags":["yes"],"notes":"yes is C# only"}
+{"id":"idioms-046","script":"yes a  b | head -2; yes \"\" | head -2 | wc -l","stdout":"a b\na b\n2\n","exitCode":0,"quiet":true,"tags":["yes"],"notes":"yes is C# only"}
+{"id":"idioms-047","script":"yes -- -x | head -1; yes a -- b | head -1","stdout":"-x\na b\n","exitCode":0,"quiet":true,"tags":["yes"],"notes":"yes is C# only"}
+{"id":"idioms-048","script":"yes -n 2>&1 | head -2; echo ${PIPESTATUS[*]}","stdout":"yes: invalid option -- 'n'\nTry 'yes --help' for more information.\n1 0\n","exitCode":0,"quiet":true,"tags":["yes"],"notes":"yes is C# only"}
+{"id":"idioms-049","script":"set -o pipefail; yes | head -1; echo $?","stdout":"y\n141\n","exitCode":0,"quiet":true,"tags":["yes"],"notes":"yes is C# only"}
+{"id":"idioms-050","script":"yes | head -c 5 | od -c","stdout":"0000000   y  \\n   y  \\n   y\n0000005\n","exitCode":0,"quiet":true,"tags":["yes"],"notes":"yes is C# only"}
+{"id":"idioms-051","script":"yes | cat | head -1; echo ${PIPESTATUS[*]}","stdout":"y\n141 141 0\n","exitCode":0,"quiet":true,"tags":["pipelines"],"notes":"streaming pipelines"}
+{"id":"idioms-052","script":"yes | grep y | head -1; yes | grep -m1 y; echo ${PIPESTATUS[*]}","stdout":"y\ny\n141 0\n","exitCode":0,"quiet":true,"tags":["pipelines"],"notes":"streaming pipelines"}
+{"id":"idioms-053","script":"yes | sed 1q; yes | awk '{print NR; exit}'; echo ${PIPESTATUS[*]}","stdout":"y\n1\n141 0\n","exitCode":0,"quiet":true,"tags":["pipelines"],"notes":"streaming pipelines"}
+{"id":"idioms-054","script":"yes ab | tr a-z A-Z | head -2; yes a:b:c | cut -d: -f2 | head -1; echo ${PIPESTATUS[*]}","stdout":"AB\nAB\nb\n141 141 0\n","exitCode":0,"quiet":true,"tags":["pipelines"],"notes":"streaming pipelines"}
+{"id":"idioms-055","script":"{ seq 100000; echo \"after $?\" >&2; } 2>&1 | head -1; echo ${PIPESTATUS[*]}","stdout":"1\n141 0\n","exitCode":0,"quiet":true,"tags":["pipelines"],"notes":"streaming pipelines"}

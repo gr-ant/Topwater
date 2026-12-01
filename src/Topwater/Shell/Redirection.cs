@@ -94,11 +94,48 @@ public sealed partial class Shell
     }
 
     /// <summary>
+    /// The write end of a pipe between two pipeline stages (see <see cref="Pipe"/>).
+    /// </summary>
+    private sealed class PipeWriter(Pipe pipe) : TextWriter
+    {
+        public Pipe Pipe => pipe;
+        public override Encoding Encoding => Encoding.UTF8;
+        public override void Write(char value) => pipe.Write([value]);
+        public override void Write(string? value) => this.Write(value.AsSpan());
+        public override void Write(char[] buffer, int index, int count) => this.Write(buffer.AsSpan(index, count));
+        public override void Write(ReadOnlySpan<char> buffer)
+        {
+            if (buffer.Length > 0)
+            {
+                pipe.Write(buffer);
+            }
+        }
+
+        public override Task WriteAsync(string? value) => pipe.WriteAsync(value ?? "");
+        public override Task FlushAsync() => pipe.DrainAsync();
+    }
+
+    /// <summary>
+    /// Waits, if <paramref name="writer"/> is a pipe that is full, until its reader has taken some; a long-running command
+    /// calls it between pieces of output so it never holds more than a pipe's worth (see <see cref="Pipe"/>).
+    /// </summary>
+    internal static Task YieldAsync(TextWriter writer)
+    {
+        while (writer is SwitchWriter sw)
+        {
+            writer = sw.Target;
+        }
+
+        return writer is PipeWriter p ? p.Pipe.DrainAsync() : Task.CompletedTask;
+    }
+
+    /// <summary>
     /// A file opened by <c>exec &gt;file</c>. It is written through, so later commands in the same call can read it.
     /// </summary>
     private sealed class FileAppender(VirtualFileSystem fs, string path) : TextWriter
     {
         public override Encoding Encoding => Encoding.UTF8;
+        public override Task FlushAsync() => Task.CompletedTask;
         public override void Write(char value) => fs.AppendAllText(path, value.ToString());
         public override void Write(string? value)
         {
@@ -120,6 +157,8 @@ public sealed partial class Shell
         public override void Write(char value) => this.Target.Write(value);
         public override void Write(string? value) => this.Target.Write(value);
         public override void Write(char[] buffer, int index, int count) => this.Target.Write(buffer, index, count);
+        public override Task WriteAsync(string? value) => this.Target.WriteAsync(value);
+        public override Task FlushAsync() => this.Target.FlushAsync();
     }
 
     // ---------- redirections ----------
