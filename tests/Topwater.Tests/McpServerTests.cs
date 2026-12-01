@@ -484,9 +484,11 @@ public class McpServerTests
         }));
         await using var client = await server.ClientAsync(AliceKey);
         await RunAsync(client, "echo 0 > /tmp/a; echo 0 > /tmp/b");
-        for (int i = 1; i <= 10; i++)
+        // The second call must reach the server while the first still sleeps; 1.5 s of sleep against 150 ms of delay
+        // holds on a loaded 2-core runner (0.3 s did not: the second request arrived after the first had finished).
+        for (int i = 1; i <= 4; i++)
         {
-            var first = RunAsync(client, $"sleep 0.3; echo {i} > /tmp/a");
+            var first = RunAsync(client, $"sleep 1.5; echo {i} > /tmp/a");
             await Task.Delay(150);
             await Task.WhenAll(first, RunAsync(client, $"echo {i} > /tmp/b"));
         }
