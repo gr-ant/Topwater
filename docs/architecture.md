@@ -182,6 +182,15 @@ after `NextRandom`). They all move to the state section. Static constants (`Rege
 `ScratchVariable`, `ParamRe`…, `AssignmentTilde`, `SnapshotSetOptions`) go with their user: none reads another static.
 Python and TS need no such move (their state is assigned in `__init__` / declared in the class).
 
+**C#: a flow's own state is one object, `ShellState` (`Shell/State.cs`).** Everything a pipeline stage or a subshell has
+of its own (variables, options, functions, fds, locals, depths, `$?`, the per-stage counters) is a field of `ShellState`
+or of its `VarState` (the part a subshell gives back when it ends); `Shell` reaches it through `_state` and keeps
+forwarding properties only where other files use the old names. Switching flows swaps `_state`, `ShellState.Fork` makes a
+stage's copy and `VarState.Copy` a subshell's. A new field there is forked and saved unless it is marked
+`[SharedOnFork]` or `[NotSaved]` with a reason. Every other field of `Shell` is shared by all flows on purpose (history,
+pid counter, clock, random state, the call's budget and deadline, mounts, web); `ShellStateTests` holds that list with
+the reasons and fails on a field that is in neither place.
+
 **Shell (core): `Shell/Shell.cs` · `shell/__init__.py` · `shell.ts`.** The class declaration and all state stay
 here in every port: TS fields and accessors can't move (§3.3), and C# field initialisers in different files of a
 partial class run in no defined order. That includes the C# `Web` property, now in `WebAccess.cs`. `AllowWeb` /
