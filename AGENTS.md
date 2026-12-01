@@ -82,7 +82,8 @@ Topwater.sln` before every commit. New code must already match; don't add suppre
 | Layout | `python3 tools/check_layout.py` |
 | C# style | `dotnet format Topwater.sln --verify-no-changes` |
 
-A few tests measure real time and can fail on a heavily loaded machine; rerun them alone before believing them.
+How to run them in a minute, and the conventions the C# tests follow for time and memory, are in
+[docs/testing.md](docs/testing.md).
 
 ## Commits
 
