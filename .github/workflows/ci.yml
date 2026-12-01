@@ -23,6 +23,7 @@ jobs:
 
   dotnet:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -37,8 +38,9 @@ jobs:
       - run: pwsh tests/Topwater.Browser.Tests/bin/Release/net10.0/playwright.ps1 install --with-deps chromium
       # BrowserSource.LaunchAsync runs Chromium's sandbox, which needs unprivileged user namespaces (Ubuntu restricts them)
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
-      # the libraries and the tests target net8.0 and net10.0; one run tests both
-      - run: dotnet test --configuration Release --no-build
+      # the libraries and the tests target net8.0 and net10.0; one run tests both. A test that hangs is named in the log
+      # and fails the run instead of holding the job for hours
+      - run: dotnet test --configuration Release --no-build --blame-hang --blame-hang-timeout 10m
 
   python:
     runs-on: ubuntu-latest
