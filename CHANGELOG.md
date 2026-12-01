@@ -3,6 +3,34 @@
 Topwater is in preview: APIs and file formats may change between previews. The packages are on NuGet, PyPI and npm
 (from 0.1.0-preview.4 for PyPI and npm).
 
+## Unreleased
+
+### Changed (.NET)
+
+- **Standard input for a call.** `Shell.RunAsync(commandLine, stdin, cancellationToken)` runs a command line with
+  `stdin` (`ReadOnlyMemory<byte>`, any bytes, at most `MaxStringBytes`) as its standard input, read as a pipe is. The
+  token has no default, so `RunAsync(commandLine, default)` still picks the overload without input. A recording shell
+  refuses it (`InvalidOperationException`), since a recording holds command lines only. An overload with a `DataLabel` (`TW006`) labels
+  input from an untrusted or private source; without it the input is trusted and public.
+- `declare -g` inside a function now sets the global when a local of the same name hides it, as in bash; it used to
+  set the local. Python and TypeScript still set the local.
+- Array literals (`a=(...)`, `a+=(...)`, `declare -A m=(...)`) now count toward `MaxStringBytes` like scalars, so
+  `a=("$s")` with a value past the limit now stops with `value too large` where it used to pass.
+- **`yes`** (C# only): prints its arguments, or `y`, until its reader goes (141), the call's time limit or the output
+  limit stops it.
+- **Pipelines stream.** The stages of a pipeline run concurrently over 64 KiB pipes instead of each running to the end
+  into a buffer, so `seq 1 1e12 | head -1` and `while :; do echo y; done | head -3` print and stop as in bash. A stage
+  that writes after its reader has gone ends with status 141 (SIGPIPE), which `PIPESTATUS` and `pipefail` report; a
+  program killed that way ends alone, a builtin's write ends its whole stage. The stages take turns (one runs until it
+  waits on a pipe), so a run, its stderr order and its replay are the same every time. Each stage but the last is still
+  a subshell, and the last still runs in the current shell. A waiting stage holds no thread, and a pipeline costs about
+  what it did before. `cat`, `head`, `tr`, `cut`, `awk`, `grep` and `sed` read standard input as it arrives, so
+  `yes | grep -m1 y` or `yes | sed 1q` end the writer with 141 as in bash, and `seq` prints as it goes (no 1M cap,
+  except with `-w`). Commands that read all of their input still hold it; that, and what pipes hold past 64 KiB, count
+  together against `MaxStringBytes` for the whole call. A pipeline has at most `MaxPipelineStages` (256) commands. With
+  labels on, a stage starts with the label of what was written to it so far, and what it reads later joins in as it
+  reads. Python and TypeScript are unchanged.
+
 ## 0.1.0-preview.10 (2026-11-30)
 
 ### Added (.NET)
@@ -108,29 +136,6 @@ Topwater is in preview: APIs and file formats may change between previews. The p
   space) is skipped with a warning on standard error; before, a `\` name was copied. A copy is now refused past
   100,000 entries, 64 directories deep, or through a symbolic link already in the machine (a state file the agent wrote
   may hold one).
-- **Standard input for a call.** `Shell.RunAsync(commandLine, stdin, cancellationToken)` runs a command line with
-  `stdin` (`ReadOnlyMemory<byte>`, any bytes, at most `MaxStringBytes`) as its standard input, read as a pipe is. The
-  token has no default, so `RunAsync(commandLine, default)` still picks the overload without input. A recording shell
-  refuses it (`InvalidOperationException`), since a recording holds command lines only. An overload with a `DataLabel` (`TW006`) labels
-  input from an untrusted or private source; without it the input is trusted and public.
-- `declare -g` inside a function now sets the global when a local of the same name hides it, as in bash; it used to
-  set the local. Python and TypeScript still set the local.
-- Array literals (`a=(...)`, `a+=(...)`, `declare -A m=(...)`) now count toward `MaxStringBytes` like scalars, so
-  `a=("$s")` with a value past the limit now stops with `value too large` where it used to pass.
-- **`yes`** (C# only): prints its arguments, or `y`, until its reader goes (141), the call's time limit or the output
-  limit stops it.
-- **Pipelines stream.** The stages of a pipeline run concurrently over 64 KiB pipes instead of each running to the end
-  into a buffer, so `seq 1 1e12 | head -1` and `while :; do echo y; done | head -3` print and stop as in bash. A stage
-  that writes after its reader has gone ends with status 141 (SIGPIPE), which `PIPESTATUS` and `pipefail` report; a
-  program killed that way ends alone, a builtin's write ends its whole stage. The stages take turns (one runs until it
-  waits on a pipe), so a run, its stderr order and its replay are the same every time. Each stage but the last is still
-  a subshell, and the last still runs in the current shell. A waiting stage holds no thread, and a pipeline costs about
-  what it did before. `cat`, `head`, `tr`, `cut`, `awk`, `grep` and `sed` read standard input as it arrives, so
-  `yes | grep -m1 y` or `yes | sed 1q` end the writer with 141 as in bash, and `seq` prints as it goes (no 1M cap,
-  except with `-w`). Commands that read all of their input still hold it; that, and what pipes hold past 64 KiB, count
-  together against `MaxStringBytes` for the whole call. A pipeline has at most `MaxPipelineStages` (256) commands. With
-  labels on, a stage starts with the label of what was written to it so far, and what it reads later joins in as it
-  reads. Python and TypeScript are unchanged.
 
 ### Fixed (all ports)
 
