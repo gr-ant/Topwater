@@ -266,6 +266,20 @@ public class LimitTests
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), watch.Elapsed.ToString());
     }
 
+    /// <summary>
+    /// Verifies the test seam: the deadline passes after the given number of reads, whatever the real time.
+    /// </summary>
+    [Fact]
+    public async Task TheDeadlineTripsAfterTheConfiguredNumberOfReadsAsync()
+    {
+        var sh = new Shell(new ShellOptions { MaxCallDuration = TimeSpan.FromMinutes(10), DeadlineReadsBeforeTrip = 0 });
+        // The unbounded match would take about 10 s; with the deadline already passed it gets the shortest match timeout.
+        var r = await sh.RunAsync($"mkdir -p /tmp/w && cd /tmp/w && n={new string('a', 26)}c && echo x > $n && find . -name '*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*b'; echo done");
+        Assert.Equal(124, r.ExitCode);
+        Assert.Contains("time limit", r.ToToolOutput());
+        Assert.Equal("ok\n", (await sh.RunAsync("echo ok")).Stdout);
+    }
+
     [Fact]
     public async Task JqDepthLimitIsTheSameForEveryKindOfFunctionAsync()
     {

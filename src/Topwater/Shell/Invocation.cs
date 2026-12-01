@@ -297,7 +297,7 @@ public sealed partial class Shell
             io.Err.WriteLine($"{(e is UsageException || Builtins.IsShellBuiltin(this, name) ? this.ErrPrefix : "")}{name}: {e.Message}");
             return e is UsageException ? 2 : e.ExitCode;
         }
-        catch (RegexMatchTimeoutException) when (DateTime.UtcNow >= this._callDeadline - TimeSpan.FromMilliseconds(50))
+        catch (RegexMatchTimeoutException) when (this.DeadlineNow() >= this._callDeadline - TimeSpan.FromMilliseconds(50))
         {
             throw new OperationCanceledException();  // The match ran into the call's time limit.
         }
