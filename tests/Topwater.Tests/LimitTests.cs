@@ -262,7 +262,8 @@ public class LimitTests
         var sh = Quick(1);
         var watch = System.Diagnostics.Stopwatch.StartNew();
         await sh.RunAsync($"mkdir -p /tmp/w && cd /tmp/w && n={new string('a', n)}c && echo x > $n && {cmd}");
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(3), watch.Elapsed.ToString());
+        // A 1 s limit; unbounded these take about 10 s. 5 s leaves room for a loaded 2-core CI runner.
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), watch.Elapsed.ToString());
     }
 
     [Fact]
