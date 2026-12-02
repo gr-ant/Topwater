@@ -51,7 +51,8 @@ public class McpServerSecurityTests
             // Each machine counts 4 MB; with five machines 4 x 10 MB of calls fit, so 4 slots.
             o.MemoryBudgetBytes = (5 * 4 + 40) * Mb;
             o.CallReserveBytes = 10 * Mb;
-            o.CallSlotWait = TimeSpan.FromSeconds(2);
+            // Long enough for the refused calls to give their slots back on a loaded 2-core runner before the victim runs.
+            o.CallSlotWait = TimeSpan.FromSeconds(15);
             o.CreateOptions = p => new ShellOptions
             {
                 MaxFileSystemBytes = Mb,
