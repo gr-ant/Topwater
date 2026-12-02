@@ -243,6 +243,9 @@ internal static class AwkFormat
 
 internal sealed class AwkRunner
 {
+    private const int MaxEvalDepth = 10_000; // Levels of an expression being evaluated.
+    private int _evalDepth;
+
     // ---------- AST ----------
     private abstract record Node;
     private sealed record NumN(double V) : Node;
@@ -971,6 +974,26 @@ internal sealed class AwkRunner
         a.IsNumeric && b.IsNumeric ? a.ToNum().CompareTo(b.ToNum()) : string.CompareOrdinal(a.ToStr(), b.ToStr());
 
     private AV Eval(Node n)
+    {
+        // A counted cap as well as the stack check: a long left-deep chain (1+1+…) uses small frames, so the stack check
+        // alone ends it on a small stack and lets it through on a big one, and the result would depend on the thread.
+        this._evalDepth++;
+        try
+        {
+            if (this._evalDepth > MaxEvalDepth)
+            {
+                throw new LimitExceeded("maximum nesting level exceeded", "nesting");
+            }
+
+            return this.EvalNode(n);
+        }
+        finally
+        {
+            this._evalDepth--;
+        }
+    }
+
+    private AV EvalNode(Node n)
     {
         Shell.CheckStack();
         switch (n)
