@@ -15,6 +15,9 @@ namespace Topwater;
 /// </summary>
 internal sealed class Find
 {
+    // Counted, so deep nesting ends the same way on a small or a big stack; Enter also checks the stack.
+    private readonly CallBudget.Nesting _nest = CallBudget.Depth(10_000, static () => new LimitExceeded("maximum nesting level exceeded", "nesting"));
+
     /// <summary>
     /// One entry that the walk visits.
     /// </summary>
@@ -167,7 +170,7 @@ internal sealed class Find
 
     private Pred ParseNot()
     {
-        Shell.CheckStack();
+        using var level = this._nest.Enter();
         bool negate = false;
         while (this.Is("!") || this.Is("-not")) { this._p++; negate = !negate; }
         if (negate) { var inner = this.ParseNot(); return async e => !await inner(e).ConfigureAwait(false); }

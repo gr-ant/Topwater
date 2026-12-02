@@ -523,6 +523,9 @@ internal static class Bc
 
     private sealed class Parser(List<Tok> toks)
     {
+        // Counted, so deep nesting ends the same way on a small or a big stack; Enter also checks the stack.
+        private readonly CallBudget.Nesting _nest = CallBudget.Depth(10_000, static () => new LimitExceeded("maximum nesting level exceeded", "nesting"));
+
         private int _p;
         private Tok Cur => toks[this._p];
         private Tok Next => toks[Math.Min(this._p + 1, toks.Count - 1)];
@@ -566,7 +569,7 @@ internal static class Bc
 
         private Stmt Statement()
         {
-            Shell.CheckStack();
+            using var level = this._nest.Enter();
             if (this.Cur.Kind == T.Str)
             {
                 return new StrStmt(this.Eat().Text);
@@ -706,7 +709,7 @@ internal static class Bc
         //   ||  ->  &&  ->  !  ->  relational  ->  + -  ->  * / %  ->  unary -  ->  ^  ->  ++/-- / primary
         private Node Expr()
         {
-            Shell.CheckStack();
+            using var level = this._nest.Enter();
             var node = this.Or();
             if (this.Cur.Kind == T.Op && this.Cur.Text is "=" or "+=" or "-=" or "*=" or "/=" or "%=" or "^=")
             {
@@ -723,7 +726,7 @@ internal static class Bc
 
         private Node Or() { var l = this.And(); while (this.IsOp("||")) { this._p++; l = new BinOp("||", l, this.And()); } return l; }
         private Node And() { var l = this.Not(); while (this.IsOp("&&")) { this._p++; l = new BinOp("&&", l, this.Not()); } return l; }
-        private Node Not() { Shell.CheckStack(); if (this.IsOp("!")) { this._p++; return new UnOp("!", this.Not()); } return this.Rel(); }
+        private Node Not() { using var level = this._nest.Enter(); if (this.IsOp("!")) { this._p++; return new UnOp("!", this.Not()); } return this.Rel(); }
 
         private Node Rel()
         {
@@ -756,7 +759,7 @@ internal static class Bc
 
         private Node Unary()
         {
-            Shell.CheckStack();
+            using var level = this._nest.Enter();
             if (this.IsOp("-")) { this._p++; return new UnOp("-", this.Unary()); }
             if (this.IsOp("++") || this.IsOp("--")) { bool inc = this.Eat().Text == "++"; var t = this.Unary(); return new IncDec(t, true, inc); }
             return this.Postfix();

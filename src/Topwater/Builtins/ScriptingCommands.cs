@@ -783,6 +783,8 @@ internal static partial class Builtins
 
 internal static class Test
 {
+    private const int MaxTestDepth = 10_000; // Levels of ( and ! in one test expression.
+
     public static bool Unary(Shell shell, string op, string arg)
     {
         var path = shell.ResolvePath(arg);
@@ -875,8 +877,18 @@ internal static class Test
                 throw new ShellException(CommandSpec.Message("test", "binaryExpected", ("op", a[1])), 2);
             case 4 when a[0] == "!": return !Evaluate(ctx, a.Skip(1).ToList());
         }
-        int pos = 0;
+        int pos = 0, depth = 0;
         string? Peek() => pos < n ? a[pos] : null;
+
+        // A counted cap as well as the stack check, so deep nesting ends the same way on a small or a big stack.
+        void Deeper()
+        {
+            if (++depth > MaxTestDepth)
+            {
+                throw new LimitExceeded("maximum nesting level exceeded", "nesting");
+            }
+        }
+
         bool Or()
         {
             var v = And();
@@ -892,7 +904,7 @@ internal static class Test
         bool Not()
         {
             Shell.CheckStack();
-            if (Peek() == "!") { pos++; return !Not(); }
+            if (Peek() == "!") { pos++; Deeper(); var r = !Not(); depth--; return r; }
             return Primary();
         }
         bool Primary()
@@ -901,7 +913,9 @@ internal static class Test
             if (t == "(")
             {
                 pos++;
+                Deeper();
                 var v = Or();
+                depth--;
                 if (Peek() != ")")
                 {
                     throw new ShellException(CommandSpec.Message("test", "parenExpected"), 2);

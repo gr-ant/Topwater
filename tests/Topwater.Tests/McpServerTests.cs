@@ -392,7 +392,8 @@ public class McpServerTests
         var dir = TempDir();
         try
         {
-            var store = new SlowStore(new FileShellStore(dir), TimeSpan.FromSeconds(1));
+            // A 5 s save, so the call below lands while the eviction is still saving even on a loaded 2-core runner.
+            var store = new SlowStore(new FileShellStore(dir), TimeSpan.FromSeconds(5));
             await using var server = await Server.StartAsync(Keys(o =>
             {
                 o.IdleTimeout = TimeSpan.FromMilliseconds(100);
@@ -402,7 +403,7 @@ public class McpServerTests
             server.Registry.LoopPeriod = TimeSpan.FromHours(1);
             await using var client = await server.ClientAsync(AliceKey);
             await RunAsync(client, "echo one > /tmp/f");
-            await Task.Delay(1500);   // the first save (right after the first call) is done
+            await Task.Delay(5500);   // the first save (right after the first call) is done
             await RunAsync(client, "echo two >> /tmp/f");
             await Task.Delay(200);
             var eviction = server.Registry.TickAsync();
