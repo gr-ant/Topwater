@@ -27,7 +27,7 @@
     <PackageReference Include="Microsoft.SemanticKernel.Core" Version="1.82.0" />
     <!-- docs/web.md's fault-testing example (PollyChaosDocTests); no Topwater package depends on Polly -->
     <PackageReference Include="Polly.Core" Version="8.7.0" />
-    <PackageReference Include="xunit.runner.visualstudio" Version="2.4.5">
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
