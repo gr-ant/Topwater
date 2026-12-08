@@ -57,7 +57,7 @@
     "@langchain/core": "^1.5.1",
     "@mastra/core": "^1.86.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "@openai/agents": "^0.22.0",
+    "@openai/agents": "^0.23.1",
     "@types/node": "^26.6.7",
     "ai": "^7.0.181",
     "esbuild": "^0.28.2",
