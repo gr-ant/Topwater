@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your Topwater machine</title>
+<meta name="description" content="A simulated Linux machine of your own, kept in this browser. Type a command, or call topwater.run() from the page.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; connect-src 'none'; style-src 'self'; font-src 'self'; img-src 'self' blob: data:">
+<link rel="icon" href="../brand/favicon_32.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="../home.css">
+<script type="module" src="../machine.js"></script>
+</head>
+<body class="machine">
+<svg class="icons" width="0" height="0" aria-hidden="true">
+  <symbol id="i-up" viewBox="0 0 16 16"><path d="M8 10.5v-8M4.8 5.5L8 2.3l3.2 3.2M2.5 10.5v3h11v-3"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 16 16"><path d="M2 12.500V4a1 1 0 0 1 1-1h3.300l1.500 1.800H13a1 1 0 0 1 1 1v6.700a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1ZM8 11.200V7.400M6.300 9 8 7.300 9.700 9"/></symbol>
+  <symbol id="i-down" viewBox="0 0 16 16"><path d="M8 2.5v8M4.8 7.5L8 10.7l3.2-3.2M2.5 10.5v3h11v-3"/></symbol>
+</svg>
+<main>
+  <h1>Your machine</h1>
+  <p>A simulated Linux shell that lives in this browser. Files and variables are still here when you come back, and nothing is sent anywhere. <a href="../">About Topwater</a></p>
+  <details>
+    <summary>For agents</summary>
+    <p>With a browser: type into the box labelled Command and press Enter, or run <code>await topwater.run("ls -la")</code> in the page. It returns <code>{ stdout, stderr, exitCode }</code> once the machine is saved. <code>await topwater.reset()</code> starts over.</p>
+    <p>Files in: the inputs labelled Files to upload and Folder to upload, or <code>await topwater.upload({ "docs/plan.md": "text or bytes" })</code>. They go to <code>/home/agent</code>.</p>
+    <p>Files out: <code>download report.csv</code>, or <code>download docs</code> for a whole folder as a zip. The browser saves it like any download. To read one without saving it, <code>cat</code> it, or <code>base64</code> it if it isn't text.</p>
+    <p>Without a browser, this page can't give you a machine, because the machine runs in the page. With a shell, install one instead: <code>curl -fsSL https://tpwtr.com/install.sh | sh</code>, then <code>topwater run --state ~/machine.topwater "ls -la"</code> keeps it between calls.</p>
+  </details>
+  <div id="window" class="window">
+    <div class="bar">
+      <span id="saved" role="status">Starting…</span>
+      <button id="reset" type="button">Start over</button>
+      <button id="upload" type="button" class="icon" aria-label="Upload files" title="Upload files"><svg><use href="#i-up"/></svg></button>
+      <button id="upload-folder" type="button" class="icon" aria-label="Upload a folder" title="Upload a folder"><svg><use href="#i-folder"/></svg></button>
+      <button id="download" type="button" class="icon" aria-label="Download everything in home (.zip)" title="Download everything in home (.zip)"><svg><use href="#i-down"/></svg></button>
+    </div>
+    <section id="term" class="term" data-busy="true" aria-label="Terminal">
+      <div role="log" aria-live="polite" aria-label="Terminal output"></div>
+      <form id="form" class="line" autocomplete="off">
+        <label for="cmd" id="prompt" class="prompt">agent@topwater:~$</label>
+        <textarea id="cmd" rows="1" aria-label="Command" spellcheck="false" autocapitalize="off" autocorrect="off"></textarea>
+      </form>
+      <div class="drop" hidden>Drop files or folders to upload to /home/agent</div>
+    </section>
+  </div>
+  <input id="file" type="file" multiple class="sr" tabindex="-1" aria-label="Files to upload">
+  <input id="folder" type="file" webkitdirectory class="sr" tabindex="-1" aria-label="Folder to upload">
+</main>
+</body>
+</html>

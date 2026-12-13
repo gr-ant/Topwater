@@ -15,17 +15,28 @@ export interface Snapshot {
 
 export interface InitOptions extends Partial<Omit<ShellOptions, 'fileSystem'>> {}
 
+/** Every path in a mounted library and its content (null: a folder), parents before children. */
+export type LibraryTree = Record<string, Uint8Array | null>;
+
+/** What became of one file: where it is now, or why it isn't. */
+export interface PutResult { name: string; path?: string; error?: string }
+
 export type ToWorker =
   | { t: 'init'; options: InitOptions; seed?: [path: string, content: string | Uint8Array][]; snapshot?: Snapshot;
+      /** files to show at `path` as a live mount, kept in memory: a stand-in for SharePoint and the like */
+      library?: { path: string; tree: LibraryTree };
       /** a whole machine as a .topwater file (docs/snapshots-and-recordings.md) to start from; `snapshot` then applies on top */
       snapshotZip?: Uint8Array }
   | { t: 'run'; id: number; command: string }
-  | { t: 'put'; id: number; name: string; data: Uint8Array };
+  /** names are paths under the home directory: `notes.txt`, `docs/plan.md` */
+  | { t: 'put'; id: number; files: [name: string, data: Uint8Array][] };
 
 export type FromWorker =
   | { t: 'ready'; user: string; hostname: string; home: string; cwd: string }
   | { t: 'out'; id: number; text: string; stream: 'stdout' | 'stderr' }
   | { t: 'done'; id: number; stdout: string; stderr: string; exitCode: number; trailer?: string; cwd: string }
-  | { t: 'put'; id: number; path?: string; error?: string }
+  | { t: 'put'; id: number; results: PutResult[] }
+  | { t: 'upload'; folder: boolean }
+  | { t: 'library'; tree: LibraryTree }
   | { t: 'download'; name: string; data: Uint8Array }
   | { t: 'snapshot'; snapshot: Snapshot | null };

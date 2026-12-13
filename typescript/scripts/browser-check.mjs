@@ -5,7 +5,8 @@
 // Usage: node scripts/browser-check.mjs [screenshot-dir]
 import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
-import { readFile, mkdir } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
@@ -41,13 +42,15 @@ try {
   page.on('request', r => { if (!r.url().startsWith(origin) && !r.url().startsWith('blob:') && !r.url().startsWith('data:')) foreign.push(r.url()); });
 
   await page.goto(`${origin}/?limit=2`);
-  const term = page.locator('[data-busy]');
+  const term = page.locator('#term');
   const input = page.getByRole('textbox').first();
   const idle = () => page.waitForFunction(() => document.querySelector('[data-busy]')?.getAttribute('data-busy') === 'false', null, { timeout: 30_000 });
-  const output = () => page.locator('[role="log"]').innerText();
+  const output = () => page.locator('#term [role="log"]').innerText();
   const type = async cmd => { await idle(); await input.fill(cmd); await input.press('Enter'); await page.waitForTimeout(50); await idle(); };
   await idle();
 
+  await page.locator('#window #examples').getByRole('button', { name: 'cat notes.txt' }).click(); await page.waitForTimeout(50); await idle();
+  check(/Welcome to Topwater/.test(await output()), 'clicking a command in the terminal runs it');
   await type('ls');
   check(/notes\.txt/.test(await output()), '`ls` lists the seed files');
   await type('echo hi | tr a-z A-Z; false');
@@ -69,7 +72,7 @@ try {
 
   // upload through the real file input, binary-safe
   const bytes = Buffer.from([0, 1, 2, 255, 254, 10, 0x80, 0x41]);
-  await page.locator('input[type=file]').setInputFiles({ name: 'blob.bin', mimeType: 'application/octet-stream', buffer: bytes });
+  await page.locator('#file').setInputFiles({ name: 'blob.bin', mimeType: 'application/octet-stream', buffer: bytes });
   await page.waitForFunction(() => document.querySelector('[role="log"]')?.textContent?.includes('blob.bin'));
   await type('ls -la blob.bin && od -An -tx1 blob.bin');
   const out3 = await output();
@@ -142,6 +145,36 @@ try {
   await page.locator('#addons').scrollIntoViewIfNeeded(); await page.waitForTimeout(200);
   check(!(await page.locator('#feature-map iframe').count()), 'the machine map stops once it is out of sight');
   check((await page.locator('#addons .install code').allTextContents()).filter(c => /^dotnet add package Topwater\.\w+ --prerelease$/.test(c)).length === 8, 'all 8 .NET add-ons have an install command');
+  // the pretend SharePoint: commands change the library, and the library drives the terminal
+  const sp = page.locator('#sharepoint'), spRun = async c => { await sp.locator('textarea').fill(c); await sp.locator('textarea').press('Enter'); await page.waitForTimeout(80); await spIdle(); };
+  const spIdle = () => page.waitForFunction(() => document.querySelector('#sharepoint .term').dataset.busy === 'false', null, { timeout: 30_000 });
+  const spRows = () => sp.locator('tbody tr').evaluateAll(rows => rows.map(r => [...r.cells].map(c => c.innerText.trim()).join('|')));
+  await sp.scrollIntoViewIfNeeded(); await page.waitForFunction(() => /Welcome\.md/.test(document.querySelector('#sharepoint [role="log"]').textContent)); await spIdle();
+  check((await spRows()).join() === 'Inbox|Last week|Team,Plans|Last week|Team,Budget.csv|Last week|Team,Welcome.md|Last week|Team', 'SharePoint: the library opens in the folder the terminal is in');
+  const cut = await page.evaluate(() => [...document.querySelectorAll('.chips')].filter(c => [...c.querySelectorAll('li:not([hidden])')].some(li => li.getBoundingClientRect().right > c.parentElement.getBoundingClientRect().right - 10) || !c.querySelector('li:not([hidden])')).length);
+  check(cut === 0, 'every suggestion shown fits inside its terminal');
+  for (const c of ['mkdir Archive', 'mv Inbox/*2024* Archive/', 'touch today.md']) await sp.getByRole('button', { name: c }).click().then(() => page.waitForTimeout(80)).then(spIdle);
+  await spRun('rm Budget.csv');
+  check((await spRows()).join() === 'Archive|Just now|You,Inbox|Last week|Team,Plans|Last week|Team,today.md|Just now|You,Welcome.md|Last week|Team', 'SharePoint: mkdir, touch and rm show in the library at once');
+  await sp.locator('tbody').getByRole('button', { name: 'Archive' }).click(); await page.waitForTimeout(80); await spIdle();
+  check((await spRows()).length === 2 && (await sp.locator('.crumbs').innerText()).includes('Archive') && (await sp.locator('.prompt').innerText()).endsWith('/Documents/Archive$'), 'SharePoint: clicking a folder moves the terminal there, with the files mv put in it');
+  await spRun('cd ..; mkdir -p "a b/<b>c"; echo hi > "a b/it\'s.md"; cd "a b"');
+  await sp.locator('tbody').getByRole('button', { name: "it's.md" }).click(); await page.waitForTimeout(80); await spIdle();
+  check((await sp.locator('[role="log"]').innerText()).trim().endsWith('hi') && (await spRows()).length === 2, 'SharePoint: odd names are shown as text and quoted for the shell');
+  await spRun('cd ~; rm -rf /mnt/sp/Documents/*');
+  check((await spRows()).join() === 'This folder is empty', 'SharePoint: deleting everything leaves an empty library, not an error');
+  await sp.getByRole('button', { name: 'Project Tracker', exact: true }).first().click(); await page.waitForTimeout(80); await spIdle();
+  check((await spRows()).join() === 'Dock repair|In progress|Sam|2027-01-15|$1,200,Order lures|Blocked|Lee|2026-12-20|$216,Spring trip|Not started||2027-03-28|$700', 'SharePoint: a list shows its items and columns');
+  for (const c of ['sed -i s/Blocked', 'cp "Dock']) { await sp.locator('.chips').getByRole('button', { name: c }).click(); await page.waitForTimeout(80); await spIdle(); }
+  await spRun(`sed -i 's/^Owner: .*/Owner: "Ada"/' "Paint.md"; grep ID *.md`);
+  check((await spRows()).join() === 'Dock repair|In progress|Sam|2027-01-15|$1,200,Order lures|Done|Lee|2026-12-20|$216,Paint|In progress|Ada|2027-01-15|$1,200,Spring trip|Not started||2027-03-28|$700'
+    && (await sp.locator('[role="log"]').innerText()).includes('Paint.md:ID: 4'), 'SharePoint: editing an item changes its columns, and a copy is a new item with its own ID');
+  const spSays = async c => { const n = (await sp.locator('[role="log"]').innerText()).length; await spRun(c); return (await sp.locator('[role="log"]').innerText()).slice(n); };
+  check(/Status: expected one of Not started/.test(await spSays(`sed -i 's/^Status: .*/Status: "Someday"/' "Dock repair.md"`)) && (await spRows())[0].includes('In progress'), 'SharePoint: a choice the list does not have is refused, and the site keeps the old one');
+  check(/ID can't be changed/.test(await spSays(`mount --discard /mnt/sp; sed -i 's/^ID: .*/ID: 9/' "Dock repair.md"`)), "SharePoint: a column SharePoint sets can't be changed");
+  check(/holds items, not folders/.test(await spSays('mount --discard /mnt/sp; mkdir sub')) && /aren't created from here/.test(await spSays('mount --discard /mnt/sp; mkdir /mnt/sp/New')), 'SharePoint: no folders in a list, and no new lists');
+  await spRun('mount --discard /mnt/sp; mv "Spring trip.md" "Summer trip.md"; rm "Order lures.md"');
+  check((await spRows()).map(r => r.split('|')[0]).join() === 'Dock repair,Paint,Summer trip', 'SharePoint: mv renames an item and rm deletes it');
   foreign.length = 0;
   await page.locator('.run').click();
   await page.waitForTimeout(100); await idle();
@@ -151,6 +184,57 @@ try {
   await page.setViewportSize({ width: 375, height: 800 });
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   check(overflow <= 0, `no horizontal scroll at 375 px (overflow ${overflow}px)`);
+
+  // ---------- /~: a machine kept in the browser ----------
+  const profile = await browser.newContext({ viewport: { width: 1280, height: 900 } }), mine = await profile.newPage();
+  const mErrors = [];
+  mine.on('console', m => { if (m.type() === 'error') mErrors.push(m.text()); });
+  mine.on('pageerror', e => mErrors.push(String(e)));
+  mine.on('request', r => { if (!r.url().startsWith(origin) && !r.url().startsWith('blob:') && !r.url().startsWith('data:')) foreign.push(r.url()); });
+  foreign.length = 0;
+  const up = p => p.waitForFunction(() => document.querySelector('[data-busy]').dataset.busy === 'false' && window.topwater, null, { timeout: 30_000 });
+  const call = (p, c) => p.evaluate(c => window.topwater.run(c), c);
+  await mine.goto(`${origin}/~/`); await up(mine);
+  const first = await call(mine, 'mkdir -p ~/work && cd ~/work && echo kept > a.txt && printf "\\000\\377" > b.bin && export WHO=agent && hi() { echo "hi $WHO"; }; cat a.txt; ls nope');
+  check(first.stdout === 'kept\n' && /No such file/.test(first.stderr) && first.exitCode === 2, '/~: topwater.run returns stdout, stderr and the exit code');
+  await mine.reload(); await up(mine);
+  const again = await call(mine, 'pwd; cat a.txt; od -An -tx1 b.bin; hi');
+  check(again.stdout === '/home/agent/work\nkept\n 00 ff\nhi agent\n', '/~: files, folder, variables and functions are there after a reload');
+  const both = await mine.evaluate(() => Promise.all([window.topwater.run('sleep 0.2; echo 1 >> n'), window.topwater.run('echo 2 >> n; cat n')]));
+  check(both[1].stdout === '1\n2\n', '/~: calls made at once run in order');
+  await mine.locator('#cmd').fill('echo typed > t.txt'); await mine.locator('#cmd').press('Enter');
+  check((await call(mine, 'cat t.txt')).stdout === 'typed\n', '/~: a typed command and a call share the machine');
+  const put = await mine.evaluate(() => window.topwater.upload({ 'docs/plan.md': 'the plan', 'docs/raw/x.bin': new Uint8Array([0, 255, 10]), '../../etc/passwd': 'no' }));
+  check(put[0].path === '/home/agent/docs/plan.md' && put[2].error && (await call(mine, 'cat ~/docs/plan.md; od -An -tx1 ~/docs/raw/x.bin')).stdout === 'the plan 00 ff 0a\n', '/~: topwater.upload keeps folders and bytes, and refuses a path outside home');
+  const big = await mine.evaluate(() => window.topwater.upload({ big: new Uint8Array(25 << 20) }));
+  check(/too big/.test(big[0].error), '/~: an upload past the limit is refused');
+  const local = await mkdtemp(join(tmpdir(), 'tw-')); await mkdir(join(local, 'trip/maps'), { recursive: true });
+  await writeFile(join(local, 'trip/list.txt'), 'rod\n'); await writeFile(join(local, 'trip/maps/lake.txt'), 'deep\n');
+  await mine.getByLabel('Folder to upload', { exact: true }).setInputFiles(join(local, 'trip'));
+  await mine.waitForFunction(() => document.querySelector('#term [role="log"]').textContent.includes('uploaded: 2 files'));
+  check((await call(mine, 'cat ~/trip/list.txt ~/trip/maps/lake.txt')).stdout === 'rod\ndeep\n', '/~: a chosen folder arrives with its subfolders');
+  const [zip] = await Promise.all([mine.waitForEvent('download', { timeout: 10_000 }), mine.evaluate(() => window.topwater.download('/home/agent/trip'))]);
+  await zip.saveAs(join(local, 'out.zip'));
+  check(zip.suggestedFilename() === 'trip.zip' && /trip\/maps\/lake\.txt/.test(execFileSync('python3', ['-m', 'zipfile', '-l', join(local, 'out.zip')]).toString()), '/~: download gives a folder as a zip that other programs read');
+  check((await call(mine, 'download ~/trip/list.txt; ls -A /tmp; cat ~/trip/list.txt')).stdout.endsWith('browser\nrod\n'), '/~: download leaves no temporary file, and the original stays');
+  const [chooser] = await Promise.all([mine.waitForEvent('filechooser', { timeout: 5_000 }), mine.locator('#cmd').fill('upload').then(() => mine.locator('#cmd').press('Enter'))]);
+  check(chooser.isMultiple(), '/~: typing upload opens the file picker');
+  await rm(local, { recursive: true });
+  const tab = await profile.newPage();
+  await tab.goto(`${origin}/~/`);
+  await tab.waitForFunction(() => document.querySelector('#saved').textContent.startsWith('Open in another tab'));
+  check(await tab.evaluate(() => !window.topwater), '/~: a second tab waits, so the two cannot overwrite each other');
+  await mine.close(); await up(tab);
+  check((await call(tab, 'cat t.txt')).stdout === 'typed\n', '/~: the second tab takes over once the first closes');
+  const full = await call(tab, 'seq 1 200000 > s; for i in $(seq 40); do cp s big$i || break; done');
+  check(/No space left/.test(full.stderr) && (await tab.locator('#saved').innerText()) === 'Saved in this browser', '/~: a full disk says so, and the machine is still saved');
+  await tab.locator('#reset').click(); await tab.locator('#reset').click();
+  await tab.waitForFunction(() => document.querySelector('#term [role="log"]')?.textContent.includes('new machine')); await up(tab);
+  check((await call(tab, 'ls -A ~; echo "[$WHO]"')).stdout.endsWith('[]\n') && !(await call(tab, 'ls ~')).stdout.includes('work'), '/~: Start over gives a new machine');
+  await tab.setViewportSize({ width: 375, height: 800 });
+  check(await tab.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), '/~: no horizontal scroll at 375 px');
+  check(mErrors.length === 0 && foreign.length === 0, `/~: no console errors and no requests outside the origin${[...mErrors, ...foreign].map(x => ': ' + x).join('')}`);
+  await profile.close();
 
   // ---------- the recording viewer, on the bundled sample (recorded with the C# API) ----------
   const viewer = await browser.newPage({ viewport: { width: 1280, height: 900 } });
@@ -211,11 +295,11 @@ try {
   await fin.press('Enter');
   await forked.waitForTimeout(50);
   await forked.waitForFunction(() => document.querySelector('[data-busy]')?.getAttribute('data-busy') === 'false');
-  const forkOut = await forked.locator('[role="log"]').innerText();
+  const forkOut = await forked.locator('#term [role="log"]').innerText();
   check(forkOut.includes('Forked from') && forkOut.includes('North 220') && forkOut.includes('archive') && forkOut.includes('more') && !forkOut.includes('notes.txt'), 'viewer: "Open in a new tab" opens the terminal on the machine after turn 6, and commands run on it');
   await forked.reload();
   await forked.waitForFunction(() => document.querySelector('[data-busy]')?.getAttribute('data-busy') === 'false' && document.querySelector('#prompt')?.textContent?.includes('agent@topwater'), null, { timeout: 30_000 });
-  check((await forked.locator('[role="log"]').innerText()).includes('Forked from'), 'viewer: the forked terminal still has its machine after a reload');
+  check((await forked.locator('#term [role="log"]').innerText()).includes('Forked from'), 'viewer: the forked terminal still has its machine after a reload');
 
   // compare any two moments: turn 1 against turn 7
   const changesSettled = text => viewer.waitForFunction(t => !document.querySelector('#changes[aria-busy]') && document.querySelector('#changes')?.textContent?.includes(t), text, { timeout: 30_000 });

@@ -13,10 +13,12 @@ const common = { bundle: true, format: 'esm', platform: 'browser', target: 'es20
 rmSync(`${root}dist-browser`, { recursive: true, force: true });
 rmSync(`${root}browser/dist`, { recursive: true, force: true });
 await build({ ...common, entryPoints: { topwater: `${root}src/index.ts`, worker: `${root}browser/worker.ts` }, outdir: `${root}dist-browser` });
-await build({ ...common, entryPoints: { main: `${root}browser/demo/main.ts`, worker: `${root}browser/worker.ts`, replay: `${root}browser/demo/replay.ts`, 'replay-worker': `${root}browser/replay-worker.ts` }, outdir: `${root}browser/dist` });
+await build({ ...common, entryPoints: { main: `${root}browser/demo/main.ts`, machine: `${root}browser/demo/machine.ts`, worker: `${root}browser/worker.ts`, replay: `${root}browser/demo/replay.ts`, 'replay-worker': `${root}browser/replay-worker.ts` }, outdir: `${root}browser/dist` });
 
 const site = `${root}browser/dist`;
 for (const f of ['index.html', 'style.css', 'home.css', 'replay.html', 'replay.css']) cpSync(`${root}browser/demo/${f}`, `${site}/${f}`);
+mkdirSync(`${site}/~`);
+cpSync(`${root}browser/demo/machine.html`, `${site}/~/index.html`); // not kept as ~/ here: ignore rules for editor backups (*~) match that name
 cpSync(`${root}browser/demo/fonts`, `${site}/fonts`, { recursive: true });
 cpSync(`${root}browser/demo/samples`, `${site}/samples`, { recursive: true });
 mkdirSync(`${site}/brand`, { recursive: true });

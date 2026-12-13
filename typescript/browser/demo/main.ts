@@ -1,9 +1,11 @@
 // Demo page: a terminal UI over TopwaterSession (the shell runs in a Web Worker).
 import { TopwaterSession } from '../session.js';
+import { showLibrary } from './library.js';
+import { save, terminal, transfers } from './terminal.js';
 import { drawSky, placeFromZone, skyTime, sunNote } from '../sky.js';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-const pane = $('window'), term = $('term'), out = $('out'), input = $<HTMLTextAreaElement>('cmd'), promptEl = $('prompt'), drop = term.querySelector<HTMLElement>('.drop')!;
+const pane = $('window'), term = $('term');
 
 const q = new URLSearchParams(location.search);
 const limitS = Number(q.get('limit')) || 10;
@@ -12,10 +14,10 @@ const seed: [string, string][] = [
   ['/home/agent/notes.txt', `Welcome to Topwater.
 
 This is a simulated Linux shell running in your browser tab. Try:
-  - the commands under the terminal (grep, awk, tar ...)
+  - the commands along the bottom (ls, grep, awk ...)
   - ls, cd, cat, pipes, redirects, for loops, functions
-  - Upload files with the arrow in the corner (or drop them on the terminal); they land in /home/agent
-  - Run "download FILE" to save any file to your computer
+  - Type upload (or drop files and folders on the terminal); they land in /home/agent
+  - Type download and a file or folder to save it to your computer
 `],
   ['/home/agent/logs/app.log', `2025-03-01 09:00:01 INFO  server started on :8080
 2025-03-01 09:00:05 INFO  connected to database
@@ -50,21 +52,9 @@ west,heidi,420
 ];
 
 const examples = [
-  'help', 'ls -la', 'grep -n ERROR logs/app.log',
-  "awk -F, 'NR>1 {s+=$3} END {print s}' data/sales.csv",
-  'for n in 8 16 32; do echo "2^$n = $((2**n))"; done',
-  'tar czf backup.tgz data logs && tar tzf backup.tgz',
+  'help', 'ls -la', 'cat notes.txt', 'grep -n ERROR logs/app.log',
+  "awk -F, '{s+=$3} END {print s}' data/sales.csv",
 ];
-const DOWNLOAD_HOME = 'tar czf /tmp/home.tgz -C /home agent && download /tmp/home.tgz';
-
-function save(name: string, data: Uint8Array) {
-  const url = URL.createObjectURL(new Blob([data as BlobPart]));
-  const a = document.createElement('a');
-  a.href = url; a.download = name.split('/').pop() || 'download';
-  document.body.append(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
-}
-
 // ?fork=KEY: the recording viewer left a machine (snapshot zip, base64) in localStorage; this tab keeps it for reloads
 function forkedMachine(): Uint8Array | undefined {
   const key = q.get('fork');
@@ -89,105 +79,13 @@ const session = new TopwaterSession({
   seed: fork ? undefined : seed,
   snapshotZip: fork,
   onDownload: save,
+  onUpload: folder => pick(folder),
 });
 (window as unknown as { topwater: TopwaterSession }).topwater = session;
 
-// ---- output helpers (always textContent: output is untrusted) ----
-function span(text: string, cls = '', parent: HTMLElement = out) {
-  const s = document.createElement('span');
-  s.textContent = text; if (cls) s.className = cls;
-  parent.append(s); return s;
-}
-const toBottom = () => { term.scrollTop = term.scrollHeight; };
-function line(text: string, cls = '') { span(text + '\n', cls); toBottom(); }
+const ui = terminal(session, pane), { line, runCommand, refreshPrompt, setBusy, suggest, input } = ui, { pick } = transfers(session, ui);
 
-function promptText() {
-  const cwd = session.cwd === session.home ? '~' : session.cwd.startsWith(session.home + '/') ? '~' + session.cwd.slice(session.home.length) : session.cwd;
-  return `${session.user}@${session.hostname}:${cwd}${session.user === 'root' ? '#' : '$'}`;
-}
-const refreshPrompt = () => { promptEl.textContent = promptText(); };
-
-// ---- running commands ----
-const history: string[] = [];
-let hIdx = 0, draft = '', busy = false;
-const setBusy = (b: boolean) => { busy = b; term.dataset.busy = String(b); };
-
-function growInput() { input.rows = Math.min(10, input.value.split('\n').length); }
-
-async function runCommand(cmd: string) {
-  if (busy || !cmd.trim()) return;
-  if (history[history.length - 1] !== cmd) history.push(cmd);
-  hIdx = history.length; draft = ''; input.value = ''; growInput();
-  if (cmd.trim() === 'clear') { out.textContent = ''; return; }
-  setBusy(true);
-  const block = document.createElement('div');
-  out.append(block);
-  span(promptText() + ' ', 'p', block); span(cmd + '\n', '', block);
-  const body = span('', '', block);
-  toBottom();
-  try {
-    const r = await session.run(cmd, (text, stream) => { span(text, stream === 'stderr' ? 'err' : '', body); toBottom(); });
-    body.textContent = ''; // the stream was a preview; the result is authoritative
-    if (r.stdout) span(r.stdout, '', body);
-    if (r.stderr) span(r.stderr, 'err', body);
-    for (const [text, cls] of [[r.exitCode !== 0 && `[exit code ${r.exitCode}]`, 'dim'], [r.trailer, 'trailer']] as const)
-      if (text) span(text + '\n', cls, block);
-  } catch (e) {
-    span(`error: ${(e as Error).message}\n`, 'err', block);
-  }
-  refreshPrompt(); setBusy(false); toBottom(); input.focus({ preventScroll: true });
-}
-
-// ---- input ----
-input.addEventListener('input', growInput);
-input.addEventListener('keydown', e => {
-  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void runCommand(input.value); }
-  else if (e.key === 'l' && e.ctrlKey) { e.preventDefault(); out.textContent = ''; }
-  else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.shiftKey && !e.altKey && !e.ctrlKey) {
-    const multi = input.value.includes('\n'); // let the caret move inside a multi-line entry
-    if (multi && (e.key === 'ArrowUp' ? input.selectionStart > input.value.indexOf('\n') : input.selectionEnd <= input.value.lastIndexOf('\n'))) return;
-    e.preventDefault();
-    if (hIdx === history.length) draft = input.value;
-    hIdx = Math.max(0, Math.min(history.length, hIdx + (e.key === 'ArrowUp' ? -1 : 1)));
-    input.value = hIdx === history.length ? draft : history[hIdx]; growInput();
-    input.setSelectionRange(input.value.length, input.value.length);
-  }
-});
-term.addEventListener('click', () => { if (!getSelection()?.toString()) input.focus(); });
-
-// ---- try these ----
-const list = $('examples');
-for (const cmd of examples) {
-  const b = document.createElement('button');
-  b.type = 'button'; b.textContent = cmd;
-  b.addEventListener('click', () => { input.value = cmd; void runCommand(cmd); });
-  const li = document.createElement('li'); li.append(b); list.append(li);
-}
-
-// ---- files ----
-async function upload(files: Iterable<File>) {
-  for (const f of files) {
-    try {
-      const path = await session.put(f.name, new Uint8Array(await f.arrayBuffer()));
-      line(`uploaded: ${f.name} → ${path} (${f.size.toLocaleString('en-US').replace(/,/g, ' ')} bytes)`, 'dim');
-    } catch (e) { line(`upload failed: ${f.name}: ${(e as Error).message}`, 'err'); }
-  }
-  refreshPrompt();
-}
-const picker = $<HTMLInputElement>('file');
-$('upload').addEventListener('click', () => picker.click());
-picker.addEventListener('change', () => { void upload([...picker.files!]); picker.value = ''; });
-$('download').addEventListener('click', () => { input.value = DOWNLOAD_HOME; void runCommand(DOWNLOAD_HOME); });
-
-let dragDepth = 0;
-const isFiles = (e: DragEvent) => e.dataTransfer?.types.includes('Files');
-const showDrop = (on: boolean) => { drop.hidden = !on; term.classList.toggle('over', on); };
-term.addEventListener('dragenter', e => { if (isFiles(e)) { e.preventDefault(); dragDepth++; showDrop(true); } });
-term.addEventListener('dragover', e => { if (isFiles(e)) e.preventDefault(); });
-term.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; showDrop(false); } });
-term.addEventListener('drop', e => { e.preventDefault(); dragDepth = 0; showDrop(false); if (e.dataTransfer?.files.length) void upload([...e.dataTransfer.files]); });
-// a file dropped outside the terminal must not navigate away from the page
-for (const t of ['dragover', 'drop'] as const) window.addEventListener(t, e => { if (!term.contains(e.target as Node)) e.preventDefault(); });
+suggest(examples);
 
 // ---- install commands and the setup prompt ----
 function copies(b: HTMLElement, from: HTMLElement) {
@@ -230,7 +128,7 @@ for (const list of document.querySelectorAll('[role="tablist"]')) {
 // ---- the fishing line: under "strings attached", over to the right edge, down to the lure on the waterline ----
 function cast() {
   const o = term.closest('main')!.getBoundingClientRect(), w = $('strings').getBoundingClientRect(), t = pane.getBoundingClientRect();
-  const content = $('examples').getBoundingClientRect().right;
+  const content = document.querySelector('.get')!.getBoundingClientRect().right;
   const x0 = w.left - o.left, x1 = w.right - o.left, y = w.bottom - o.top - w.height * 0.02;
   const x = content - o.left + Math.min(28, (o.right - content) / 2), surface = t.top - o.top + t.height * 0.35;
   $('cast-line').setAttribute('d', `M${x0},${y} H${x1} C${x1 + (x - x1) * 0.4},${y} ${x},${y - 110} ${x},${y + 130} V${surface - 4}`);
@@ -262,6 +160,9 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', paintSky);
 
 const recast = new ResizeObserver(cast); // the tabs change the height above the terminal
 for (const el of [document.body, document.querySelector('.intro')!]) recast.observe(el);
+
+// ---- the pretend SharePoint: its own machine, started when it comes into view ----
+new IntersectionObserver((e, o) => { if (e.some(x => x.isIntersecting)) { o.disconnect(); void showLibrary(); } }, { threshold: 0.2 }).observe($('sharepoint'));
 
 // ---- samples that run in the terminal, and pages in frames ----
 for (const b of document.querySelectorAll<HTMLElement>('.run')) b.addEventListener('click', () => {
@@ -306,7 +207,7 @@ themeBtn.addEventListener('click', () => {
 
 // ---- start ----
 setBusy(true);
-line('Topwater (TypeScript port). Type `help`, or pick a command below.', 'dim');
+line('Topwater (TypeScript port). Type `help`, or click a command below.', 'dim');
 if (fork) line(`Forked from ${q.get('from') || 'a recording'}, ${q.get('turn') === '-1' ? 'before the first turn' : `after turn ${q.get('turn') ?? '?'}`}: this is that machine, and it's yours to change.`, 'dim');
 else if (q.has('fork')) line('The forked machine is no longer available here. Open the fork again from the recording viewer.', 'err');
 session.start().then(() => {

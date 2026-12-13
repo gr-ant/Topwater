@@ -1,13 +1,14 @@
 // Web Worker entry: runs one Topwater shell off the page's thread. The page can terminate this worker at any moment
 // (a call that overruns its time limit), so after every call it receives a snapshot to start a fresh worker from.
 import { Shell, ShellError, ShellSnapshot } from '../src/index.js';
-import type { FromWorker, Snapshot, ToWorker } from './protocol.js';
+import { PretendSite } from './pretend-site.js';
+import type { FromWorker, PutResult, Snapshot, ToWorker } from './protocol.js';
 
 /** Where the agent can write; everything else is the read-only system image every new Shell recreates. */
 const SNAPSHOT_ROOTS = ['/home', '/tmp', '/var/tmp'];
 const SNAPSHOT_MAX_BYTES = 32 << 20; // past this a snapshot per call gets slow; a hard stop then resets the session
 
-let shell: Shell;
+let shell: Shell, libraryPath = '', library: PretendSite | null = null;
 const post = (m: FromWorker, transfer: Transferable[] = []) => (self as unknown as Worker).postMessage(m, transfer);
 
 function snapshot(): Snapshot | null {
@@ -47,19 +48,40 @@ async function restore(s: Snapshot) {
   shell.lastExitCode = 124; // the call that was stopped
 }
 
-/** A command only the demo has: hands a file to the page, which saves it in the browser. */
-function registerDownload(sh: Shell) {
-  sh.register('download', ctx => {
-    if (ctx.args.length !== 1 || ctx.args[0].startsWith('-')) throw new ShellError('usage: download FILE   (saves FILE in your browser; archive a folder first: tar czf out.tgz DIR)', 2);
-    const arg = ctx.args[0];
-    const path = ctx.resolvePath(arg);
-    if (ctx.fs.isDirectory(path)) throw new ShellError(`${arg}: Is a directory (archive it first: tar czf ${arg.replace(/\/+$/, '') || 'root'}.tgz ${arg})`);
-    const data = ctx.fs.readBytes(path); // the agent's permissions apply
-    const name = path.slice(path.lastIndexOf('/') + 1);
+/** What the page keeps after a call: the machine, and the library when there is one. */
+function report() {
+  if (library) post({ t: 'library', tree: library.tree() });
+  post({ t: 'snapshot', snapshot: snapshot() });
+}
+
+/** Two commands only these pages have: hand a file or folder to the page, which saves it, and ask the page for files. */
+function registerTransfers(sh: Shell) {
+  sh.register('download', async ctx => {
+    if (ctx.args.length !== 1 || ctx.args[0].startsWith('-')) throw new ShellError('usage: download FILE|FOLDER', 2);
+    const path = ctx.resolvePath(ctx.args[0]), slash = path.lastIndexOf('/');
+    let name = path.slice(slash + 1), from = path;
+    const folder = ctx.fs.isDirectory(path);
+    if (folder) {
+      if (!name) throw new ShellError('/: choose a folder inside it');
+      from = `/tmp/.download-${Date.now()}.zip`;
+      const code = await ctx.invoke(['bash', '-c', 'cd "$1" && zip -qr "$2" "./$3"', 'download', path.slice(0, slash) || '/', from, name]);
+      if (code !== 0) { if (ctx.fs.isFile(from)) ctx.fs.delete(from); throw new ShellError(`${ctx.args[0]}: could not be zipped`); }
+      name += '.zip';
+    }
+    const data = ctx.fs.readBytes(from); // the agent's permissions apply
+    if (folder) ctx.fs.delete(from);
+    const size = data.length;
     post({ t: 'download', name, data }, [data.buffer as ArrayBuffer]);
-    ctx.stdout.write(`download: sent ${name} (${data.length} bytes) to your browser\n`);
+    ctx.stdout.write(`download: sent ${name} (${size} bytes) to your browser\n`);
     return 0;
-  }, 'Save a file from this shell in your browser (demo only)', 'download FILE');
+  }, 'Save a file, or a folder as a zip, from this machine to your computer', 'download FILE|FOLDER');
+  sh.register('upload', ctx => {
+    const folder = ctx.args[0] === '--folder';
+    if (ctx.args.length > (folder ? 1 : 0)) throw new ShellError('usage: upload [--folder]', 2);
+    post({ t: 'upload', folder });
+    ctx.stdout.write(`upload: choose ${folder ? 'a folder' : 'files'} in the window your browser opens; they go to ~\n`);
+    return 0;
+  }, 'Bring files, or a folder, from your computer to this machine', 'upload [--folder]');
 }
 
 self.onmessage = async (e: MessageEvent<ToWorker>) => {
@@ -68,7 +90,10 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
     case 'init': {
       const machine = m.snapshotZip ? await ShellSnapshot.load(m.snapshotZip) : null;
       shell = new Shell(machine ? { ...m.options, user: machine.user, hostname: machine.hostname } : m.options);
-      registerDownload(shell);
+      if (m.library) {
+        library = new PretendSite(Object.fromEntries(Object.entries(m.library.tree).map(([p, data]) => data ? [p, data] : [p + '/', null])), 'library', Date.now());
+        await shell.mount(libraryPath = m.library.path, library, 'live');
+      } else registerTransfers(shell);
       machine?.restore(shell); // after registering, so /usr/bin lists the demo's commands
       if (m.snapshot) await restore(m.snapshot);
       else if (!machine) {
@@ -79,7 +104,7 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
         }
       }
       post({ t: 'ready', user: shell.options.user, hostname: shell.options.hostname, home: `/home/${shell.options.user}`, cwd: shell.cwd });
-      post({ t: 'snapshot', snapshot: snapshot() });
+      report();
       break;
     }
     case 'run': {
@@ -92,21 +117,26 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
         if (Date.now() - last > 50 || pending.text.length > 64 << 10) flush();
       });
       flush();
+      // what the site filled in, such as a new item's ID, reaches the files before the next command
+      if (library && !shell.pendingChanges(libraryPath).length) await shell.refreshMount(libraryPath);
       post({ t: 'done', id: m.id, stdout: r.stdout, stderr: r.stderr, exitCode: r.exitCode, trailer: r.trailer, cwd: shell.cwd });
-      post({ t: 'snapshot', snapshot: snapshot() });
+      report();
       break;
     }
     case 'put': {
-      const name = m.name.replace(/^.*[\\/]/, '');
-      const path = `/home/${shell.options.user}/${name}`;
-      try {
-        if (!name || name === '.' || name === '..') throw new ShellError(`${m.name}: not a valid file name`);
-        shell.fs.as(shell.options.user).writeBytes(path, m.data); // as the agent: its permissions and the disk cap apply
-        post({ t: 'put', id: m.id, path });
-        post({ t: 'snapshot', snapshot: snapshot() });
-      } catch (err) {
-        post({ t: 'put', id: m.id, error: err instanceof Error ? err.message : String(err) });
-      }
+      const home = `/home/${shell.options.user}`, fs = shell.fs.as(shell.options.user); // as the agent: its permissions and the disk cap apply
+      const results = m.files.map(([name, data]): PutResult => {
+        try {
+          const parts = name.split('/');
+          if (parts.some(p => !p || p === '.' || p === '..')) throw new ShellError('not a valid file name');
+          const path = `${home}/${name}`;
+          if (parts.length > 1) fs.mkdir(path.slice(0, path.lastIndexOf('/')), true);
+          fs.writeBytes(path, data);
+          return { name, path };
+        } catch (err) { return { name, error: err instanceof Error ? err.message : String(err) }; }
+      });
+      post({ t: 'put', id: m.id, results });
+      report();
       break;
     }
   }

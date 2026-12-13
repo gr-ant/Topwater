@@ -1,7 +1,7 @@
 // The page's handle on a shell running in a Web Worker. A JavaScript call can't be interrupted from inside (one
 // catastrophic regex, one long synchronous loop), so if a call outlives its time limit plus a grace period the page
 // terminates the worker and starts a new one from the snapshot taken after the last finished call.
-import type { FromWorker, InitOptions, Snapshot, ToWorker } from './protocol.js';
+import type { FromWorker, InitOptions, LibraryTree, PutResult, Snapshot, ToWorker } from './protocol.js';
 
 export interface RunResult {
   stdout: string;
@@ -24,8 +24,18 @@ export interface SessionOptions {
   graceMs?: number;
   /** Start from a whole machine in the snapshot zip format (a recording's turn, a saved shell) instead of `seed`. */
   snapshotZip?: Uint8Array;
+  /** Start from the snapshot an earlier session's `onSnapshot` gave, instead of `seed`. */
+  snapshot?: Snapshot;
+  /** A store kept in memory and mounted live at `path`, in place of a real one. */
+  library?: { path: string; tree: LibraryTree };
+  /** Called with the library after every call (and at the start). */
+  onLibrary?: (tree: LibraryTree) => void;
+  /** Called after every call (and at the start) with the machine as it is now, or null when it is too big to copy. */
+  onSnapshot?: (snapshot: Snapshot | null) => void;
   /** Called when a command in the shell runs `download FILE`. */
   onDownload?: (name: string, data: Uint8Array) => void;
+  /** Called when a command in the shell runs `upload` or `upload --folder`: show the person a file picker. */
+  onUpload?: (folder: boolean) => void;
 }
 
 interface Pending { resolve: (v: unknown) => void; onOutput?: (text: string, stream: 'stdout' | 'stderr') => void }
@@ -37,6 +47,7 @@ export class TopwaterSession {
   cwd = '/home/agent';
   private worker!: Worker;
   private snapshot: Snapshot | null = null;
+  private library?: LibraryTree;
   private nextId = 1;
   private readonly pending = new Map<number, Pending>();
   private queue: Promise<unknown> = Promise.resolve();
@@ -44,20 +55,18 @@ export class TopwaterSession {
   constructor(private readonly options: SessionOptions) {}
 
   /** Starts the worker; resolves once the shell is ready. */
-  start(): Promise<void> { return this.spawn(undefined); }
+  start(): Promise<void> { return this.spawn(this.options.snapshot); }
 
   /** Runs one command line. Calls run one at a time, in order. */
   run(command: string, onOutput?: (text: string, stream: 'stdout' | 'stderr') => void): Promise<RunResult> {
     return this.enqueue(() => this.runNow(command, onOutput));
   }
 
-  /** Writes a file into the home directory as the agent (binary-safe); resolves to its path. */
-  put(name: string, data: Uint8Array): Promise<string> {
+  /** Writes files under the home directory as the agent (binary-safe, making folders as needed); one result per file. */
+  put(files: [name: string, data: Uint8Array][]): Promise<PutResult[]> {
     return this.enqueue(async () => {
       const id = this.nextId++;
-      const reply = await this.request<{ path?: string; error?: string }>(id, { t: 'put', id, name, data });
-      if (reply.error !== undefined) throw new Error(reply.error);
-      return reply.path!;
+      return (await this.request<{ results: PutResult[] }>(id, { t: 'put', id, files })).results;
     });
   }
 
@@ -107,15 +116,19 @@ export class TopwaterSession {
         const m = e.data;
         switch (m.t) {
           case 'ready': ({ user: this.user, hostname: this.hostname, home: this.home, cwd: this.cwd } = m); resolve(); break;
-          case 'snapshot': this.snapshot = m.snapshot; break;
+          case 'snapshot': this.snapshot = m.snapshot; this.options.onSnapshot?.(m.snapshot); break;
           case 'download': this.options.onDownload?.(m.name, m.data); break;
+          case 'library': this.library = m.tree; this.options.onLibrary?.(m.tree); break;
+          case 'upload': this.options.onUpload?.(m.folder); break;
           case 'out': this.pending.get(m.id)?.onOutput?.(m.text, m.stream); break;
           case 'done': this.cwd = m.cwd; this.settle(m.id, m); break;
           case 'put': this.settle(m.id, m); break;
         }
       };
       const options = this.options.shell ?? {}, snapshotZip = this.options.snapshotZip?.slice();
-      const init: ToWorker = snapshot ? { t: 'init', options, snapshot, snapshotZip } : { t: 'init', options, seed: this.options.seed, snapshotZip };
+      const init: Extract<ToWorker, { t: 'init' }> = snapshot ? { t: 'init', options, snapshot, snapshotZip } : { t: 'init', options, seed: this.options.seed, snapshotZip };
+      // after a hard stop the library is as the last finished call left it
+      if (this.options.library) init.library = { path: this.options.library.path, tree: this.library ?? this.options.library.tree };
       this.worker.postMessage(init);
     });
   }

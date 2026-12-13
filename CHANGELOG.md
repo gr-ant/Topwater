@@ -9,6 +9,10 @@ Topwater is in preview: APIs and file formats may change between previews. The p
 
 - The site is now https://tpwtr.com, and the old `gr-ant.github.io/Topwater` links redirect there. Its first page shows every
   way to install Topwater, a setup prompt to paste into a coding agent, the live terminal, and a tour of the features.
+- https://tpwtr.com/~ is a machine of your own that stays in your browser, for you or for an agent that drives one:
+  `topwater.run`, `upload`, `download` and `reset` in the page. `download` now also takes a folder, and `upload` is new.
+- A pretend SharePoint site beside a terminal on the front page: a document library and a list that change as you type, with
+  the connector's own rules.
 
 ### Fixed (Python and TypeScript)
 

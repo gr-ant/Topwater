@@ -168,7 +168,21 @@ are this build. `npm run build:browser` writes:
 - `browser/dist/`: the demo, a folder of static files. Serve it from any static host
   (`python3 -m http.server -d browser/dist`); only `visualizer/` makes a request outside its own
   folder (d3 from a CDN). `index.html` is the landing page, with a terminal and a tour of the features that frames the other two pages;
-  `replay.html` is the recording viewer and `visualizer/` the machine map.
+  `replay.html` is the recording viewer and `visualizer/` the machine map. `~/` is a machine the visitor keeps.
+
+[`tpwtr.com/~`](https://tpwtr.com/~/) gives each browser one machine, for a person or for an agent that drives a
+browser. There is no server: the page saves the machine in IndexedDB after every call and starts from it next time, with
+what the snapshot described below keeps. It holds 24 MB, and one tab at a time uses it. Clearing the site's data, or a
+private window closing, deletes it. In the page:
+
+- `await topwater.run("ls -la")` returns `{ stdout, stderr, exitCode }` once the machine is saved.
+- `await topwater.upload({ "docs/plan.md": "text or bytes" })` writes files under `/home/agent`. The page also takes files
+  and folders from its buttons, from a drop, and from the `upload` and `upload --folder` commands, up to 24 MB and 2,000
+  files at a time.
+- `await topwater.download("docs")`, or the `download` command, saves a file, or a folder as a zip, to the computer.
+- `await topwater.reset()` starts over.
+
+An agent that only fetches URLs can't use it, because nothing runs until a browser runs the page.
 
 The viewer opens a `.topwater` file or an old `.jsonl` recording (or the bundled sample, recorded in .NET). Step
 through its turns and see each turn's output, the files as they were after it and what it changed, or compare any
