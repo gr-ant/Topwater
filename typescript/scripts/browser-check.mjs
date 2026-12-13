@@ -122,37 +122,31 @@ try {
   await page.keyboard.press('ArrowRight');
   check(await page.locator('#get-python-panel').isVisible() && !(await page.locator('#get-dotnet-panel').isVisible()), 'the right arrow moves from the .NET tab to Python');
   check((await copied(page.locator('#get-python-panel .copy'))) === 'pip install --pre topwater', 'Copy puts the install command on the clipboard');
+  await page.evaluate(() => navigator.clipboard.writeText(''));
+  await page.locator('#get-python-panel .install').click({ position: { x: 20, y: 15 } }); await page.waitForTimeout(100);
+  check((await page.evaluate(() => navigator.clipboard.readText())) === 'pip install --pre topwater', 'clicking anywhere on a command copies it');
   const prompt = await copied(page.locator('#copy-prompt'));
   const commands = await page.locator('#get-dotnet-panel code, #get-python-panel code, #get-node-panel code, #get-cli-panel code').allTextContents();
   check(commands.length === 6 && commands.every(c => prompt.includes(c)), 'the setup prompt has every library and CLI install command');
 
-  // the carousel: the map loads and plays once scrolled to, every feature has a slide, and a sample runs in the terminal
-  const view = page.locator('.frame:visible iframe'), frame = page.frameLocator('.frame:visible iframe');
-  check(!(await view.count()), 'the machine map is not loaded before it is in view');
-  await page.locator('.carousel').scrollIntoViewIfNeeded();
-  await frame.locator('#log .entry').first().waitFor({ timeout: 30_000 });
-  check(true, 'scrolling to the carousel plays the saved run on the machine map');
+  // further down: the pages in frames load once scrolled to, every add-on is listed, and the sample runs in the terminal
+  const framed = id => page.frameLocator(`${id} iframe`);
+  check(!(await page.locator('.frame iframe').count()), 'the machine map is not loaded before it is in view');
+  await page.locator('#feature-map .frame').scrollIntoViewIfNeeded();
+  await framed('#feature-map').locator('#log .entry').first().waitFor({ timeout: 30_000 });
+  check(true, 'scrolling to the machine map plays the saved run');
   check(foreign.splice(0).every(u => u.startsWith('https://cdnjs.cloudflare.com/ajax/libs/d3/')), 'the machine map requests nothing outside the origin but d3');
-  await page.getByRole('tab', { name: 'Snapshots and recordings' }).click();
-  await frame.locator('#viewer:not([hidden])').waitFor({ timeout: 30_000 });
-  check(!(await frame.locator('header').first().isVisible()), 'the recordings slide shows the viewer without its page header');
-  await page.getByRole('tab', { name: 'Machine map' }).click();
-  const titles = new Set(), count = await page.locator('#features [role="tab"]').count();
-  for (let i = 0; i < count; i++) {
-    titles.add(await page.locator('.slide:visible h3').innerText()); // strict: fails when more than one slide shows
-    await page.getByRole('button', { name: 'Next feature' }).click();
-  }
-  check(titles.size === count && (await page.locator('#feature-count').innerText()) === `1 of ${count}`, `Next goes through all ${count} features and back to the first`);
-  await page.getByRole('button', { name: 'Add-ons for .NET' }).click();
-  check((await page.locator('.slide:visible .install code').innerText()).includes('Topwater.AI'), '"Add-ons for .NET" jumps to the first add-on');
+  await page.locator('#feature-timeline .frame').scrollIntoViewIfNeeded();
+  await framed('#feature-timeline').locator('#viewer:not([hidden])').waitFor({ timeout: 30_000 });
+  check(!(await framed('#feature-timeline').locator('header').first().isVisible()), 'the recordings section shows the viewer without its page header');
+  await page.locator('#addons').scrollIntoViewIfNeeded(); await page.waitForTimeout(200);
+  check(!(await page.locator('#feature-map iframe').count()), 'the machine map stops once it is out of sight');
+  check((await page.locator('#addons .install code').allTextContents()).filter(c => /^dotnet add package Topwater\.\w+ --prerelease$/.test(c)).length === 8, 'all 8 .NET add-ons have an install command');
   foreign.length = 0;
-  for (const [tab, want] of [['Git and documents', /2 files changed/], ['Limits and safety', /going[\s\S]*loop aborted after 100000 iterations/]]) {
-    await page.getByRole('tab', { name: tab }).click();
-    await page.locator('.run:visible').click();
-    await page.waitForTimeout(100); await idle();
-    const ran = (await output()).slice(-1500);
-    check(want.test(ran), `"Run it in the terminal" runs the ${tab} sample`);
-  }
+  await page.locator('.run').click();
+  await page.waitForTimeout(100); await idle();
+  check(/going[\s\S]*loop aborted after 100000 iterations/.test((await output()).slice(-1500)), '"Run it" runs the runaway loop in the terminal');
+  check(await page.evaluate(() => document.fonts.check('16px Geist') && document.fonts.check('16px "Geist Mono"')), 'the fonts load from the site itself');
 
   await page.setViewportSize({ width: 375, height: 800 });
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

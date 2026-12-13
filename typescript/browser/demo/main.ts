@@ -3,7 +3,7 @@ import { TopwaterSession } from '../session.js';
 import { drawSky, placeFromZone, skyTime, sunNote } from '../sky.js';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-const term = $('term'), out = $('out'), input = $<HTMLTextAreaElement>('cmd'), promptEl = $('prompt'), drop = term.querySelector<HTMLElement>('.drop')!;
+const pane = $('window'), term = $('term'), out = $('out'), input = $<HTMLTextAreaElement>('cmd'), promptEl = $('prompt'), drop = term.querySelector<HTMLElement>('.drop')!;
 
 const q = new URLSearchParams(location.search);
 const limitS = Number(q.get('limit')) || 10;
@@ -12,9 +12,9 @@ const seed: [string, string][] = [
   ['/home/agent/notes.txt', `Welcome to Topwater.
 
 This is a simulated Linux shell running in your browser tab. Try:
-  - the buttons under the terminal (grep, awk, jq, tar ...)
+  - the commands under the terminal (grep, awk, tar ...)
   - ls, cd, cat, pipes, redirects, for loops, functions
-  - Upload files with the button (or drop them on the terminal); they land in /home/agent
+  - Upload files with the arrow in the corner (or drop them on the terminal); they land in /home/agent
   - Run "download FILE" to save any file to your computer
 `],
   ['/home/agent/logs/app.log', `2025-03-01 09:00:01 INFO  server started on :8080
@@ -50,12 +50,10 @@ west,heidi,420
 ];
 
 const examples = [
-  'help', 'ls -la', 'cat notes.txt', 'grep -n ERROR logs/app.log',
+  'help', 'ls -la', 'grep -n ERROR logs/app.log',
   "awk -F, 'NR>1 {s+=$3} END {print s}' data/sales.csv",
-  `jq '.[] | select(.status=="open") | .id' data/orders.json`,
+  'for n in 8 16 32; do echo "2^$n = $((2**n))"; done',
   'tar czf backup.tgz data logs && tar tzf backup.tgz',
-  'for n in 8 16 32 64; do echo "2^$n = $((2**n))"; done',
-  'cat /etc/os-release',
 ];
 const DOWNLOAD_HOME = 'tar czf /tmp/home.tgz -C /home agent && download /tmp/home.tgz';
 
@@ -192,18 +190,19 @@ term.addEventListener('drop', e => { e.preventDefault(); dragDepth = 0; showDrop
 for (const t of ['dragover', 'drop'] as const) window.addEventListener(t, e => { if (!term.contains(e.target as Node)) e.preventDefault(); });
 
 // ---- install commands and the setup prompt ----
-function copies(b: HTMLButtonElement, from: HTMLElement) {
-  const label = b.textContent;
+function copies(b: HTMLElement, from: HTMLElement) {
+  const label = b.querySelector('span')!, icon = b.querySelector('use'), text = label.textContent;
   b.addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText(from.textContent!); b.textContent = 'Copied'; }
-    catch { b.textContent = 'Copy failed'; }
-    setTimeout(() => { b.textContent = label; }, 1500);
+    try { await navigator.clipboard.writeText(from.textContent!); label.textContent = 'Copied'; icon?.setAttribute('href', '#i-check'); }
+    catch { label.textContent = 'Copy failed'; }
+    setTimeout(() => { label.textContent = text; icon?.setAttribute('href', '#i-copy'); }, 1500);
   });
 }
-copies($<HTMLButtonElement>('copy-prompt'), $('setup-prompt'));
+copies($('copy-prompt'), $('setup-prompt'));
 for (const code of document.querySelectorAll<HTMLElement>('.install code')) {
   const b = document.createElement('button');
-  b.type = 'button'; b.className = 'quiet copy'; b.textContent = 'Copy'; b.title = `Copy: ${code.textContent}`;
+  b.type = 'button'; b.className = 'icon copy'; b.title = 'Copy';
+  b.innerHTML = '<svg><use href="#i-copy"/></svg><span class="sr">Copy</span>';
   code.after(b); copies(b, code);
 }
 
@@ -215,7 +214,6 @@ for (const list of document.querySelectorAll('[role="tablist"]')) {
       x.setAttribute('aria-selected', String(x === t)); x.tabIndex = x === t ? 0 : -1;
       $(x.getAttribute('aria-controls')!).hidden = x !== t;
     }
-    list.dispatchEvent(new CustomEvent('pick', { detail: t }));
   };
   tabs.forEach((t, i) => {
     t.addEventListener('click', () => select(t));
@@ -228,12 +226,13 @@ for (const list of document.querySelectorAll('[role="tablist"]')) {
     });
   });
 }
+// The water meets the terminal 35% of the way down: the same number is in home.css.
 // ---- the fishing line: under "strings attached", over to the right edge, down to the lure on the waterline ----
 function cast() {
-  const o = term.closest('main')!.getBoundingClientRect(), w = $('strings').getBoundingClientRect(), t = term.getBoundingClientRect();
+  const o = term.closest('main')!.getBoundingClientRect(), w = $('strings').getBoundingClientRect(), t = pane.getBoundingClientRect();
   const content = $('examples').getBoundingClientRect().right;
   const x0 = w.left - o.left, x1 = w.right - o.left, y = w.bottom - o.top - w.height * 0.02;
-  const x = content - o.left + Math.min(28, (o.right - content) / 2), surface = t.top - o.top + t.height / 2;
+  const x = content - o.left + Math.min(28, (o.right - content) / 2), surface = t.top - o.top + t.height * 0.35;
   $('cast-line').setAttribute('d', `M${x0},${y} H${x1} C${x1 + (x - x1) * 0.4},${y} ${x},${y - 110} ${x},${y + 130} V${surface - 4}`);
   $('lure').setAttribute('transform', `translate(${x},${surface - 5})`);
   paintSky();
@@ -242,7 +241,7 @@ function cast() {
 // ---- the sky over the visitor, looking north, down to the waterline: night on the dark theme, day on the light one ----
 let place = placeFromZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
 function paintSky() {
-  const box = term.getBoundingClientRect(), width = document.documentElement.clientWidth, height = Math.round(box.top + scrollY + box.height / 2 + 5);
+  const box = pane.getBoundingClientRect(), width = document.documentElement.clientWidth, height = Math.round(box.top + scrollY + box.height * 0.35 + 5);
   const night = getComputedStyle(document.documentElement).colorScheme === 'dark', now = Date.now(), t = skyTime(now, place, night);
   const at = new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   drawSky($<HTMLCanvasElement>('sky'), width, height, night, t, place);
@@ -264,43 +263,24 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', paintSky);
 const recast = new ResizeObserver(cast); // the tabs change the height above the terminal
 for (const el of [document.body, document.querySelector('.intro')!]) recast.observe(el);
 
-// ---- the feature carousel: the tabs above, plus previous and next, swipes, and pages in frames ----
-const strip = $('features'), carousel = strip.parentElement!;
-const features = [...strip.querySelectorAll<HTMLButtonElement>('[role="tab"]')], addonsFrom = features.findIndex(f => f.id === 'feature-ai');
-let feature = 0, seen = false;
-function showFeature(i: number) {
-  const left = $(features[feature].getAttribute('aria-controls')!).querySelector('.frame'), tab = features[i];
-  // the map starts playing when it loads, so it goes when it is out of sight and starts over next time
-  if (i !== feature && left?.getAttribute('data-src') === 'visualizer/') left.replaceChildren();
-  feature = i;
-  $('feature-count').textContent = `${i + 1} of ${features.length}`;
-  for (const j of document.querySelectorAll('.jump')) j.setAttribute('aria-pressed', String((j.id === 'jump-addons') === (i >= addonsFrom)));
-  strip.scrollLeft = tab.offsetLeft - (strip.clientWidth - tab.offsetWidth) / 2;
-  const frame = $(tab.getAttribute('aria-controls')!).querySelector<HTMLElement>('.frame');
-  if (!frame || frame.firstChild || !seen) return;
-  const view = document.createElement('iframe');
-  view.title = tab.textContent!; view.src = frame.dataset.src!;
-  view.addEventListener('load', themeViews);
-  frame.append(view);
-}
-strip.addEventListener('pick', e => showFeature(features.indexOf((e as CustomEvent<HTMLButtonElement>).detail)));
-const step = (by: number) => features.at((feature + by) % features.length)!.click();
-$('prev-feature').addEventListener('click', () => step(-1));
-$('next-feature').addEventListener('click', () => step(1));
-for (const j of document.querySelectorAll<HTMLElement>('.jump')) j.addEventListener('click', () => $(j.dataset.to!).click());
-$('see-addons').addEventListener('click', () => $('jump-addons').click());
-let touch: Touch | undefined;
-carousel.addEventListener('touchstart', e => { touch = strip.contains(e.target as Node) || e.touches.length > 1 ? undefined : e.touches[0]; }, { passive: true });
-carousel.addEventListener('touchend', e => {
-  if (!touch) return;
-  const dx = e.changedTouches[0].clientX - touch.clientX, dy = e.changedTouches[0].clientY - touch.clientY;
-  if (Math.abs(dx) > 50 && Math.abs(dx) > 2 * Math.abs(dy)) step(dx < 0 ? 1 : -1);
-}, { passive: true });
+// ---- samples that run in the terminal, and pages in frames ----
 for (const b of document.querySelectorAll<HTMLElement>('.run')) b.addEventListener('click', () => {
   term.scrollIntoView({ block: 'center' });
   void runCommand($(b.dataset.run!).textContent!);
 });
-new IntersectionObserver((e, o) => { if (e.some(x => x.isIntersecting)) { o.disconnect(); seen = true; showFeature(feature); } }, { threshold: 0.25 }).observe(carousel);
+const frames = new IntersectionObserver(entries => {
+  for (const { target, isIntersecting } of entries) {
+    const { src, title } = (target as HTMLElement).dataset;
+    // the map starts playing when it loads, so it goes when it is out of sight and starts over next time
+    if (!isIntersecting) { if (src === 'visualizer/') target.replaceChildren(); continue; }
+    if (target.firstChild) continue;
+    const view = document.createElement('iframe');
+    view.title = title!; view.src = src!;
+    view.addEventListener('load', themeViews);
+    target.append(view);
+  }
+});
+for (const f of document.querySelectorAll('.frame')) frames.observe(f);
 function themeViews() {
   const t = document.documentElement.dataset.theme;
   for (const view of document.querySelectorAll<HTMLIFrameElement>('.frame iframe')) {
@@ -314,7 +294,7 @@ const themeBtn = $('theme');
 const themes = ['auto', 'light', 'dark'];
 function applyTheme(t: string) {
   if (t === 'auto') document.documentElement.removeAttribute('data-theme'); else document.documentElement.dataset.theme = t;
-  themeBtn.textContent = `Theme: ${t}`; themeBtn.dataset.theme = t;
+  themeBtn.title = `Theme: ${t}`; themeBtn.setAttribute('aria-label', themeBtn.title); themeBtn.dataset.theme = t;
   themeViews(); paintSky();
 }
 try { applyTheme(localStorage.getItem('theme') ?? 'auto'); } catch { applyTheme('auto'); }
@@ -326,7 +306,7 @@ themeBtn.addEventListener('click', () => {
 
 // ---- start ----
 setBusy(true);
-line('Topwater (TypeScript port): simulated bash, running in this tab. Type `help`, or try a command below.', 'dim');
+line('Topwater (TypeScript port). Type `help`, or pick a command below.', 'dim');
 if (fork) line(`Forked from ${q.get('from') || 'a recording'}, ${q.get('turn') === '-1' ? 'before the first turn' : `after turn ${q.get('turn') ?? '?'}`}: this is that machine, and it's yours to change.`, 'dim');
 else if (q.has('fork')) line('The forked machine is no longer available here. Open the fork again from the recording viewer.', 'err');
 session.start().then(() => {

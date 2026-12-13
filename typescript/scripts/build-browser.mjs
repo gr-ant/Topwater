@@ -17,6 +17,7 @@ await build({ ...common, entryPoints: { main: `${root}browser/demo/main.ts`, wor
 
 const site = `${root}browser/dist`;
 for (const f of ['index.html', 'style.css', 'home.css', 'replay.html', 'replay.css']) cpSync(`${root}browser/demo/${f}`, `${site}/${f}`);
+cpSync(`${root}browser/demo/fonts`, `${site}/fonts`, { recursive: true });
 cpSync(`${root}browser/demo/samples`, `${site}/samples`, { recursive: true });
 mkdirSync(`${site}/brand`, { recursive: true });
 for (const f of ['topwater_lockup.svg', 'topwater_lockup_dark.svg', 'topwater_mark.svg', 'topwater_icon_512.svg', 'favicon_32.svg', 'favicon_32.png', 'topwater_icon_128.png'])

@@ -167,7 +167,7 @@ are this build. `npm run build:browser` writes:
 - `dist-browser/worker.js`: a Web Worker that runs a shell; drive it with `TopwaterSession` from `browser/session.ts`.
 - `browser/dist/`: the demo, a folder of static files. Serve it from any static host
   (`python3 -m http.server -d browser/dist`); only `visualizer/` makes a request outside its own
-  folder (d3 from a CDN). `index.html` is the landing page, with a terminal and a feature carousel that frames the other two pages;
+  folder (d3 from a CDN). `index.html` is the landing page, with a terminal and a tour of the features that frames the other two pages;
   `replay.html` is the recording viewer and `visualizer/` the machine map.
 
 The viewer opens a `.topwater` file or an old `.jsonl` recording (or the bundled sample, recorded in .NET). Step
