@@ -16,11 +16,17 @@ await build({ ...common, entryPoints: { topwater: `${root}src/index.ts`, worker:
 await build({ ...common, entryPoints: { main: `${root}browser/demo/main.ts`, worker: `${root}browser/worker.ts`, replay: `${root}browser/demo/replay.ts`, 'replay-worker': `${root}browser/replay-worker.ts` }, outdir: `${root}browser/dist` });
 
 const site = `${root}browser/dist`;
-for (const f of ['index.html', 'style.css', 'replay.html', 'replay.css']) cpSync(`${root}browser/demo/${f}`, `${site}/${f}`);
+for (const f of ['index.html', 'style.css', 'home.css', 'replay.html', 'replay.css']) cpSync(`${root}browser/demo/${f}`, `${site}/${f}`);
 cpSync(`${root}browser/demo/samples`, `${site}/samples`, { recursive: true });
 mkdirSync(`${site}/brand`, { recursive: true });
 for (const f of ['topwater_lockup.svg', 'topwater_lockup_dark.svg', 'topwater_mark.svg', 'topwater_icon_512.svg', 'favicon_32.svg', 'favicon_32.png', 'topwater_icon_128.png'])
   cpSync(`${root}../assets/brand/${f}`, `${site}/brand/${f}`);
+// the lockups lose their solid background, so the landing page's sky shows behind them
+for (const f of ['topwater_lockup.svg', 'topwater_lockup_dark.svg']) {
+  const svg = readFileSync(`${site}/brand/${f}`, 'utf8'), clear = svg.replace(/<rect width="537" height="160"[^>]*\/>/, '');
+  if (clear === svg) throw new Error(`assets/brand/${f}: no background to remove`);
+  writeFileSync(`${site}/brand/${f}`, clear);
+}
 
 // The machine visualizer: its page marked static, the in-tab backend, the library it runs and the replay episodes.
 const vis = `${site}/visualizer`, visSrc = `${root}../fun/visualizer`;

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs the topwater command on Linux or macOS: https://github.com/gr-ant/Topwater
 #
-#   curl -fsSL https://gr-ant.github.io/Topwater/install.sh | sh
+#   curl -fsSL https://tpwtr.com/install.sh | sh
 #
 # Settings (environment variables):
 #   TOPWATER_VERSION       a release tag such as v0.1.0-preview.3 (default: the newest release, previews included)

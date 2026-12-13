@@ -1,5 +1,6 @@
 // Demo page: a terminal UI over TopwaterSession (the shell runs in a Web Worker).
 import { TopwaterSession } from '../session.js';
+import { drawSky, placeFromZone, skyTime, sunNote } from '../sky.js';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const term = $('term'), out = $('out'), input = $<HTMLTextAreaElement>('cmd'), promptEl = $('prompt'), drop = term.querySelector<HTMLElement>('.drop')!;
@@ -11,7 +12,7 @@ const seed: [string, string][] = [
   ['/home/agent/notes.txt', `Welcome to Topwater.
 
 This is a simulated Linux shell running in your browser tab. Try:
-  - the buttons on the right (grep, awk, jq, tar ...)
+  - the buttons under the terminal (grep, awk, jq, tar ...)
   - ls, cd, cat, pipes, redirects, for loops, functions
   - Upload files with the button (or drop them on the terminal); they land in /home/agent
   - Run "download FILE" to save any file to your computer
@@ -136,7 +137,7 @@ async function runCommand(cmd: string) {
   } catch (e) {
     span(`error: ${(e as Error).message}\n`, 'err', block);
   }
-  refreshPrompt(); setBusy(false); toBottom(); input.focus();
+  refreshPrompt(); setBusy(false); toBottom(); input.focus({ preventScroll: true });
 }
 
 // ---- input ----
@@ -190,12 +191,131 @@ term.addEventListener('drop', e => { e.preventDefault(); dragDepth = 0; showDrop
 // a file dropped outside the terminal must not navigate away from the page
 for (const t of ['dragover', 'drop'] as const) window.addEventListener(t, e => { if (!term.contains(e.target as Node)) e.preventDefault(); });
 
+// ---- install commands and the setup prompt ----
+function copies(b: HTMLButtonElement, from: HTMLElement) {
+  const label = b.textContent;
+  b.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(from.textContent!); b.textContent = 'Copied'; }
+    catch { b.textContent = 'Copy failed'; }
+    setTimeout(() => { b.textContent = label; }, 1500);
+  });
+}
+copies($<HTMLButtonElement>('copy-prompt'), $('setup-prompt'));
+for (const code of document.querySelectorAll<HTMLElement>('.install code')) {
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'quiet copy'; b.textContent = 'Copy'; b.title = `Copy: ${code.textContent}`;
+  code.after(b); copies(b, code);
+}
+
+// ---- tabs: click, or arrow keys, Home and End ----
+for (const list of document.querySelectorAll('[role="tablist"]')) {
+  const tabs = [...list.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+  const select = (t: HTMLButtonElement) => {
+    for (const x of tabs) {
+      x.setAttribute('aria-selected', String(x === t)); x.tabIndex = x === t ? 0 : -1;
+      $(x.getAttribute('aria-controls')!).hidden = x !== t;
+    }
+    list.dispatchEvent(new CustomEvent('pick', { detail: t }));
+  };
+  tabs.forEach((t, i) => {
+    t.addEventListener('click', () => select(t));
+    t.addEventListener('keydown', e => {
+      const to = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: -1 }[e.key];
+      if (to === undefined) return;
+      e.preventDefault();
+      const next = tabs.at(to % tabs.length)!;
+      select(next); next.focus();
+    });
+  });
+}
+// ---- the fishing line: under "strings attached", over to the right edge, down to the lure on the waterline ----
+function cast() {
+  const o = term.closest('main')!.getBoundingClientRect(), w = $('strings').getBoundingClientRect(), t = term.getBoundingClientRect();
+  const content = $('examples').getBoundingClientRect().right;
+  const x0 = w.left - o.left, x1 = w.right - o.left, y = w.bottom - o.top - w.height * 0.02;
+  const x = content - o.left + Math.min(28, (o.right - content) / 2), surface = t.top - o.top + t.height / 2;
+  $('cast-line').setAttribute('d', `M${x0},${y} H${x1} C${x1 + (x - x1) * 0.4},${y} ${x},${y - 110} ${x},${y + 130} V${surface - 4}`);
+  $('lure').setAttribute('transform', `translate(${x},${surface - 5})`);
+  paintSky();
+}
+
+// ---- the sky over the visitor, looking north, down to the waterline: night on the dark theme, day on the light one ----
+let place = placeFromZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
+function paintSky() {
+  const box = term.getBoundingClientRect(), width = document.documentElement.clientWidth, height = Math.round(box.top + scrollY + box.height / 2 + 5);
+  const night = getComputedStyle(document.documentElement).colorScheme === 'dark', now = Date.now(), t = skyTime(now, place, night);
+  const at = new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  drawSky($<HTMLCanvasElement>('sky'), width, height, night, t, place);
+  const when = t === now ? 'right now' : `at ${at}`;
+  $('sky-text').textContent = night ? `Behind this page: the real stars looking north from ${place.name}, ${when}.`
+    : `Behind this page: the real sky looking north from ${place.name}, ${when}. The sun is ${sunNote(width, height, t, place)}.`;
+}
+const locate = $<HTMLButtonElement>('locate');
+locate.addEventListener('click', () => {
+  locate.disabled = true; locate.textContent = 'Locating…';
+  navigator.geolocation.getCurrentPosition(p => { // used here and forgotten: nothing is stored or sent
+    place = { lat: p.coords.latitude, lon: p.coords.longitude, name: 'where you are' };
+    locate.hidden = true; paintSky();
+  }, () => { locate.textContent = 'Location not available'; }, { maximumAge: 3_600_000, timeout: 15_000 });
+});
+setInterval(paintSky, 60_000); // the sky turns a quarter of a degree a minute
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', paintSky);
+
+const recast = new ResizeObserver(cast); // the tabs change the height above the terminal
+for (const el of [document.body, document.querySelector('.intro')!]) recast.observe(el);
+
+// ---- the feature carousel: the tabs above, plus previous and next, swipes, and pages in frames ----
+const strip = $('features'), carousel = strip.parentElement!;
+const features = [...strip.querySelectorAll<HTMLButtonElement>('[role="tab"]')], addonsFrom = features.findIndex(f => f.id === 'feature-ai');
+let feature = 0, seen = false;
+function showFeature(i: number) {
+  const left = $(features[feature].getAttribute('aria-controls')!).querySelector('.frame'), tab = features[i];
+  // the map starts playing when it loads, so it goes when it is out of sight and starts over next time
+  if (i !== feature && left?.getAttribute('data-src') === 'visualizer/') left.replaceChildren();
+  feature = i;
+  $('feature-count').textContent = `${i + 1} of ${features.length}`;
+  for (const j of document.querySelectorAll('.jump')) j.setAttribute('aria-pressed', String((j.id === 'jump-addons') === (i >= addonsFrom)));
+  strip.scrollLeft = tab.offsetLeft - (strip.clientWidth - tab.offsetWidth) / 2;
+  const frame = $(tab.getAttribute('aria-controls')!).querySelector<HTMLElement>('.frame');
+  if (!frame || frame.firstChild || !seen) return;
+  const view = document.createElement('iframe');
+  view.title = tab.textContent!; view.src = frame.dataset.src!;
+  view.addEventListener('load', themeViews);
+  frame.append(view);
+}
+strip.addEventListener('pick', e => showFeature(features.indexOf((e as CustomEvent<HTMLButtonElement>).detail)));
+const step = (by: number) => features.at((feature + by) % features.length)!.click();
+$('prev-feature').addEventListener('click', () => step(-1));
+$('next-feature').addEventListener('click', () => step(1));
+for (const j of document.querySelectorAll<HTMLElement>('.jump')) j.addEventListener('click', () => $(j.dataset.to!).click());
+$('see-addons').addEventListener('click', () => $('jump-addons').click());
+let touch: Touch | undefined;
+carousel.addEventListener('touchstart', e => { touch = strip.contains(e.target as Node) || e.touches.length > 1 ? undefined : e.touches[0]; }, { passive: true });
+carousel.addEventListener('touchend', e => {
+  if (!touch) return;
+  const dx = e.changedTouches[0].clientX - touch.clientX, dy = e.changedTouches[0].clientY - touch.clientY;
+  if (Math.abs(dx) > 50 && Math.abs(dx) > 2 * Math.abs(dy)) step(dx < 0 ? 1 : -1);
+}, { passive: true });
+for (const b of document.querySelectorAll<HTMLElement>('.run')) b.addEventListener('click', () => {
+  term.scrollIntoView({ block: 'center' });
+  void runCommand($(b.dataset.run!).textContent!);
+});
+new IntersectionObserver((e, o) => { if (e.some(x => x.isIntersecting)) { o.disconnect(); seen = true; showFeature(feature); } }, { threshold: 0.25 }).observe(carousel);
+function themeViews() {
+  const t = document.documentElement.dataset.theme;
+  for (const view of document.querySelectorAll<HTMLIFrameElement>('.frame iframe')) {
+    const root = view.contentDocument?.documentElement;
+    if (root) { if (t) root.dataset.theme = t; else root.removeAttribute('data-theme'); }
+  }
+}
+
 // ---- theme: auto -> light -> dark ----
 const themeBtn = $('theme');
 const themes = ['auto', 'light', 'dark'];
 function applyTheme(t: string) {
   if (t === 'auto') document.documentElement.removeAttribute('data-theme'); else document.documentElement.dataset.theme = t;
   themeBtn.textContent = `Theme: ${t}`; themeBtn.dataset.theme = t;
+  themeViews(); paintSky();
 }
 try { applyTheme(localStorage.getItem('theme') ?? 'auto'); } catch { applyTheme('auto'); }
 themeBtn.addEventListener('click', () => {
@@ -206,7 +326,10 @@ themeBtn.addEventListener('click', () => {
 
 // ---- start ----
 setBusy(true);
-line('Topwater (TypeScript port): simulated bash, running in this tab. Type `help`, or try a command on the right.', 'dim');
+line('Topwater (TypeScript port): simulated bash, running in this tab. Type `help`, or try a command below.', 'dim');
 if (fork) line(`Forked from ${q.get('from') || 'a recording'}, ${q.get('turn') === '-1' ? 'before the first turn' : `after turn ${q.get('turn') ?? '?'}`}: this is that machine, and it's yours to change.`, 'dim');
 else if (q.has('fork')) line('The forked machine is no longer available here. Open the fork again from the recording viewer.', 'err');
-session.start().then(() => { refreshPrompt(); setBusy(false); input.focus(); }, e => line(`could not start the shell: ${(e as Error).message}`, 'err'));
+session.start().then(() => {
+  refreshPrompt(); setBusy(false); input.focus({ preventScroll: true });
+  if (!q.has('fork')) void runCommand(`jq -r '.[] | select(.status=="open") | .customer' data/orders.json | sort`);
+}, e => line(`could not start the shell: ${(e as Error).message}`, 'err'));

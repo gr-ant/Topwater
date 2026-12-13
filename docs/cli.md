@@ -23,11 +23,11 @@ As a standalone binary, no .NET needed. Releases from `0.1.0-preview.3` on carry
 Windows (x64 and arm64); until that release is out, use the .NET tool or build from source.
 
 ```bash
-curl -fsSL https://gr-ant.github.io/Topwater/install.sh | sh          # Linux, macOS: installs to ~/.local/bin
+curl -fsSL https://tpwtr.com/install.sh | sh          # Linux, macOS: installs to ~/.local/bin
 ```
 
 ```powershell
-irm https://gr-ant.github.io/Topwater/install.ps1 | iex               # Windows: then topwater works in PowerShell and CMD
+irm https://tpwtr.com/install.ps1 | iex               # Windows: then topwater works in PowerShell and CMD
 ```
 
 The scripts check the download against the release's `SHA256SUMS`. `TOPWATER_VERSION` picks a release tag and

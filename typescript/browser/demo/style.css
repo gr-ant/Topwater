@@ -27,10 +27,6 @@ code { font-family: var(--mono); font-size: .9em; background: var(--panel); padd
 summary { cursor: pointer; color: var(--dim); }
 h2 { font-size: 1rem; margin: 0 0 8px; }
 
-.layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 24px; margin-top: 20px; align-items: start; }
-@media (max-width: 860px) { .layout { grid-template-columns: minmax(0, 1fr); } }
-aside section { margin-bottom: 24px; }
-
 button { font: inherit; font-size: .9rem; cursor: pointer; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: var(--accent-fg); padding: 7px 12px; }
 button:hover { filter: brightness(1.12); }
 button.quiet { background: none; color: var(--dim); border-color: var(--border); font-size: .8rem; white-space: nowrap; }

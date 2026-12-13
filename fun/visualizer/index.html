@@ -126,6 +126,7 @@ svg text { font: 12px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-seri
   #overlay { left: 8px; bottom: 8px; padding: 6px 10px; }
   header { gap: 8px; }
 }
+@media (max-width: 420px) { .status { display: none; } }
 </style>
 </head>
 <body>
@@ -234,7 +235,11 @@ async function loadTree() {
 const svg = d3.select("#svg"), root = svg.append("g");
 const gLinks = root.append("g"), gNodes = root.append("g"), gFx = root.append("g");
 const marker = root.append("g").attr("class", "marker").style("pointer-events", "none");
-const zoom = d3.zoom().scaleExtent([0.08, 3]).on("zoom", e => root.attr("transform", e.transform));
+// In another page's frame, a plain scroll or one-finger drag belongs to that page; Ctrl+scroll and pinch still zoom.
+const framed = window !== window.top;
+const zoom = d3.zoom().scaleExtent([0.08, 3])
+  .filter(e => !e.button && (framed ? (e.type === "wheel" ? e.ctrlKey || e.metaKey : !e.touches || e.touches.length > 1) : !e.ctrlKey || e.type === "wheel"))
+  .on("zoom", e => root.attr("transform", e.transform));
 svg.call(zoom).on("dblclick.zoom", null);
 let pos = new Map();   // visible path -> {x, y}
 

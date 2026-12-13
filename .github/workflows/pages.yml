@@ -2,7 +2,8 @@ name: Pages
 
 # Builds the browser demo (terminal and recording viewer, with its samples) and the machine visualizer (fun/visualizer,
 # with the benchmark episodes it replays) and publishes them to GitHub Pages.
-# The site is static files with relative paths only, so it works under the project sub-path (/Topwater/).
+# The site is https://tpwtr.com (the custom domain in the repository's Pages settings). Its files use relative paths only, so
+# it works under a sub-path too.
 on:
   push:
     branches: [main]

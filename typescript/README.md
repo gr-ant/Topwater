@@ -160,14 +160,15 @@ names; where the implementations' commands differ, so does the output.
 
 ## In the browser
 
-The hosted [demo](https://gr-ant.github.io/Topwater/) and [replay viewer](https://gr-ant.github.io/Topwater/replay.html)
+The hosted [demo](https://tpwtr.com/) and [replay viewer](https://tpwtr.com/replay.html)
 are this build. `npm run build:browser` writes:
 
 - `dist-browser/topwater.js`: the library as one minified ES module (same API as the Node package; no Node imports).
 - `dist-browser/worker.js`: a Web Worker that runs a shell; drive it with `TopwaterSession` from `browser/session.ts`.
 - `browser/dist/`: the demo, a folder of static files. Serve it from any static host
-  (`python3 -m http.server -d browser/dist`); it makes no requests outside its own folder. `index.html` is a terminal
-  and `replay.html` is the recording viewer.
+  (`python3 -m http.server -d browser/dist`); only `visualizer/` makes a request outside its own
+  folder (d3 from a CDN). `index.html` is the landing page, with a terminal and a feature carousel that frames the other two pages;
+  `replay.html` is the recording viewer and `visualizer/` the machine map.
 
 The viewer opens a `.topwater` file or an old `.jsonl` recording (or the bundled sample, recorded in .NET). Step
 through its turns and see each turn's output, the files as they were after it and what it changed, or compare any

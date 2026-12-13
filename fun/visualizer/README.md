@@ -6,7 +6,7 @@ isn't in `Topwater.sln` and nothing depends on it.
 
 ![Replaying a saved agent run: the pin on the current directory, the command it is running, and the activity list](screenshots/replay.png)
 
-**Try it in your browser: <https://gr-ant.github.io/Topwater/visualizer/>**. That copy needs no server: the
+**Try it in your browser: <https://tpwtr.com/visualizer/>**. That copy needs no server: the
 TypeScript port of the shell runs in your tab (see [The static version](#the-static-version)).
 
 ## Run it
@@ -89,6 +89,9 @@ exported to `episodes.json` at build time by `web/episodes.mjs`. To build and ch
 cd typescript && npm ci && npm run build:browser      # writes browser/dist, with browser/dist/visualizer
 node ../fun/visualizer/web/selftest.mjs               # SelfTest.cs's checks against the static machine
 ```
+
+The site's landing page shows this page in a frame. There a plain scroll or one-finger drag moves the landing page;
+Ctrl+scroll or a pinch zooms the map.
 
 What works there: the map, typed commands, every replay, file previews and **New machine**. What doesn't:
 

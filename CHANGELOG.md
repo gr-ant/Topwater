@@ -5,6 +5,11 @@ Topwater is in preview: APIs and file formats may change between previews. The p
 
 ## Unreleased
 
+### Website
+
+- The site is now https://tpwtr.com, and the old `gr-ant.github.io/Topwater` links redirect there. Its first page shows every
+  way to install Topwater, a setup prompt to paste into a coding agent, the live terminal, and a tour of the features.
+
 ### Fixed (Python and TypeScript)
 
 - `declare -g` inside a function sets the global when a local of the same name hides it, as in bash and in .NET; it

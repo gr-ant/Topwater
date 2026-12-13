@@ -1,6 +1,6 @@
 # Installs the topwater command on Windows: https://github.com/gr-ant/Topwater
 #
-#   irm https://gr-ant.github.io/Topwater/install.ps1 | iex
+#   irm https://tpwtr.com/install.ps1 | iex
 #
 # Settings (environment variables):
 #   TOPWATER_VERSION       a release tag such as v0.1.0-preview.3 (default: the newest release, previews included)

@@ -620,6 +620,8 @@ window.addEventListener('drop', e => {
   if (e.dataTransfer?.files.length) void openFiles([...e.dataTransfer.files]);
 });
 
+if (window !== window.top) document.documentElement.classList.add('embedded'); // in the landing page's frame: just the viewer
+
 // ---------- theme: auto -> light -> dark (shared with the terminal page) ----------
 const themeBtn = $('theme');
 const themes = ['auto', 'light', 'dark'];

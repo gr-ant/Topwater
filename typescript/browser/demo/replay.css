@@ -111,3 +111,7 @@ button.small { padding: 3px 8px; font-size: .8rem; }
 .web-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: .85rem; overflow-wrap: anywhere; }
 .web-list code { background: none; padding: 0; }
 .web-list pre.content { max-height: 280px; margin-top: 4px; }
+
+/* In the landing page's frame: just the viewer. */
+.embedded body > header, .embedded .intro, .embedded .loader, .embedded .summary { display: none; }
+.embedded main { padding-top: 16px; }

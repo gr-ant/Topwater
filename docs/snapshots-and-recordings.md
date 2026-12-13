@@ -222,7 +222,7 @@ The example harness itself now saves a deterministic recording of every run next
 
 ### The recording viewer
 
-The [replay viewer](https://gr-ant.github.io/Topwater/replay.html) is a static page built from the TypeScript
+The [replay viewer](https://tpwtr.com/replay.html) is a static page built from the TypeScript
 implementation (`replay.html` in the [browser build](../typescript/README.md#in-the-browser)). It runs entirely in the
 browser: the file you open is not uploaded. Open a `.topwater` file or an older `.jsonl` recording and it:
 

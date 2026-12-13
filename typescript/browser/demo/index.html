@@ -3,58 +3,632 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Topwater demo</title>
-<meta name="description" content="Topwater is a simulated bash shell for LLM agents. This demo runs the TypeScript port entirely in your browser tab.">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; connect-src 'none'; style-src 'self'; img-src 'self' blob: data:">
+<title>Topwater: a simulated Linux shell for LLM agents</title>
+<meta name="description" content="Give your LLM agent a bash prompt with no computer behind it. A simulated Linux shell that runs inside your .NET, Python or TypeScript app. Try it in your browser.">
+<meta property="og:title" content="Topwater: a simulated Linux shell for LLM agents">
+<meta property="og:description" content="Give your agent a bash prompt with no computer behind it. For .NET, Python and TypeScript. Try it in your browser.">
+<meta property="og:image" content="https://tpwtr.com/brand/topwater_icon_128.png">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; connect-src 'none'; frame-src 'self'; style-src 'self'; img-src 'self' blob: data:">
 <link rel="icon" href="brand/favicon_32.svg" type="image/svg+xml">
 <link rel="icon" href="brand/favicon_32.png" type="image/png">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="home.css">
 <script type="module" src="main.js"></script>
 </head>
 <body>
+<canvas id="sky" aria-hidden="true"></canvas>
+<div class="sky-note">
+  <button type="button" aria-describedby="sky-text">Looking north</button>
+  <div><span id="sky-text"></span> <button id="locate" type="button">Use my exact location</button></div>
+</div>
 <header>
   <div>
     <img class="lockup light" src="brand/topwater_lockup.svg" alt="Topwater" width="537" height="160">
-    <img class="lockup dark" src="brand/topwater_lockup_dark.svg" alt="" width="537" height="160">
+    <img class="lockup dark" src="brand/topwater_lockup_dark.svg" alt="Topwater" width="537" height="160">
   </div>
-  <button id="theme" type="button" class="quiet" title="Switch colour theme">Theme: auto</button>
+  <nav aria-label="Site">
+    <a href="https://github.com/gr-ant/Topwater/blob/main/docs/README.md">Docs</a>
+    <a href="https://github.com/gr-ant/Topwater">GitHub</a>
+    <button id="theme" type="button" class="quiet" title="Switch colour theme">Theme: auto</button>
+  </nav>
 </header>
 <main>
-  <section class="intro">
-    <p>Topwater gives an LLM agent one <code>bash</code> tool backed by a simulated Linux shell: an in-process interpreter, an in-memory Ubuntu-like filesystem with users and permissions, about 110 standard commands, and resource limits.</p>
-    <p>This page runs the TypeScript port entirely in your tab, in a Web Worker. Nothing you type or upload is sent anywhere: no model, no API keys, no server.</p>
-    <p>Watch an agent's session turn by turn in the <a href="replay.html">recording viewer</a>.</p>
-    <p>See the machine as a live map, with each command lighting up what it touched, in the <a href="visualizer/">machine visualizer</a>.</p>
-    <p><a href="https://github.com/gr-ant/Topwater">GitHub</a> · <a href="https://www.nuget.org/packages/Topwater">NuGet</a> (the .NET library: <code>dotnet add package Topwater --prerelease</code>)</p>
-    <details><summary>What doesn't work here</summary>
-      <p>No host programs or MCP servers (a browser has no processes). The <code>api</code> command could only reach CORS-enabled APIs and isn't set up in this demo.</p>
-    </details>
+  <svg id="cast" aria-hidden="true" width="1" height="1">
+    <defs>
+      <path id="lure-body" d="M0,-7 C-16,-17 -58,-16 -94,1 C-60,19 -18,18 0,9 Q-7,1 0,-7 Z"/>
+      <clipPath id="lure-head"><rect x="-30" y="-20" width="40" height="44"/></clipPath>
+      <clipPath id="lure-wet"><rect x="-100" y="5" width="110" height="20"/></clipPath>
+    </defs>
+    <path id="cast-line"/>
+    <g id="lure">
+      <path class="ripple" d="M-122,8 q8,5 16,0 M8,8 q8,5 16,0 M-112,17 q6,4 12,0 M2,17 q6,4 12,0"/>
+      <g class="bob">
+        <g class="hook"><path d="M-32,14 v9 m0,0 c0,9 -9,9 -9,2 m9,-2 c0,9 9,9 9,2 m-9,-2 v8"/><path d="M-70,14 v9 m0,0 c0,9 -9,9 -9,2 m9,-2 c0,9 9,9 9,2 m-9,-2 v8"/></g>
+        <path class="feather" d="M-92,1 q-12,-9 -20,-5 M-92,1 q-12,-2 -22,3 M-92,1 q-10,6 -18,10"/>
+        <use href="#lure-body" class="belly"/>
+        <use href="#lure-body" class="head" clip-path="url(#lure-head)"/>
+        <use href="#lure-body" class="wet" clip-path="url(#lure-wet)"/>
+        <use href="#lure-body" class="edge"/>
+        <circle cx="-17" cy="-4" r="4.5" fill="#fff"/><circle cx="-16" cy="-4" r="2.2" fill="#0b0b0c"/>
+      </g>
+    </g>
+  </svg>
+  <section class="intro wrap">
+    <h1>A bash terminal for your agent, with no <span id="strings">strings attached</span></h1>
+    <p>Topwater is a simulated Linux shell that runs inside your app. The filesystem is in memory, the programs are interpreted, and your own functions show up as commands the model can pipe into <code>jq</code> and <code>grep</code>.</p>
+    <div class="get">
+    <div class="choices" role="tablist" aria-label="Install">
+      <button type="button" role="tab" id="get-dotnet" aria-controls="get-dotnet-panel" aria-selected="true"><b>.NET</b><small>NuGet package</small></button>
+      <button type="button" role="tab" id="get-python" aria-controls="get-python-panel" aria-selected="false" tabindex="-1"><b>Python</b><small>PyPI package</small></button>
+      <button type="button" role="tab" id="get-node" aria-controls="get-node-panel" aria-selected="false" tabindex="-1"><b>TypeScript</b><small>npm package</small></button>
+      <button type="button" role="tab" id="get-cli" aria-controls="get-cli-panel" aria-selected="false" tabindex="-1"><b>CLI</b><small>In your terminal</small></button>
+      <button type="button" role="tab" id="get-mcp" aria-controls="get-mcp-panel" aria-selected="false" tabindex="-1"><b>MCP server</b><small>Claude, Codex, Cursor</small></button>
+      <button type="button" role="tab" id="get-docker" aria-controls="get-docker-panel" aria-selected="false" tabindex="-1"><b>Docker</b><small>Nothing to install</small></button>
+    </div>
+    <div role="tabpanel" id="get-dotnet-panel" aria-labelledby="get-dotnet">
+      <ul class="addons">
+        <li>
+          <a href="https://www.nuget.org/packages/Topwater">Topwater on NuGet</a>
+          <p>.NET 8 or later. <a href="#features-title" id="see-addons">See the add-ons</a>.</p>
+          <div class="install"><code>dotnet add package Topwater --prerelease</code></div>
+        </li>
+      </ul>
+    </div>
+    <div role="tabpanel" id="get-python-panel" aria-labelledby="get-python" hidden>
+      <ul class="addons">
+        <li>
+          <a href="https://pypi.org/project/topwater/">topwater on PyPI</a>
+          <p>Python 3.10 or later, standard library only.</p>
+          <div class="install"><code>pip install --pre topwater</code></div>
+        </li>
+      </ul>
+    </div>
+    <div role="tabpanel" id="get-node-panel" aria-labelledby="get-node" hidden>
+      <ul class="addons">
+        <li>
+          <a href="https://www.npmjs.com/package/topwater">topwater on npm</a>
+          <p>Node 22.3 or later, no runtime dependencies.</p>
+          <div class="install"><code>npm install topwater@next</code></div>
+        </li>
+      </ul>
+    </div>
+    <div role="tabpanel" id="get-cli-panel" aria-labelledby="get-cli" hidden>
+      <ul class="addons">
+        <li>
+          <a href="https://github.com/gr-ant/Topwater/blob/main/docs/cli.md#install">macOS and Linux</a>
+          <p>A standalone binary.</p>
+          <div class="install"><code>curl -fsSL https://tpwtr.com/install.sh | sh</code></div>
+        </li>
+        <li>
+          <a href="https://github.com/gr-ant/Topwater/blob/main/docs/cli.md#install">Windows</a>
+          <p>A standalone binary, from PowerShell.</p>
+          <div class="install"><code>irm https://tpwtr.com/install.ps1 | iex</code></div>
+        </li>
+        <li>
+          <a href="https://github.com/gr-ant/Topwater/blob/main/docs/cli.md#install">.NET tool</a>
+          <p>If you have the .NET 10 SDK.</p>
+          <div class="install"><code>dotnet tool install -g Topwater.Cli --prerelease</code></div>
+        </li>
+      </ul>
+    </div>
+    <div role="tabpanel" id="get-mcp-panel" aria-labelledby="get-mcp" hidden>
+      <ul class="addons">
+        <li>
+          <a href="https://github.com/gr-ant/Topwater/blob/main/docs/cli.md#mcp-server">Claude Code</a>
+          <p>Install the CLI first.</p>
+          <div class="install"><code>claude mcp add topwater -- topwater mcp</code></div>
+        </li>
+        <li>
+          <a href="https://github.com/gr-ant/Topwater/blob/main/docs/cli.md#mcp-server">Codex</a>
+          <p>Install the CLI first.</p>
+          <div class="install"><code>codex mcp add topwater -- topwater mcp</code></div>
+        </li>
+        <li>
+          <a href="https://github.com/gr-ant/Topwater/blob/main/docs/cli.md#docker">Claude Desktop or Cursor</a>
+          <p>Add this to the MCP config. It runs in Docker.</p>
+          <div class="install"><code>{"mcpServers":{"topwater":{"command":"docker","args":["run","-i","--rm","ghcr.io/gr-ant/topwater:preview","mcp"]}}}</code></div>
+        </li>
+        <li>
+          <a href="https://github.com/gr-ant/Topwater/blob/main/docs/mcp-server.md">Over HTTP</a>
+          <p>One machine per caller, in your ASP.NET Core app. Experimental.</p>
+          <div class="install"><code>dotnet add package Topwater.Mcp.Server --prerelease</code></div>
+        </li>
+      </ul>
+    </div>
+    <div role="tabpanel" id="get-docker-panel" aria-labelledby="get-docker" hidden>
+      <ul class="addons">
+        <li>
+          <a href="https://github.com/gr-ant/Topwater/blob/main/docs/cli.md#docker">Interactive shell</a>
+          <p>Nothing to install but Docker.</p>
+          <div class="install"><code>docker run -it --rm ghcr.io/gr-ant/topwater:preview</code></div>
+        </li>
+        <li>
+          <a href="https://github.com/gr-ant/Topwater/blob/main/docs/cli.md#docker">MCP server</a>
+          <p>Over stdio, for any MCP client.</p>
+          <div class="install"><code>docker run -i --rm ghcr.io/gr-ant/topwater:preview mcp</code></div>
+        </li>
+      </ul>
+    </div>
+    </div>
+    <div class="handoff">
+      <button id="copy-prompt" type="button">Copy setup prompt for your agent</button>
+      <details><summary>Read the prompt</summary><pre id="setup-prompt" tabindex="0">Set up Topwater for me.
+
+Topwater is a simulated Linux shell for LLM agents: one bash tool over an in-memory machine. By default it has no access to my files, processes or network.
+
+Start here:
+1. Read https://raw.githubusercontent.com/gr-ant/Topwater/main/README.md. The docs index is https://raw.githubusercontent.com/gr-ant/Topwater/main/docs/README.md.
+2. Look at the project in the current directory, if there is one.
+3. Recommend one or more of the options below, say why, and ask me which I want. Don't install or change anything before I answer.
+
+Ways to use it:
+- Library, when I'm building an agent.
+  .NET 8+: dotnet add package Topwater --prerelease
+  Python 3.10+: pip install --pre topwater
+  Node 22.3+: npm install topwater@next
+  Use the adapter for my agent framework if there is one (docs/integrations.md, python/README.md, typescript/README.md). Expose one bash tool and register my functions as commands.
+- CLI, an interactive shell and one-off commands.
+  macOS and Linux: curl -fsSL https://tpwtr.com/install.sh | sh
+  Windows PowerShell: irm https://tpwtr.com/install.ps1 | iex
+  With the .NET 10 SDK: dotnet tool install -g Topwater.Cli --prerelease
+- MCP server over stdio, for Claude Code, Codex, Claude Desktop, Cursor or VS Code. Needs the CLI. The command is "topwater mcp"; add "--state FILE" to keep the machine between restarts.
+  Claude Code: claude mcp add topwater -- topwater mcp
+  Codex: codex mcp add topwater -- topwater mcp
+  Other clients: add the same command and arguments to their MCP config, with the full path to topwater.
+- Docker, with nothing else to install: docker run -i --rm ghcr.io/gr-ant/topwater:preview mcp
+- MCP server over HTTP, one machine per caller, inside an ASP.NET Core app: package Topwater.Mcp.Server (docs/mcp-server.md)
+
+.NET add-ons, only if I need them (dotnet add package NAME --prerelease):
+- Topwater.AI: Microsoft.Extensions.AI and Semantic Kernel
+- Topwater.Agents: Microsoft Agent Framework
+- Topwater.Mcp: MCP servers as commands inside the shell
+- Topwater.Sqlite, Topwater.Python, Topwater.PowerShell: sqlite3, python3 and pwsh inside the machine
+- Topwater.Replay: recorded sessions as regression tests
+- Topwater.Containers: the machine as a Docker image, and back
+
+Features to offer if they fit: web access to a list of sites (docs/web.md), host folders as mounts (docs/mounts.md), HTTP APIs with hidden credentials (docs/programs.md), snapshots and recordings (docs/snapshots-and-recordings.md), Microsoft 365 and other connectors in .NET (docs/connectors/README.md), audit trail (docs/audit.md).
+
+Rules:
+- Keep everything already in my config files. Add to them, never replace them.
+- Don't mount folders, allow websites or register host programs unless I ask for it.
+- It's a preview, so follow the docs rather than guessing an API.
+
+When you're done, prove it works. CLI: topwater run "echo ok" prints ok. MCP: list the server in my client. Library: run one command through the bash tool. Then tell me what you changed and how to undo it.</pre></details>
+    </div>
   </section>
-  <div class="layout">
-    <section id="term" class="term" data-busy="false" aria-label="Terminal">
-      <div id="out" role="log" aria-live="polite" aria-label="Terminal output"></div>
-      <form id="form" class="line" autocomplete="off">
-        <label for="cmd" id="prompt" class="prompt">agent@topwater:~$</label>
-        <textarea id="cmd" rows="1" aria-label="Command" spellcheck="false" autocapitalize="off" autocorrect="off" autofocus></textarea>
-      </form>
-      <div class="drop" hidden>Drop files to upload to /home/agent</div>
-    </section>
-    <aside>
-      <section>
-        <h2>Try these</h2>
-        <ul id="examples"></ul>
+
+  <div class="lake">
+    <div class="surface" aria-hidden="true"><i></i><i></i></div>
+    <div class="life" aria-hidden="true">
+      <svg width="0" height="0">
+        <symbol id="bass" viewBox="0 0 140 60"><path fill="currentColor" d="M30,31 L4,13 Q13,31 4,49 Z M56,15 Q62,1 76,9 L90,9 Q98,6 104,18 Z M70,46 l-8,11 q12,0 18,-11 Z"/><path fill="currentColor" d="M22,31 C42,11 82,6 112,19 Q127,25 135,32 Q126,41 110,44 C80,52 44,49 22,31 Z"/><path fill="#fff" opacity=".22" d="M30,35 C60,42 100,40 133,34 Q126,41 110,44 C80,52 48,49 30,35 Z"/><path fill="none" stroke="#06233f" stroke-opacity=".45" stroke-width="3" stroke-dasharray="9 3" d="M30,31 Q76,23 110,29"/><path fill="none" stroke="#06233f" stroke-opacity=".5" stroke-width="1.5" d="M134,33 Q126,35 119,34 M105,21 Q99,31 104,42"/><circle cx="118" cy="26" r="3" fill="#06233f"/></symbol>
+        <symbol id="bluegill" viewBox="0 0 90 60"><path fill="currentColor" d="M22,30 L3,15 Q10,30 3,45 Z M30,16 Q44,-3 66,12 Z M36,46 q4,11 18,8 l4,-9 Z"/><path fill="currentColor" d="M16,30 C28,10 60,4 78,21 Q84,27 87,31 Q82,38 74,43 C56,55 30,50 16,30 Z"/><path fill="#e8923a" opacity=".6" d="M50,50 C62,50 78,42 87,31 C76,36 62,38 50,50 Z"/><path fill="none" stroke="#06233f" stroke-opacity=".28" stroke-width="3" d="M34,17 V45 M44,13 V49 M54,12 V49"/><circle cx="77" cy="25" r="2.6" fill="#06233f"/></symbol>
+        <symbol id="minnows" viewBox="0 0 150 70"><path fill="currentColor" d="M8,12 l-7,-5 v11 Z M6,12 Q22,4 38,12 Q22,19 6,12 Z M62,28 l-7,-5 v11 Z M60,28 Q76,20 92,28 Q76,35 60,28 Z M24,46 l-7,-5 v11 Z M22,46 Q38,38 54,46 Q38,53 22,46 Z M112,14 l-7,-5 v11 Z M110,14 Q126,6 142,14 Q126,21 110,14 Z M92,58 l-7,-5 v11 Z M90,58 Q106,50 122,58 Q106,65 90,58 Z"/></symbol>
+        <symbol id="grass" viewBox="0 0 120 200"><path fill="#2c7a58" d="M10,200 Q5,135 1,69 Q13,135 18,200 Z"/><path fill="#3b9468" d="M20,200 Q13,114 4,27 Q19,114 26,200 Z"/><path fill="#1f6149" d="M28,200 Q22,121 16,42 Q30,121 36,200 Z"/><path fill="#2c7a58" d="M36,200 Q29,118 22,36 Q39,118 46,200 Z"/><path fill="#3b9468" d="M47,200 Q40,142 30,83 Q46,142 53,200 Z"/><path fill="#1f6149" d="M56,200 Q57,128 63,55 Q63,128 62,200 Z"/><path fill="#2c7a58" d="M63,200 Q57,140 51,80 Q67,140 73,200 Z"/><path fill="#3b9468" d="M72,200 Q65,128 58,56 Q75,128 82,200 Z"/><path fill="#1f6149" d="M81,200 Q78,148 78,95 Q88,148 91,200 Z"/><path fill="#2c7a58" d="M92,200 Q97,115 110,30 Q103,115 98,200 Z"/><path fill="#3b9468" d="M100,200 Q105,119 119,37 Q113,119 108,200 Z"/></symbol>
+        <symbol id="coontail" viewBox="0 0 88 200"><path fill="none" stroke="#3b9468" stroke-width="2.6" stroke-linecap="round" d="M22,200 V40 M22,52 q-9,-3 -13,-12 M22,52 q9,-3 13,-12 M22,63 q-9,-3 -13,-12 M22,63 q9,-3 13,-12 M22,74 q-9,-3 -13,-12 M22,74 q9,-3 13,-12 M22,85 q-9,-3 -13,-12 M22,85 q9,-3 13,-12 M22,96 q-9,-3 -13,-12 M22,96 q9,-3 13,-12 M22,107 q-9,-3 -13,-12 M22,107 q9,-3 13,-12 M22,118 q-9,-3 -13,-12 M22,118 q9,-3 13,-12 M22,129 q-9,-3 -13,-12 M22,129 q9,-3 13,-12 M22,140 q-9,-3 -13,-12 M22,140 q9,-3 13,-12 M22,151 q-9,-3 -13,-12 M22,151 q9,-3 13,-12 M22,162 q-9,-3 -13,-12 M22,162 q9,-3 13,-12 M22,173 q-9,-3 -13,-12 M22,173 q9,-3 13,-12 M22,184 q-9,-3 -13,-12 M22,184 q9,-3 13,-12 M22,195 q-9,-3 -13,-12 M22,195 q9,-3 13,-12"/><path fill="none" stroke="#1f6149" stroke-width="2.6" stroke-linecap="round" d="M44,200 V4 M44,16 q-9,-3 -13,-12 M44,16 q9,-3 13,-12 M44,27 q-9,-3 -13,-12 M44,27 q9,-3 13,-12 M44,38 q-9,-3 -13,-12 M44,38 q9,-3 13,-12 M44,49 q-9,-3 -13,-12 M44,49 q9,-3 13,-12 M44,60 q-9,-3 -13,-12 M44,60 q9,-3 13,-12 M44,71 q-9,-3 -13,-12 M44,71 q9,-3 13,-12 M44,82 q-9,-3 -13,-12 M44,82 q9,-3 13,-12 M44,93 q-9,-3 -13,-12 M44,93 q9,-3 13,-12 M44,104 q-9,-3 -13,-12 M44,104 q9,-3 13,-12 M44,115 q-9,-3 -13,-12 M44,115 q9,-3 13,-12 M44,126 q-9,-3 -13,-12 M44,126 q9,-3 13,-12 M44,137 q-9,-3 -13,-12 M44,137 q9,-3 13,-12 M44,148 q-9,-3 -13,-12 M44,148 q9,-3 13,-12 M44,159 q-9,-3 -13,-12 M44,159 q9,-3 13,-12 M44,170 q-9,-3 -13,-12 M44,170 q9,-3 13,-12 M44,181 q-9,-3 -13,-12 M44,181 q9,-3 13,-12 M44,192 q-9,-3 -13,-12 M44,192 q9,-3 13,-12"/><path fill="none" stroke="#2c7a58" stroke-width="2.6" stroke-linecap="round" d="M66,200 V62 M66,74 q-9,-3 -13,-12 M66,74 q9,-3 13,-12 M66,85 q-9,-3 -13,-12 M66,85 q9,-3 13,-12 M66,96 q-9,-3 -13,-12 M66,96 q9,-3 13,-12 M66,107 q-9,-3 -13,-12 M66,107 q9,-3 13,-12 M66,118 q-9,-3 -13,-12 M66,118 q9,-3 13,-12 M66,129 q-9,-3 -13,-12 M66,129 q9,-3 13,-12 M66,140 q-9,-3 -13,-12 M66,140 q9,-3 13,-12 M66,151 q-9,-3 -13,-12 M66,151 q9,-3 13,-12 M66,162 q-9,-3 -13,-12 M66,162 q9,-3 13,-12 M66,173 q-9,-3 -13,-12 M66,173 q9,-3 13,-12 M66,184 q-9,-3 -13,-12 M66,184 q9,-3 13,-12 M66,195 q-9,-3 -13,-12 M66,195 q9,-3 13,-12"/></symbol>
+      </svg>
+      <div class="fish"><svg><use href="#bluegill"/></svg></div>
+      <div class="fish left"><svg><use href="#minnows"/></svg></div>
+      <div class="fish left"><svg><use href="#bass"/></svg></div>
+      <div class="fish"><svg><use href="#minnows"/></svg></div>
+      <div class="fish left"><svg><use href="#bluegill"/></svg></div>
+      <div class="fish"><svg><use href="#bass"/></svg></div>
+      <svg class="weed"><use href="#grass"/></svg>
+      <svg class="weed"><use href="#coontail"/></svg>
+      <svg class="weed"><use href="#grass"/></svg>
+      <svg class="weed"><use href="#coontail"/></svg>
+      <svg class="weed"><use href="#grass"/></svg>
+      <svg class="weed"><use href="#grass"/></svg>
+      <svg class="weed"><use href="#coontail"/></svg>
+      <svg class="weed"><use href="#grass"/></svg>
+      <svg class="bed" viewBox="0 0 1200 70" preserveAspectRatio="none"><path d="M0,42 C180,4 350,56 600,32 S970,2 1200,38 V70 H0 Z"/></svg>
+    </div>
+  <div class="waterline">
+    <div class="wrap">
+      <section id="term" class="term" data-busy="false" aria-label="Terminal">
+        <div id="out" role="log" aria-live="polite" aria-label="Terminal output"></div>
+        <form id="form" class="line" autocomplete="off">
+          <label for="cmd" id="prompt" class="prompt">agent@topwater:~$</label>
+          <textarea id="cmd" rows="1" aria-label="Command" spellcheck="false" autocapitalize="off" autocorrect="off"></textarea>
+        </form>
+        <div class="drop" hidden>Drop files to upload to /home/agent</div>
       </section>
-      <section>
-        <h2>Files</h2>
-        <div class="row">
-          <button id="upload" type="button">Upload files</button>
-          <button id="download" type="button">Download home (.tgz)</button>
+      <h2>Try these</h2>
+      <ul id="examples"></ul>
+      <div class="row files">
+        <button id="upload" type="button">Upload files</button>
+        <button id="download" type="button">Download home (.tgz)</button>
+      </div>
+      <input id="file" type="file" multiple hidden>
+      <p>This is the real TypeScript package, running in your tab. What you type and upload stays here: there is no model, API key or server. It can't start host programs or MCP servers, because a browser has no processes.</p>
+    </div>
+  </div>
+
+  <section class="wrap features" aria-labelledby="features-title">
+    <h2 id="features-title">See what it can do</h2>
+    <div class="row controls">
+      <button type="button" class="jump" data-to="feature-map" aria-pressed="true">Built in</button>
+      <button type="button" class="jump" id="jump-addons" data-to="feature-ai" aria-pressed="false">Add-ons for .NET</button>
+      <span class="steps">
+        <button type="button" id="prev-feature" aria-label="Previous feature">‹</button>
+        <output id="feature-count">1 of 19</output>
+        <button type="button" id="next-feature" aria-label="Next feature">›</button>
+      </span>
+    </div>
+    <div class="carousel">
+      <div class="tabs" id="features" role="tablist" aria-label="Features">
+        <button type="button" role="tab" id="feature-map" aria-controls="feature-map-panel" aria-selected="true">Machine map</button>
+        <button type="button" role="tab" id="feature-functions" aria-controls="feature-functions-panel" aria-selected="false" tabindex="-1">Your functions</button>
+        <button type="button" role="tab" id="feature-web" aria-controls="feature-web-panel" aria-selected="false" tabindex="-1">Web access</button>
+        <button type="button" role="tab" id="feature-mounts" aria-controls="feature-mounts-panel" aria-selected="false" tabindex="-1">Mounts</button>
+        <button type="button" role="tab" id="feature-timeline" aria-controls="feature-timeline-panel" aria-selected="false" tabindex="-1">Snapshots and recordings</button>
+        <button type="button" role="tab" id="feature-git" aria-controls="feature-git-panel" aria-selected="false" tabindex="-1">Git and documents</button>
+        <button type="button" role="tab" id="feature-limits" aria-controls="feature-limits-panel" aria-selected="false" tabindex="-1">Limits and safety</button>
+        <button type="button" role="tab" id="feature-python-frameworks" aria-controls="feature-python-frameworks-panel" aria-selected="false" tabindex="-1">Python frameworks</button>
+        <button type="button" role="tab" id="feature-ts-frameworks" aria-controls="feature-ts-frameworks-panel" aria-selected="false" tabindex="-1">TypeScript frameworks</button>
+        <button type="button" role="tab" id="feature-connectors" aria-controls="feature-connectors-panel" aria-selected="false" tabindex="-1">Microsoft 365</button>
+        <button type="button" role="tab" id="feature-audit" aria-controls="feature-audit-panel" aria-selected="false" tabindex="-1">Audit trail</button>
+        <button type="button" role="tab" id="feature-ai" aria-controls="feature-ai-panel" aria-selected="false" tabindex="-1">Microsoft.Extensions.AI</button>
+        <button type="button" role="tab" id="feature-agents" aria-controls="feature-agents-panel" aria-selected="false" tabindex="-1">Agent Framework</button>
+        <button type="button" role="tab" id="feature-mcp" aria-controls="feature-mcp-panel" aria-selected="false" tabindex="-1">MCP servers</button>
+        <button type="button" role="tab" id="feature-sqlite" aria-controls="feature-sqlite-panel" aria-selected="false" tabindex="-1">SQLite</button>
+        <button type="button" role="tab" id="feature-python" aria-controls="feature-python-panel" aria-selected="false" tabindex="-1">Python</button>
+        <button type="button" role="tab" id="feature-powershell" aria-controls="feature-powershell-panel" aria-selected="false" tabindex="-1">PowerShell</button>
+        <button type="button" role="tab" id="feature-replay" aria-controls="feature-replay-panel" aria-selected="false" tabindex="-1">Replay tests</button>
+        <button type="button" role="tab" id="feature-containers" aria-controls="feature-containers-panel" aria-selected="false" tabindex="-1">Containers</button>
+      </div>
+      <article class="slide framed" role="tabpanel" id="feature-map-panel" aria-labelledby="feature-map">
+        <div class="about">
+          <p class="where">Runs in this page</p>
+          <h3>See what every command did</h3>
+          <p>A saved agent run, replayed on a live shell. The map lights up each file as a command reads, writes, copies or deletes it.</p>
+          <a href="visualizer/">Open full page</a>
         </div>
-        <input id="file" type="file" multiple hidden>
-        <p class="note">You can also drop files onto the terminal. In the shell, <code>download FILE</code> saves any file to your computer.</p>
-      </section>
-    </aside>
+        <div class="frame" data-src="visualizer/"></div>
+      </article>
+      <article class="slide" role="tabpanel" id="feature-functions-panel" aria-labelledby="feature-functions" hidden>
+        <div class="about">
+          <p class="where">Built in for .NET, Python and TypeScript</p>
+          <h3>Your functions become commands</h3>
+          <p>The model finds them with <code>help</code>, reads <code>--help</code>, and pipes them into everything else. HTTP APIs work the same way, and the model never sees the credentials.</p>
+          <a href="https://github.com/gr-ant/Topwater/blob/main/docs/programs.md">Read the docs</a>
+        </div>
+        <pre class="sample">var shell = new Shell();
+shell.Register(new Tools());
+
+public class Tools
+{
+    [Command("orders", Description = "List orders")]
+    public IEnumerable&lt;Order&gt; Orders(string? status = null) =&gt;
+        All.Where(o =&gt; status is null || o.Status == status);
+}
+
+<span class="c">// The model runs:</span>
+<span class="c">//   orders --status open | jq length</span>
+<span class="c">// and gets back:</span>
+<span class="c">//   2</span></pre>
+      </article>
+      <article class="slide" role="tabpanel" id="feature-web-panel" aria-labelledby="feature-web" hidden>
+        <div class="about">
+          <p class="where">Built in for .NET, Python and TypeScript</p>
+          <h3>The web, only where you say</h3>
+          <p>There is no network until you list the sites and methods. Then <code>curl</code> and <code>wget</code> work there and nowhere else.</p>
+          <a href="https://github.com/gr-ant/Topwater/blob/main/docs/web.md">Read the docs</a>
+        </div>
+        <pre class="sample">shell.AllowWeb(new WebPolicy
+{
+    Domains = ["api.github.com", "*.wikipedia.org"],
+    Methods = ["GET"],
+
+    <span class="c">// Added to each request by your code. The model never sees it.</span>
+    Credentials =
+    {
+        ["api.github.com"] = () =&gt; $"Bearer {secrets.Get("github")}",
+    },
+});</pre>
+      </article>
+      <article class="slide" role="tabpanel" id="feature-mounts-panel" aria-labelledby="feature-mounts" hidden>
+        <div class="about">
+          <p class="where">Built in for .NET, Python and TypeScript</p>
+          <h3>Your folders, with changes you approve</h3>
+          <p>Show the agent a real folder. Read-only is the default. Staged holds every edit until you have looked at it.</p>
+          <a href="https://github.com/gr-ant/Topwater/blob/main/docs/mounts.md">Read the docs</a>
+        </div>
+        <pre class="sample">await shell.MountAsync("/mnt/notes",
+    new LocalFolderSource("/srv/notes", writable: true, id: "notes"),
+    MountMode.Staged);
+
+await shell.RunAsync("sed -i 's/Draft/Final/' /mnt/notes/plan.md");
+
+foreach (var change in shell.PendingChanges("/mnt/notes"))
+    Console.WriteLine($"{change.Kind} {change.Path}");
+<span class="c">// Write /plan.md</span>
+
+<span class="c">// Nothing has touched your disk yet. This does it:</span>
+await shell.ApplyChangesAsync("/mnt/notes");</pre>
+      </article>
+      <article class="slide framed" role="tabpanel" id="feature-timeline-panel" aria-labelledby="feature-timeline" hidden>
+        <div class="about">
+          <p class="where">Built in for .NET, Python and TypeScript</p>
+          <h3>Rewind a session to any turn</h3>
+          <p>A scripted sample session: each command, what came back and what changed on disk. Pick any turn and carry on from there yourself.</p>
+          <a href="replay.html">Open full page</a>
+        </div>
+        <div class="frame" data-src="replay.html"></div>
+      </article>
+      <article class="slide" role="tabpanel" id="feature-git-panel" aria-labelledby="feature-git" hidden>
+        <div class="about">
+          <p class="where">Built in for .NET, Python and TypeScript</p>
+          <h3>Git and the tools a model already knows</h3>
+          <p><code>git</code> keeps its real on-disk format, so real git can read what the agent commits. <code>to-markdown</code> turns Word, Excel, PowerPoint and HTML into text.</p>
+          <button type="button" class="run" data-run="sample-git">Run it in the terminal</button>
+          <a href="https://github.com/gr-ant/Topwater/blob/main/docs/machine.md">Read the docs</a>
+        </div>
+        <pre class="sample" id="sample-git">cd ~ &amp;&amp; rm -rf site &amp;&amp; git init -q site &amp;&amp; cd site
+git config user.name Agent &amp;&amp; git config user.email agent@example.com
+echo '&lt;h1&gt;Bass&lt;/h1&gt;&lt;ul&gt;&lt;li&gt;Dawn&lt;/li&gt;&lt;li&gt;Dusk&lt;/li&gt;&lt;/ul&gt;' &gt; tips.html
+to-markdown tips.html | tee tips.md
+git add . &amp;&amp; git commit -qm 'Add tips' &amp;&amp; git log --oneline --stat
+cd ~</pre>
+      </article>
+      <article class="slide" role="tabpanel" id="feature-limits-panel" aria-labelledby="feature-limits" hidden>
+        <div class="about">
+          <p class="where">Built in for .NET, Python and TypeScript</p>
+          <h3>Runaway commands stop themselves</h3>
+          <p>Time, loops, memory, disk and output are all capped from the start. The model is told what was cut off and what to do instead.</p>
+          <button type="button" class="run" data-run="sample-limits">Run it in the terminal</button>
+          <a href="https://github.com/gr-ant/Topwater/blob/main/docs/limits.md">Read the docs</a>
+        </div>
+        <pre class="sample" id="sample-limits">while true; do echo "still going"; done | tail -1</pre>
+      </article>
+      <article class="slide" role="tabpanel" id="feature-python-frameworks-panel" aria-labelledby="feature-python-frameworks" hidden>
+        <div class="about">
+          <p class="where">Built in for Python</p>
+          <h3>Drops into your Python agent</h3>
+          <p>Adapters for LangChain, LlamaIndex, the OpenAI Agents SDK, the Claude Agent SDK, Pydantic AI, CrewAI, smolagents and Google ADK.</p>
+          <div class="install"><code>pip install --pre "topwater[langchain]"</code></div>
+          <a href="https://github.com/gr-ant/Topwater/blob/main/python/README.md#agent-frameworks">Read the docs</a>
+        </div>
+        <pre class="sample">from langchain.agents import create_agent
+from topwater import Shell
+from topwater.integrations.langchain import bash_tool
+
+shell = Shell()
+agent = create_agent(llm, tools=[bash_tool(shell)])
+
+<span class="c"># The OpenAI Agents SDK is the same idea:</span>
+from agents import Agent
+from topwater.integrations.openai_agents import bash_tool
+
+agent = Agent(name="assistant", tools=[bash_tool(shell)])</pre>
+      </article>
+      <article class="slide" role="tabpanel" id="feature-ts-frameworks-panel" aria-labelledby="feature-ts-frameworks" hidden>
+        <div class="about">
+          <p class="where">Built in for TypeScript</p>
+          <h3>Drops into your TypeScript agent</h3>
+          <p>Adapters for the Vercel AI SDK, OpenAI Agents, LangChain.js, Mastra and the Claude Agent SDK.</p>
+          <div class="install"><code>npm install topwater@next</code></div>
+          <a href="https://github.com/gr-ant/Topwater/blob/main/typescript/README.md#agent-frameworks">Read the docs</a>
+        </div>
+        <pre class="sample">import { Shell } from 'topwater';
+import { bashTool } from 'topwater/ai-sdk';
+import { generateText, stepCountIs } from 'ai';
+
+const shell = new Shell();
+await generateText({
+  model,
+  tools: { bash: bashTool(shell) },
+  stopWhen: stepCountIs(10),
+  prompt: 'Which customers have open orders?',
+});</pre>
+      </article>
+      <article class="slide" role="tabpanel" id="feature-connectors-panel" aria-labelledby="feature-connectors" hidden>
+        <div class="about">
+          <p class="where">Built in for .NET</p>
+          <h3>SharePoint and OneDrive as folders</h3>
+          <p>The agent moves and edits files with <code>mv</code> and <code>sed</code>. You review the changes before anything is sent. A Mirage server can add Notion, Slack, S3 and more.</p>
+          <a href="https://github.com/gr-ant/Topwater/blob/main/docs/connectors/README.md">Read the docs</a>
+        </div>
+        <pre class="sample">var source = new GraphSource(GetTokenAsync, new GraphOptions
+{
+    Site = "https://contoso.sharepoint.com/sites/Team",
+});
+await shell.MountAsync("/mnt/sp", source, MountMode.Staged);
+
+await shell.RunAsync(
+    "cd /mnt/sp/Documents &amp;&amp; mkdir -p Archive &amp;&amp; mv Inbox/*2024* Archive/");
+
+foreach (var change in shell.PendingChanges("/mnt/sp"))
+    Console.WriteLine($"{change.Kind} {change.Path} {change.To}");
+
+await shell.ApplyChangesAsync("/mnt/sp");</pre>
+      </article>
+      <article class="slide" role="tabpanel" id="feature-audit-panel" aria-labelledby="feature-audit" hidden>
+        <div class="about">
+          <p class="where">Built in for .NET, experimental</p>
+          <h3>A record nobody can quietly edit</h3>
+          <p>One hash-chained line per call: who the agent acted for, what it ran, what it sent and what was refused.</p>
+          <a href="https://github.com/gr-ant/Topwater/blob/main/docs/audit.md">Read the docs</a>
+        </div>
+        <pre class="sample">var shell = new Shell(new ShellOptions
+{
+    Audit = new AuditOptions
+    {
+        Sink = line =&gt; log.WriteLine(line),
+        Key = auditKey,
+        Principal = "entra:TENANT:OBJECT",
+    },
+});
+
+<span class="c">// Later: was any line changed or removed?</span>
+var result = AuditLog.Verify(File.ReadLines("agent-audit.jsonl"), auditKey);
+if (!result.IsValid)
+    Console.WriteLine($"line {result.FirstBadLine}: {result.Problem}");</pre>
+      </article>
+      <article class="slide" role="tabpanel" id="feature-ai-panel" aria-labelledby="feature-ai" hidden>
+        <div class="about">
+          <p class="where">Add-on for .NET</p>
+          <h3>One AIFunction for any .NET model client</h3>
+          <p>Works with Microsoft.Extensions.AI, Semantic Kernel, and the OpenAI and Anthropic SDKs.</p>
+          <div class="install"><code>dotnet add package Topwater.AI --prerelease</code></div>
+          <a href="https://github.com/gr-ant/Topwater/blob/main/docs/integrations.md#microsoftextensionsai">Read the docs</a>
+        </div>
+        <pre class="sample">using Microsoft.Extensions.AI;
+using Topwater;
+using Topwater.AI;
+
+var shell = new Shell();
+var options = new ChatOptions { Tools = [shell.AsAIFunction()] };
+var response = await client.GetResponseAsync(history, options);
+
+<span class="c">// Semantic Kernel:</span>
+kernel.Plugins.AddFromFunctions("shell",
+    [shell.AsAIFunction().AsKernelFunction()]);</pre>
+      </article>
+      <article class="slide" role="tabpanel" id="feature-agents-panel" aria-labelledby="feature-agents" hidden>
+        <div class="about">
+          <p class="where">Add-on for .NET, experimental</p>
+          <h3>The shell tool for Microsoft Agent Framework</h3>
+          <p>The framework keeps its own shell and file tools. They run on the simulated machine instead of yours.</p>
+          <div class="install"><code>dotnet add package Topwater.Agents --prerelease</code></div>
+          <a href="https://github.com/gr-ant/Topwater/blob/main/docs/integrations.md#microsoft-agent-framework">Read the docs</a>
+        </div>
+        <pre class="sample">using Microsoft.Agents.AI;
+using Topwater;
+using Topwater.Agents;
+
+var shell = new Shell();
+await using var executor = new TopwaterShellExecutor(shell);
+
+AIAgent agent = chatClient.AsAIAgent(
+    instructions: "You are a helpful assistant.",
+    tools: [executor.AsAIFunction(requireApproval: false)]);</pre>
+      </article>
+      <article class="slide" role="tabpanel" id="feature-mcp-panel" aria-labelledby="feature-mcp" hidden>
+        <div class="about">
+          <p class="where">Add-on for .NET</p>
+          <h3>A whole MCP server as one command</h3>
+          <p>Each tool becomes a subcommand. The model reads its <code>--help</code> when it needs it, so the definitions never fill the prompt.</p>
+          <div class="install"><code>dotnet add package Topwater.Mcp --prerelease</code></div>
+          <a href="https://github.com/gr-ant/Topwater/blob/main/docs/programs.md#mcp-servers">Read the docs</a>
+        </div>
+        <pre class="sample">using Topwater.Mcp;
+
+await using var github = await shell.MountMcpAsync("github", client);
+await using var files = await shell.MountMcpAsync("files", "npx",
+    ["-y", "@modelcontextprotocol/server-filesystem", "/data"]);
+
+<span class="c">// The model runs:</span>
+<span class="c">//   github --help</span>
+<span class="c">//   github list-issues --repo acme/api | jq length</span></pre>
+      </article>
+      <article class="slide" role="tabpanel" id="feature-sqlite-panel" aria-labelledby="feature-sqlite" hidden>
+        <div class="about">
+          <p class="where">Add-on for .NET</p>
+          <h3>Databases in the machine</h3>
+          <p><code>sqlite3</code> on database files inside the simulated disk.</p>
+          <div class="install"><code>dotnet add package Topwater.Sqlite --prerelease</code></div>
+          <a href="https://github.com/gr-ant/Topwater/blob/main/docs/sqlite.md">Read the docs</a>
+        </div>
+        <pre class="sample">var shell = new Shell().AddSqlite();
+
+<span class="c">// The model runs:</span>
+<span class="c">//   sqlite3 shop.db ".import --csv orders.csv orders"</span>
+<span class="c">//   sqlite3 -header -column shop.db \</span>
+<span class="c">//     "select sku, sum(qty) as qty from orders group by sku"</span>
+<span class="c">// and gets back:</span>
+<span class="c">//   sku   qty</span>
+<span class="c">//   ----  ---</span>
+<span class="c">//   A-1   12</span>
+<span class="c">//   B-7   3</span></pre>
+      </article>
+      <article class="slide" role="tabpanel" id="feature-python-panel" aria-labelledby="feature-python" hidden>
+        <div class="about">
+          <p class="where">Add-on for .NET, experimental</p>
+          <h3>Real Python, still no computer</h3>
+          <p><code>python3</code> is CPython in WebAssembly. It sees the machine's files and has no host access or network.</p>
+          <div class="install"><code>dotnet add package Topwater.Python --prerelease</code></div>
+          <a href="https://github.com/gr-ant/Topwater/blob/main/docs/python.md">Read the docs</a>
+        </div>
+        <pre class="sample">using Topwater.Python;
+
+var shell = new Shell().RegisterPython();
+await shell.RunAsync(
+    "printf 'name,qty\\nbolt,3\\nnut,5\\n' &gt; /tmp/parts.csv");
+
+var r = await shell.RunAsync("""
+    python3 -c 'import csv
+    print(sum(int(r["qty"]) for r in csv.DictReader(open("/tmp/parts.csv"))))'
+    """);
+<span class="c">// r.Stdout is 8</span></pre>
+      </article>
+      <article class="slide" role="tabpanel" id="feature-powershell-panel" aria-labelledby="feature-powershell" hidden>
+        <div class="about">
+          <p class="where">Add-on for .NET, experimental</p>
+          <h3>PowerShell scripts, same machine</h3>
+          <p><code>pwsh</code> uses PowerShell's own parser and runs over the simulated files and programs.</p>
+          <div class="install"><code>dotnet add package Topwater.PowerShell --prerelease</code></div>
+          <a href="https://github.com/gr-ant/Topwater/blob/main/docs/design/powershell.md">Read the docs</a>
+        </div>
+        <pre class="sample">using Topwater.PowerShell;
+
+var shell = new Shell().RegisterPowerShell();
+
+await shell.RunAsync("""
+    pwsh -c 'Get-ChildItem /data |
+      Where-Object Length -gt 100 |
+      Select-Object -ExpandProperty Name'
+    """);
+await shell.RunAsync("pwsh ./report.ps1 2026");</pre>
+      </article>
+      <article class="slide" role="tabpanel" id="feature-replay-panel" aria-labelledby="feature-replay" hidden>
+        <div class="about">
+          <p class="where">Add-on for .NET</p>
+          <h3>Turn a session into a regression test</h3>
+          <p>Record an agent once. The test runs the same commands again and fails when an answer changes.</p>
+          <div class="install"><code>dotnet add package Topwater.Replay --prerelease</code></div>
+          <a href="https://github.com/gr-ant/Topwater/blob/main/docs/snapshots-and-recordings.md#recordings">Read the docs</a>
+        </div>
+        <pre class="sample">using Topwater.Replay;
+
+[Fact]
+public Task Todo_session_still_behaves() =&gt;
+    Replay.AssertMatches(
+        "recordings/todo.topwater",
+        configure: s =&gt; s.Register(new OrderTools()));</pre>
+      </article>
+      <article class="slide" role="tabpanel" id="feature-containers-panel" aria-labelledby="feature-containers" hidden>
+        <div class="about">
+          <p class="where">Add-on for .NET</p>
+          <h3>Take the machine with you</h3>
+          <p>Save it as a Docker image with its files, user, variables and history, or load a container as a machine.</p>
+          <div class="install"><code>dotnet add package Topwater.Containers --prerelease</code></div>
+          <a href="https://github.com/gr-ant/Topwater/blob/main/docs/containers.md">Read the docs</a>
+        </div>
+        <pre class="sample">using Topwater;
+using Topwater.Containers;
+
+var context = await shell.Snapshot().BuildImageAsync("my-agent");
+
+<span class="c">// What didn't carry over:</span>
+Console.WriteLine(context.Report);
+
+<span class="c">// Then, in your own terminal:</span>
+<span class="c">//   docker run -it my-agent</span></pre>
+      </article>
+    </div>
+  </section>
   </div>
 </main>
+<footer>
+  <div class="wrap">
+  <a href="https://www.nuget.org/packages/Topwater">NuGet</a>
+  <a href="https://pypi.org/project/topwater/">PyPI</a>
+  <a href="https://www.npmjs.com/package/topwater">npm</a>
+  <a href="https://github.com/gr-ant/Topwater/blob/main/CHANGELOG.md">Changelog</a>
+  <a href="https://github.com/gr-ant/Topwater/blob/main/SECURITY.md">Security</a>
+  <a href="https://github.com/gr-ant/Topwater/blob/main/LICENSE">MIT license</a>
+  </div>
+</footer>
 </body>
 </html>

@@ -98,6 +98,62 @@ try {
   check(foreign.length === 0, `no requests outside the page's origin${foreign.length ? ': ' + foreign.join(' ') : ''}`);
 
   // phone width: no horizontal page scroll
+  // the copy buttons: an install command, and the setup prompt whose text is folded away
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  const copied = async b => { await b.click(); await page.waitForTimeout(100); return page.evaluate(() => navigator.clipboard.readText()); };
+  const row = page.locator('#get-dotnet-panel li');
+  check((await row.boundingBox()).height < 100 && (await row.evaluate(e => getComputedStyle(e.parentElement).listStyleType)) === 'none', 'the install rows are laid out');
+  const level = async () => (await term.boundingBox()).y + await page.evaluate(() => scrollY), levels = [];
+  for (const tab of await page.locator('.get [role="tab"]').all()) { await tab.click(); levels.push(await level()); }
+  await page.locator('.handoff summary').click(); levels.push(await level()); await page.locator('.handoff summary').click();
+  check(new Set(levels).size === 1, `the water stays level through the install tabs and the prompt (${[...new Set(levels)].join(', ')})`);
+  const tip = page.locator('#locate');
+  const before = await tip.isVisible(); await page.getByRole('button', { name: 'Looking north' }).hover(); await page.waitForTimeout(50);
+  check(!before && await tip.isVisible(), 'pointing at "Looking north" explains the sky');
+  // bright dots in the top half of the sky: stars on the dark theme, none by day
+  const dots = () => page.locator('#sky').evaluate(c => { const w = c.width, d = c.getContext('2d').getImageData(0, 0, w, c.height >> 1).data; let n = 0; for (let i = 4; i < d.length; i += 4) if (Math.abs(d[i] - d[i - 4]) > 40 && i / 4 % w) n++; return n; });
+  const day = await dots(), dayNote = await page.locator('#sky-text').textContent();
+  await page.emulateMedia({ colorScheme: 'dark' }); await page.waitForTimeout(200);
+  const night = await dots(), nightNote = await page.locator('#sky-text').textContent();
+  await page.emulateMedia({ colorScheme: 'light' });
+  check(night > 100 && /real stars looking north/.test(nightNote), `the dark theme has a sky full of stars (${night} edges)`);
+  check(day < 60 && /The sun is (in view|behind you|just out of view)/.test(dayNote), 'the light theme has a daytime sky without stars, and says where the sun is');
+  await page.locator('#get-dotnet').focus();
+  await page.keyboard.press('ArrowRight');
+  check(await page.locator('#get-python-panel').isVisible() && !(await page.locator('#get-dotnet-panel').isVisible()), 'the right arrow moves from the .NET tab to Python');
+  check((await copied(page.locator('#get-python-panel .copy'))) === 'pip install --pre topwater', 'Copy puts the install command on the clipboard');
+  const prompt = await copied(page.locator('#copy-prompt'));
+  const commands = await page.locator('#get-dotnet-panel code, #get-python-panel code, #get-node-panel code, #get-cli-panel code').allTextContents();
+  check(commands.length === 6 && commands.every(c => prompt.includes(c)), 'the setup prompt has every library and CLI install command');
+
+  // the carousel: the map loads and plays once scrolled to, every feature has a slide, and a sample runs in the terminal
+  const view = page.locator('.frame:visible iframe'), frame = page.frameLocator('.frame:visible iframe');
+  check(!(await view.count()), 'the machine map is not loaded before it is in view');
+  await page.locator('.carousel').scrollIntoViewIfNeeded();
+  await frame.locator('#log .entry').first().waitFor({ timeout: 30_000 });
+  check(true, 'scrolling to the carousel plays the saved run on the machine map');
+  check(foreign.splice(0).every(u => u.startsWith('https://cdnjs.cloudflare.com/ajax/libs/d3/')), 'the machine map requests nothing outside the origin but d3');
+  await page.getByRole('tab', { name: 'Snapshots and recordings' }).click();
+  await frame.locator('#viewer:not([hidden])').waitFor({ timeout: 30_000 });
+  check(!(await frame.locator('header').first().isVisible()), 'the recordings slide shows the viewer without its page header');
+  await page.getByRole('tab', { name: 'Machine map' }).click();
+  const titles = new Set(), count = await page.locator('#features [role="tab"]').count();
+  for (let i = 0; i < count; i++) {
+    titles.add(await page.locator('.slide:visible h3').innerText()); // strict: fails when more than one slide shows
+    await page.getByRole('button', { name: 'Next feature' }).click();
+  }
+  check(titles.size === count && (await page.locator('#feature-count').innerText()) === `1 of ${count}`, `Next goes through all ${count} features and back to the first`);
+  await page.getByRole('button', { name: 'Add-ons for .NET' }).click();
+  check((await page.locator('.slide:visible .install code').innerText()).includes('Topwater.AI'), '"Add-ons for .NET" jumps to the first add-on');
+  foreign.length = 0;
+  for (const [tab, want] of [['Git and documents', /2 files changed/], ['Limits and safety', /going[\s\S]*loop aborted after 100000 iterations/]]) {
+    await page.getByRole('tab', { name: tab }).click();
+    await page.locator('.run:visible').click();
+    await page.waitForTimeout(100); await idle();
+    const ran = (await output()).slice(-1500);
+    check(want.test(ran), `"Run it in the terminal" runs the ${tab} sample`);
+  }
+
   await page.setViewportSize({ width: 375, height: 800 });
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   check(overflow <= 0, `no horizontal scroll at 375 px (overflow ${overflow}px)`);
