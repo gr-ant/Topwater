@@ -53,7 +53,7 @@ export function skyTime(now: number, place: Place, night: boolean): number {
 
 const SCALE = 520; // pixels per radian at the horizon: stereographic, so constellations keep their shape; 75 degrees up is 800 px
 const COLOURS = ['#ffb070', '#ffc490', '#ffd6ae', '#ffe6cf', '#fff6ee', '#eaf0ff', '#d0dfff', '#b4ccff'];
-let list: Star[] | undefined;
+let list: Star[] | undefined, shore: { key: string; still: HTMLCanvasElement } | undefined;
 
 /** Where a direction lands in the canvas, or undefined when it is out of view. */
 function project([alt, az]: [number, number], width: number, height: number, margin: number): [number, number] | undefined {
@@ -71,9 +71,12 @@ export function sunNote(width: number, height: number, t: number, place: Place):
 /** Draws the sky into the canvas, horizon at its bottom edge and north in the middle: stars by night, the sun by day when it is in view. */
 export function drawSky(canvas: HTMLCanvasElement, width: number, height: number, night: boolean, t: number, place: Place) {
   const dpr = Math.min(2, devicePixelRatio || 1), c = canvas.getContext('2d')!;
-  canvas.width = width * dpr; canvas.height = height * dpr;
-  canvas.style.width = `${width}px`; canvas.style.height = `${height}px`;
-  c.scale(dpr, dpr);
+  const w = Math.round(width * dpr), h = Math.round(height * dpr);
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w; canvas.height = h;
+    canvas.style.width = `${width}px`; canvas.style.height = `${height}px`;
+  }
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
   const at = sun(t, place), high = at[0] / RAD, part = (v: number) => Math.min(1, Math.max(0, v));
   const g = c.createLinearGradient(0, 0, 0, height);
   if (night) {
@@ -101,9 +104,18 @@ export function drawSky(canvas: HTMLCanvasElement, width: number, height: number
     }
   }
   c.globalAlpha = 1;
-  // the far shore: two rows of conifers, the one behind taller on its hills and paler in the haze
-  forest(c, width, height, 46, 36, 10, night ? '#14242d' : '#a5c8c6');
-  forest(c, width, height, 20, 58, 15, night ? '#0a161b' : '#5d8f80');
+  // the far shore stands still, so it is drawn once and copied
+  const key = [w, h, dpr, night].join();
+  if (shore?.key !== key) {
+    const still = document.createElement('canvas'), s = still.getContext('2d')!;
+    still.width = w; still.height = h;
+    s.scale(dpr, dpr);
+    // two rows of conifers, the one behind taller on its hills and paler in the haze
+    forest(s, width, height, 46, 36, 10, night ? '#14242d' : '#a5c8c6');
+    forest(s, width, height, 20, 58, 15, night ? '#0a161b' : '#5d8f80');
+    shore = { key, still };
+  }
+  c.drawImage(shore.still, 0, 0, width, height);
 }
 
 /** One row of conifers across the canvas: the same trees every time, standing on low hills. */

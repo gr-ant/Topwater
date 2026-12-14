@@ -138,24 +138,30 @@ function cast() {
 
 // ---- the sky over the visitor, looking north, down to the waterline: night on the dark theme, day on the light one ----
 let place = placeFromZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
+let ahead = 0; // ms from now to the moment shown: kept while that moment suits the theme, so the sky only ever moves on at its real speed
 function paintSky() {
   const box = pane.getBoundingClientRect(), width = document.documentElement.clientWidth, height = Math.round(box.top + scrollY + box.height * 0.35 + 5);
-  const night = getComputedStyle(document.documentElement).colorScheme === 'dark', now = Date.now(), t = skyTime(now, place, night);
+  const night = getComputedStyle(document.documentElement).colorScheme === 'dark', now = Date.now();
+  if (skyTime(now + ahead, place, night) !== now + ahead) ahead = skyTime(now, place, night) - now;
+  const t = now + ahead;
   const at = new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   drawSky($<HTMLCanvasElement>('sky'), width, height, night, t, place);
-  const when = t === now ? 'right now' : `at ${at}`;
-  $('sky-text').textContent = night ? `Behind this page: the real stars looking north from ${place.name}, ${when}.`
+  const when = ahead ? `at ${at}` : 'right now';
+  const text = night ? `Behind this page: the real stars looking north from ${place.name}, ${when}.`
     : `Behind this page: the real sky looking north from ${place.name}, ${when}. The sun is ${sunNote(width, height, t, place)}.`;
+  if ($('sky-text').textContent !== text) $('sky-text').textContent = text;
 }
 const locate = $<HTMLButtonElement>('locate');
 locate.addEventListener('click', () => {
   locate.disabled = true; locate.textContent = 'Locating…';
   navigator.geolocation.getCurrentPosition(p => { // used here and forgotten: nothing is stored or sent
     place = { lat: p.coords.latitude, lon: p.coords.longitude, name: 'where you are' };
-    locate.hidden = true; paintSky();
+    locate.hidden = true; ahead = 0; paintSky();
   }, () => { locate.textContent = 'Location not available'; }, { maximumAge: 3_600_000, timeout: 15_000 });
 });
-setInterval(paintSky, 60_000); // the sky turns a quarter of a degree a minute
+// The sky turns a quarter of a degree a minute, some 0.04 pixels a second: a step that small can't be seen. Only
+// while the page is on screen and not scrolled past the sky.
+setInterval(() => { if (!document.hidden && $('sky').getBoundingClientRect().bottom > 0) paintSky(); }, 1000);
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', paintSky);
 
 const recast = new ResizeObserver(cast); // the tabs change the height above the terminal
