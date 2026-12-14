@@ -8,7 +8,7 @@ import { join } from 'node:path';
 const PORT = 8798, BASE = `http://127.0.0.1:${PORT}/~`, state = mkdtempSync(join(tmpdir(), 'topwater-cloud-'));
 let server;
 async function start(...args) {
-  server = spawn('npx', ['wrangler', 'dev', '--port', PORT, '--persist-to', state, '--show-interactive-dev-session=false', ...args], { detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
+  server = spawn('npx', ['wrangler', 'dev', '--infer-origin-from-routes=false', '--port', PORT, '--persist-to', state, '--show-interactive-dev-session=false', ...args], { detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
   let log = '';
   for (const s of [server.stdout, server.stderr]) s.on('data', d => { log += d; });
   for (let i = 0; i < 150; i++) {
