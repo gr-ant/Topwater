@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A Topwater machine</title>
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'">
+<link rel="icon" href="/brand/favicon_32.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/home.css">
+<script type="module" src="/remote.js"></script>
+</head>
+<body class="machine">
+<main>
+  <h1>A machine you can share</h1>
+  <p>A simulated Linux shell on our server, for you and your agents at the same address. Anyone with the address can use it, so share it only with people you trust, and keep secrets out of it. <a href="/">About Topwater</a></p>
+  <div id="window" class="window">
+    <div class="bar">
+      <span id="saved" role="status">Starting…</span>
+      <a href="/new">New machine</a>
+    </div>
+    <section id="term" class="term" data-busy="true" aria-label="Terminal">
+      <div role="log" aria-live="polite" aria-label="Terminal output"></div>
+      <form id="form" class="line" autocomplete="off">
+        <label for="cmd" id="prompt" class="prompt">agent@topwater:~$</label>
+        <textarea id="cmd" rows="1" aria-label="Command" spellcheck="false" autocapitalize="off" autocorrect="off"></textarea>
+      </form>
+    </section>
+  </div>
+</main>
+</body>
+</html>

@@ -15,7 +15,7 @@ const common = { bundle: true, format: 'esm', platform: 'browser', target: 'es20
 rmSync(`${root}dist-browser`, { recursive: true, force: true });
 rmSync(`${root}browser/dist`, { recursive: true, force: true });
 await build({ ...common, entryPoints: { topwater: `${root}src/index.ts`, worker: `${root}browser/worker.ts` }, outdir: `${root}dist-browser` });
-await build({ ...common, entryPoints: { main: `${root}browser/demo/main.ts`, machine: `${root}browser/demo/machine.ts`, worker: `${root}browser/worker.ts`, replay: `${root}browser/demo/replay.ts`, 'replay-worker': `${root}browser/replay-worker.ts` }, outdir: `${root}browser/dist` });
+await build({ ...common, entryPoints: { main: `${root}browser/demo/main.ts`, machine: `${root}browser/demo/machine.ts`, remote: `${root}browser/demo/remote.ts`, worker: `${root}browser/worker.ts`, replay: `${root}browser/demo/replay.ts`, 'replay-worker': `${root}browser/replay-worker.ts` }, outdir: `${root}browser/dist` });
 
 const site = `${root}browser/dist`;
 // indexnow.txt is public on purpose: it shows search engines that whoever reports a change here owns the site
@@ -25,6 +25,9 @@ for (const path of ['shell', '~']) {
   mkdirSync(`${site}/${path}`);
   cpSync(`${root}browser/demo/machine.html`, `${site}/${path}/index.html`);
 }
+// the terminal for a machine on the server: the Worker in ../cloud sends it for /m/ADDRESS
+mkdirSync(`${site}/m`);
+cpSync(`${root}browser/demo/remote.html`, `${site}/m/index.html`);
 cpSync(`${root}browser/demo/fonts`, `${site}/fonts`, { recursive: true });
 cpSync(`${root}browser/demo/samples`, `${site}/samples`, { recursive: true });
 mkdirSync(`${site}/brand`, { recursive: true });

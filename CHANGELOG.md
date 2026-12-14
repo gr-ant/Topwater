@@ -7,6 +7,8 @@ Topwater is in preview: APIs and file formats may change between previews. The p
 
 ### Website
 
+- Opening https://tpwtr.com/new or a machine's address in a browser shows a terminal on that machine. Agents and `curl` get plain
+  text as before. JSON answers also say the current folder and how many calls are left.
 - The documentation is at https://tpwtr.com/docs/, built from `docs/`. New pages: a bash tool for .NET agents, a comparison with
   just-bash, Mirage and containers, and a PowerShell guide. The existing pages were reviewed and wrong claims corrected: the Graph
   connector covers OneDrive and SharePoint only, and the Mirage connector has not been tried with a real service.

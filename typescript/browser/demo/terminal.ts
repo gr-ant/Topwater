@@ -15,7 +15,7 @@ export function save(name: string, data: Uint8Array) {
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
-export function terminal(session: TopwaterSession, root: HTMLElement) {
+export function terminal(session: Pick<TopwaterSession, 'user' | 'hostname' | 'home' | 'cwd' | 'run'>, root: HTMLElement) {
   const term = root.querySelector<HTMLElement>('.term')!, out = term.querySelector<HTMLElement>('[role="log"]')!, input = term.querySelector('textarea')!, promptEl = term.querySelector<HTMLElement>('.prompt')!;
 
   // ---- output helpers (always textContent: output is untrusted) ----

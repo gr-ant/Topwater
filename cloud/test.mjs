@@ -1,6 +1,7 @@
 // Runs the Worker in Cloudflare's local simulator and talks to it as a stranger would. Nothing leaves this computer.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
+import { createServer } from 'node:http';
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -31,8 +32,13 @@ const run = (url, command) => call(url, 'POST', command);
 const create = async () => (await call(`${BASE}/new`)).text.trim();
 const check = async (name, f) => { await f(); console.log('ok  ', name); };
 
+// stands in for the site, which has the terminal's page at /m/
+let up = true;
+const site = createServer((q, r) => { r.statusCode = up && q.url === '/m/' ? 200 : 404; r.end('the terminal'); });
+await new Promise(r => site.listen(0, '127.0.0.1', r));
+
 try {
-  await start();
+  await start('--var', `SITE:http://127.0.0.1:${site.address().port}`);
   await check('plain curl: help, a new machine, files in and out', async () => {
     const curl = (...a) => execFileSync('curl', ['-s', ...a], { encoding: 'utf8' });
     assert.match(curl(`${BASE}/help`), /simulated/);
@@ -191,12 +197,32 @@ try {
     assert.match((await call(`${BASE}/~`)).text, /FIRST, GET A MACHINE/);
     for (const p of ['', '/newsletter', '/new/x', '/help/x', '/machine.js']) assert.equal((await call(BASE + p)).status, 404, `${p} is the site's`);
   });
+  await check('a person\'s browser gets a terminal, and nothing else does', async () => {
+    const browser = { accept: 'text/html,*/*', 'sec-fetch-dest': 'document', 'sec-fetch-mode': 'navigate', 'sec-fetch-site': 'none' };
+    const r = await fetch(`${BASE}/new`, { headers: { ...browser, 'cf-connecting-ip': '203.0.113.251' }, redirect: 'manual' }), m = r.headers.get('location');
+    assert.equal(r.status, 303);
+    assert.match(m, /\/m\/[0-9a-f]{32}$/);
+    const shown = await call(m, 'GET', undefined, browser);
+    assert.equal(shown.text, 'the terminal');
+    assert.match(shown.headers.get('content-type'), /^text\/html/);
+    assert.equal(shown.headers.get('referrer-policy'), 'no-referrer');
+    assert.match(shown.headers.get('x-robots-tag'), /noindex/);
+    assert.match(shown.headers.get('content-security-policy'), /frame-ancestors 'none'/);
+    // what a stranger wrote never comes as a page, whoever asks
+    await run(m, 'echo "<script>alert(1)</script>" > x.html');
+    for (const at of [`${m}/x.html`, `${m}?run=cat x.html`]) assert.doesNotMatch((await call(at, 'GET', undefined, browser)).headers.get('content-type'), /html/, at);
+    for (const headers of [{}, { accept: 'text/html,*/*' }]) assert.match((await call(m, 'GET', undefined, headers)).text, /RUN A COMMAND/);
+    up = false; // without the site there is still the guide
+    assert.match((await call(m, 'GET', undefined, browser)).text, /RUN A COMMAND/);
+    up = true;
+  });
   await check('JSON for programs', async () => {
     const j = async (url, method, body, more) => { const r = await call(url, method, body, { accept: 'application/json', ...more }); assert.match(r.headers.get('content-type'), /^application\/json/); return [r.status, JSON.parse(r.text)]; };
     const [, { address: m }] = await j(`${BASE}/new`, 'POST');
-    assert.deepEqual(await j(m, 'POST', 'printf hi; exit 3'), [200, { output: 'hi', exitCode: 3 }]);
-    assert.deepEqual(await j(m, 'POST', JSON.stringify({ command: 'echo "é"' }), { 'content-type': 'application/json' }), [200, { output: 'é\n', exitCode: 0 }]);
-    assert.deepEqual(await j(`${m}?run=echo hi`), [200, { output: 'hi\n', exitCode: 0 }]);
+    assert.deepEqual(await j(m, 'POST', 'printf hi; exit 3'), [200, { output: 'hi', exitCode: 3, cwd: '/home/agent', callsLeft: 199 }]);
+    assert.deepEqual(await j(m, 'POST', JSON.stringify({ command: 'echo "é"' }), { 'content-type': 'application/json' }), [200, { output: 'é\n', exitCode: 0, cwd: '/home/agent', callsLeft: 198 }]);
+    assert.deepEqual(await j(`${m}?run=mkdir d; cd d; echo hi`), [200, { output: 'hi\n', exitCode: 0, cwd: '/home/agent/d', callsLeft: 197 }]);
+    assert.deepEqual(await j(m), [200, { cwd: '/home/agent/d', callsLeft: 196 }]);
     for (const bad of ['ls', '{}', 'null', '{"command":1}']) assert.equal((await j(m, 'POST', bad, { 'content-type': 'application/json' }))[0], 400, bad);
     const [status, { error }] = await j(`${m}/none`);
     assert.ok(status === 404 && /none/.test(error), error);
@@ -255,6 +281,7 @@ try {
   });
   await check('limits per network', async () => {
     const from = { 'cf-connecting-ip': '2001:db8:1:2::1' }, codes = [];
+    await wait(Math.max(0, Date.now() % 60_000 - 50_000) && 60_000 - Date.now() % 60_000); // the count starts over with each minute
     for (let i = 0; i < 8; i++) codes.push((await call(`${BASE}/new`, 'GET', undefined, { 'cf-connecting-ip': `2001:db8:1:2::${i + 1}` })).status);
     assert.equal(codes.filter(c => c === 429).length, 3, codes.join());
     assert.equal((await call(`${BASE}/new`, 'GET', undefined, { 'cf-connecting-ip': '2001:db8:1:3::1' })).status, 200);
@@ -309,5 +336,6 @@ try {
   console.log('all checks passed');
 } finally {
   await stop().catch(() => {});
+  site.close();
   rmSync(state, { recursive: true, force: true });
 }

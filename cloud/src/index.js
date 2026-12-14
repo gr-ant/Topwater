@@ -55,6 +55,7 @@ GOOD TO KNOW
   the same command again.
 - With curl, the exit code is in the X-Exit-Code header. Programs can ask for JSON with the header Accept: application/json,
   and send a command as {"command": "ls"} with Content-Type: application/json.
+- A person who opens the machine's address in a browser gets a terminal on the same machine.
 - For an assistant that takes MCP servers: ${origin}/mcp
 - List every command: ${at}?run=help    How to use one: ${at}?run=grep --help
 - Anyone with the address can use the machine, and a link to a file contains it. Share links only with people you trust,
@@ -72,6 +73,15 @@ function reply(body, status = 200, headers = {}) {
 
 const FINDABLE = { 'x-robots-tag': 'all' }; // search engines may list the guides, never a machine
 const data = (value, status = 200, headers = {}) => reply(JSON.stringify(value), status, { ...headers, 'content-type': 'application/json' });
+
+// where the pages of tpwtr.com come from: GitHub Pages, or a local copy when SITE is set
+const page = (env, path) => fetch((env.SITE ?? 'https://tpwtr.com') + path);
+
+/** The on-screen terminal for a machine. A fixed page of the site's own: it asks for the machine's output as JSON and shows it as text. */
+async function terminalPage(env) {
+  const found = await page(env, '/m/').catch(() => null);
+  return found?.ok ? reply(found.body, 200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "frame-ancestors 'none'" }) : null; // the rest of its policy is in the page
+}
 
 /** The request's body, or null when it is over `max` bytes, whatever its Content-Length says. */
 async function readBody(request, max) {
@@ -126,8 +136,10 @@ async function answer(request, env, { html, json }) {
   if (ours) parts.shift();
   if (parts.length > 1 && !parts.at(-1)) parts.pop(); // a slash at the end
   const [address = '', ...rest] = parts;
-  if (!ours && (rest.length || !['new', 'help', 'mcp'].includes(address))) return site ? fetch(request) : reply('Not found', 404); // the site's own pages
+  if (!ours && (rest.length || !['new', 'help', 'mcp'].includes(address))) return site ? fetch(request) : env.SITE ? page(env, url.pathname) : reply('Not found', 404); // the site's own pages
   const reading = method === 'GET' || method === 'HEAD';
+  // a browser showing a page to somebody; tools that only fetch one don't send this
+  const person = html && method === 'GET' && request.headers.get('sec-fetch-dest') === 'document';
   const asked = method === 'GET' ? url.searchParams.get('run') : null; // for tools that can only open a URL
   // `curl tpwtr.com/new` comes without https and curl doesn't follow redirects, so it gets its answer, which has the
   // https address. Commands and files only go over https.
@@ -138,7 +150,7 @@ async function answer(request, env, { html, json }) {
   if (address === 'help') return reply(guide(origin), 200, FINDABLE);
   if (!address && reading && asked === null) {
     // people get the site's own page, the machine in their browser
-    return html ? fetch('https://tpwtr.com/~/') : reply(guide(origin));
+    return html ? page(env, '/~/') : reply(guide(origin));
   }
   const how = `Commands need a machine. Get one, then use the address it answers with:\n\n  curl ${origin}/new\n  curl ADDRESS -d 'echo hello'\n\nOr open ADDRESS?run=echo hello. More: ${origin}/help`;
   if (!address) return reply(how, 401);
@@ -159,6 +171,7 @@ async function answer(request, env, { html, json }) {
       if (error) return reply(error, 429, { 'retry-after': '60' });
       const at = `${origin}/m/${made}`;
       if (json) return data({ address: at });
+      if (person) return reply(at, 303, { location: at }); // so that loading the page again keeps the machine
       return reply(html ? `${at}\n\n${guide(origin, made, MAX_CALLS)}` : at); // curl gets just the address: M=$(curl -s .../new)
     }
     if (!ADDRESS.test(address)) return reply(`There is nothing at this address. ${how}`, 404);
@@ -190,6 +203,12 @@ async function answer(request, env, { html, json }) {
       return json ? data({ deleted: true }) : reply('Deleted.');
     }
     if (reading) {
+      if (json) {
+        const { error, status, ...state } = await stub.state(key);
+        return error ? reply(error, status) : data(state);
+      }
+      const shown = person && await terminalPage(env);
+      if (shown) return shown;
       const left = await stub.callsLeft();
       return left === null ? reply(GONE, 404) : reply(guide(origin, address, left));
     }
@@ -232,8 +251,8 @@ async function runTool(request, env, origin, wanted, command) {
 }
 
 /** `tell`: say in the text what a tool that only opens URLs can't see, an exit code or that there was no output. */
-function ran({ error, status, output, exitCode }, { tell = false, json = false } = {}) {
-  if (json && !error) return data({ output, exitCode });
+function ran({ error, status, output, exitCode, cwd, callsLeft }, { tell = false, json = false } = {}) {
+  if (json && !error) return data({ output, exitCode, cwd, callsLeft });
   if (tell && exitCode) output += `${output && !output.endsWith('\n') ? '\n' : ''}[exit code ${exitCode}]`;
   else if (tell && !output) output = '[done, no output]';
   return error ? reply(error, status) : reply(output, 200, { 'x-exit-code': String(exitCode) });
@@ -323,9 +342,18 @@ export class Machine extends DurableObject {
       const refused = this.#count(true);
       if (refused) return refused;
       const shell = await this.#open(key), result = forTool ? { output: (await shell.run(command)).toToolOutput() } : await runIn(shell, command);
-      if (!await this.#save(shell, key)) result.output += '\nNot saved: the machine would hold too much, so it is as it was before this command.\n';
-      return result;
+      let { cwd } = shell;
+      if (!await this.#save(shell, key)) {
+        result.output += '\nNot saved: the machine would hold too much, so it is as it was before this command.\n';
+        ({ cwd } = await this.#open(key));
+      }
+      return { ...result, cwd, callsLeft: this.callsLeft() };
     });
+  }
+
+  /** What a terminal shows before the first command. Counts as a call: the machine is opened for it. */
+  state(key) {
+    return this.#turn(async () => this.#count(false) ?? { cwd: (await this.#open(key)).cwd, callsLeft: this.callsLeft() });
   }
 
   download(key, path) {

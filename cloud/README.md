@@ -20,8 +20,12 @@ https://tpwtr.com/m/ADDRESS?run=cat a.txt
 
 `/help` explains all of this as plain text.
 
+A person who opens `/new` or a machine's address in a browser gets a terminal on that machine, the same one agents use. The page
+is `typescript/browser/demo/remote.html`, part of the site; it talks to the machine as any program does, with JSON.
+
 To run it on your own computer (Node 22.19 or later), use `npm install` and `npm run dev`, which serves
-`http://localhost:8787/help`. `npm test` starts the simulator and checks all of this, with hostile input too.
+`http://localhost:8787/help`. For the terminal, build the site (`npm run build:browser` in `typescript/`), serve
+`typescript/browser/dist` on port 8000 and add `-- --var SITE:http://127.0.0.1:8000` to `npm run dev`. `npm test` starts the simulator and checks all of this, with hostile input too.
 
 `npx wrangler deploy` puts it online, on the route in `wrangler.jsonc`. Nothing deploys it by itself.
 
@@ -29,7 +33,7 @@ A program can ask for JSON:
 
 ```sh
 curl https://tpwtr.com/m/ADDRESS -H 'Accept: application/json' -H 'Content-Type: application/json' -d '{"command":"ls"}'
-{"output":"a.txt\n","exitCode":0}
+{"output":"a.txt\n","exitCode":0,"cwd":"/home/agent","callsLeft":197}
 ```
 
 ## MCP
