@@ -251,3 +251,10 @@ footer a:hover { opacity: 1; }
   .frame { height: 620px; }
 }
 @media (max-width: 480px) { .library .site { gap: 14px; } .library .site b, .files :is(th, td):nth-child(5) { display: none; } .files { padding: 0 14px; } nav { gap: 16px; } .bar span { font-size: .72rem; } }
+nav a { white-space: nowrap; }
+@media (max-width: 480px) { /* the GitHub mark stands alone; its name stays for screen readers */
+  nav { gap: 14px; }
+  nav a { font-size: .82rem; }
+  nav a span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  nav .logo { margin: 0; }
+}
