@@ -1,0 +1,5 @@
+# Everyone is welcome. Machines (/m/...) say noindex themselves: a rule here would also turn away assistants acting for a person.
+User-agent: *
+Allow: /
+
+Sitemap: https://tpwtr.com/sitemap.xml

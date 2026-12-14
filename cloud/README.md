@@ -1,9 +1,9 @@
 # A Topwater machine over HTTP
 
-A small Cloudflare Worker that gives anyone with `curl` a simulated Linux machine, at <https://tpwtr.com/~/help>.
+A small Cloudflare Worker that gives anyone with `curl` a simulated Linux machine, at <https://tpwtr.com/help>.
 
 ```sh
-M=$(curl -s https://tpwtr.com/~/new)                  # a machine of your own; commands need one
+M=$(curl -s https://tpwtr.com/new)                  # a machine of your own; commands need one
 curl $M -d 'echo hi > a.txt'
 curl $M -d 'cat a.txt'
 curl $M --data-binary @script.sh                   # a longer one, up to 1 MB
@@ -14,16 +14,29 @@ curl -X DELETE $M
 A tool that can only open URLs puts the command in the URL instead:
 
 ```
-https://tpwtr.com/~/new
-https://tpwtr.com/~/ADDRESS?run=cat a.txt
+https://tpwtr.com/new
+https://tpwtr.com/m/ADDRESS?run=cat a.txt
 ```
 
-`/~/help` explains all of this as plain text.
+`/help` explains all of this as plain text.
 
 To run it on your own computer (Node 22.19 or later), use `npm install` and `npm run dev`, which serves
-`http://localhost:8787/~`. `npm test` starts the simulator and checks all of this, with hostile input too.
+`http://localhost:8787/help`. `npm test` starts the simulator and checks all of this, with hostile input too.
 
 `npx wrangler deploy` puts it online, on the route in `wrangler.jsonc`. Nothing deploys it by itself.
+
+A program can ask for JSON:
+
+```sh
+curl https://tpwtr.com/m/ADDRESS -H 'Accept: application/json' -H 'Content-Type: application/json' -d '{"command":"ls"}'
+{"output":"a.txt\n","exitCode":0}
+```
+
+## MCP
+
+`https://tpwtr.com/mcp` is a remote MCP server (Streamable HTTP, no sign-in) with one tool, `bash`. The first command starts a
+machine and the answer says what to send as `machine` with the next ones, since MCP has had no sessions since its 2026-07-28
+version. Clients on earlier versions work the same way. The code is in `src/mcp.js`, on the official SDK.
 
 ## Word, Excel and PowerPoint files
 
@@ -56,7 +69,8 @@ version is pinned. It only writes documents; `to-markdown` reads them.
 | One command | 3 s of computing, 10 s in all, 1 MB of text in (POST; a URL holds about 16 KB), 2 MB of output |
 | One machine | 200 calls |
 | Per IP address (IPv6: per /64) | 60 calls and 5 new machines a minute, 50 new machines a day |
-| Everyone together | 2,000 new machines a day |
+| Per IP address, over MCP | 30 new machines a minute, 200 a day: assistants on the web share their maker's addresses |
+| Everyone together | 2,000 new machines a day, of which at most 500 over MCP |
 
 Files can't be uploaded: there is only what commands write. Crawlers, link previews, prefetching browsers and other sites'
 pages are turned away; fetch tools that act for a person (`ChatGPT-User`, `Claude-User`) are let in.

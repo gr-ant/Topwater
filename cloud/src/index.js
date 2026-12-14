@@ -2,6 +2,7 @@
 // is one Durable Object, which runs the command in the TypeScript shell and keeps an encrypted snapshot.
 import { DurableObject } from 'cloudflare:workers';
 import { Shell, ShellSnapshot } from '../../typescript/src/index.js';
+import { mcpGuide, serveMcp } from './mcp.js';
 import { registerOffice } from './office.js';
 
 const MB = 1 << 20;
@@ -12,19 +13,21 @@ const MAX_COMMAND = 1 * MB, MAX_HISTORY = 100_000; // characters
 const KEEP_MS = 10 * 60_000; // after the last command
 // What one machine, one network and everyone together can use: with these the bill has a ceiling, whoever calls.
 const MAX_CALLS = 200, NEW_PER_NETWORK = 50, NEW_PER_DAY = 2000;
+// Assistants on the web call from their maker's servers, so many people share a network there: a wider limit, and a share of the day's machines.
+const MCP_PER_NETWORK = 200, MCP_PER_DAY = 500;
 const LIMITS = { maxFileSystemBytes: DISK, maxStringBytes: 2 * MB, maxExtractBytes: DISK, maxExtractEntries: MAX_FILES, maxCallDurationMs: 10_000 };
 const ADDRESS = /^[0-9a-f]{32}$/;
-const GONE = 'There is no machine at this address. Machines are deleted 10 minutes after their last command. Open /~/new for a new one.';
+const GONE = 'There is no machine at this address. Machines are deleted 10 minutes after their last command. Open /new for a new one.';
 
 /** How to use a machine, for the simplest reader there is: with its own address in every example once it has one. */
-function guide(base, address, callsLeft) {
-  const at = address ? `${base}/${address}` : 'ADDRESS';
+function guide(origin, address, callsLeft) {
+  const at = address ? `${origin}/m/${address}` : 'ADDRESS';
   return `${address ? `This is a Topwater machine, a Linux-style shell you can use from here. It is simulated: no real programs, no internet
 access.` : `A Linux-style machine for anything that can open a URL or run curl. It is simulated: no real programs, no internet
 access.
 
 FIRST, GET A MACHINE
-Open ${base}/new and it answers with your machine's address. Use that wherever it says ADDRESS.`}
+Open ${origin}/new and it answers with your machine's address. Use that wherever it says ADDRESS.`}
 
 RUN A COMMAND
 Open its address with ?run= and the command:
@@ -50,7 +53,9 @@ GOOD TO KNOW
 - It holds ${DISK / MB} MB or about 1,700 files. Files can't be uploaded.
 - In a URL, write & as %26, # as %23, + as %2B and % as %25. If your tool remembers pages, add &n=2, &n=3 and so on to run
   the same command again.
-- With curl, the exit code is in the X-Exit-Code header.
+- With curl, the exit code is in the X-Exit-Code header. Programs can ask for JSON with the header Accept: application/json,
+  and send a command as {"command": "ls"} with Content-Type: application/json.
+- For an assistant that takes MCP servers: ${origin}/mcp
 - List every command: ${at}?run=help    How to use one: ${at}?run=grep --help
 - Anyone with the address can use the machine, and a link to a file contains it. Share links only with people you trust,
   and don't put secrets in the machine.
@@ -64,6 +69,9 @@ function reply(body, status = 200, headers = {}) {
     headers: { 'content-type': 'text/plain; charset=utf-8', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox", 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-robots-tag': 'noindex, nofollow', ...headers },
   });
 }
+
+const FINDABLE = { 'x-robots-tag': 'all' }; // search engines may list the guides, never a machine
+const data = (value, status = 200, headers = {}) => reply(JSON.stringify(value), status, { ...headers, 'content-type': 'application/json' });
 
 /** The request's body, or null when it is over `max` bytes, whatever its Content-Length says. */
 async function readBody(request, max) {
@@ -100,73 +108,132 @@ function unasked(request) {
 
 export default {
   async fetch(request, env) {
-    const url = new URL(request.url), { method } = request, bare = url.origin === 'http://tpwtr.com', base = `${bare ? 'https://tpwtr.com' : url.origin}/~`;
-    const [, root, address = '', ...rest] = url.pathname.split('/');
-    if (root !== '~') return reply('Not found', 404);
-    const reading = method === 'GET' || method === 'HEAD';
-    const asked = method === 'GET' ? url.searchParams.get('run') : null; // for tools that can only open a URL
-    const html = request.headers.get('accept')?.includes('text/html'); // a browser, or a fetch tool that reads pages
-    // `curl tpwtr.com/~/new` comes without https and curl doesn't follow redirects, so it gets its answer, which has the
-    // https address. Commands and files only go over https.
-    if (bare && (html || !reading || asked !== null || rest.length || !['', 'new', 'help'].includes(address))) {
-      url.protocol = 'https:';
-      return reply('Nothing was done: that needs https://. Use the address as /~/new gave it.', 308, { location: url.href });
-    }
-    if (address === 'help' && !rest.length) return reply(guide(base));
-    if (!address && reading && asked === null) {
-      // people get the site's own page, the machine in their browser
-      return html ? fetch('https://tpwtr.com/~/') : reply(guide(base));
-    }
-    const how = `Commands need a machine. Get one, then use the address it answers with:\n\n  curl ${base}/new\n  curl ADDRESS -d 'echo hello'\n\nOr open ADDRESS?run=echo hello. More: ${base}/help`;
-    if (!address) return reply(how, 401);
-    if (unasked(request)) return reply(`Machines are for agents and people, not for crawlers or previews. See ${base}/help`, 403);
-    if (!(await env.CALLS.limit({ key: caller(request) })).success) return reply('Too many requests from your network. Wait a minute and try again.', 429, { 'retry-after': '60' });
-
-    try {
-      if (address === 'new' && !rest.length) {
-        if (!reading && method !== 'POST') return reply('Use GET or POST.', 405, { allow: 'GET, POST' });
-        if (method === 'HEAD') return reply(null);
-        if (!(await env.NEW_MACHINES.limit({ key: caller(request) })).success) return reply('Too many new machines from your network. Wait a minute and try again.', 429, { 'retry-after': '60' });
-        const full = await env.GATE.get(env.GATE.idFromName('gate')).enter(caller(request));
-        if (full) return reply(full, 429);
-        const made = hex(crypto.getRandomValues(new Uint8Array(16)));
-        const { stub } = await machine(env, made);
-        await stub.create();
-        return reply(html ? `${base}/${made}\n\n${guide(base, made, MAX_CALLS)}` : `${base}/${made}`); // curl gets just the address: M=$(curl -s .../new)
-      }
-      if (!ADDRESS.test(address)) return reply(`There is nothing at this address. ${how}`, 404);
-
-      const { stub, key } = await machine(env, address);
-      let path;
-      try { path = decodeURIComponent(rest.join('/')); } catch { return reply('That path is not valid.', 400); }
-      if (path) {
-        if (path.includes('\0') || path.split('/').some(p => !p || p === '.' || p === '..')) return reply('That path is not valid. It is taken from the home folder, such as docs/plan.md.', 400);
-        if (reading) {
-          const { error, status, data } = await stub.download(key, path);
-          return error ? reply(error, status) : reply(method === 'HEAD' ? null : data, 200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment' });
-        }
-        return reply('Files can only be copied out, with GET. To make one, run a command that writes it.', 405, { allow: 'GET' });
-      }
-      if (asked?.trim()) return ran(await stub.run(key, asked), true);
-      if (method === 'POST') {
-        const command = await readBody(request, MAX_COMMAND);
-        return command ? ran(await stub.run(key, new TextDecoder().decode(command))) : reply('That command is too long: 1 MB is the most.', 413);
-      }
-      if (method === 'DELETE') return await stub.remove() ? reply('Deleted.') : reply(GONE, 404);
-      if (reading) {
-        const left = await stub.callsLeft();
-        return left === null ? reply(GONE, 404) : reply(guide(base, address, left));
-      }
-      return reply('Use POST to run a command, or DELETE to delete the machine.', 405, { allow: 'GET, POST, DELETE' });
-    } catch {
-      // the object was stopped: over the computing time or memory a call may use. Nothing it did was saved.
-      return reply('Stopped: that used too much computing time or memory. Nothing was saved; a machine is as it was before.', 503, { 'x-exit-code': '137' });
-    }
+    const accept = request.headers.get('accept') ?? '';
+    // a browser, or a fetch tool that reads pages; and a program that asked for JSON
+    const html = accept.includes('text/html'), json = !html && accept.includes('application/json');
+    const response = await answer(request, env, { html, json });
+    // every mistake is said in the same shape
+    if (!json || response.status < 400 || !response.headers.get('content-type')?.startsWith('text/plain')) return response;
+    return data({ error: (await response.text()).trim() }, response.status, Object.fromEntries(response.headers));
   },
 };
 
+async function answer(request, env, { html, json }) {
+  const url = new URL(request.url), { method } = request, site = url.hostname === 'tpwtr.com', bare = site && url.protocol === 'http:';
+  const origin = bare ? 'https://tpwtr.com' : url.origin;
+  // /new, /help, /mcp and /m/ADDRESS/file. The first links had all of that under /~/, and still work.
+  const parts = url.pathname.slice(1).split('/'), ours = ['m', '~'].includes(parts[0]);
+  if (ours) parts.shift();
+  if (parts.length > 1 && !parts.at(-1)) parts.pop(); // a slash at the end
+  const [address = '', ...rest] = parts;
+  if (!ours && (rest.length || !['new', 'help', 'mcp'].includes(address))) return site ? fetch(request) : reply('Not found', 404); // the site's own pages
+  const reading = method === 'GET' || method === 'HEAD';
+  const asked = method === 'GET' ? url.searchParams.get('run') : null; // for tools that can only open a URL
+  // `curl tpwtr.com/new` comes without https and curl doesn't follow redirects, so it gets its answer, which has the
+  // https address. Commands and files only go over https.
+  if (bare && (html || !reading || asked !== null || rest.length || !['', 'new', 'help'].includes(address))) {
+    url.protocol = 'https:';
+    return reply('Nothing was done: that needs https://. Use the address as /new gave it.', 308, { location: url.href });
+  }
+  if (address === 'help') return reply(guide(origin), 200, FINDABLE);
+  if (!address && reading && asked === null) {
+    // people get the site's own page, the machine in their browser
+    return html ? fetch('https://tpwtr.com/~/') : reply(guide(origin));
+  }
+  const how = `Commands need a machine. Get one, then use the address it answers with:\n\n  curl ${origin}/new\n  curl ADDRESS -d 'echo hello'\n\nOr open ADDRESS?run=echo hello. More: ${origin}/help`;
+  if (!address) return reply(how, 401);
+  if (unasked(request)) return reply(`Machines are for agents and people, not for crawlers or previews. See ${origin}/help`, 403);
+  if (address === 'mcp') {
+    if (reading && !request.headers.get('accept')?.includes('text/event-stream')) return reply(mcpGuide(origin), 200, FINDABLE);
+    const from = request.headers.get('origin');
+    if (from && from !== origin) return reply('This server is not for use by other sites\' pages.', 403);
+    return serveMcp(request, (wanted, command) => runTool(request, env, origin, wanted, command));
+  }
+  if (!(await env.CALLS.limit({ key: caller(request) })).success) return reply('Too many requests from your network. Wait a minute and try again.', 429, { 'retry-after': '60' });
+
+  try {
+    if (address === 'new') {
+      if (!reading && method !== 'POST') return reply('Use GET or POST.', 405, { allow: 'GET, POST' });
+      if (method === 'HEAD') return reply(null);
+      const { error, made } = await create(request, env, env.NEW_MACHINES);
+      if (error) return reply(error, 429, { 'retry-after': '60' });
+      const at = `${origin}/m/${made}`;
+      if (json) return data({ address: at });
+      return reply(html ? `${at}\n\n${guide(origin, made, MAX_CALLS)}` : at); // curl gets just the address: M=$(curl -s .../new)
+    }
+    if (!ADDRESS.test(address)) return reply(`There is nothing at this address. ${how}`, 404);
+
+    const { stub, key } = await machine(env, address);
+    let path;
+    try { path = decodeURIComponent(rest.join('/')); } catch { return reply('That path is not valid.', 400); }
+    if (path) {
+      if (path.includes('\0') || path.split('/').some(p => !p || p === '.' || p === '..')) return reply('That path is not valid. It is taken from the home folder, such as docs/plan.md.', 400);
+      if (reading) {
+        const { error, status, data } = await stub.download(key, path);
+        return error ? reply(error, status) : reply(method === 'HEAD' ? null : data, 200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment' });
+      }
+      return reply('Files can only be copied out, with GET. To make one, run a command that writes it.', 405, { allow: 'GET' });
+    }
+    if (asked?.trim()) return ran(await stub.run(key, asked), { tell: true, json });
+    if (method === 'POST') {
+      const body = await readBody(request, MAX_COMMAND);
+      if (!body) return reply('That command is too long: 1 MB is the most.', 413);
+      let command = new TextDecoder().decode(body);
+      if (/^application\/json\b/i.test(request.headers.get('content-type') ?? '')) {
+        try { command = JSON.parse(command).command; } catch { command = undefined; }
+        if (typeof command !== 'string') return reply('With Content-Type: application/json, send {"command": "ls"}.', 400);
+      }
+      return ran(await stub.run(key, command), { json });
+    }
+    if (method === 'DELETE') {
+      if (!await stub.remove()) return reply(GONE, 404);
+      return json ? data({ deleted: true }) : reply('Deleted.');
+    }
+    if (reading) {
+      const left = await stub.callsLeft();
+      return left === null ? reply(GONE, 404) : reply(guide(origin, address, left));
+    }
+    return reply('Use POST to run a command, or DELETE to delete the machine.', 405, { allow: 'GET, POST, DELETE' });
+  } catch {
+    return reply(STOPPED, 503, { 'x-exit-code': '137' });
+  }
+}
+
+// the object was stopped: over the computing time or memory a call may use. Nothing it did was saved.
+const STOPPED = 'Stopped: that used too much computing time or memory. Nothing was saved; a machine is as it was before.';
+
+/** A new machine, or why there is none. `perMinute`: the rate limit that counts it. */
+async function create(request, env, perMinute, mcp = false) {
+  if (!(await perMinute.limit({ key: caller(request) })).success) return { error: 'Too many new machines from your network. Wait a minute and try again.' };
+  const error = await env.GATE.get(env.GATE.idFromName('gate')).enter(caller(request), mcp);
+  if (error) return { error };
+  const made = hex(crypto.getRandomValues(new Uint8Array(16)));
+  await (await machine(env, made)).stub.create();
+  return { made };
+}
+
+/** One use of the MCP tool. `wanted`: the machine the agent sent, as its address or only the last part. */
+async function runTool(request, env, origin, wanted, command) {
+  if (command.length > MAX_COMMAND) return { text: 'That command is too long: 1 MB is the most.', failed: true };
+  try {
+    let id = wanted?.match(/(?:^|\/)([0-9a-f]{32})\/?$/)?.[1];
+    if (wanted && !id) return { text: 'There is no such machine. Send `machine` exactly as the first answer gave it, or leave it out for a new, empty one.', failed: true };
+    if (!id) {
+      const { error, made } = await create(request, env, env.NEW_MCP, true);
+      if (error) return { text: error, failed: true };
+      id = made;
+    }
+    const { stub, key } = await machine(env, id), { error, status, output } = await stub.run(key, command, true);
+    if (error) return { text: status === 404 ? 'That machine is gone, with its files: machines are deleted 10 minutes after their last command. Leave out `machine` to start a new, empty one.' : error, failed: true };
+    return { address: `${origin}/m/${id}`, isNew: !wanted, text: output };
+  } catch {
+    return { text: STOPPED, failed: true };
+  }
+}
+
 /** `tell`: say in the text what a tool that only opens URLs can't see, an exit code or that there was no output. */
-function ran({ error, status, output, exitCode }, tell = false) {
+function ran({ error, status, output, exitCode }, { tell = false, json = false } = {}) {
+  if (json && !error) return data({ output, exitCode });
   if (tell && exitCode) output += `${output && !output.endsWith('\n') ? '\n' : ''}[exit code ${exitCode}]`;
   else if (tell && !output) output = '[done, no output]';
   return error ? reply(error, status) : reply(output, 200, { 'x-exit-code': String(exitCode) });
@@ -207,7 +274,7 @@ export class Machine extends DurableObject {
   #count(command) {
     const { kv } = this.ctx.storage, meta = this.#meta();
     if (!meta) return { error: GONE, status: 404 };
-    if (meta.calls >= MAX_CALLS) return { error: `This machine has had its ${MAX_CALLS} calls. Open /~/new for a new one.`, status: 429 };
+    if (meta.calls >= MAX_CALLS) return { error: `This machine has had its ${MAX_CALLS} calls. Open /new for a new one.`, status: 429 };
     kv.put('meta', { calls: meta.calls + 1, used: command ? Date.now() : meta.used });
     return null;
   }
@@ -250,11 +317,12 @@ export class Machine extends DurableObject {
     return meta ? MAX_CALLS - meta.calls : null;
   }
 
-  run(key, command) {
+  /** `forTool`: the output as the Topwater package gives it to a model, shortened and with the exit code in it. */
+  run(key, command, forTool = false) {
     return this.#turn(async () => {
       const refused = this.#count(true);
       if (refused) return refused;
-      const shell = await this.#open(key), result = await runIn(shell, command);
+      const shell = await this.#open(key), result = forTool ? { output: (await shell.run(command)).toToolOutput() } : await runIn(shell, command);
       if (!await this.#save(shell, key)) result.output += '\nNot saved: the machine would hold too much, so it is as it was before this command.\n';
       return result;
     });
@@ -287,7 +355,7 @@ export class Machine extends DurableObject {
 
 /** Counts the day's new machines, for everyone and per network. One object, so the count is exact. */
 export class Gate extends DurableObject {
-  async enter(network) {
+  async enter(network, mcp = false) {
     const { kv } = this.ctx.storage, date = new Date().toISOString().slice(0, 10);
     let day = kv.get('day');
     if (day?.date !== date) {
@@ -295,10 +363,10 @@ export class Gate extends DurableObject {
       day = { date, total: 0, salt: hex(crypto.getRandomValues(new Uint8Array(16))) };
     }
     // the address is kept as a hash that nobody can match up after the day is over
-    const key = `network:${hex(await sha256(day.salt + network))}`, count = kv.get(key) ?? 0;
-    if (day.total >= (Number(this.env.NEW_PER_DAY) || NEW_PER_DAY)) return "Today's machines are all given out. Try again tomorrow (UTC).";
-    if (count >= (Number(this.env.NEW_PER_NETWORK) || NEW_PER_NETWORK)) return 'Your network has had its machines for today. Try again tomorrow (UTC).';
-    kv.put('day', { ...day, total: day.total + 1 });
+    const key = `${mcp ? 'mcp' : 'network'}:${hex(await sha256(day.salt + network))}`, count = kv.get(key) ?? 0;
+    if (day.total >= (Number(this.env.NEW_PER_DAY) || NEW_PER_DAY) || (mcp && (day.mcp ?? 0) >= (Number(this.env.MCP_PER_DAY) || MCP_PER_DAY))) return "Today's machines are all given out. Try again tomorrow (UTC).";
+    if (count >= (mcp ? MCP_PER_NETWORK : Number(this.env.NEW_PER_NETWORK) || NEW_PER_NETWORK)) return 'Your network has had its machines for today. Try again tomorrow (UTC).';
+    kv.put('day', { ...day, total: day.total + 1, mcp: (day.mcp ?? 0) + (mcp ? 1 : 0) });
     kv.put(key, count + 1);
     return null;
   }

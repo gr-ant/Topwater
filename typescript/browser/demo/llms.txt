@@ -1,0 +1,21 @@
+# Topwater
+
+> A simulated Linux shell for LLM agents. It runs inside a .NET, Python or TypeScript app, with a filesystem in memory and
+> no real programs, processes or network behind it. Open source, MIT license.
+
+## Use a machine now, without installing anything
+
+- [A new machine](https://tpwtr.com/new): answers with your machine's address. Open ADDRESS?run=ls, or use curl ADDRESS -d 'ls'
+- [How to use a machine](https://tpwtr.com/help): commands, files, Word, Excel and PowerPoint files, limits
+- [MCP server](https://tpwtr.com/mcp): the same machines as a remote MCP server, without sign-in
+- [A machine in the browser](https://tpwtr.com/~/): for people, and agents that have a browser
+
+## Put it in an app
+
+- [Documentation](https://github.com/gr-ant/Topwater/blob/main/docs/README.md)
+- [Source code](https://github.com/gr-ant/Topwater)
+- [NuGet](https://www.nuget.org/packages/Topwater), [PyPI](https://pypi.org/project/topwater/), [npm](https://www.npmjs.com/package/topwater)
+
+## Background
+
+- [Every Agent Should Live in a Terminal, no Exceptions!](https://medium.com/@miller.1501/every-agent-should-live-in-a-terminal-no-exceptions-d49601c23125)

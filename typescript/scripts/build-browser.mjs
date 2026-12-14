@@ -16,7 +16,8 @@ await build({ ...common, entryPoints: { topwater: `${root}src/index.ts`, worker:
 await build({ ...common, entryPoints: { main: `${root}browser/demo/main.ts`, machine: `${root}browser/demo/machine.ts`, worker: `${root}browser/worker.ts`, replay: `${root}browser/demo/replay.ts`, 'replay-worker': `${root}browser/replay-worker.ts` }, outdir: `${root}browser/dist` });
 
 const site = `${root}browser/dist`;
-for (const f of ['index.html', 'style.css', 'home.css', 'replay.html', 'replay.css']) cpSync(`${root}browser/demo/${f}`, `${site}/${f}`);
+// indexnow.txt is public on purpose: it shows search engines that whoever reports a change here owns the site
+for (const f of ['index.html', 'style.css', 'home.css', 'replay.html', 'replay.css', 'robots.txt', 'sitemap.xml', 'llms.txt', 'indexnow.txt']) cpSync(`${root}browser/demo/${f}`, `${site}/${f}`);
 mkdirSync(`${site}/~`);
 cpSync(`${root}browser/demo/machine.html`, `${site}/~/index.html`); // not kept as ~/ here: ignore rules for editor backups (*~) match that name
 cpSync(`${root}browser/demo/fonts`, `${site}/fonts`, { recursive: true });

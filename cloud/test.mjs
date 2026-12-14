@@ -4,15 +4,18 @@ import { execFileSync, spawn } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Client as NewClient, StreamableHTTPClientTransport as NewTransport } from '@modelcontextprotocol/client';
+import { Client as OldClient } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport as OldTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
-const PORT = 8798, BASE = `http://127.0.0.1:${PORT}/~`, state = mkdtempSync(join(tmpdir(), 'topwater-cloud-'));
+const PORT = 8798, BASE = `http://127.0.0.1:${PORT}`, state = mkdtempSync(join(tmpdir(), 'topwater-cloud-'));
 let server;
 async function start(...args) {
   server = spawn('npx', ['wrangler', 'dev', ...args.some(a => a.startsWith('--infer')) ? [] : ['--infer-origin-from-routes=false'], '--port', PORT, '--persist-to', state, '--show-interactive-dev-session=false', ...args], { detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
   let log = '';
   for (const s of [server.stdout, server.stderr]) s.on('data', d => { log += d; });
   for (let i = 0; i < 150; i++) {
-    try { if ((await fetch(BASE)).ok) return; } catch { /* not up yet */ }
+    try { if ((await fetch(`${BASE}/help`)).ok) return; } catch { /* not up yet */ }
     await wait(200);
   }
   throw new Error('the simulator did not start:\n' + log);
@@ -32,9 +35,9 @@ try {
   await start();
   await check('plain curl: help, a new machine, files in and out', async () => {
     const curl = (...a) => execFileSync('curl', ['-s', ...a], { encoding: 'utf8' });
-    assert.match(curl(BASE), /simulated/);
+    assert.match(curl(`${BASE}/help`), /simulated/);
     const m = curl(`${BASE}/new`).trim();
-    assert.match(m, /^http:\/\/127\.0\.0\.1:\d+\/~\/[0-9a-f]{32}$/);
+    assert.match(m, /^http:\/\/127\.0\.0\.1:\d+\/m\/[0-9a-f]{32}$/);
     curl(m, '-d', 'echo "a&b = 100%" > a.txt');
     assert.equal(curl(m, '-d', 'cat a.txt'), 'a&b = 100%\n');
     assert.equal(curl(`${m}/a.txt`), 'a&b = 100%\n');
@@ -56,7 +59,7 @@ try {
     assert.equal(await open(`${m}?run=`), page, 'no command: the guide again');
     assert.equal((await fetch(`${m}?run=rm a.txt`, { method: 'HEAD' })).status, 200);
     assert.match(await open(`${m}?run=ls`), /a\.txt/, 'HEAD runs nothing');
-    assert.equal((await fetch(`${BASE}/${'0'.repeat(32)}?run=ls`)).status, 404);
+    assert.equal((await fetch(`${BASE}/m/${'0'.repeat(32)}?run=ls`)).status, 404);
   });
 
   const a = await create(), b = await create();
@@ -73,9 +76,9 @@ try {
     assert.equal((await run(a, '')).status, 200);
   });
   await check('no command without a machine', async () => {
-    for (const r of [await run(BASE, 'echo ran'), await run(`${BASE}/`, 'echo ran'), await call(`${BASE}?run=echo ran`), await call(`${BASE}/?run=echo ran`)]) {
+    for (const r of [await run(`${BASE}/m`, 'echo ran'), await run(`${BASE}/m/`, 'echo ran'), await call(`${BASE}/~?run=echo ran`), await call(`${BASE}/~/?run=echo ran`)]) {
       assert.equal(r.status, 401);
-      assert.match(r.text, /\/~\/new/);
+      assert.match(r.text, /\/new/);
       assert.doesNotMatch(r.text, /^ran/m);
     }
   });
@@ -105,7 +108,7 @@ try {
     }
   });
   await check('no internet from inside', async () => {
-    const r = await run(b, `curl -sS https://example.com; echo "code $?"; curl -sS ${BASE}; echo "code $?"`);
+    const r = await run(b, `curl -sS https://example.com; echo "code $?"; curl -sS ${BASE}/help; echo "code $?"`);
     assert.doesNotMatch(r.text, /Example Domain|simulated|code 0/);
   });
   await check('runaway commands end, and the machine still works', async () => {
@@ -136,9 +139,9 @@ try {
     assert.equal((await run(vars, 'echo saved > /tmp/s; cat /tmp/s')).text, 'saved\n', 'old commands do not fill the machine');
   });
   await check('unknown addresses and wrong methods', async () => {
-    assert.equal((await run(`${BASE}/${'0'.repeat(32)}`, 'ls')).status, 404);
-    assert.equal((await call(`${BASE}/${'0'.repeat(32)}/x`)).status, 404);
-    for (const p of ['admin', 'NEW', 'a'.repeat(31)]) assert.equal((await run(`${BASE}/${p}`, 'ls')).status, 404);
+    assert.equal((await run(`${BASE}/m/${'0'.repeat(32)}`, 'ls')).status, 404);
+    assert.equal((await call(`${BASE}/m/${'0'.repeat(32)}/x`)).status, 404);
+    for (const p of ['admin', 'NEW', 'a'.repeat(31)]) assert.equal((await run(`${BASE}/m/${p}`, 'ls')).status, 404);
     assert.equal((await call(a, 'PATCH', 'x')).status, 405);
     assert.equal((await run(a, 'x'.repeat(1_100_000))).status, 413);
     const long = Array.from({ length: 12_000 }, (_, i) => `line ${i} of a long document, with words and more words on it`).join('\n'); // 700 KB
@@ -180,6 +183,53 @@ try {
     assert.equal(asBrowser('no-cors'), '403', 'a page elsewhere');
     assert.equal(asBrowser('navigate'), '200', 'a person following a link');
   });
+  await check('the first addresses, under /~/, still work', async () => {
+    const m = (await call(`${BASE}/~/new`)).text.trim(), old = m.replace('/m/', '/~/');
+    assert.equal((await run(old, 'echo hi > f; cat f')).text, 'hi\n');
+    assert.equal((await call(`${old}/f`)).text, 'hi\n');
+    assert.match((await call(`${BASE}/~/help`)).text, /FIRST, GET A MACHINE/);
+    assert.match((await call(`${BASE}/~`)).text, /FIRST, GET A MACHINE/);
+    for (const p of ['', '/newsletter', '/new/x', '/help/x', '/machine.js']) assert.equal((await call(BASE + p)).status, 404, `${p} is the site's`);
+  });
+  await check('JSON for programs', async () => {
+    const j = async (url, method, body, more) => { const r = await call(url, method, body, { accept: 'application/json', ...more }); assert.match(r.headers.get('content-type'), /^application\/json/); return [r.status, JSON.parse(r.text)]; };
+    const [, { address: m }] = await j(`${BASE}/new`, 'POST');
+    assert.deepEqual(await j(m, 'POST', 'printf hi; exit 3'), [200, { output: 'hi', exitCode: 3 }]);
+    assert.deepEqual(await j(m, 'POST', JSON.stringify({ command: 'echo "é"' }), { 'content-type': 'application/json' }), [200, { output: 'é\n', exitCode: 0 }]);
+    assert.deepEqual(await j(`${m}?run=echo hi`), [200, { output: 'hi\n', exitCode: 0 }]);
+    for (const bad of ['ls', '{}', 'null', '{"command":1}']) assert.equal((await j(m, 'POST', bad, { 'content-type': 'application/json' }))[0], 400, bad);
+    const [status, { error }] = await j(`${m}/none`);
+    assert.ok(status === 404 && /none/.test(error), error);
+    assert.deepEqual(await j(m, 'DELETE'), [200, { deleted: true }]);
+    assert.equal((await j(m, 'POST', 'ls'))[0], 404);
+  });
+  for (const [name, Client, Transport] of [['MCP', NewClient, NewTransport], ['MCP, an older client', OldClient, OldTransport]]) await check(name, async () => {
+    const client = new Client({ name: 'test', version: '1' }, name === 'MCP' ? { versionNegotiation: { mode: 'auto' } } : undefined);
+    await client.connect(new Transport(new URL(`${BASE}/mcp`), { requestInit: { headers: { 'cf-connecting-ip': '203.0.113.250' } } }));
+    if (name === 'MCP') assert.equal(client.getNegotiatedProtocolVersion(), '2026-07-28');
+    const { tools } = await client.listTools();
+    assert.deepEqual(tools.map(t => [t.name, t.inputSchema.required]), [['bash', ['command']]]);
+    const bash = async args => { const r = await client.callTool({ name: 'bash', arguments: args }); return [!!r.isError, r.content[0].text]; };
+    const [failed, first] = await bash({ command: 'mkdir d; cd d; echo hi > a.txt; cat a.txt' });
+    const machine = first.match(/machine: "([^"]+)"/)?.[1];
+    assert.ok(!failed && first.startsWith('hi') && machine.startsWith(`${BASE}/m/`), first);
+    assert.deepEqual(await bash({ command: 'pwd; cat a.txt', machine }), [false, '/home/agent/d\nhi\n']);
+    assert.match((await bash({ command: 'cat none; exit 4', machine: machine.slice(-32) }))[1], /No such file.*exit code 4/s);
+    assert.equal((await call(`${machine}/d/a.txt`)).text, 'hi\n');
+    assert.ok((await bash({ command: 'seq 1 200000', machine }))[1].length < 100_000, 'shortened for a model');
+    assert.match((await bash({ command: 'ls', machine: 'x' })).join(), /^true,There is no such machine/);
+    assert.match((await bash({ command: 'ls', machine: '0'.repeat(32) })).join(), /^true,That machine is gone/);
+    await client.close();
+  });
+  await check('MCP: people, other sites, crawlers and broken requests', async () => {
+    assert.match((await call(`${BASE}/mcp`)).text, /remote \(Streamable HTTP\) MCP server/);
+    const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'bash', arguments: { command: 'ls' } } });
+    const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
+    assert.equal((await call(`${BASE}/mcp`, 'POST', body, { ...headers, origin: 'https://elsewhere.example' })).status, 403);
+    assert.equal((await call(`${BASE}/mcp`, 'POST', body, { ...headers, 'user-agent': 'GPTBot/1.2' })).status, 403);
+    for (const bad of ['', '{', '[]', '{"jsonrpc":"2.0"}', 'x'.repeat(3 << 20)]) { const { status } = await call(`${BASE}/mcp`, 'POST', bad, headers); assert.ok(status >= 400 && status < 500, `${bad.slice(0, 20)} ${status}`); }
+    assert.equal((await call(`${BASE}/mcp`, 'GET', undefined, { accept: 'text/event-stream' })).status, 405);
+  });
   await check('a machine takes 200 calls', async () => {
     const m = await create();
     await run(m, 'echo x > f');
@@ -216,13 +266,13 @@ try {
   await check('machines survive a restart', async () => assert.equal((await run(a, 'cat ~/secret')).text, 'FINDME-plain\n'));
 
   await stop();
-  await start('--infer-origin-from-routes=true'); // the Worker then sees http://tpwtr.com, as from `curl tpwtr.com/~/new`
+  await start('--infer-origin-from-routes=true'); // the Worker then sees http://tpwtr.com, as from `curl tpwtr.com/new`
   await check('without https: a machine, but no commands or files', async () => {
     const bare = (path, method, body, headers) => fetch(`${BASE}${path}`, { method, body, redirect: 'manual', headers: { 'cf-connecting-ip': '192.0.2.77', ...headers } });
     const made = (await (await bare('/new')).text()).trim();
-    assert.match(made, /^https:\/\/tpwtr\.com\/~\/[0-9a-f]{32}$/);
-    assert.match(await (await bare('/help')).text(), /https:\/\/tpwtr\.com\/~\/new/);
-    const at = made.slice('https://tpwtr.com/~'.length);
+    assert.match(made, /^https:\/\/tpwtr\.com\/m\/[0-9a-f]{32}$/);
+    assert.match(await (await bare('/help')).text(), /https:\/\/tpwtr\.com\/new/);
+    const at = made.slice('https://tpwtr.com'.length);
     for (const r of [await bare(at, 'POST', 'echo hi'), await bare(`${at}?run=ls`), await bare(`${at}/a.txt`), await bare(at), await bare('/new', 'GET', undefined, { accept: 'text/html' })]) {
       assert.equal(r.status, 308); // the simulator rewrites Location, so where it points can only be seen online
       assert.match(await r.text(), /^Nothing was done/);
@@ -230,7 +280,7 @@ try {
   });
 
   await stop();
-  await start('--var', 'KEEP_MS:3000', '--var', 'NEW_PER_NETWORK:3', '--var', 'NEW_PER_DAY:70');
+  await start('--var', 'KEEP_MS:3000', '--var', 'NEW_PER_NETWORK:3', '--var', 'NEW_PER_DAY:70', '--var', 'MCP_PER_DAY:4');
   await check('a machine past its time is refused before its alarm deletes it', async () => {
     await wait(3000); // its alarm is still minutes away
     assert.equal((await run(a, 'cat ~/secret')).status, 404);
@@ -243,6 +293,11 @@ try {
     assert.equal((await run(c, 'echo used')).status, 404);
   });
   await check('limits per day', async () => {
+    // two of MCP's four went to the checks above
+    const tool = async ip => (await call(`${BASE}/mcp`, 'POST', JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'bash', arguments: { command: 'echo ran' } } }), { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'cf-connecting-ip': ip })).text;
+    assert.match(await tool('198.51.100.20'), /ran/);
+    assert.match(await tool('198.51.100.21'), /ran/);
+    assert.match(await tool('198.51.100.22'), /all given out/, 'the share of MCP');
     const codes = [], make = async ip => (await call(`${BASE}/new`, 'GET', undefined, { 'cf-connecting-ip': ip })).status;
     for (let i = 0; i < 4; i++) codes.push(await make('198.51.100.7'));
     assert.deepEqual(codes, [200, 200, 200, 429], 'one network');
