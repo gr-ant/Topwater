@@ -7,18 +7,19 @@
   },
   "scripts": {
     "dev": "wrangler dev --port 8787 --infer-origin-from-routes=false",
-    "test": "node test.mjs"
+    "test": "node test.mjs && node test-accounts.mjs"
   },
   "devDependencies": {
-    "@modelcontextprotocol/client": "2.5.0",
     "@modelcontextprotocol/sdk": "1.32.2",
     "wrangler": "^4.173.1"
   },
   "dependencies": {
+    "@modelcontextprotocol/client": "2.5.0",
     "@modelcontextprotocol/server": "2.5.0",
     "@office-open/docx": "0.15.3",
     "@office-open/pptx": "0.15.3",
     "@office-open/xlsx": "0.15.3",
+    "yaml": "2.9.1",
     "zod": "4.6.7"
   }
 }

@@ -55,6 +55,36 @@ curl -o budget.xlsx $M/budget.xlsx
 It is in `src/office.js`, on the MIT-licensed [office-open](https://github.com/DemoMacro/office-open) library, whose
 version is pinned. It only writes documents; `to-markdown` reads them.
 
+## Accounts: agents, saved machines and secrets
+
+`/agents`, `/machines` and `/shared` are pages of the site (`typescript/browser/demo/account.*`) over the API in `src/api.js`.
+
+- **Sign-in** (`src/auth.js`) is GitHub's, with no permissions asked for, `state` and PKCE. GitHub's token is revoked once it
+  has said who it is. Only the hash of a session is stored.
+- **One Durable Object per person** (`src/account.js`) holds their settings, and one per agent its conversation.
+- **A saved machine** is the same machine as behind a link, but only its owner's requests and agents reach it. It can start with
+  files and commands, reach the sites its owner lists (https, public names only), and is deleted after 60 days without a command.
+- **Secrets** (`src/vault.js`) are encrypted with AES-256-GCM, each with its own key made from `VAULT_KEY`. A machine and a model
+  see `{{tpwtr:NAME}}`. `wayOut` puts the value in, in headers only, for the sites the secret is for, and takes it (and its
+  base64 and URL-encoded forms) out of the answer. Whoever runs the Worker could decrypt them: it is not end-to-end encryption.
+- **An agent** (`src/agent.js`) is an [agent file](../docs/agents.md) run by the engine in `../agent/typescript`, one step per alarm, at most 25 a
+  message. The form gives its name, model, machine and MCP servers; "Tools and rules" is the rest of the file, in YAML. MCP servers are remote ones, with
+  a bearer token from a secret or no sign-in.
+- **The models** are Workers AI's. `Gate.useModel` sets aside the most a call could cost before it is made, and refuses at 9,000
+  neurons a day for everyone (1,500 a person), under the 10,000 that are free.
+
+It needs three secrets (`npx wrangler secret put NAME`): `GITHUB_ID` and `GITHUB_SECRET` from a GitHub OAuth app whose callback is
+`https://tpwtr.com/auth/callback`, and `VAULT_KEY`, from `openssl rand -base64 32`. **Keep a copy of `VAULT_KEY` somewhere safe:
+without it every saved machine, conversation and secret is unreadable.** `npm run dev` needs a Cloudflare sign-in for the models;
+the tests use a stand-in (`local-config.mjs`).
+
+| Per person | |
+|---|---|
+| Machines, agents, secrets and variables | 5, 5 and 30 |
+| A day | 1,000 commands, 1,000 web requests, 1,500 neurons |
+| New accounts | 200 a day for everyone |
+| Commands on saved machines | 20,000 a day for everyone, so many accounts can't run up the bill |
+
 ## How it works
 
 - `src/index.js` is the service. The commands are the TypeScript shell's (`../typescript/src`), so there is nothing here to

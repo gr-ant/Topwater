@@ -17,6 +17,8 @@ and say where each implementation differs.
 | [A web page as files](browser.md) | A live page in a real browser, mounted like a device under `/sys` (.NET): the tree, actions, safety |
 | [SQLite in the machine](sqlite.md) | `sqlite3` on database files in the machine (.NET, `Topwater.Sqlite`): what works, what is refused, limits |
 | [Connect to a model](integrations.md) | The tool definition, and the adapters for agent frameworks |
+| [Agents in a file](agents.md) | An agent's model, machine, tools and rules in one YAML file, and the engine that runs it (TypeScript, new) |
+| [Accounts on tpwtr.com](accounts.md) | What the site stores, how secrets are protected, limits |
 | [Agent Skills scripts](agent-skills.md) | A skill's scripts run in the shell through Agent Framework's `AgentSkillsProvider` (.NET, experimental) |
 | [Python](python.md) | `python3`: real CPython in WebAssembly over the machine's files, no host access or network (.NET, `Topwater.Python`, experimental) |
 | [PowerShell](powershell.md) | `pwsh`: a subset of PowerShell over the machine's files and programs (.NET, `Topwater.PowerShell`, experimental); the reasoning is in the [design notes](design/powershell.md) |
@@ -37,6 +39,7 @@ Elsewhere in the repository:
 | [python/README.md](../python/README.md) | The Python package and its agent framework adapters |
 | [typescript/README.md](../typescript/README.md) | The TypeScript package, its adapters and the browser build |
 | [spec/README.md](../spec/README.md) | The command spec: every command, option, help text and message, as JSON |
+| [spec/agent](../spec/agent/README.md) | The agent file: its JSON Schema, the engine's rules and the cases every engine has to pass |
 | [spec/topwater-file](../spec/topwater-file/README.md) | JSON Schemas for the `.topwater` file |
 | [tests/corpus](../tests/corpus/README.md) | The cases recorded from real bash that all three implementations run |
 | [tests/web](../tests/web/README.md) | The `curl` and `wget` cases recorded from the real programs |

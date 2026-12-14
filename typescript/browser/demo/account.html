@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}} - Topwater</title>
+<meta name="description" content="{{description}}">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'">
+<link rel="canonical" href="https://tpwtr.com/{{page}}/">
+<link rel="icon" href="/brand/favicon_32.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/docs/docs.css">
+<link rel="stylesheet" href="/account.css">
+<script src="/docs/docs.js"></script>
+<script type="module" src="/account.js"></script>
+</head>
+<body data-page="{{page}}">
+<a class="skip" href="#content">Skip to the content</a>
+<header>
+  <a class="home" href="/"><img class="lockup light" src="/brand/topwater_lockup.svg" alt="Topwater" width="537" height="160"><img class="lockup dark" src="/brand/topwater_lockup_dark.svg" alt="Topwater" width="537" height="160"></a>
+  <nav aria-label="Site"><a href="/docs/">Docs</a><button id="theme" type="button" hidden>Theme</button><span id="who"></span></nav>
+</header>
+<nav class="tabs" aria-label="Account"><a href="/agents/">Agents</a><a href="/machines/">Machines</a><a href="/shared/">Shared</a></nav>
+<main id="content">
+  <h1>{{title}}</h1>
+  <p class="lead">{{lead}}</p>
+  <div id="app" aria-live="polite"><p class="note">Loading…</p><noscript>This page needs JavaScript.</noscript></div>
+</main>
+</body>
+</html>

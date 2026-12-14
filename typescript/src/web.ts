@@ -423,7 +423,8 @@ export function decompress(data: Uint8Array, gzip: boolean, max: number, whole =
   }
 }
 
-function scrubBytes(data: Uint8Array, secrets: string[]): Uint8Array {
+/** @internal */
+export function scrubBytes(data: Uint8Array, secrets: string[]): Uint8Array {
   const redacted = new TextEncoder().encode('[REDACTED]');
   for (const secret of secrets) {
     const needle = new TextEncoder().encode(secret);

@@ -7,7 +7,7 @@ name: Pages
 on:
   push:
     branches: [main]
-    paths: ['typescript/**', 'docs/**', 'assets/brand/**', 'fun/visualizer/**', 'benchmarks/fixtures/**', 'benchmarks/results/examples/**', '.github/workflows/pages.yml']
+    paths: ['typescript/**', 'docs/**', 'spec/agent/**', 'assets/brand/**', 'fun/visualizer/**', 'benchmarks/fixtures/**', 'benchmarks/results/examples/**', '.github/workflows/pages.yml']
   workflow_dispatch:
 
 permissions:

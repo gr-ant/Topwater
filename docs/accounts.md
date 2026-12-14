@@ -1,0 +1,57 @@
+# Accounts on tpwtr.com
+
+[Machines](https://tpwtr.com/machines/), [agents](https://tpwtr.com/agents/) and [shared secrets](https://tpwtr.com/shared/) on tpwtr.com need a GitHub sign-in. This page says what they can
+do, what is stored about you, and how safe that is. It is a free preview run by one person, Grant Miller, without any promise that it stays up. Don't keep your only copy of something there.
+
+## What is stored
+
+| What | How it is kept |
+|---|---|
+| Your GitHub user name and number | As they are. GitHub gives us nothing else: we ask for no permissions, and cancel the token from the sign-in at once |
+| Your sign-ins | Only a fingerprint (hash) of each, for 30 days |
+| Secrets and variables | Encrypted, each with its own key |
+| The files and session of a machine | Encrypted |
+| An agent's conversation | Encrypted |
+| Names, sites, instructions, MCP addresses, and an agent's tools and rules | Not encrypted by us, so put no secrets in them |
+| How much you used today | As counts |
+
+There are two cookies, one while you sign in and one that keeps you signed in. There are no ads, no analytics and no tracking.
+
+Everything is at Cloudflare, which runs the service. What you tell an agent, and what its tools answer, goes to a model at
+Cloudflare Workers AI. Requests your machines and agents make go to the sites you chose, from Cloudflare's network.
+
+## How secrets are protected
+
+- The encryption is AES-256-GCM. The main key is kept apart from the stored data.
+- Machines and models get a stand-in, not the value. The value goes into a request's headers as it leaves our server, over https, and only to
+  the sites you chose for that secret. If a site repeats it in its answer, it is taken out.
+- A secret is never shown again, not even to you.
+
+What this doesn't protect against:
+
+- **It is not end-to-end encryption.** The server has to open a secret to use it. Whoever controls the server could read it.
+- A site you chose receives the real value, and could send it back in a form we don't recognize. Choose only sites you trust with it.
+- An agent can use a secret at its sites for anything the secret allows. Text it reads, such as a web page, may try to talk it into that.
+
+So use a token made for this, with the fewest permissions that do the job, and one you can cancel. Let a person approve what matters, with
+[`ask: true`](agents.md#write-safe-tools).
+
+## Deleting
+
+You can delete each machine, agent and secret, and the whole account at the bottom of [Shared](https://tpwtr.com/shared/). A machine is also deleted after
+60 days without a command. Cloudflare keeps a recovery copy of stored data for up to 30 days after that.
+
+## Limits
+
+| For each person | |
+|---|---|
+| Machines, agents, secrets and variables | 5, 5 and 30 |
+| A machine's files | 5 MB |
+| A day (UTC) | 1,000 commands, 1,000 web requests, and a share of the free models |
+| One message to an agent | 25 steps |
+
+The free models have a daily amount for everybody together, so an agent may have to wait until tomorrow. Sites and MCP servers have to be public, over https.
+
+## Questions and problems
+
+[Open an issue](https://github.com/gr-ant/Topwater/issues). For a security problem, see [SECURITY.md](../SECURITY.md) first.

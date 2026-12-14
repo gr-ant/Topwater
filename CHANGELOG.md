@@ -5,8 +5,18 @@ Topwater is in preview: APIs and file formats may change between previews. The p
 
 ## Unreleased
 
+### Agents in a file (new, TypeScript)
+
+- One YAML file describes an agent: model, machine, tools written in bash, MCP servers, approvals, checks it has to pass before it is
+  done, and limits ([docs/agents.md](docs/agents.md)). `spec/agent` has the schema and the cases every engine has to pass;
+  `agent/typescript` is the first engine, with a command line. It is not on npm yet. The agents on tpwtr.com run on it.
+
 ### Website
 
+- https://tpwtr.com/agents, /machines and /shared, with a GitHub sign-in: machines that last, with starting files and a list of
+  sites they may reach; agents with a free model, a machine and MCP servers; and encrypted secrets that are put into requests
+  on the way out and that neither the machine nor the model sees. What is stored is described in `docs/accounts.md`.
+- The visualizer's copy of d3 is checked against its known hash before it runs.
 - Opening https://tpwtr.com/new or a machine's address in a browser shows a terminal on that machine. Agents and `curl` get plain
   text as before. JSON answers also say the current folder and how many calls are left.
 - The documentation is at https://tpwtr.com/docs/, built from `docs/`. New pages: a bash tool for .NET agents, a comparison with
@@ -18,6 +28,10 @@ Topwater is in preview: APIs and file formats may change between previews. The p
   `topwater.run`, `upload`, `download` and `reset` in the page. `download` now also takes a folder, and `upload` is new.
 - A pretend SharePoint site beside a terminal on the front page: a document library and a list that change as you type, with
   the connector's own rules.
+
+### Fixed (all three)
+
+- `grep -E` no longer warns about a `*`, `+` or `?` inside brackets, as in `(^|[ |*])x`.
 
 ### Fixed (Python and TypeScript)
 

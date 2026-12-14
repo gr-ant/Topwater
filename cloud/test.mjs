@@ -9,10 +9,12 @@ import { Client as NewClient, StreamableHTTPClientTransport as NewTransport } fr
 import { Client as OldClient } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport as OldTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
+import { localConfig } from './local-config.mjs';
+
 const PORT = 8798, BASE = `http://127.0.0.1:${PORT}`, state = mkdtempSync(join(tmpdir(), 'topwater-cloud-'));
 let server;
 async function start(...args) {
-  server = spawn('npx', ['wrangler', 'dev', ...args.some(a => a.startsWith('--infer')) ? [] : ['--infer-origin-from-routes=false'], '--port', PORT, '--persist-to', state, '--show-interactive-dev-session=false', ...args], { detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
+  server = spawn('npx', ['wrangler', 'dev', ...localConfig(join(state, 'wrangler.jsonc')), ...args.some(a => a.startsWith('--infer')) ? [] : ['--infer-origin-from-routes=false'], '--port', PORT, '--persist-to', state, '--show-interactive-dev-session=false', ...args], { detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
   let log = '';
   for (const s of [server.stdout, server.stderr]) s.on('data', d => { log += d; });
   for (let i = 0; i < 150; i++) {

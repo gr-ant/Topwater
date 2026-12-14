@@ -15,11 +15,12 @@ const common = { bundle: true, format: 'esm', platform: 'browser', target: 'es20
 rmSync(`${root}dist-browser`, { recursive: true, force: true });
 rmSync(`${root}browser/dist`, { recursive: true, force: true });
 await build({ ...common, entryPoints: { topwater: `${root}src/index.ts`, worker: `${root}browser/worker.ts` }, outdir: `${root}dist-browser` });
-await build({ ...common, entryPoints: { main: `${root}browser/demo/main.ts`, machine: `${root}browser/demo/machine.ts`, remote: `${root}browser/demo/remote.ts`, worker: `${root}browser/worker.ts`, replay: `${root}browser/demo/replay.ts`, 'replay-worker': `${root}browser/replay-worker.ts` }, outdir: `${root}browser/dist` });
+await build({ ...common, entryPoints: { main: `${root}browser/demo/main.ts`, machine: `${root}browser/demo/machine.ts`, remote: `${root}browser/demo/remote.ts`, account: `${root}browser/demo/account.ts`, worker: `${root}browser/worker.ts`, replay: `${root}browser/demo/replay.ts`, 'replay-worker': `${root}browser/replay-worker.ts` }, outdir: `${root}browser/dist` });
 
 const site = `${root}browser/dist`;
 // indexnow.txt is public on purpose: it shows search engines that whoever reports a change here owns the site
 for (const f of ['index.html', 'style.css', 'home.css', 'replay.html', 'replay.css', 'robots.txt', 'sitemap.xml', 'llms.txt', 'indexnow.txt', 'share.png']) cpSync(`${root}browser/demo/${f}`, `${site}/${f}`);
+cpSync(`${root}../spec/agent/agent.schema.json`, `${site}/agent.schema.json`);
 // the same page at both: /~/ was its first address. Its machine is kept per site, so it is the same one too
 for (const path of ['shell', '~']) {
   mkdirSync(`${site}/${path}`);
@@ -28,6 +29,17 @@ for (const path of ['shell', '~']) {
 // the terminal for a machine on the server: the Worker in ../cloud sends it for /m/ADDRESS
 mkdirSync(`${site}/m`);
 cpSync(`${root}browser/demo/remote.html`, `${site}/m/index.html`);
+// the account pages: one page and one script, over the API in ../cloud
+cpSync(`${root}browser/demo/account.css`, `${site}/account.css`);
+const accountPage = readFileSync(`${root}browser/demo/account.html`, 'utf8');
+for (const [page, title, lead] of [
+  ['agents', 'Agents', 'An agent does jobs for you with a free model, a machine to work on and the MCP servers you give it.'],
+  ['machines', 'Machines', 'A simulated Linux machine of your own, with the files you start it with and only the sites you allow. You and your agents use the same one.'],
+  ['shared', 'Shared', 'Secrets and variables for all your machines and agents.'],
+]) {
+  mkdirSync(`${site}/${page}`);
+  writeFileSync(`${site}/${page}/index.html`, accountPage.replaceAll('{{page}}', page).replaceAll('{{title}}', title).replaceAll('{{lead}}', lead).replaceAll('{{description}}', lead));
+}
 cpSync(`${root}browser/demo/fonts`, `${site}/fonts`, { recursive: true });
 cpSync(`${root}browser/demo/samples`, `${site}/samples`, { recursive: true });
 mkdirSync(`${site}/brand`, { recursive: true });

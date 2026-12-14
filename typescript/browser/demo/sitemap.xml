@@ -2,6 +2,8 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url><loc>https://tpwtr.com/</loc></url>
   <url><loc>https://tpwtr.com/shell/</loc></url>
+  <url><loc>https://tpwtr.com/agents/</loc></url>
+  <url><loc>https://tpwtr.com/machines/</loc></url>
   <url><loc>https://tpwtr.com/help</loc></url>
   <url><loc>https://tpwtr.com/mcp</loc></url>
   <url><loc>https://tpwtr.com/visualizer/</loc></url>

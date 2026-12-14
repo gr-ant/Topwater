@@ -3,6 +3,8 @@
     { "file": "guides/bash-tool-for-dotnet-agents.md", "slug": "bash-tool-for-dotnet-agents", "nav": "Bash tool for .NET agents", "description": "Add a sandboxed bash tool to a .NET AI agent in Microsoft Agent Framework, Semantic Kernel or any IChatClient, with no container to run." },
     { "file": "guides/compare.md", "slug": "compare", "nav": "Compare the options", "description": "When to give an AI agent a simulated shell and when to use a container: Topwater, just-bash, Mirage and Docker compared." },
     { "file": "integrations.md", "slug": "integrations", "nav": "Connect to a model", "description": "Connect the Topwater bash tool to Microsoft Agent Framework, Semantic Kernel, Microsoft.Extensions.AI, OpenAI, Anthropic and MCP clients." },
+    { "file": "agents.md", "slug": "agents", "nav": "Agents in a file", "description": "Describe an AI agent in one YAML file: its model, its sandboxed machine, tools written in bash, approvals, and checks it must pass before it is done." },
+    { "file": "accounts.md", "slug": "accounts", "nav": "Accounts on tpwtr.com", "description": "What tpwtr.com stores about you, how your secrets are protected and what that does not cover, how to delete everything, and the limits." },
     { "file": "cli.md", "slug": "cli", "nav": "Command line and MCP server", "description": "Install the topwater command, and give Claude Desktop, Cursor, VS Code or any MCP client a sandboxed bash tool without writing code." }
   ] },
   { "group": "The machine", "pages": [
