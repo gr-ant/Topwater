@@ -1,0 +1,20 @@
+{
+  "name": "topwater-cloud",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.19"
+  },
+  "scripts": {
+    "dev": "wrangler dev --port 8787",
+    "test": "node test.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.173.1"
+  },
+  "dependencies": {
+    "@office-open/docx": "0.15.3",
+    "@office-open/pptx": "0.15.3",
+    "@office-open/xlsx": "0.15.3"
+  }
+}

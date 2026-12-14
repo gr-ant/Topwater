@@ -148,6 +148,23 @@ jobs:
       - run: npm run typecheck
       - run: npm test
 
+  # The machine over HTTP (cloud/), in Cloudflare's local simulator; nothing is deployed.
+  cloud:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: cloud
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: cloud/package-lock.json
+      - run: npm ci
+      - run: npm test
+
   # The container image (docker/Dockerfile) on linux/amd64 and linux/arm64, each built from a standalone binary as the
   # release does and smoke-tested on its own architecture: a run, an MCP session over stdio, --state, a non-root user.
   docker:
