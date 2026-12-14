@@ -18,8 +18,11 @@ await build({ ...common, entryPoints: { main: `${root}browser/demo/main.ts`, mac
 const site = `${root}browser/dist`;
 // indexnow.txt is public on purpose: it shows search engines that whoever reports a change here owns the site
 for (const f of ['index.html', 'style.css', 'home.css', 'replay.html', 'replay.css', 'robots.txt', 'sitemap.xml', 'llms.txt', 'indexnow.txt']) cpSync(`${root}browser/demo/${f}`, `${site}/${f}`);
-mkdirSync(`${site}/~`);
-cpSync(`${root}browser/demo/machine.html`, `${site}/~/index.html`); // not kept as ~/ here: ignore rules for editor backups (*~) match that name
+// the same page at both: /~/ was its first address. Its machine is kept per site, so it is the same one too
+for (const path of ['shell', '~']) {
+  mkdirSync(`${site}/${path}`);
+  cpSync(`${root}browser/demo/machine.html`, `${site}/${path}/index.html`);
+}
 cpSync(`${root}browser/demo/fonts`, `${site}/fonts`, { recursive: true });
 cpSync(`${root}browser/demo/samples`, `${site}/samples`, { recursive: true });
 mkdirSync(`${site}/brand`, { recursive: true });

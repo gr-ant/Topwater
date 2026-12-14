@@ -8,7 +8,7 @@
 - [A new machine](https://tpwtr.com/new): answers with your machine's address. Open ADDRESS?run=ls, or use curl ADDRESS -d 'ls'
 - [How to use a machine](https://tpwtr.com/help): commands, files, Word, Excel and PowerPoint files, limits
 - [MCP server](https://tpwtr.com/mcp): the same machines as a remote MCP server, without sign-in
-- [A machine in the browser](https://tpwtr.com/~/): for people, and agents that have a browser
+- [A machine in the browser](https://tpwtr.com/shell/): for people, and agents that have a browser
 
 ## Put it in an app
 
