@@ -1,0 +1,364 @@
+[
+ {
+  "name": "no sites, no internet",
+  "agent": {
+   "topwater": 1,
+   "name": "A",
+   "model": "m"
+  },
+  "model": [
+   {
+    "calls": [
+     {
+      "name": "bash",
+      "input": {
+       "command": "curl -sS https://api.good.com/x"
+      }
+     }
+    ]
+   },
+   {
+    "text": "Done."
+   }
+  ],
+  "send": "go",
+  "web": {
+   "GET https://api.good.com/x": "hi"
+  },
+  "expect": {
+   "status": "done",
+   "log": [
+    "curl: (6) Could not resolve host: api.good.com\n[exit code 6]"
+   ],
+   "requests": []
+  }
+ },
+ {
+  "name": "a secret is added outside the machine and taken out of the answer",
+  "agent": {
+   "topwater": 1,
+   "name": "A",
+   "model": "m",
+   "machine": {
+    "sites": [
+     "api.good.com"
+    ],
+    "secrets": {
+     "api.good.com": "TOKEN"
+    }
+   }
+  },
+  "allow": [
+   "*.good.com"
+  ],
+  "secrets": {
+   "TOKEN@api.good.com": "s3cr3t-value"
+  },
+  "web": {
+   "GET https://api.good.com/x": "you sent s3cr3t-value"
+  },
+  "model": [
+   {
+    "calls": [
+     {
+      "name": "bash",
+      "input": {
+       "command": "curl -sS https://api.good.com/x; env | grep -c -e TOKEN -e s3cr3t; grep -rl s3cr3t ~ /tmp /etc"
+      }
+     }
+    ]
+   },
+   {
+    "text": "Done."
+   }
+  ],
+  "send": "go",
+  "expect": {
+   "status": "done",
+   "log": [
+    "you sent [REDACTED]0\n[exit code 1]"
+   ],
+   "requests": [
+    "GET https://api.good.com/x Bearer s3cr3t-value"
+   ]
+  }
+ },
+ {
+  "name": "only the tool may send, not the model's own commands",
+  "agent": {
+   "topwater": 1,
+   "name": "A",
+   "model": "m",
+   "machine": {
+    "sites": [
+     "api.good.com"
+    ],
+    "secrets": {
+     "api.good.com": "TOKEN"
+    }
+   },
+   "tools": {
+    "post": {
+     "description": "Post",
+     "input": {
+      "text": "string"
+     },
+     "run": "curl -sS -d \"$text\" https://api.good.com/x",
+     "web": {
+      "sites": [
+       "api.good.com"
+      ],
+      "methods": [
+       "POST"
+      ]
+     }
+    }
+   }
+  },
+  "allow": [
+   "api.good.com"
+  ],
+  "secrets": {
+   "TOKEN@api.good.com": "s3cr3t-value"
+  },
+  "web": {
+   "POST https://api.good.com/x": "posted"
+  },
+  "model": [
+   {
+    "calls": [
+     {
+      "name": "bash",
+      "input": {
+       "command": "curl -sS -d hi https://api.good.com/x"
+      }
+     }
+    ]
+   },
+   {
+    "calls": [
+     {
+      "name": "post",
+      "input": {
+       "text": "hi"
+      }
+     }
+    ]
+   },
+   {
+    "calls": [
+     {
+      "name": "bash",
+      "input": {
+       "command": "curl -sS -d hi https://api.good.com/x"
+      }
+     }
+    ]
+   },
+   {
+    "text": "Done."
+   }
+  ],
+  "send": "go",
+  "expect": {
+   "status": "done",
+   "contains": [
+    "POST",
+    "posted",
+    "POST"
+   ],
+   "requests": [
+    "POST https://api.good.com/x Bearer s3cr3t-value"
+   ]
+  }
+ },
+ {
+  "name": "a tool's sites are only that tool's",
+  "agent": {
+   "topwater": 1,
+   "name": "A",
+   "model": "m",
+   "tools": {
+    "look": {
+     "description": "Look",
+     "run": "curl -sS https://api.good.com/x",
+     "web": {
+      "sites": [
+       "api.good.com"
+      ]
+     }
+    }
+   }
+  },
+  "allow": [
+   "api.good.com"
+  ],
+  "web": {
+   "GET https://api.good.com/x": "hi"
+  },
+  "model": [
+   {
+    "calls": [
+     {
+      "name": "look",
+      "input": {}
+     }
+    ]
+   },
+   {
+    "calls": [
+     {
+      "name": "bash",
+      "input": {
+       "command": "curl -sS https://api.good.com/x"
+      }
+     }
+    ]
+   },
+   {
+    "text": "Done."
+   }
+  ],
+  "send": "go",
+  "expect": {
+   "status": "done",
+   "log": [
+    "hi",
+    "curl: (6) Could not resolve host: api.good.com\n[exit code 6]"
+   ],
+   "requests": [
+    "GET https://api.good.com/x"
+   ]
+  }
+ },
+ {
+  "name": "a rule has no internet",
+  "agent": {
+   "topwater": 1,
+   "name": "A",
+   "model": "m",
+   "machine": {
+    "sites": [
+     "api.good.com"
+    ]
+   },
+   "before_finish": [
+    {
+     "check": "curl -sS https://api.good.com/x || true; false"
+    }
+   ],
+   "limits": {
+    "steps": 1
+   }
+  },
+  "allow": [
+   "api.good.com"
+  ],
+  "web": {
+   "GET https://api.good.com/x": "hi"
+  },
+  "model": [
+   {
+    "text": "Done."
+   }
+  ],
+  "send": "go",
+  "expect": {
+   "status": "stopped",
+   "log": [
+    "You are not done yet: a check did not pass.\n\nThe check printed:\ncurl: (6) Could not resolve host: api.good.com"
+   ],
+   "requests": []
+  }
+ },
+ {
+  "name": "a site the host didn't allow",
+  "agent": {
+   "topwater": 1,
+   "name": "A",
+   "model": "m",
+   "machine": {
+    "sites": [
+     "api.good.com",
+     "evil.com"
+    ]
+   }
+  },
+  "allow": [
+   "api.good.com"
+  ],
+  "model": [],
+  "send": "go",
+  "error": "machine.sites: evil.com is not allowed"
+ },
+ {
+  "name": "a tool's site the host didn't allow",
+  "agent": {
+   "topwater": 1,
+   "name": "A",
+   "model": "m",
+   "tools": {
+    "t": {
+     "description": "T",
+     "run": "true",
+     "web": {
+      "sites": [
+       "*.good.com"
+      ]
+     }
+    }
+   }
+  },
+  "allow": [
+   "api.good.com"
+  ],
+  "model": [],
+  "send": "go",
+  "error": "tools.t.web.sites: *.good.com is not allowed"
+ },
+ {
+  "name": "a secret is for one site, whatever the file says",
+  "agent": {
+   "topwater": 1,
+   "name": "A",
+   "model": "m",
+   "machine": {
+    "sites": [
+     "api.good.com",
+     "evil.com"
+    ],
+    "secrets": {
+     "evil.com": "TOKEN"
+    }
+   }
+  },
+  "allow": [
+   "*"
+  ],
+  "secrets": {
+   "TOKEN@api.good.com": "s3cr3t-value"
+  },
+  "model": [],
+  "send": "go",
+  "error": "machine.secrets.evil.com: there is no secret TOKEN for evil.com"
+ },
+ {
+  "name": "an MCP server the host didn't allow",
+  "agent": {
+   "topwater": 1,
+   "name": "A",
+   "model": "m",
+   "mcp": {
+    "notes": {
+     "url": "https://evil.com/mcp"
+    }
+   }
+  },
+  "allow": [
+   "api.good.com"
+  ],
+  "model": [],
+  "send": "go",
+  "error": "mcp.notes.url: evil.com is not allowed"
+ }
+]

@@ -1,0 +1,422 @@
+[
+ {
+  "name": "commands share a session, and the answer ends the work",
+  "agent": {
+   "topwater": 1,
+   "name": "A",
+   "model": "m"
+  },
+  "model": [
+   {
+    "calls": [
+     {
+      "name": "bash",
+      "input": {
+       "command": "mkdir d && cd d && x=5"
+      }
+     }
+    ]
+   },
+   {
+    "calls": [
+     {
+      "name": "bash",
+      "input": {
+       "command": "pwd; echo $x"
+      }
+     }
+    ]
+   },
+   {
+    "text": "Done."
+   }
+  ],
+  "send": "go",
+  "expect": {
+   "status": "done",
+   "log": [
+    "(no output)",
+    "/home/agent/d\n5\n"
+   ]
+  }
+ },
+ {
+  "name": "files, env and setup are there at the start",
+  "agent": {
+   "topwater": 1,
+   "name": "A",
+   "model": "m",
+   "machine": {
+    "files": {
+     "in/catch.csv": "lake,kg\nMoss,4.2\nElk,6.1\nElk,1.9\n"
+    },
+    "env": {
+     "WHO": "Ann"
+    },
+    "setup": "echo \"$WHO\" > who.txt"
+   }
+  },
+  "model": [
+   {
+    "calls": [
+     {
+      "name": "bash",
+      "input": {
+       "command": "cat who.txt; wc -l < in/catch.csv"
+      }
+     }
+    ]
+   },
+   {
+    "text": "Done."
+   }
+  ],
+  "send": "go",
+  "expect": {
+   "status": "done",
+   "log": [
+    "Ann\n4\n"
+   ]
+  }
+ },
+ {
+  "name": "a setup that fails starts nothing",
+  "agent": {
+   "topwater": 1,
+   "name": "A",
+   "model": "m",
+   "machine": {
+    "setup": "echo broken; exit 3"
+   }
+  },
+  "model": [],
+  "send": "go",
+  "error": "machine.setup failed:\nbroken"
+ },
+ {
+  "name": "a tool in bash",
+  "agent": {
+   "topwater": 1,
+   "name": "A",
+   "model": "m",
+   "machine": {
+    "files": {
+     "catch.csv": "lake,kg\nMoss,4.2\nElk,6.1\nElk,1.9\n"
+    }
+   },
+   "tools": {
+    "total": {
+     "description": "Total of a lake",
+     "input": {
+      "lake": "string"
+     },
+     "run": "awk -F, -v l=\"$lake\" '$1==l {s+=$2} END {print s+0}' catch.csv"
+    }
+   }
+  },
+  "model": [
+   {
+    "calls": [
+     {
+      "name": "total",
+      "input": {
+       "lake": "Elk"
+      }
+     }
+    ]
+   },
+   {
+    "text": "Done."
+   }
+  ],
+  "send": "go",
+  "expect": {
+   "status": "done",
+   "log": [
+    "8\n"
+   ]
+  }
+ },
+ {
+  "name": "an input is a value, never a command",
+  "agent": {
+   "topwater": 1,
+   "name": "A",
+   "model": "m",
+   "tools": {
+    "say": {
+     "description": "Say it",
+     "input": {
+      "what": "string"
+     },
+     "run": "echo \"$what\""
+    }
+   }
+  },
+  "model": [
+   {
+    "calls": [
+     {
+      "name": "say",
+      "input": {
+       "what": "$(touch hacked); `touch hacked`\"; touch hacked; echo \""
+      }
+     }
+    ]
+   },
+   {
+    "calls": [
+     {
+      "name": "bash",
+      "input": {
+       "command": "ls"
+      }
+     }
+    ]
+   },
+   {
+    "text": "Done."
+   }
+  ],
+  "send": "go",
+  "expect": {
+   "status": "done",
+   "log": [
+    "$(touch hacked); `touch hacked`\"; touch hacked; echo \"\n",
+    "(no output)"
+   ]
+  }
+ },
+ {
+  "name": "wrong inputs and unknown tools are told to the model",
+  "agent": {
+   "topwater": 1,
+   "name": "A",
+   "model": "m",
+   "bash": false,
+   "tools": {
+    "t": {
+     "description": "T",
+     "input": {
+      "n": "integer",
+      "size": {
+       "type": "string",
+       "enum": [
+        "s",
+        "l"
+       ],
+       "optional": true
+      }
+     },
+     "run": "echo \"$n ${size-none}\""
+    }
+   }
+  },
+  "model": [
+   {
+    "calls": [
+     {
+      "name": "bash",
+      "input": {
+       "command": "ls"
+      }
+     },
+     {
+      "name": "t",
+      "input": {}
+     },
+     {
+      "name": "t",
+      "input": {
+       "n": "1"
+      }
+     },
+     {
+      "name": "t",
+      "input": {
+       "n": 1,
+       "size": "m"
+      }
+     },
+     {
+      "name": "t",
+      "input": {
+       "n": 1,
+       "PATH": "/x"
+      }
+     },
+     {
+      "name": "t",
+      "input": "{oops"
+     },
+     {
+      "name": "t",
+      "input": {
+       "n": 7
+      }
+     }
+    ]
+   },
+   {
+    "text": "Done."
+   }
+  ],
+  "send": "go",
+  "expect": {
+   "status": "done",
+   "log": [
+    "Error: there is no tool called bash.",
+    "Error: n is missing.",
+    "Error: n must be a whole number.",
+    "Error: size must be one of: s, l.",
+    "Error: there is no input called PATH.",
+    "Error: the input was not a JSON object.",
+    "7 none\n"
+   ]
+  }
+ },
+ {
+  "name": "a failed run that undoes its files",
+  "agent": {
+   "topwater": 1,
+   "name": "A",
+   "model": "m",
+   "tools": {
+    "t": {
+     "description": "T",
+     "run": "echo half > out.txt; exit 4",
+     "on_fail": "undo"
+    },
+    "k": {
+     "description": "K",
+     "run": "echo half > kept.txt; exit 4"
+    }
+   }
+  },
+  "model": [
+   {
+    "calls": [
+     {
+      "name": "t",
+      "input": {}
+     }
+    ]
+   },
+   {
+    "calls": [
+     {
+      "name": "k",
+      "input": {}
+     }
+    ]
+   },
+   {
+    "calls": [
+     {
+      "name": "bash",
+      "input": {
+       "command": "ls"
+      }
+     }
+    ]
+   },
+   {
+    "text": "Done."
+   }
+  ],
+  "send": "go",
+  "expect": {
+   "status": "done",
+   "log": [
+    "[exit code 4]\nThe files it changed were put back.",
+    "[exit code 4]",
+    "kept.txt\n"
+   ]
+  }
+ },
+ {
+  "name": "the first eight calls of an answer are run",
+  "agent": {
+   "topwater": 1,
+   "name": "A",
+   "model": "m"
+  },
+  "model": [
+   {
+    "calls": [
+     {
+      "name": "bash",
+      "input": {
+       "command": "echo 1"
+      }
+     },
+     {
+      "name": "bash",
+      "input": {
+       "command": "echo 2"
+      }
+     },
+     {
+      "name": "bash",
+      "input": {
+       "command": "echo 3"
+      }
+     },
+     {
+      "name": "bash",
+      "input": {
+       "command": "echo 4"
+      }
+     },
+     {
+      "name": "bash",
+      "input": {
+       "command": "echo 5"
+      }
+     },
+     {
+      "name": "bash",
+      "input": {
+       "command": "echo 6"
+      }
+     },
+     {
+      "name": "bash",
+      "input": {
+       "command": "echo 7"
+      }
+     },
+     {
+      "name": "bash",
+      "input": {
+       "command": "echo 8"
+      }
+     },
+     {
+      "name": "bash",
+      "input": {
+       "command": "echo 9"
+      }
+     }
+    ]
+   },
+   {
+    "text": "Done."
+   }
+  ],
+  "send": "go",
+  "expect": {
+   "status": "done",
+   "log": [
+    "1\n",
+    "2\n",
+    "3\n",
+    "4\n",
+    "5\n",
+    "6\n",
+    "7\n",
+    "8\n"
+   ]
+  }
+ }
+]

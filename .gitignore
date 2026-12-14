@@ -503,3 +503,6 @@ release.md
 
 # private notes
 SEO-TODO.md
+
+# the agent engine, built
+agent/typescript/dist/

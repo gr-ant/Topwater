@@ -1,0 +1,35 @@
+# yaml-language-server: $schema=https://tpwtr.com/agent.schema.json
+# Adds up a catch and writes a report. It can't say it is done before the report is there with the right totals.
+topwater: 1
+name: Catch reporter
+model: gpt-5-mini
+instructions: |
+  You write short reports about fishing trips, in Markdown. Give each lake one line with its total, such as "Moss: 12.5 kg".
+
+machine:
+  files:
+    catch.csv: |
+      lake,fish,kg
+      Moss,pike,4.2
+      Moss,perch,0.6
+      Elk,pike,6.1
+      Elk,trout,1.9
+
+tools:
+  total_for:
+    description: The total catch of one lake, in kg.
+    input:
+      lake: { type: string, description: "The lake's name as in catch.csv" }
+    run: awk -F, -v lake="$lake" '$1 == lake { kg += $3 } END { print kg + 0 }' catch.csv
+
+before_finish:
+  - check: test -s report.md
+    otherwise: report.md is missing. Write it.
+  - check: |
+      for lake in $(tail -n +2 catch.csv | cut -d, -f1 | sort -u); do
+        kg=$(awk -F, -v lake="$lake" '$1 == lake { kg += $3 } END { print kg + 0 }' catch.csv)
+        grep "$lake" report.md | grep -qE "(^|[ |*])${kg/./\\.}([ |*,]|$)" || { echo "$lake should have $kg kg"; exit 1; }
+      done
+    otherwise: A total in report.md is wrong or missing.
+
+limits: { steps: 15, minutes: 5 }

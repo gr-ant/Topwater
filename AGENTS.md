@@ -3,7 +3,9 @@
 Rules for anyone changing this repository, human or AI agent. Topwater has three implementations, C# (`src/`),
 Python (`python/`) and TypeScript (`typescript/`). C# leads: new features (connectors, integrations, limits) go into C#
 only. Python and TypeScript are frozen: they keep passing their suites and get fixes, but no new features, and where
-they already share a behaviour with C# they must keep matching it.
+they already share a behaviour with C# they must keep matching it. The agent file (`spec/agent/`) is the exception: its first
+engine is TypeScript, in its own package (`agent/typescript/`), because tpwtr.com's agents run on it. A change starts in
+`spec/agent/` (schema, wording, a case), then `npm run spec` there; security rules get a hostile case.
 
 ## Commands are specified in JSON first
 
@@ -82,6 +84,8 @@ Topwater.sln` before every commit. New code must already match; don't add suppre
 | Python | `cd python && python -m pytest -q` |
 | TypeScript | `cd typescript && npm ci && npx vitest run && npm run typecheck` |
 | Spec | `python3 tools/spec-gen/gen.py --check && python3 tools/spec-gen/test_gen.py` |
+| Agent engine | `cd typescript && npm ci && npm run build && cd ../agent/typescript && npm ci && npm test` |
+| tpwtr.com | `cd cloud && npm ci && npm test` |
 | Layout | `python3 tools/check_layout.py` |
 | C# style | `dotnet format Topwater.sln --verify-no-changes` |
 

@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=https://tpwtr.com/agent.schema.json
+# Looks for the cause of a failure in log files beside this file. Card numbers and addresses never reach the model.
+topwater: 1
+name: Log detective
+model: gpt-5-mini
+instructions: Find the first error that explains the others, and quote its line with the file's name and line number.
+
+machine:
+  files: { logs/app.log: { from: app-log.txt } }
+
+after_tool:
+  - match: "*"
+    run: sed -E 's/[0-9]{4}([ -]?[0-9]{4}){3}/[card]/g; s/[[:alnum:]._-]+@[[:alnum:].-]+/[address]/g' <<< "$RESULT"
+
+long_output: { keep: 6000, save_to: long }
+when_full: { after: 100000, do: summarize }

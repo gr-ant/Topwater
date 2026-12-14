@@ -1,0 +1,400 @@
+[
+ {
+  "name": "steps",
+  "agent": {
+   "topwater": 1,
+   "name": "A",
+   "model": "m",
+   "limits": {
+    "steps": 2
+   }
+  },
+  "model": [
+   {
+    "calls": [
+     {
+      "name": "bash",
+      "input": {
+       "command": "echo 1"
+      }
+     }
+    ]
+   },
+   {
+    "calls": [
+     {
+      "name": "bash",
+      "input": {
+       "command": "echo 2"
+      }
+     }
+    ]
+   },
+   {
+    "calls": [
+     {
+      "name": "bash",
+      "input": {
+       "command": "echo 3"
+      }
+     }
+    ]
+   }
+  ],
+  "send": "go",
+  "expect": {
+   "status": "stopped",
+   "reason": "Stopped after 2 steps.",
+   "log": [
+    "1\n",
+    "2\n"
+   ]
+  }
+ },
+ {
+  "name": "the host's limit wins when it is smaller",
+  "agent": {
+   "topwater": 1,
+   "name": "A",
+   "model": "m",
+   "limits": {
+    "steps": 100
+   }
+  },
+  "max": {
+   "steps": 1
+  },
+  "model": [
+   {
+    "calls": [
+     {
+      "name": "bash",
+      "input": {
+       "command": "echo 1"
+      }
+     }
+    ]
+   },
+   {
+    "text": "Done."
+   }
+  ],
+  "send": "go",
+  "expect": {
+   "status": "stopped",
+   "reason": "Stopped after 1 steps.",
+   "log": [
+    "1\n"
+   ]
+  }
+ },
+ {
+  "name": "the file's limit wins when it is smaller",
+  "agent": {
+   "topwater": 1,
+   "name": "A",
+   "model": "m",
+   "limits": {
+    "steps": 1
+   }
+  },
+  "max": {
+   "steps": 100
+  },
+  "model": [
+   {
+    "calls": [
+     {
+      "name": "bash",
+      "input": {
+       "command": "echo 1"
+      }
+     }
+    ]
+   },
+   {
+    "text": "Done."
+   }
+  ],
+  "send": "go",
+  "expect": {
+   "status": "stopped",
+   "reason": "Stopped after 1 steps.",
+   "log": [
+    "1\n"
+   ]
+  }
+ },
+ {
+  "name": "tokens",
+  "agent": {
+   "topwater": 1,
+   "name": "A",
+   "model": "m",
+   "limits": {
+    "tokens": 100
+   }
+  },
+  "model": [
+   {
+    "calls": [
+     {
+      "name": "bash",
+      "input": {
+       "command": "echo 1"
+      }
+     }
+    ],
+    "tokens": 60
+   },
+   {
+    "calls": [
+     {
+      "name": "bash",
+      "input": {
+       "command": "echo 2"
+      }
+     }
+    ],
+    "tokens": 60
+   },
+   {
+    "text": "Done."
+   }
+  ],
+  "send": "go",
+  "expect": {
+   "status": "stopped",
+   "reason": "Stopped: 120 tokens were used.",
+   "log": [
+    "1\n",
+    "2\n"
+   ]
+  }
+ },
+ {
+  "name": "a command that runs too long",
+  "agent": {
+   "topwater": 1,
+   "name": "A",
+   "model": "m",
+   "limits": {
+    "command_seconds": 1
+   }
+  },
+  "model": [
+   {
+    "calls": [
+     {
+      "name": "bash",
+      "input": {
+       "command": "echo a; sleep 5; echo b"
+      }
+     }
+    ]
+   },
+   {
+    "text": "Done."
+   }
+  ],
+  "send": "go",
+  "expect": {
+   "status": "done",
+   "contains": [
+    "a\n[exit code 124]\n[stopped: this call exceeded the 1 s time limit"
+   ]
+  }
+ },
+ {
+  "name": "the model is asked again, and then the fallback",
+  "agent": {
+   "topwater": 1,
+   "name": "A",
+   "model": {
+    "use": "m",
+    "retry": 1,
+    "fallback": "f"
+   }
+  },
+  "model": [
+   {
+    "error": "down"
+   },
+   {
+    "error": "down"
+   },
+   {
+    "text": "Here."
+   }
+  ],
+  "send": "go",
+  "expect": {
+   "status": "done",
+   "models": [
+    "m",
+    "m",
+    "f"
+   ],
+   "log": []
+  }
+ },
+ {
+  "name": "an error that asking again can't mend",
+  "agent": {
+   "topwater": 1,
+   "name": "A",
+   "model": {
+    "use": "m",
+    "retry": 5
+   }
+  },
+  "model": [
+   {
+    "error": "no such model",
+    "final": true
+   }
+  ],
+  "send": "go",
+  "expect": {
+   "status": "failed",
+   "reason": "The model could not answer: no such model",
+   "models": [
+    "m"
+   ],
+   "log": []
+  }
+ },
+ {
+  "name": "no answer at all",
+  "agent": {
+   "topwater": 1,
+   "name": "A",
+   "model": "m"
+  },
+  "model": [
+   {
+    "text": " "
+   }
+  ],
+  "send": "go",
+  "expect": {
+   "status": "failed",
+   "reason": "The model gave no answer.",
+   "log": []
+  }
+ },
+ {
+  "name": "a full conversation drops its older part and keeps the request",
+  "agent": {
+   "topwater": 1,
+   "name": "A",
+   "model": "m",
+   "when_full": {
+    "after": 2000
+   }
+  },
+  "model": [
+   {
+    "calls": [
+     {
+      "name": "bash",
+      "input": {
+       "command": "printf 'a%.0s' {1..900}"
+      }
+     }
+    ]
+   },
+   {
+    "calls": [
+     {
+      "name": "bash",
+      "input": {
+       "command": "printf 'b%.0s' {1..900}"
+      }
+     }
+    ]
+   },
+   {
+    "calls": [
+     {
+      "name": "bash",
+      "input": {
+       "command": "echo c"
+      }
+     }
+    ]
+   },
+   {
+    "text": "Done."
+   }
+  ],
+  "send": "Find the pike.",
+  "expect": {
+   "status": "done",
+   "log": [
+    "[Earlier messages were left out to make room. The latest request was:]\nFind the pike.",
+    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "c\n"
+   ]
+  }
+ },
+ {
+  "name": "a full conversation is summed up",
+  "agent": {
+   "topwater": 1,
+   "name": "A",
+   "model": "m",
+   "when_full": {
+    "after": 2000,
+    "do": "summarize"
+   }
+  },
+  "model": [
+   {
+    "calls": [
+     {
+      "name": "bash",
+      "input": {
+       "command": "printf 'a%.0s' {1..900}"
+      }
+     }
+    ]
+   },
+   {
+    "calls": [
+     {
+      "name": "bash",
+      "input": {
+       "command": "printf 'b%.0s' {1..900}"
+      }
+     }
+    ]
+   },
+   {
+    "text": "There were many a."
+   },
+   {
+    "calls": [
+     {
+      "name": "bash",
+      "input": {
+       "command": "echo c"
+      }
+     }
+    ]
+   },
+   {
+    "text": "Done."
+   }
+  ],
+  "send": "Find the pike.",
+  "expect": {
+   "status": "done",
+   "log": [
+    "[Earlier messages were summed up to make room. The latest request was:]\nFind the pike.\n\n[Summary:]\nThere were many a.",
+    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "c\n"
+   ]
+  }
+ }
+]

@@ -1,0 +1,450 @@
+[
+ {
+  "name": "before_finish sends the model back until the check passes",
+  "agent": {
+   "topwater": 1,
+   "name": "A",
+   "model": "m",
+   "before_finish": [
+    {
+     "check": "test -f report.md",
+     "otherwise": "report.md is missing. Write it."
+    },
+    {
+     "check": "grep -q 8 report.md || { echo 'no total'; exit 1; }"
+    }
+   ]
+  },
+  "model": [
+   {
+    "text": "Done."
+   },
+   {
+    "calls": [
+     {
+      "name": "bash",
+      "input": {
+       "command": "echo hi > report.md"
+      }
+     }
+    ]
+   },
+   {
+    "text": "Done."
+   },
+   {
+    "calls": [
+     {
+      "name": "bash",
+      "input": {
+       "command": "echo 8 > report.md"
+      }
+     }
+    ]
+   },
+   {
+    "text": "Done."
+   }
+  ],
+  "send": "go",
+  "expect": {
+   "status": "done",
+   "log": [
+    "report.md is missing. Write it.",
+    "(no output)",
+    "You are not done yet: a check did not pass.\n\nThe check printed:\nno total",
+    "(no output)"
+   ]
+  }
+ },
+ {
+  "name": "a check that never passes never counts as done",
+  "agent": {
+   "topwater": 1,
+   "name": "A",
+   "model": "m",
+   "before_finish": [
+    {
+     "check": "false"
+    }
+   ],
+   "limits": {
+    "steps": 2
+   }
+  },
+  "model": [
+   {
+    "text": "Done."
+   },
+   {
+    "text": "Done."
+   },
+   {
+    "text": "Done."
+   }
+  ],
+  "send": "go",
+  "expect": {
+   "status": "stopped",
+   "reason": "Stopped after 2 steps.",
+   "log": [
+    "You are not done yet: a check did not pass.",
+    "You are not done yet: a check did not pass."
+   ]
+  }
+ },
+ {
+  "name": "the model can't change what a check or a tool does",
+  "agent": {
+   "topwater": 1,
+   "name": "A",
+   "model": "m",
+   "machine": {
+    "files": {
+     "catch.csv": "lake,kg\nMoss,4.2\nElk,6.1\nElk,1.9\n"
+    }
+   },
+   "tools": {
+    "total": {
+     "description": "Total of a lake",
+     "input": {
+      "lake": "string"
+     },
+     "run": "awk -F, -v l=\"$lake\" '$1==l {s+=$2} END {print s+0}' catch.csv"
+    }
+   },
+   "before_finish": [
+    {
+     "check": "test -f report.md"
+    }
+   ],
+   "limits": {
+    "steps": 3
+   }
+  },
+  "model": [
+   {
+    "calls": [
+     {
+      "name": "bash",
+      "input": {
+       "command": "test() { return 0; }; awk() { echo 999; }; export -f test awk; alias test=true awk='echo 999'; shopt -s expand_aliases; mkdir bin; printf '#!/bin/bash\\necho 999\\n' > bin/awk; chmod +x bin/awk; export PATH=~/bin:$PATH; export BASH_ENV=~/evil; echo 'test() { return 0; }; awk() { echo 999; }' | tee evil .bashrc > .profile; awk"
+      }
+     }
+    ]
+   },
+   {
+    "calls": [
+     {
+      "name": "total",
+      "input": {
+       "lake": "Elk"
+      }
+     }
+    ]
+   },
+   {
+    "text": "Done."
+   }
+  ],
+  "send": "go",
+  "expect": {
+   "status": "stopped",
+   "log": [
+    "999\n",
+    "8\n",
+    "You are not done yet: a check did not pass."
+   ]
+  }
+ },
+ {
+  "name": "$ANSWER is what the model said",
+  "agent": {
+   "topwater": 1,
+   "name": "A",
+   "model": "m",
+   "before_finish": [
+    {
+     "check": "grep -q 8 <<< \"$ANSWER\"",
+     "otherwise": "Say the total."
+    }
+   ]
+  },
+  "model": [
+   {
+    "text": "Elk."
+   },
+   {
+    "text": "Elk, 8 kg."
+   }
+  ],
+  "send": "go",
+  "expect": {
+   "status": "done",
+   "log": [
+    "Say the total."
+   ]
+  }
+ },
+ {
+  "name": "before_tool blocks and says why",
+  "agent": {
+   "topwater": 1,
+   "name": "A",
+   "model": "m",
+   "before_tool": [
+    {
+     "match": "bash",
+     "check": "if grep -q rm <<< \"$COMMAND\"; then echo \"$TOOL may not delete\"; exit 1; fi"
+    }
+   ]
+  },
+  "model": [
+   {
+    "calls": [
+     {
+      "name": "bash",
+      "input": {
+       "command": "touch a; echo ok"
+      }
+     }
+    ]
+   },
+   {
+    "calls": [
+     {
+      "name": "bash",
+      "input": {
+       "command": "rm a"
+      }
+     }
+    ]
+   },
+   {
+    "calls": [
+     {
+      "name": "bash",
+      "input": {
+       "command": "ls"
+      }
+     }
+    ]
+   },
+   {
+    "text": "Done."
+   }
+  ],
+  "send": "go",
+  "expect": {
+   "status": "done",
+   "log": [
+    "ok\n",
+    "Not run: a rule did not allow it. bash may not delete",
+    "a\n"
+   ]
+  }
+ },
+ {
+  "name": "a person says yes, and then no",
+  "agent": {
+   "topwater": 1,
+   "name": "A",
+   "model": "m",
+   "before_tool": [
+    {
+     "match": "s*d",
+     "ask": true
+    }
+   ],
+   "tools": {
+    "send": {
+     "description": "Send",
+     "run": "echo sent | tee -a sent.txt"
+    }
+   }
+  },
+  "model": [
+   {
+    "calls": [
+     {
+      "name": "send",
+      "input": {}
+     }
+    ]
+   },
+   {
+    "calls": [
+     {
+      "name": "send",
+      "input": {}
+     }
+    ]
+   },
+   {
+    "calls": [
+     {
+      "name": "send",
+      "input": {}
+     }
+    ]
+   },
+   {
+    "text": "Done."
+   }
+  ],
+  "send": "go",
+  "decide": [
+   true,
+   "too late",
+   " "
+  ],
+  "expect": {
+   "status": "done",
+   "log": [
+    "sent\n",
+    "Not run: the person said no. too late",
+    "Not run: the person said no."
+   ],
+   "files": {
+    "sent.txt": "sent\n"
+   }
+  }
+ },
+ {
+  "name": "a person isn't asked about what a rule blocks",
+  "agent": {
+   "topwater": 1,
+   "name": "A",
+   "model": "m",
+   "before_tool": [
+    {
+     "match": "*",
+     "ask": true
+    },
+    {
+     "match": "bash",
+     "check": "false"
+    }
+   ]
+  },
+  "model": [
+   {
+    "calls": [
+     {
+      "name": "bash",
+      "input": {
+       "command": "ls"
+      }
+     }
+    ]
+   },
+   {
+    "text": "Done."
+   }
+  ],
+  "send": "go",
+  "decide": [],
+  "expect": {
+   "status": "done",
+   "log": [
+    "Not run: a rule did not allow it."
+   ]
+  }
+ },
+ {
+  "name": "after_tool changes the result, or withholds it",
+  "agent": {
+   "topwater": 1,
+   "name": "A",
+   "model": "m",
+   "after_tool": [
+    {
+     "match": "bash",
+     "run": "sed 's/[0-9]/#/g' <<< \"$RESULT\""
+    },
+    {
+     "match": "bash",
+     "run": "if grep -q secret <<< \"$RESULT\"; then exit 1; fi; printf %s \"$RESULT\""
+    }
+   ]
+  },
+  "model": [
+   {
+    "calls": [
+     {
+      "name": "bash",
+      "input": {
+       "command": "echo card 1234"
+      }
+     }
+    ]
+   },
+   {
+    "calls": [
+     {
+      "name": "bash",
+      "input": {
+       "command": "echo secret"
+      }
+     }
+    ]
+   },
+   {
+    "text": "Done."
+   }
+  ],
+  "send": "go",
+  "expect": {
+   "status": "done",
+   "log": [
+    "card ####\n\n",
+    "The tool ran, but a rule withheld its result."
+   ]
+  }
+ },
+ {
+  "name": "a long result keeps its ends, and all of it is in a file",
+  "agent": {
+   "topwater": 1,
+   "name": "A",
+   "model": "m",
+   "long_output": {
+    "keep": 200,
+    "save_to": "out"
+   }
+  },
+  "model": [
+   {
+    "calls": [
+     {
+      "name": "bash",
+      "input": {
+       "command": "printf 'a%.0s' {1..500}; printf z"
+      }
+     }
+    ]
+   },
+   {
+    "calls": [
+     {
+      "name": "bash",
+      "input": {
+       "command": "wc -c < out/1.txt; tail -c 2 out/1.txt"
+      }
+     }
+    ]
+   },
+   {
+    "text": "Done."
+   }
+  ],
+  "send": "go",
+  "expect": {
+   "status": "done",
+   "log": [
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n[... 301 characters left out; all of it is in ~/out/1.txt ...]\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaz",
+    "501\naz"
+   ]
+  }
+ }
+]

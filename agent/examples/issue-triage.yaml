@@ -1,0 +1,31 @@
+# yaml-language-server: $schema=https://tpwtr.com/agent.schema.json
+# Reads a repository's issues and, when you agree, comments on one. Its own commands can only read.
+#   GITHUB_TOKEN=... topwater-agent run issue-triage.yaml "look at owner/repo" --allow api.github.com --secret GITHUB_TOKEN@api.github.com
+topwater: 1
+name: Issue triage
+model: { use: gpt-5-mini, retry: 3 }
+instructions: |
+  Look at the newest open issues, find the ones that miss steps to reproduce, and ask for them in one friendly comment each.
+
+machine:
+  sites: [api.github.com]
+  secrets: { api.github.com: GITHUB_TOKEN }
+
+tools:
+  open_issues:
+    description: The 20 newest open issues of a repository, with number, title and text.
+    input: { repo: { type: string, description: owner/name } }
+    run: |
+      [[ $repo =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "repo is owner/name"; exit 1; }
+      curl -sSf "https://api.github.com/repos/$repo/issues?per_page=20" | jq '[.[] | {number, title, body: (.body // "")[:1000]}]'
+  comment:
+    description: Comment on an issue. A person sees the comment first.
+    input: { repo: string, number: integer, text: string }
+    run: |
+      [[ $repo =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "repo is owner/name"; exit 1; }
+      jq -n --arg body "$text" '{$body}' | curl -sSf -d @- "https://api.github.com/repos/$repo/issues/$number/comments" | jq -r .html_url
+    web: { sites: [api.github.com], methods: [POST] }
+
+before_tool:
+  - { match: comment, check: '[ "$(jq -r .text <<< "$INPUT" | wc -w)" -le 120 ] || { echo "Keep it under 120 words."; exit 1; }' }
+  - { match: comment, ask: true }

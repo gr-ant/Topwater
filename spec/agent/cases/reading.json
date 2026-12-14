@@ -1,0 +1,173 @@
+[
+ {
+  "name": "YAML",
+  "yaml": "topwater: 1\nname: A\nmodel: m\n# a comment\nmachine:\n  files:\n    a.txt: |\n      one\n      two\ntools:\n  no: { description: \"The word no, not false\", run: \"cat a.txt\" }\n",
+  "model": [
+   {
+    "calls": [
+     {
+      "name": "no",
+      "input": {}
+     }
+    ]
+   },
+   {
+    "text": "Done."
+   }
+  ],
+  "send": "go",
+  "expect": {
+   "status": "done",
+   "log": [
+    "one\ntwo\n"
+   ]
+  }
+ },
+ {
+  "name": "a misspelled rule is an error",
+  "yaml": "topwater: 1\nname: A\nmodel: m\nbefore_tols: []\n",
+  "model": [],
+  "send": "go",
+  "error": "there is no setting called \"before_tols\""
+ },
+ {
+  "name": "a misspelled setting inside a rule",
+  "yaml": "topwater: 1\nname: A\nmodel: m\nbefore_tool: [{ match: bash, aks: true }]\n",
+  "model": [],
+  "send": "go",
+  "error": "before_tool[1]: there is no setting called \"aks\""
+ },
+ {
+  "name": "a rule that does nothing",
+  "yaml": "topwater: 1\nname: A\nmodel: m\nbefore_tool: [{ match: bash }]\n",
+  "model": [],
+  "send": "go",
+  "error": "before_tool[1]: say what it does"
+ },
+ {
+  "name": "a rule for a tool that isn't there",
+  "yaml": "topwater: 1\nname: A\nmodel: m\nbefore_tool: [{ match: send, ask: true }]\n",
+  "model": [],
+  "send": "go",
+  "error": "\"send\" matches no tool"
+ },
+ {
+  "name": "a rule for bash when it is left out",
+  "yaml": "topwater: 1\nname: A\nmodel: m\nbash: false\nbefore_tool: [{ match: bash, ask: true }]\n",
+  "model": [],
+  "send": "go",
+  "error": "\"bash\" matches no tool"
+ },
+ {
+  "name": "ask has to be true",
+  "yaml": "topwater: 1\nname: A\nmodel: m\nbefore_tool: [{ match: bash, ask: false }]\n",
+  "model": [],
+  "send": "go",
+  "error": "before_tool[1].ask: should be true"
+ },
+ {
+  "name": "repeated keys",
+  "yaml": "topwater: 1\nname: A\nmodel: m\nbash: false\nbash: true\n",
+  "model": [],
+  "send": "go",
+  "error": "unique"
+ },
+ {
+  "name": "aliases",
+  "yaml": "topwater: 1\nname: A\nmodel: m\ninstructions: &a x\nmachine: { setup: *a }\n",
+  "model": [],
+  "send": "go",
+  "error": "aliases"
+ },
+ {
+  "name": "a file outside the folder",
+  "yaml": "topwater: 1\nname: A\nmodel: m\nmachine: { files: { a: { from: ../secret } } }\n",
+  "model": [],
+  "send": "go",
+  "error": "machine.files.a.from"
+ },
+ {
+  "name": "an absolute file",
+  "yaml": "topwater: 1\nname: A\nmodel: m\nmachine: { files: { a: { from: /etc/passwd } } }\n",
+  "model": [],
+  "send": "go",
+  "error": "machine.files.a.from"
+ },
+ {
+  "name": "a path out of the home folder",
+  "yaml": "topwater: 1\nname: A\nmodel: m\nmachine: { files: { 'a/../../x': hi } }\n",
+  "model": [],
+  "send": "go",
+  "error": "(its name)"
+ },
+ {
+  "name": "an address in place of a site",
+  "yaml": "topwater: 1\nname: A\nmodel: m\nmachine: { sites: [127.0.0.1] }\n",
+  "model": [],
+  "send": "go",
+  "error": "machine.sites[1]"
+ },
+ {
+  "name": "a local name in place of a site",
+  "yaml": "topwater: 1\nname: A\nmodel: m\nmachine: { sites: [localhost] }\n",
+  "model": [],
+  "send": "go",
+  "error": "machine.sites[1]"
+ },
+ {
+  "name": "every site at once",
+  "yaml": "topwater: 1\nname: A\nmodel: m\nmachine: { sites: ['*'] }\n",
+  "model": [],
+  "send": "go",
+  "error": "machine.sites[1]"
+ },
+ {
+  "name": "an MCP server without https",
+  "yaml": "topwater: 1\nname: A\nmodel: m\nmcp: { notes: { url: 'http://good.com/mcp' } }\n",
+  "model": [],
+  "send": "go",
+  "error": "mcp.notes.url"
+ },
+ {
+  "name": "an MCP server at an address",
+  "yaml": "topwater: 1\nname: A\nmodel: m\nmcp: { notes: { url: 'https://169.254.169.254/mcp' } }\n",
+  "model": [],
+  "send": "go",
+  "error": "mcp.notes.url"
+ },
+ {
+  "name": "a secret for a site that isn't listed",
+  "yaml": "topwater: 1\nname: A\nmodel: m\nmachine: { sites: ['*.good.com'], secrets: { api.good.com: TOKEN } }\n",
+  "model": [],
+  "send": "go",
+  "error": "list api.good.com itself"
+ },
+ {
+  "name": "a tool called bash",
+  "yaml": "topwater: 1\nname: A\nmodel: m\ntools: { bash: { description: B, run: ls } }\n",
+  "model": [],
+  "send": "go",
+  "error": "that name is taken"
+ },
+ {
+  "name": "an input that would be a shell setting",
+  "yaml": "topwater: 1\nname: A\nmodel: m\ntools: { t: { description: T, run: ls, input: { PATH: string } } }\n",
+  "model": [],
+  "send": "go",
+  "error": "tools.t.input.PATH"
+ },
+ {
+  "name": "another version",
+  "yaml": "topwater: 2\nname: A\nmodel: m\n",
+  "model": [],
+  "send": "go",
+  "error": "topwater: should be 1"
+ },
+ {
+  "name": "not a set of settings",
+  "yaml": "- 1\n",
+  "model": [],
+  "send": "go",
+  "error": "the file: should be a set of settings"
+ }
+]

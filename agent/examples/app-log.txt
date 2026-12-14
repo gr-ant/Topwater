@@ -1,0 +1,4 @@
+2026-12-01T09:00:01 INFO start, user ann@example.com
+2026-12-01T09:00:04 ERROR db: too many connections (limit 20)
+2026-12-01T09:00:05 ERROR payment failed for card 4111 1111 1111 1111
+2026-12-01T09:00:05 ERROR page /pay answered 500
