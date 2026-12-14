@@ -5,6 +5,10 @@
   // no Node APIs: the shell then runs as it does in a browser, with no way to files or the network
   "compatibility_flags": ["no_nodejs_compat", "no_nodejs_compat_v2"],
   "send_metrics": false,
+  // only on the domain, behind its firewall rules: the rest of tpwtr.com is GitHub Pages
+  "routes": [{ "pattern": "tpwtr.com/~*", "zone_name": "tpwtr.com" }],
+  "workers_dev": false,
+  "preview_urls": false,
   // a machine's address is its password, and request logs would keep it
   "observability": { "enabled": false },
   // What stops a runaway command once deployed: the clock stands still while a Worker computes, so the shell's own time

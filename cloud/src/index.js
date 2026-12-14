@@ -190,9 +190,15 @@ export class Machine extends DurableObject {
 
   get #keepMs() { return Number(this.env.KEEP_MS) || KEEP_MS; } // KEEP_MS: only the tests set it
 
+  /** Nothing once the machine is past its time: Cloudflare holds alarms back while a spending limit is reached, so the deletion can be late. */
+  #meta() {
+    const meta = this.ctx.storage.kv.get('meta');
+    return meta && Date.now() < meta.used + this.#keepMs ? meta : undefined;
+  }
+
   /** Counts a call before it runs, so one that is stopped counts too. Returns why it can't go ahead, or null. */
   #count(command) {
-    const { kv } = this.ctx.storage, meta = kv.get('meta');
+    const { kv } = this.ctx.storage, meta = this.#meta();
     if (!meta) return { error: GONE, status: 404 };
     if (meta.calls >= MAX_CALLS) return { error: `This machine has had its ${MAX_CALLS} calls. Open /~/new for a new one.`, status: 429 };
     kv.put('meta', { calls: meta.calls + 1, used: command ? Date.now() : meta.used });
@@ -233,7 +239,7 @@ export class Machine extends DurableObject {
 
   /** Null when there is no machine. */
   callsLeft() {
-    const meta = this.ctx.storage.kv.get('meta');
+    const meta = this.#meta();
     return meta ? MAX_CALLS - meta.calls : null;
   }
 

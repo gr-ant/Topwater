@@ -25,7 +25,7 @@
     <p>With a browser: type into the box labelled Command and press Enter, or run <code>await topwater.run("ls -la")</code> in the page. It returns <code>{ stdout, stderr, exitCode }</code> once the machine is saved. <code>await topwater.reset()</code> starts over.</p>
     <p>Files in: the inputs labelled Files to upload and Folder to upload, or <code>await topwater.upload({ "docs/plan.md": "text or bytes" })</code>. They go to <code>/home/agent</code>.</p>
     <p>Files out: <code>download report.csv</code>, or <code>download docs</code> for a whole folder as a zip. The browser saves it like any download. To read one without saving it, <code>cat</code> it, or <code>base64</code> it if it isn't text.</p>
-    <p>Without a browser, this page can't give you a machine, because the machine runs in the page. With a shell, install one instead: <code>curl -fsSL https://tpwtr.com/install.sh | sh</code>, then <code>topwater run --state ~/machine.topwater "ls -la"</code> keeps it between calls.</p>
+    <p>Without a browser: open <code>https://tpwtr.com/~/new</code> for a machine on our server that you use by opening URLs or with <code>curl</code>. It is deleted 10 minutes after its last command. <a href="help">How to use it</a>. Or, with a shell, install one: <code>curl -fsSL https://tpwtr.com/install.sh | sh</code>, then <code>topwater run --state ~/machine.topwater "ls -la"</code> keeps it between calls.</p>
   </details>
   <div id="window" class="window">
     <div class="bar">

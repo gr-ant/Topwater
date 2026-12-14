@@ -1,15 +1,9 @@
 # A Topwater machine over HTTP
 
-A small Cloudflare Worker that gives anyone with `curl` a simulated Linux machine. **Not deployed**: it runs on your own
-computer only.
+A small Cloudflare Worker that gives anyone with `curl` a simulated Linux machine, at <https://tpwtr.com/~/help>.
 
 ```sh
-npm install
-npm run dev          # needs Node 22.19 or later; serves http://localhost:8787/~
-```
-
-```sh
-M=$(curl -s localhost:8787/~/new)                  # a machine of your own; commands need one
+M=$(curl -s https://tpwtr.com/~/new)                  # a machine of your own; commands need one
 curl $M -d 'echo hi > a.txt'
 curl $M -d 'cat a.txt'
 curl $M --data-binary @script.sh                   # a longer one, up to 1 MB
@@ -20,11 +14,16 @@ curl -X DELETE $M
 A tool that can only open URLs puts the command in the URL instead:
 
 ```
-http://localhost:8787/~/new
-http://localhost:8787/~/ADDRESS?run=cat a.txt
+https://tpwtr.com/~/new
+https://tpwtr.com/~/ADDRESS?run=cat a.txt
 ```
 
-`/~/help` explains all of this as plain text. `npm test` starts the simulator and checks all of this, with hostile input too.
+`/~/help` explains all of this as plain text.
+
+To run it on your own computer (Node 22.19 or later), use `npm install` and `npm run dev`, which serves
+`http://localhost:8787/~`. `npm test` starts the simulator and checks all of this, with hostile input too.
+
+`npx wrangler deploy` puts it online, on the route in `wrangler.jsonc`. Nothing deploys it by itself.
 
 ## Word, Excel and PowerPoint files
 
@@ -64,6 +63,8 @@ pages are turned away; fetch tools that act for a person (`ChatGPT-User`, `Claud
 
 While a Worker computes, Cloudflare's clock stands still, so the shell's own time limit only notices waiting (`sleep`).
 Deployed, `limits.cpu_ms` stops a runaway command; the Worker then answers 503 and the machine stays as it was. The local
-simulator does not enforce `cpu_ms`, so that path has not been run.
+simulator does not enforce `cpu_ms`, so `npm test` can't cover that path; it was tried on Cloudflare on 2026-12-13.
+
+Cloudflare counts the per-minute limits loosely, so a burst can go over. The counts per machine and per day are exact.
 
 A command that leaves more on the machine than the limits allow still prints its output, followed by `Not saved`.

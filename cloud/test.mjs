@@ -212,9 +212,17 @@ try {
   });
 
   await stop();
+  await start();
+  await check('machines survive a restart', async () => assert.equal((await run(a, 'cat ~/secret')).text, 'FINDME-plain\n'));
+
+  await stop();
   await start('--var', 'KEEP_MS:3000', '--var', 'NEW_PER_NETWORK:3', '--var', 'NEW_PER_DAY:70');
-  await check('machines survive a restart, and an unused one is deleted', async () => {
-    assert.equal((await run(a, 'cat ~/secret')).text, 'FINDME-plain\n');
+  await check('a machine past its time is refused before its alarm deletes it', async () => {
+    await wait(3000); // its alarm is still minutes away
+    assert.equal((await run(a, 'cat ~/secret')).status, 404);
+    assert.equal((await call(`${a}/secret`)).status, 404);
+  });
+  await check('an unused machine is deleted', async () => {
     const c = await create();
     for (let i = 0; i < 4; i++) { await wait(1200); assert.equal((await run(c, 'echo used')).text, 'used\n'); } // use keeps it
     await wait(6500);

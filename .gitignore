@@ -497,3 +497,6 @@ runs/
 
 # Local release notes
 release.md
+
+# keys stay on this machine
+*.key
