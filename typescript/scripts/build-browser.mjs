@@ -33,9 +33,10 @@ cpSync(`${root}browser/demo/remote.html`, `${site}/m/index.html`);
 cpSync(`${root}browser/demo/account.css`, `${site}/account.css`);
 const accountPage = readFileSync(`${root}browser/demo/account.html`, 'utf8');
 for (const [page, title, lead] of [
-  ['agents', 'Agents', 'An agent does jobs for you with a free model, a machine to work on and the MCP servers you give it.'],
-  ['machines', 'Machines', 'A simulated Linux machine of your own, with the files you start it with and only the sites you allow. You and your agents use the same one.'],
-  ['shared', 'Shared', 'Secrets and variables for all your machines and agents.'],
+  ['agents', 'Agents', 'An agent does jobs for you with a free model, a machine to work on and the tools you give it.'],
+  ['machines', 'Machines', 'Simulated Linux machines that keep their files. You and your agents use the same ones.'],
+  ['tools', 'Tools', 'What agents can use besides their machine: commands you write, and MCP servers.'],
+  ['shared', 'Secrets', 'Saved once, encrypted, and attached to the machines and agents that need them.'],
 ]) {
   mkdirSync(`${site}/${page}`);
   writeFileSync(`${site}/${page}/index.html`, accountPage.replaceAll('{{page}}', page).replaceAll('{{title}}', title).replaceAll('{{lead}}', lead).replaceAll('{{description}}', lead));

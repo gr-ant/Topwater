@@ -15,17 +15,28 @@
 <script src="/docs/docs.js"></script>
 <script type="module" src="/account.js"></script>
 </head>
-<body data-page="{{page}}">
+<body>
 <a class="skip" href="#content">Skip to the content</a>
-<header>
-  <a class="home" href="/"><img class="lockup light" src="/brand/topwater_lockup.svg" alt="Topwater" width="537" height="160"><img class="lockup dark" src="/brand/topwater_lockup_dark.svg" alt="Topwater" width="537" height="160"></a>
-  <nav aria-label="Site"><a href="/docs/">Docs</a><button id="theme" type="button" hidden>Theme</button><span id="who"></span></nav>
-</header>
-<nav class="tabs" aria-label="Account"><a href="/agents/">Agents</a><a href="/machines/">Machines</a><a href="/shared/">Shared</a></nav>
-<main id="content">
-  <h1>{{title}}</h1>
-  <p class="lead">{{lead}}</p>
-  <div id="app" aria-live="polite"><p class="note">Loading…</p><noscript>This page needs JavaScript.</noscript></div>
-</main>
+<div class="shell">
+  <aside class="rail">
+    <a class="home" href="/"><img class="lockup light" src="/brand/topwater_lockup.svg" alt="Topwater" width="537" height="160"><img class="lockup dark" src="/brand/topwater_lockup_dark.svg" alt="Topwater" width="537" height="160"></a>
+    <nav class="menu-main" aria-label="Account">
+      <a href="/agents/"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg><span>Agents</span><span class="count" data-count="agents"></span></a>
+      <a href="/machines/"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 2.5h13v11h-13zM4.5 6l2 2-2 2M8.5 10.5h3"/></svg><span>Machines</span><span class="count" data-count="machines"></span></a>
+      <a href="/tools/"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 2.2a3.6 3.6 0 0 0-3.4 4.9L2.2 11.500a1.6 1.6 0 0 0 2.3 2.300L8.9 9.400A3.6 3.6 0 0 0 13.8 6l-2.1 2.1-2.2-.6-.6-2.200L11 3.200z"/></svg><span>Tools</span><span class="count" data-count="tools"></span></a>
+      <a href="/shared/"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 7h10v6.500H3zM5 7V5a3 3 0 0 1 6 0v2M8 9.500v1.5"/></svg><span>Secrets</span><span class="count" data-count="records"></span></a>
+    </nav>
+    <div class="foot">
+      <div id="use"></div>
+      <a href="/docs/agents/">Docs</a>
+      <button id="theme" type="button" hidden>Theme</button>
+      <div id="who"></div>
+    </div>
+  </aside>
+  <main id="content">
+    <div class="top"><div><h1>{{title}}</h1><p class="lead">{{lead}}</p></div><div class="row" id="actions"></div></div>
+    <div id="app"><p class="note">Loading…</p><noscript>This page needs JavaScript.</noscript></div>
+  </main>
+</div>
 </body>
 </html>

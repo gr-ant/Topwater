@@ -275,7 +275,7 @@ function ran({ error, status, output, exitCode, cwd, callsLeft }, { tell = false
 }
 
 /** The owner's variables (not the secrets), as [name, value]. */
-const variables = (env, uid, records) => Promise.all(records.filter(r => !r.secret).map(async r => [r.name, await unseal(env, secretPurpose(uid, r.name), r)]));
+const variables = (env, uid, records) => Promise.all(records.filter(r => !r.secret && r.usable).map(async r => [r.name, await unseal(env, secretPurpose(uid, r.name), r)]));
 
 /** The object behind an address, and the key to its snapshot. Both come from the address, which is stored nowhere. */
 async function machine(env, address) {
@@ -288,6 +288,26 @@ async function runIn(shell, command) {
   const r = await shell.run(command, text => { output += text; }); // as it came, stdout and stderr together
   if (r.trailer) output += (output && !output.endsWith('\n') ? '\n' : '') + r.trailer;
   return { output, exitCode: r.exitCode };
+}
+
+/** What the page shows besides the terminal: the last commands, newest first, and the files in the home folder by when they
+ * changed. Not the hidden ones, and links are not followed. A machine can hold more than is worth looking through. */
+function beside(shell) {
+  const fs = shell.fs.as(shell.options.user), home = `/home/${shell.options.user}`, files = [], folders = [''];
+  let looked = 0;
+  while (folders.length && looked < 5000) {
+    const folder = folders.shift();
+    let names;
+    try { names = fs.list(`${home}/${folder}`); } catch { continue; } // one it may not read
+    for (const name of names) {
+      if (name.startsWith('.')) continue;
+      if (++looked > 5000) break;
+      const path = folder + name, { isDirectory, isSymlink, size, modified } = fs.stat(`${home}/${path}`, false);
+      if (isDirectory) folders.push(`${path}/`); else if (!isSymlink) files.push({ path, size, modified });
+    }
+  }
+  files.sort((a, b) => b.modified - a.modified);
+  return { history: shell.history.slice(-100).reverse(), files: files.slice(0, 1000), moreFiles: files.length > 1000 || looked > 5000 };
 }
 
 export class Machine extends DurableObject {
@@ -369,7 +389,7 @@ export class Machine extends DurableObject {
 
   /**
    * A command on a saved machine. `access`: `{ uid, sites, write, records, webLeft }`, the sites it may reach and its
-   * owner's secrets and variables, still encrypted. The shell gets the variables, and a stand-in for each secret.
+   * owner's secrets and variables, still encrypted. The shell gets the usable variables, and a stand-in for each usable secret.
    * `tool`: how an agent's engine wants it run (RunOptions in ../../agent/typescript/src/agent.ts), when one does.
    */
   runSaved(key, command, access, tool = null) {
@@ -381,7 +401,7 @@ export class Machine extends DurableObject {
       const shell = tool?.own ? new Shell({ ...limits, fileSystem: main.fs }) : main;
       if (shell !== main) registerOffice(shell);
       const web = tool && tool.web !== 'machine' ? (tool.web === 'none' ? { sites: [] } : tool.web) : { sites: access.sites, methods: access.write ? ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] : ['GET'] };
-      const given = [...access.records.filter(r => r.secret).map(r => [r.name, standIn(r.name)]), ...await variables(this.env, access.uid, access.records)];
+      const given = [...access.records.filter(r => r.secret && r.usable).map(r => [r.name, standIn(r.name)]), ...await variables(this.env, access.uid, access.records)];
       for (const [name, value] of [...given, ...shell === main ? [] : Object.entries(tool.env ?? {})]) shell.environment.set(name, value);
       let requests = 0;
       if (web.sites.length) {
@@ -394,14 +414,15 @@ export class Machine extends DurableObject {
       }
       let result;
       if (tool) { const ran = await shell.run(command); result = { output: ran.toToolOutput(MAX_TOOL_OUTPUT), exitCode: ran.exitCode }; } else result = await runIn(shell, command);
-      let { cwd } = main;
+      let { cwd } = main, now = main;
       if (tool?.undo && result.exitCode !== 0) return { ...result, cwd, requests };
       for (const [name, value] of given) if (shell.environment.get(name) === value) shell.environment.delete(name); // not kept in the machine
       if (!await this.#save(main, key)) {
         result.output += '\nNot saved: the machine would hold too much, so it is as it was before this command.\n';
-        ({ cwd } = await this.#open(key));
+        now = await this.#open(key);
+        ({ cwd } = now);
       }
-      return { ...result, cwd, requests };
+      return { ...result, cwd, requests, ...!tool && beside(now) };
     });
   }
 
@@ -429,6 +450,15 @@ export class Machine extends DurableObject {
   /** What a terminal shows before the first command. Counts as a call: the machine is opened for it. */
   state(key) {
     return this.#turn(async () => this.#count(false) ?? { cwd: (await this.#open(key)).cwd, callsLeft: this.callsLeft() });
+  }
+  /** The same for a saved machine, with what its page shows besides the terminal. */
+  stateSaved(key) {
+    return this.#turn(async () => {
+      const refused = this.#count(false);
+      if (refused) return refused;
+      const shell = await this.#open(key);
+      return { cwd: shell.cwd, ...beside(shell) };
+    });
   }
 
   download(key, path) {

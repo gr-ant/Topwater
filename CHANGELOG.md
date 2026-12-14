@@ -16,6 +16,10 @@ Topwater is in preview: APIs and file formats may change between previews. The p
 - https://tpwtr.com/agents, /machines and /shared, with a GitHub sign-in: machines that last, with starting files and a list of
   sites they may reach; agents with a free model, a machine and MCP servers; and encrypted secrets that are put into requests
   on the way out and that neither the machine nor the model sees. What is stored is described in `docs/accounts.md`.
+- Those pages have a sidebar, with tools as a section of their own: a command or an MCP server is saved once and chosen in each
+  agent's settings, and can ask a person before each use. Forms slide in over the page, and a
+  machine has tabs for its terminal, files, history, secrets and agents. A secret is attached to machines (any call from there) or
+  to agents (their own calls only), or to everything.
 - The visualizer's copy of d3 is checked against its known hash before it runs.
 - Opening https://tpwtr.com/new or a machine's address in a browser shows a terminal on that machine. Agents and `curl` get plain
   text as before. JSON answers also say the current folder and how many calls are left.

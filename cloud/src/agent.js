@@ -15,20 +15,31 @@ export const MODELS = [
   { id: '@cf/zai-org/glm-4.7-flash', name: 'GLM 4.7 Flash', note: 'slower, a second opinion', in: 5500, out: 36400 },
 ];
 const MAX = { steps: 25, minutes: 20, command_seconds: 30 }, MAX_ANSWER = 4000, MODEL_MS = 90_000;
-/** What a person can write about an agent in YAML. The rest of the file comes from the form, its machine and Shared. */
+/** What a person can write about an agent in YAML. The rest of the file comes from the form, its machine, its tools and the secrets. */
 const RULES = ['bash', 'tools', 'before_tool', 'after_tool', 'before_finish', 'long_output', 'when_full', 'limits'];
 
-/** The agent as an agent file (spec/agent). Throws AgentFileError. */
-export function agentFile(agent, machine) {
+/** A saved tool as the agent file has it. */
+const fileTool = ({ description, input, run, sites, write, undo }) => ({ description, input, run, ...sites.length && { web: { sites, methods: write ? ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] : ['GET'] } }, ...undo && { on_fail: 'undo' } });
+
+/** The agent as an agent file (spec/agent), with its saved `tools`. Throws AgentFileError. */
+export function agentFile(agent, machine, tools) {
   const rules = agent.rules?.trim() ? parseYaml(agent.rules) : {};
-  if (!rules || typeof rules !== 'object' || Array.isArray(rules)) throw new AgentFileError(['Tools and rules: should be a set of settings, such as `tools:`']);
+  if (!rules || typeof rules !== 'object' || Array.isArray(rules)) throw new AgentFileError(['Rules: should be a set of settings, such as `before_finish:`']);
   const other = Object.keys(rules).find(key => !RULES.includes(key));
-  if (other !== undefined) throw new AgentFileError([`Tools and rules: there is no setting called "${other.slice(0, 80)}" here. There are: ${RULES.join(', ')}`]);
-  if (!machine && Object.keys(rules).some(key => ['tools', 'before_tool', 'after_tool', 'before_finish'].includes(key))) throw new AgentFileError(['Tools and rules run on a machine, so choose one']);
+  if (other !== undefined) throw new AgentFileError([`Rules: there is no setting called "${other.slice(0, 80)}" here. There are: ${RULES.join(', ')}`]);
+  const commands = tools.filter(tool => tool.kind === 'bash'), servers = tools.filter(tool => tool.kind === 'mcp');
+  const twice = commands.find(tool => Object.hasOwn(Object(rules.tools), tool.name));
+  if (twice) throw new AgentFileError([`Rules: there is already a tool called "${twice.name}" among this agent's tools`]);
+  const ask = tools.filter(tool => tool.ask).map(tool => ({ match: tool.kind === 'mcp' ? `${tool.name}__*` : tool.name, ask: true }));
+  for (const key of ['before_tool', 'tools']) if (key in rules && typeof rules[key] !== 'object') throw new AgentFileError([`${key}: should be a ${key === 'tools' ? 'set of settings' : 'list'}`]);
+  if (!machine && commands.length) throw new AgentFileError([`${commands[0].name} runs on a machine, so choose one`]);
+  if (!machine && Object.keys(rules).some(key => ['tools', 'before_tool', 'after_tool', 'before_finish'].includes(key))) throw new AgentFileError(['Rules run on a machine, so choose one']);
   const file = checkAgent({
     ...rules, topwater: 1, name: agent.name, instructions: agent.instructions, model: { use: agent.model, retry: 1, max_tokens: MAX_ANSWER },
     ...machine ? { machine: { sites: machine.sites, methods: machine.write ? ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] : ['GET'] } } : { bash: false },
-    mcp: Object.fromEntries(agent.mcp.map(({ name, url, secret }) => [name, { url, ...secret && { secret } }])),
+    ...commands.length && { tools: { ...rules.tools, ...Object.fromEntries(commands.map(tool => [tool.name, fileTool(tool)])) } },
+    ...ask.length && { before_tool: [...rules.before_tool ?? [], ...ask] },
+    mcp: Object.fromEntries(servers.map(({ name, url, secret }) => [name, { url, ...secret && { secret } }])),
   });
   for (const [name, tool] of Object.entries(file.tools ?? {})) for (const site of tool.web?.sites ?? []) if (!isSite(site)) throw new AgentFileError([`tools.${name}.web.sites: ${site} is not a public site`]);
   // a long conversation could cost a whole day's share in one step
@@ -41,7 +52,7 @@ function notesOn({ machine, records }) {
   const lines = ['Answer without Markdown: the person sees your text as it is.'];
   if (!machine) return lines[0];
   lines.push('The machine has no Python, no Node and no package installation. To make a Word, Excel or PowerPoint file, write its text to a Markdown or CSV file first, then run `office create report.docx report.md`; read such files with `to-markdown FILE`.');
-  const secrets = records.filter(r => r.secret), variables = records.filter(r => !r.secret);
+  const secrets = records.filter(r => r.secret && r.usable), variables = records.filter(r => !r.secret && r.usable);
   if (secrets.length) lines.push(`These variables stand for secrets: ${secrets.map(s => `$${s.name} (for ${s.hosts.join(', ')})`).join('; ')}. Each holds a stand-in, and the real value is put in on the way to those sites, only in a request header, such as curl -H "Authorization: Bearer $${secrets[0].name}". You can't see the value, and don't need to.`);
   if (variables.length) lines.push(`These variables are set too: ${variables.map(v => `$${v.name}`).join(', ')}.`);
   return lines.join('\n\n');
@@ -125,13 +136,13 @@ export class Agent extends DurableObject {
     try {
       const { uid, id } = this.#kv.get('who'), home = account(this.env, uid), setup = await home.agent(id);
       if (!setup) throw final('This agent was deleted.');
-      const file = agentFile(setup.agent, setup.machine), { mcp, notes } = await this.#connect(file, setup, uid, home, clients);
+      const file = agentFile(setup.agent, setup.machine, setup.tools), { mcp, notes } = await this.#connect(file, setup, uid, home, clients);
       const engine = new Engine(file, {
         max: MAX, mcp, notes: [notesOn(setup), notes].filter(Boolean).join('\n\n'),
         model: request => this.#ask(request, home),
         machine: { run: async (command, options) => {
           let result;
-          try { result = await home.run(setup.agent.machine, command, options); } catch { throw new Error('that used too much computing time or memory. Nothing was saved; the machine is as it was before.'); }
+          try { result = await home.run(setup.agent.machine, command, options, id); } catch { throw new Error('that used too much computing time or memory. Nothing was saved; the machine is as it was before.'); }
           if (result.error) throw new Error(result.error);
           return result;
         } },
@@ -172,11 +183,12 @@ export class Agent extends DurableObject {
   }
 
   /** The agent's MCP servers, through the same way out as curl. One that can't be reached is left out of `file`, and the model told. */
-  async #connect(file, { agent, records }, uid, home, clients) {
-    const mcp = {}, send = wayOut(this.env, uid, records);
+  async #connect(file, { tools, records }, uid, home, clients) {
+    const mcp = {};
     let notes = '';
-    await Promise.all(agent.mcp.map(async server => {
+    await Promise.all(tools.filter(tool => tool.kind === 'mcp').map(async server => {
       try {
+        const send = wayOut(this.env, uid, records.map(r => ({ ...r, usable: r.name === server.secret }))); // its own secret and no other
         const client = new Client({ name: 'tpwtr.com', version: '1.0.0' });
         clients.push(client);
         const transport = new StreamableHTTPClientTransport(new URL(server.url), {
@@ -193,6 +205,7 @@ export class Agent extends DurableObject {
         mcp[server.name] = { listTools: async () => offered, callTool: call => within(client.callTool(call), 60_000, 'it took too long') };
       } catch (e) {
         delete file.mcp[server.name];
+        file.before_tool = file.before_tool?.filter(rule => rule.match !== `${server.name}__*`); // a rule for nothing would be an error
         notes += `The MCP server "${server.name}" could not be reached (${String(e.message).slice(0, 200)}). Tell the person if you need it.\n`;
       }
     }));

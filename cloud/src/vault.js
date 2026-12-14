@@ -42,20 +42,20 @@ export function isSite(text) {
 const fail = kind => Object.assign(new Error(kind), { kind });
 
 /**
- * The way out for everything a machine or an agent sends. `records`: the owner's secrets, still encrypted.
- * A stand-in in a header becomes the value only on the way to a site the secret is for; every secret is taken out of
- * whatever comes back. Not in the address or the body: those end up in logs and in things other people can read.
+ * The way out for everything a machine or an agent sends. `records`: all the owner's secrets, still encrypted; `usable`
+ * says which of them this call may use. A stand-in in a header becomes the value only for one of those, and only on the way
+ * to a site it is for; every secret, usable or not, is taken out of whatever comes back. Not in the address or the body: those end up in logs and in things other people can read.
  */
 export function wayOut(env, uid, records) {
   let opened;
-  const open = () => opened ??= Promise.all(records.filter(r => r.secret).map(async r => ({ name: r.name, hosts: r.hosts, value: await unseal(env, secretPurpose(uid, r.name), r) })));
+  const open = () => opened ??= Promise.all(records.filter(r => r.secret).map(async r => ({ name: r.name, hosts: r.hosts, usable: r.usable === true, value: await unseal(env, secretPurpose(uid, r.name), r) })));
 
   return async ({ method, url, headers, body, maxBytes, signal }) => {
     const to = new URL(url);
     if (to.protocol !== 'https:' || to.port || to.username || !isSite(to.hostname)) throw fail('blocked');
     const secrets = await open(), hidden = secrets.flatMap(s => [s.value, btoa(s.value), encodeURIComponent(s.value)]);
     const fill = text => text.replace(STAND_INS, (whole, name) => {
-      const secret = secrets.find(s => s.name === name && s.hosts.some(h => covers(h, to.hostname)));
+      const secret = secrets.find(s => s.usable && s.name === name && s.hosts.some(h => covers(h, to.hostname)));
       return secret ? secret.value : whole;
     });
     let sent = headers.map(([name, value]) => {

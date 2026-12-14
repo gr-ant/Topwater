@@ -126,9 +126,9 @@ try {
   await check('a secret: only to its sites, only in headers, and never back', async () => {
     const run = async command => (await a('POST', `machines/${box}/run`, { command })).output;
     await a('PUT', `machines/${box}`, { name: 'Box', sites: ['api.good.com', '*.wild.org'], write: true });
-    assert.deepEqual(await a('PUT', 'records/TOKEN', { secret: true, hosts: ['*.good.com'], value: 's3cret-value-1' }), { status: 200 });
-    await a('PUT', 'records/TOKEN_LONG', { secret: true, hosts: ['*.good.com'], value: 's3cret-value-1-longer' });
-    await a('PUT', 'records/REGION', { secret: false, value: 'north "1"' });
+    assert.deepEqual(await a('PUT', 'records/TOKEN', { secret: true, hosts: ['*.good.com'], value: 's3cret-value-1', everywhere: true }), { status: 200 });
+    await a('PUT', 'records/TOKEN_LONG', { secret: true, hosts: ['*.good.com'], value: 's3cret-value-1-longer', everywhere: true });
+    await a('PUT', 'records/REGION', { secret: false, value: 'north "1"', everywhere: true });
     assert.equal(await run('echo "$TOKEN|$REGION"; bash -c \'echo "$REGION"\''), '{{tpwtr:TOKEN}}|north "1"\nnorth "1"\n');
     for (const path of ['echo', 'gzip']) {
       const said = await run(`curl -s -H "Authorization: Bearer $TOKEN" -H "X-Other: $TOKEN_LONG" https://api.good.com/${path}`);
@@ -157,6 +157,25 @@ try {
       assert.equal((await a('PUT', `records/${name}`, body)).status, 400, `${name} ${JSON.stringify(body)}`);
   });
 
+  await check('besides the terminal: the last commands, and the files by when they changed', async () => {
+    const made = (await a('POST', 'machines', { name: 'Side', files: [{ path: 'old.txt', data: Buffer.from('x').toString('base64') }] })).id, on = command => a('POST', `machines/${made}/run`, { command });
+    await wait(20);
+    const r = await on('mkdir -p docs .git shut; echo hello > docs/new.md; echo x > .git/config; echo x > .env; ln -s / root; ln -s nowhere gone; echo x > shut/in; chmod 0 shut');
+    assert.deepEqual(r.files.map(f => [f.path, f.size]), [['docs/new.md', 6], ['old.txt', 1]]);
+    assert.ok(Math.abs(Date.now() - r.files[0].modified) < 60_000);
+    await on('pwd');
+    const s = await a('GET', `machines/${made}`);
+    assert.equal(s.history[0], 'pwd');
+    assert.match(s.history[1], /^mkdir/);
+    assert.equal(s.files.length, 2);
+    const many = await on('mkdir lots; for i in {1..1100}; do : > lots/$i; done; mkdir -p deep/{1..20}/{1..20}');
+    assert.deepEqual([many.output, many.files.length, many.moreFiles], ['', 1000, true]);
+    const over = await on('mkdir -p wide/{1..40}/{1..40}/{1..5}');
+    assert.match(over.output, /Not saved/);
+    assert.equal(over.files.length, 1000, 'and shows the machine as it was');
+    await a('DELETE', `machines/${made}`);
+  });
+
   await check('one person can\'t reach another\'s', async () => {
     assert.deepEqual((await b('GET', 'me')).machines, []);
     for (const [method, path, body] of [['GET', `machines/${box}`], ['POST', `machines/${box}/run`, { command: 'ls' }], ['DELETE', `machines/${box}`], ['PUT', `machines/${box}`, { name: 'x' }], ['GET', `machines/${box}/files/docs/a.txt`]])
@@ -168,11 +187,14 @@ try {
   const settle = async id => { for (let i = 0; i < 100; i++) { const t = await a('GET', `agents/${id}`); if (t.status !== 'working' && t.log) { return t; } await wait(100); } throw new Error('the agent did not finish'); };
   // `status` is also the HTTP status in api(): the agent's own comes last and wins
   const glm = '@cf/zai-org/glm-4.7-flash';
-  let helper;
+  let helper, server;
   await check('an agent: uses its machine and its MCP server, and never sees a secret', async () => {
-    assert.match((await a('POST', 'agents', { name: 'H', model: glm, mcp: [{ name: 'w', url: 'https://x.wild.org/mcp', secret: 'TOKEN' }] })).error, /not for x\.wild\.org/);
-    for (const url of ['http://api.good.com/mcp', 'https://127.0.0.1/mcp', 'https://localhost/mcp', 'https://api.good.com:99/mcp']) assert.equal((await a('POST', 'agents', { name: 'H', model: glm, mcp: [{ name: 'w', url }] })).status, 400, url);
-    helper = (await a('POST', 'agents', { name: 'Helper', instructions: 'Be kind.', model: glm, machine: box, mcp: [{ name: 'w', url: 'https://api.good.com/mcp', secret: 'TOKEN' }] })).id;
+    assert.match((await a('POST', 'tools', { kind: 'mcp', name: 'w', url: 'https://x.wild.org/mcp', secret: 'TOKEN' })).error, /not for x\.wild\.org/);
+    for (const url of ['http://api.good.com/mcp', 'https://127.0.0.1/mcp', 'https://localhost/mcp', 'https://api.good.com:99/mcp']) assert.equal((await a('POST', 'tools', { kind: 'mcp', name: 'w', url })).status, 400, url);
+    server = (await a('POST', 'tools', { kind: 'mcp', name: 'w', url: 'https://api.good.com/mcp', secret: 'TOKEN' })).id;
+    assert.equal((await b('POST', 'agents', { name: 'x', model: glm, tools: [server] })).status, 400, "another person's tool");
+    assert.equal((await b('DELETE', `tools/${server}`)).status, 404);
+    helper = (await a('POST', 'agents', { name: 'Helper', instructions: 'Be kind.', model: glm, machine: box, tools: [server] })).id;
     seen.length = 0;
     const fn = (name, args) => ({ content: '', tool_calls: [{ id: `c${Math.random()}`, type: 'function', function: { name, arguments: args } }] });
     model = ({ messages }) => {
@@ -246,8 +268,92 @@ before_finish:
     assert.deepEqual(sent.map(s => [s.body, s.headers.authorization]), [['one $(id)', 'Bearer s3cret-value-1']]);
   });
 
+  await check('saved tools: checked, asked about, and only changed in ways their agents can take', async () => {
+    const tool = { kind: 'bash', name: 'shout', description: 'Says it louder', inputs: [{ name: 'words', type: 'string' }], run: 'echo "${words^^}"', ask: true };
+    for (const [bad, why] of [[{ name: 'bash' }, /not bash/], [{ name: '__proto__' }, /small letters/], [{ inputs: [{ name: 'PATH', type: 'string' }] }, /variable/], [{ inputs: [{ name: 'a', type: 'what' }] }, /string, integer/], [{ inputs: [{ name: 'a', type: 'string' }, { name: 'a', type: 'string' }] }, /Two inputs/], [{ run: '' }, /Command/], [{ sites: ['10.0.0.1'] }, /not a site/], [{ kind: 'x' }, /kind/]])
+      { const x = await a('POST', 'tools', { ...tool, ...bad }); assert.equal(x.status, 400, JSON.stringify(bad)); assert.match(x.error, why); }
+    const shout = (await a('POST', 'tools', tool)).id;
+    assert.match((await a('POST', 'tools', tool)).error, /already have/);
+    assert.match((await a('POST', 'agents', { name: 'T', model: glm, tools: [shout] })).error, /choose one/);
+    assert.match((await a('POST', 'agents', { name: 'T', model: glm, machine: box, tools: [shout], rules: 'tools: { shout: { description: x, run: ls } }' })).error, /already a tool called "shout"/);
+    assert.match((await a('POST', 'agents', { name: 'T', model: glm, machine: box, tools: [shout], rules: 'before_tool: x' })).error, /before_tool: should be a list/);
+    const id = (await a('POST', 'agents', { name: 'T', model: glm, machine: box, tools: [shout, server], rules: `before_tool: [{ match: shout, check: '! grep -q no <<< "$INPUT"' }]` })).id;
+    assert.match((await a('PUT', `tools/${shout}`, { ...tool, name: 'yell' })).error, /T uses this tool.*matches no tool/s);
+    assert.equal((await a('PUT', `tools/${server}`, { kind: 'mcp', name: 'w', url: 'https://api.good.com/mcp', secret: 'TOKEN', ask: true })).error, undefined);
+    const fn = (name, args) => ({ id: 'x', type: 'function', function: { name, arguments: JSON.stringify(args) } });
+    let script = [{ content: '', tool_calls: [fn('shout', { words: 'no' }), fn('shout', { words: 'hi $(id)' }), fn('w__weather', { city: 'Oslo' })] }, { content: 'ok' }];
+    model = () => script.shift();
+    await a('POST', `agents/${id}/send`, { text: 'Go' });
+    for (const name of ['shout', 'w__weather']) {
+      const t = await settle(id);
+      assert.equal(t.status, 'waiting', t.reason);
+      assert.equal(t.waiting.name, name);
+      await a('POST', `agents/${id}/decide`, { call: t.waiting.id, yes: true });
+    }
+    let t = await settle(id);
+    assert.equal(t.status, 'done', t.reason);
+    const said = t.log.filter(m => m.role === 'tool').map(m => m.text);
+    assert.equal(said[1], 'HI $(ID)\n');
+    assert.match(said[0], /^Not run/);
+    assert.match(said[2], /Sunny/);
+    // a server that is gone is left out, with the question about it; the agent still works
+    await a('PUT', `tools/${server}`, { kind: 'mcp', name: 'w', url: 'https://api.good.com/mcp', ask: true });
+    model = ({ messages }) => ({ content: /could not be reached/.test(messages[0].content) ? 'without it' : 'with it' });
+    await a('POST', `agents/${id}/send`, { text: 'Again' });
+    t = await settle(id);
+    assert.equal(t.log.at(-1).text, 'without it', t.reason);
+    await a('PUT', `tools/${server}`, { kind: 'mcp', name: 'w', url: 'https://api.good.com/mcp', secret: 'TOKEN' });
+    assert.equal((await a('DELETE', `tools/${shout}`)).status, 200);
+    assert.deepEqual((await a('GET', 'me')).agents.find(x => x.id === id).tools, [server]);
+    await a('DELETE', `agents/${id}`);
+  });
+
+  await check('a secret attached to a machine or an agent works there and nowhere else', async () => {
+    const other = (await a('POST', 'machines', { name: 'Other', sites: ['api.good.com'] })).id, echo = `command curl -s -H "X-K: $MINE" -H "X-G: {{tpwtr:MINE}}" https://api.good.com/echo`;
+    const on = async id => { seen.length = 0; const x = await a('POST', `machines/${id}/run`, { command: `${echo}; echo "[$MINE]"` }); const h = seen.find(s => s.path === '/echo').headers; return [x.output.match(/\[([^[\]]*)\]\n$/)[1], h['x-k'] ?? '', h['x-g']]; };
+    const none = ['', '', '{{tpwtr:MINE}}'], works = ['{{tpwtr:MINE}}', 's3cret-value-mine', 's3cret-value-mine'];
+    const set = more => a('PUT', 'records/MINE', { secret: true, hosts: ['api.good.com'], ...more });
+    await set({ value: 's3cret-value-mine' });
+    assert.deepEqual(await on(box), none, 'attached to nothing');
+    assert.match((await a('PUT', `machines/${box}`, { name: 'Box', sites: ['api.good.com'], secrets: ['NOPE'] })).error, /no secret or variable called NOPE/);
+    assert.equal((await a('PUT', `machines/${box}`, { name: 'Box', sites: ['api.good.com'], secrets: ['MINE'] })).error, undefined);
+    assert.deepEqual([await on(box), await on(other)], [works, none], 'a machine');
+    await a('PUT', `machines/${box}`, { name: 'Box', sites: ['api.good.com'] });
+    assert.deepEqual(await on(box), works, 'other settings leave it');
+    await a('PUT', `machines/${box}`, { name: 'Box', sites: ['api.good.com'], secrets: [] });
+    assert.deepEqual(await on(box), none, 'detached');
+
+    // two agents on one machine
+    const agents = [];
+    for (const secrets of [['MINE'], []]) agents.push((await a('POST', 'agents', { name: 'A', model: glm, machine: box, secrets })).id);
+    const asks = async id => {
+      let told = '';
+      model = ({ messages }) => { told = messages[0].content; return messages.at(-1).role === 'tool' ? { content: 'ok' } : { content: '', tool_calls: [{ id: 'x', type: 'function', function: { name: 'bash', arguments: JSON.stringify({ command: echo }) } }] }; };
+      seen.length = 0;
+      await a('POST', `agents/${id}/send`, { text: 'Go' });
+      const t = await settle(id);
+      assert.equal(t.status, 'done', t.reason);
+      assert.ok(!JSON.stringify(t).includes('s3cret'));
+      return [told.includes('$MINE'), seen.find(s => s.path === '/echo').headers['x-g']];
+    };
+    assert.deepEqual([await asks(agents[0]), await asks(agents[1])], [[true, 's3cret-value-mine'], [false, '{{tpwtr:MINE}}']], 'an agent');
+    assert.deepEqual(await on(box), none, 'nor for the person, or a script the agent left there');
+    // an MCP server gets its own secret only, though the agent has another
+    assert.equal((await a('GET', 'me')).records.find(x => x.name === 'MINE').agents[0], agents[0]);
+    assert.equal((await b('PUT', 'records/MINE', { secret: true, hosts: ['api.good.com'], value: 's3cret-value-bert', machines: [box], agents: [agents[0]] })).error, undefined);
+    assert.deepEqual((await b('GET', 'me')).records.find(x => x.name === 'MINE').machines, [], "nobody can attach to another person's machine");
+    await set({ machines: [other], agents: [] });
+    assert.deepEqual([await on(box), await on(other)], [none, works], 'from the secret\'s own settings');
+    await set({ everywhere: true });
+    assert.deepEqual(await on(box), works, 'everywhere');
+    for (const id of agents) await a('DELETE', `agents/${id}`);
+    await a('DELETE', `machines/${other}`);
+    assert.deepEqual((await a('GET', 'me')).records.find(x => x.name === 'MINE').machines, []);
+    await a('DELETE', 'records/MINE');
+  });
+
   await check('stop while an MCP server is still connecting, then a new message: neither is lost', async () => {
-    const id = (await a('POST', 'agents', { name: 'S', model: glm, machine: box, mcp: [{ name: 'w', url: 'https://api.good.com/mcp', secret: 'TOKEN' }] })).id;
+    const id = (await a('POST', 'agents', { name: 'S', model: glm, machine: box, tools: [server] })).id;
     model = ({ messages }) => ({ content: `heard ${messages.at(-1).content}` });
     connecting = 1200;
     await a('POST', `agents/${id}/send`, { text: 'first' });
@@ -306,7 +412,7 @@ before_finish:
     assert.equal((await a('DELETE', 'me')).status, 200);
     assert.equal((await a('GET', 'me')).status, 401);
     const back = api(await signIn(1)), empty = await back('GET', 'me');
-    assert.deepEqual([empty.machines, empty.agents, empty.records], [[], [], []]);
+    assert.deepEqual([empty.machines, empty.agents, empty.tools, empty.records], [[], [], [], []]);
     assert.equal((await back('POST', `machines/${box}/run`, { command: 'ls' })).status, 404);
   });
   console.log('all account checks passed');

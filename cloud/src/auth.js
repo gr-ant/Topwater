@@ -3,7 +3,7 @@
 import { derive } from './vault.js';
 
 export const HSTS = 'max-age=31536000';
-const DAYS = 30, PAGES = ['/agents/', '/machines/', '/shared/'];
+const DAYS = 30, PAGES = ['/agents/', '/machines/', '/tools/', '/shared/'];
 const encoder = new TextEncoder();
 const hex = bytes => [...new Uint8Array(bytes)].map(b => b.toString(16).padStart(2, '0')).join('');
 const url64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');

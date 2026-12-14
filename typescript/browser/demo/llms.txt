@@ -12,7 +12,8 @@
 
 ## Keep one, with a GitHub sign-in
 
-- [Agents](https://tpwtr.com/agents/): an agent with a free model, a machine, MCP servers, tools and rules
+- [Agents](https://tpwtr.com/agents/): an agent with a free model, a machine, tools and rules
+- [Tools](https://tpwtr.com/tools/): commands in bash and MCP servers for those agents
 - [Machines](https://tpwtr.com/machines/): a machine that stays, with the sites it may reach
 - [The agent file](https://tpwtr.com/agent.schema.json): JSON Schema for an agent in YAML
 

@@ -57,7 +57,7 @@ version is pinned. It only writes documents; `to-markdown` reads them.
 
 ## Accounts: agents, saved machines and secrets
 
-`/agents`, `/machines` and `/shared` are pages of the site (`typescript/browser/demo/account.*`) over the API in `src/api.js`.
+`/agents`, `/machines`, `/tools` and `/shared` (Secrets) are pages of the site (`typescript/browser/demo/account.*`) over the API in `src/api.js`.
 
 - **Sign-in** (`src/auth.js`) is GitHub's, with no permissions asked for, `state` and PKCE. GitHub's token is revoked once it
   has said who it is. Only the hash of a session is stored.
@@ -67,8 +67,11 @@ version is pinned. It only writes documents; `to-markdown` reads them.
 - **Secrets** (`src/vault.js`) are encrypted with AES-256-GCM, each with its own key made from `VAULT_KEY`. A machine and a model
   see `{{tpwtr:NAME}}`. `wayOut` puts the value in, in headers only, for the sites the secret is for, and takes it (and its
   base64 and URL-encoded forms) out of the answer. Whoever runs the Worker could decrypt them: it is not end-to-end encryption.
+  A record lists the machines and agents it is attached to, or is `everywhere`; `Account.#records` marks which are `usable` by a call, and only
+  those are filled in. All of them are still taken out of answers.
 - **An agent** (`src/agent.js`) is an [agent file](../docs/agents.md) run by the engine in `../agent/typescript`, one step per alarm, at most 25 a
-  message. The form gives its name, model, machine and MCP servers; "Tools and rules" is the rest of the file, in YAML. MCP servers are remote ones, with
+  message. The form gives its name, model, machine and which of the account's tools it uses (commands
+  and MCP servers, saved once for all agents); "Rules" is the rest of the file, in YAML. MCP servers are remote ones, with
   a bearer token from a secret or no sign-in.
 - **The models** are Workers AI's. `Gate.useModel` sets aside the most a call could cost before it is made, and refuses at 9,000
   neurons a day for everyone (1,500 a person), under the 10,000 that are free.
