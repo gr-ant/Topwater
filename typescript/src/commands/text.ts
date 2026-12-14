@@ -84,7 +84,7 @@ function grep(ctx: CommandContext): number {
   if (implicitDot) positional.push('.');
   if (a.has('E') && !a.has('F') && !a.has('P'))
     for (const p of patterns) {
-      const lead = /^[*+?]|(?<!\\)[(|]([*+?])/.exec(p);
+      const lead = /^[*+?]|^(?:\\[\s\S]|\[(?:\^|(?!\^))(?:\]|(?!\]))(?:\[:[a-z]+:\]|[^\]\[]|\[(?!:))*\]|[^\\\[])*?[(|][*+?]/.exec(p);
       if (lead) ctx.stderr.write(`grep: ${specMessage('grep', 'leadingRepetition', { char: lead[0].slice(-1) })}\n`);
     }
   const re = grepRegex(patterns, { E: a.has('E'), F: a.has('F'), i: a.has('i'), w: a.has('w'), x: a.has('x'), P: a.has('P') });

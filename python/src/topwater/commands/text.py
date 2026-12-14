@@ -369,7 +369,7 @@ def _grep(ctx):
         positional = ["."]
     if a.has("E") and not a.has("F") and not a.has("P"):
         for p in patterns:
-            if lead := re.search(r"^[*+?]|(?<!\\)[(|]([*+?])", p):
+            if lead := re.search(r"^[*+?]|^(?:\\[\s\S]|\[(?:\^|(?!\^))(?:\]|(?!\]))(?:\[:[a-z]+:\]|[^\]\[]|\[(?!:))*\]|[^\\\[])*?[(|][*+?]", p):
                 ctx.error("grep: " + spec_message("grep", "leadingRepetition", char=lead.group(0)[-1]))
     rx = _regex(patterns, a.has("E"), a.has("F"), a.has("i"), a.has("w"), a.has("x"), a.has("P"))
     after = int(a.value("A") or a.value("C") or 0)

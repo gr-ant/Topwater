@@ -944,7 +944,7 @@ internal static partial class Builtins
             {
                 foreach (var p in patterns)
                 {
-                    if (Regex.Match(p, @"^[*+?]|(?<!\\)[(|]([*+?])") is { Success: true } lead)
+                    if (Regex.Match(p, @"^[*+?]|^(?:\\[\s\S]|\[(?:\^|(?!\^))(?:\]|(?!\]))(?:\[:[a-z]+:\]|[^\]\[]|\[(?!:))*\]|[^\\\[])*?[(|][*+?]") is { Success: true } lead)
                     {
                         ctx.Stderr.WriteLine("grep: " + CommandSpec.Message("grep", "leadingRepetition", ("char", lead.Value[^1].ToString())));
                     }
