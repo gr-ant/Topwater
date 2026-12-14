@@ -100,18 +100,25 @@ function unasked(request) {
 
 export default {
   async fetch(request, env) {
-    const url = new URL(request.url), { method } = request, base = `${url.origin}/~`;
+    const url = new URL(request.url), { method } = request, bare = url.origin === 'http://tpwtr.com', base = `${bare ? 'https://tpwtr.com' : url.origin}/~`;
     const [, root, address = '', ...rest] = url.pathname.split('/');
     if (root !== '~') return reply('Not found', 404);
     const reading = method === 'GET' || method === 'HEAD';
     const asked = method === 'GET' ? url.searchParams.get('run') : null; // for tools that can only open a URL
     const html = request.headers.get('accept')?.includes('text/html'); // a browser, or a fetch tool that reads pages
+    // `curl tpwtr.com/~/new` comes without https and curl doesn't follow redirects, so it gets its answer, which has the
+    // https address. Commands and files only go over https.
+    if (bare && (html || !reading || asked !== null || rest.length || !['', 'new', 'help'].includes(address))) {
+      url.protocol = 'https:';
+      return reply('Nothing was done: that needs https://. Use the address as /~/new gave it.', 308, { location: url.href });
+    }
     if (address === 'help' && !rest.length) return reply(guide(base));
     if (!address && reading && asked === null) {
       // people get the site's own page, the machine in their browser
       return html ? fetch('https://tpwtr.com/~/') : reply(guide(base));
     }
-    if (!address) return reply(`Commands need a machine. Open ${base}/new to get one: it answers with the machine's address.\nThen open ADDRESS?run=ls, or use curl ADDRESS -d 'ls'. More: ${base}/help`, 401);
+    const how = `Commands need a machine. Get one, then use the address it answers with:\n\n  curl ${base}/new\n  curl ADDRESS -d 'echo hello'\n\nOr open ADDRESS?run=echo hello. More: ${base}/help`;
+    if (!address) return reply(how, 401);
     if (unasked(request)) return reply(`Machines are for agents and people, not for crawlers or previews. See ${base}/help`, 403);
     if (!(await env.CALLS.limit({ key: caller(request) })).success) return reply('Too many requests from your network. Wait a minute and try again.', 429, { 'retry-after': '60' });
 
@@ -127,7 +134,7 @@ export default {
         await stub.create();
         return reply(html ? `${base}/${made}\n\n${guide(base, made, MAX_CALLS)}` : `${base}/${made}`); // curl gets just the address: M=$(curl -s .../new)
       }
-      if (!ADDRESS.test(address)) return reply(`There is nothing here. Try: curl ${base}`, 404);
+      if (!ADDRESS.test(address)) return reply(`There is nothing at this address. ${how}`, 404);
 
       const { stub, key } = await machine(env, address);
       let path;

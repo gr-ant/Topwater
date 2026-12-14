@@ -8,7 +8,7 @@ import { join } from 'node:path';
 const PORT = 8798, BASE = `http://127.0.0.1:${PORT}/~`, state = mkdtempSync(join(tmpdir(), 'topwater-cloud-'));
 let server;
 async function start(...args) {
-  server = spawn('npx', ['wrangler', 'dev', '--infer-origin-from-routes=false', '--port', PORT, '--persist-to', state, '--show-interactive-dev-session=false', ...args], { detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
+  server = spawn('npx', ['wrangler', 'dev', ...args.some(a => a.startsWith('--infer')) ? [] : ['--infer-origin-from-routes=false'], '--port', PORT, '--persist-to', state, '--show-interactive-dev-session=false', ...args], { detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
   let log = '';
   for (const s of [server.stdout, server.stderr]) s.on('data', d => { log += d; });
   for (let i = 0; i < 150; i++) {
@@ -214,6 +214,20 @@ try {
   await stop();
   await start();
   await check('machines survive a restart', async () => assert.equal((await run(a, 'cat ~/secret')).text, 'FINDME-plain\n'));
+
+  await stop();
+  await start('--infer-origin-from-routes=true'); // the Worker then sees http://tpwtr.com, as from `curl tpwtr.com/~/new`
+  await check('without https: a machine, but no commands or files', async () => {
+    const bare = (path, method, body, headers) => fetch(`${BASE}${path}`, { method, body, redirect: 'manual', headers: { 'cf-connecting-ip': '192.0.2.77', ...headers } });
+    const made = (await (await bare('/new')).text()).trim();
+    assert.match(made, /^https:\/\/tpwtr\.com\/~\/[0-9a-f]{32}$/);
+    assert.match(await (await bare('/help')).text(), /https:\/\/tpwtr\.com\/~\/new/);
+    const at = made.slice('https://tpwtr.com/~'.length);
+    for (const r of [await bare(at, 'POST', 'echo hi'), await bare(`${at}?run=ls`), await bare(`${at}/a.txt`), await bare(at), await bare('/new', 'GET', undefined, { accept: 'text/html' })]) {
+      assert.equal(r.status, 308); // the simulator rewrites Location, so where it points can only be seen online
+      assert.match(await r.text(), /^Nothing was done/);
+    }
+  });
 
   await stop();
   await start('--var', 'KEEP_MS:3000', '--var', 'NEW_PER_NETWORK:3', '--var', 'NEW_PER_DAY:70');
