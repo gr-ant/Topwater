@@ -26,6 +26,8 @@ Topwater is in preview: APIs and file formats may change between previews. The p
 
 ### Changed (.NET)
 
+- On .NET 8, `Topwater.AI`, `Topwater.Agents`, `Topwater.Mcp` and `Topwater.Mcp.Server` bring `System.Text.Json` 10.0.16, which closes
+  two denial of service holes (CVE-2026-128145, CVE-2026-136570). On .NET 10 the fix comes with .NET itself: update to 10.0.16.
 - A command that keeps the files it reads (`sort`, `paste`, `column`, `comm`, `join`, `jq`, `base64`, `od`, `cmp`, `bc`)
   now counts every file but the one it is working on against `MaxStringBytes`, and stops with `sort: input too large`;
   `sort f f ...` with twenty copies of an 18 MB file used to grow to 4.7 GB. `tar c` and `zip`, which build the
