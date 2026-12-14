@@ -29,5 +29,6 @@ are refused before the parser sees the script, since PowerShell's parser resolve
 basic ones, no modules and no `Add-Type`; any other command name runs a program of the machine. With the bash tool,
 `TopwaterSkillScriptRunner` (Topwater.Agents) then runs `.ps1` skill scripts too.
 
-See [docs/design/powershell.md](https://github.com/gr-ant/Topwater/blob/main/docs/design/powershell.md) for why it is
-built this way, the escape surface and how each way out is closed, and what isn't supported.
+See the [PowerShell guide](https://tpwtr.com/docs/powershell/) for what is supported and what isn't, and the
+[design notes](https://github.com/gr-ant/Topwater/blob/main/docs/design/powershell.md) for why it is built this way and
+how each way out is closed.

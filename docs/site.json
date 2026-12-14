@@ -1,0 +1,35 @@
+[
+  { "group": "Start here", "pages": [
+    { "file": "guides/bash-tool-for-dotnet-agents.md", "slug": "bash-tool-for-dotnet-agents", "nav": "Bash tool for .NET agents", "description": "Add a sandboxed bash tool to a .NET AI agent in Microsoft Agent Framework, Semantic Kernel or any IChatClient, with no container to run." },
+    { "file": "guides/compare.md", "slug": "compare", "nav": "Compare the options", "description": "When to give an AI agent a simulated shell and when to use a container: Topwater, just-bash, Mirage and Docker compared." },
+    { "file": "integrations.md", "slug": "integrations", "nav": "Connect to a model", "description": "Connect the Topwater bash tool to Microsoft Agent Framework, Semantic Kernel, Microsoft.Extensions.AI, OpenAI, Anthropic and MCP clients." },
+    { "file": "cli.md", "slug": "cli", "nav": "Command line and MCP server", "description": "Install the topwater command, and give Claude Desktop, Cursor, VS Code or any MCP client a sandboxed bash tool without writing code." }
+  ] },
+  { "group": "The machine", "pages": [
+    { "file": "machine.md", "slug": "machine", "nav": "Shell, commands and git", "description": "Every shell feature, command and git operation in Topwater's simulated Ubuntu machine, and how it differs from real bash." },
+    { "file": "limits.md", "slug": "limits", "nav": "Limits and safety", "description": "What is simulated and what is real in a Topwater shell, and every limit on time, memory, disk and output for an AI agent's commands." },
+    { "file": "python.md", "slug": "python", "nav": "Python", "description": "Run an agent's Python in a WebAssembly sandbox inside a .NET app: real CPython over in-memory files, with no host access or network." },
+    { "file": "powershell.md", "slug": "powershell", "nav": "PowerShell", "description": "Let an AI agent run a safe subset of PowerShell over in-memory files in a .NET app, without starting the PowerShell engine." },
+    { "file": "sqlite.md", "slug": "sqlite", "nav": "SQLite", "description": "Real SQLite for an AI agent's in-memory machine: supported commands, what is refused, and the memory and time limits." },
+    { "file": "snapshots-and-recordings.md", "slug": "snapshots-and-recordings", "nav": "Snapshots and recordings", "description": "Undo, fork, save and replay an AI agent's machine, and turn a recorded session into a regression test." }
+  ] },
+  { "group": "Connect your systems", "pages": [
+    { "file": "programs.md", "slug": "programs", "nav": "Your programs", "description": "Turn C# functions, MCP servers, HTTP APIs and real programs into commands an AI agent can discover, pipe and combine." },
+    { "file": "web.md", "slug": "web", "nav": "Web access", "description": "Let an agent's curl and wget reach only the sites you allow, with hidden credentials, request limits and approval for writes." },
+    { "file": "mounts.md", "slug": "mounts", "nav": "Mounted folders", "description": "Show an AI agent a host folder or your own store as a directory: read-only, staged for your review, or live." },
+    { "file": "connectors/graph.md", "slug": "sharepoint-onedrive", "nav": "SharePoint and OneDrive", "description": "Give an AI agent SharePoint and OneDrive files as an ordinary folder through Microsoft Graph, and review its changes before they are applied." },
+    { "file": "connectors/purview-labels.md", "slug": "purview-labels", "nav": "Purview sensitivity labels", "description": "Use Microsoft Purview sensitivity labels to keep an AI agent from sending confidential SharePoint content to public sites." },
+    { "file": "connectors/mirage.md", "slug": "mirage", "nav": "Mirage folders", "description": "Mount a folder from a Mirage server in an AI agent's machine. Experimental: not tried with a real service yet." },
+    { "file": "browser.md", "slug": "browser", "nav": "A web page as files", "description": "Let an AI agent read and operate a live web page with cat and echo, with every request checked against your web policy." }
+  ] },
+  { "group": "Run in production", "pages": [
+    { "file": "mcp-server.md", "slug": "mcp-server", "nav": "HTTP MCP server", "description": "Host a sandboxed bash tool as an MCP server in ASP.NET Core, with one private machine per caller, authentication and memory limits." },
+    { "file": "session-machines.md", "slug": "session-machines", "nav": "Session machines", "description": "Give each Microsoft Agent Framework session its own machine, and save it with the session and its workflow checkpoints." },
+    { "file": "agent-skills.md", "slug": "agent-skills", "nav": "Agent Skills scripts", "description": "Run Agent Skills scripts in a sandboxed shell instead of as processes on your server, with Microsoft Agent Framework." },
+    { "file": "labels.md", "slug": "labels", "nav": "Information-flow labels", "description": "Track where an AI agent's data came from and stop private data from reaching public sites, including what labels can't see." },
+    { "file": "audit.md", "slug": "audit", "nav": "Audit trail", "description": "Keep a tamper-evident record of every command an AI agent runs, the requests it sends and the approvals it gets." },
+    { "file": "telemetry.md", "slug": "telemetry", "nav": "Telemetry", "description": "Send traces and metrics for every agent command to OpenTelemetry, with command text and output left out unless you ask." },
+    { "file": "output-overflow.md", "slug": "output-overflow", "nav": "Output overflow", "description": "Save long command output to a file in the machine, so an AI agent can read the rest without running the command again." },
+    { "file": "containers.md", "slug": "containers", "nav": "Containers", "description": "Export an AI agent's machine as a Docker image, or import a container as a safe in-memory copy to investigate." }
+  ] }
+]

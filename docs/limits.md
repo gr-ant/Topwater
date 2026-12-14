@@ -32,8 +32,11 @@ access allowed, nothing the agent types reaches the host.
 
 ## Limits
 
-Nothing the agent types can hang the call, crash the host or use up its memory. Every limit is on by default, with
-the same defaults in all three implementations. The ones with an option are set on `ShellOptions` (Python: keyword
+The limits keep what the agent types from hanging a call, crashing the host or using up its memory. Every one is on by
+default, with the same defaults in all three implementations. They are checks inside one process, not an operating
+system boundary: a call can run a few seconds past its time limit ([how the limits behave](#how-the-limits-behave)), and
+Python and TypeScript can't always interrupt a regular expression
+([differences](#differences-in-python-and-typescript)). The ones with an option are set on `ShellOptions` (Python: keyword
 arguments to `Shell(...)` in snake_case; TypeScript: the `Shell` constructor's options in camelCase, with
 `maxCallDurationMs` in milliseconds):
 
@@ -133,6 +136,7 @@ arguments to `Shell(...)` in snake_case; TypeScript: the `Shell` constructor's o
 - **Sessions.** One shell is one session. Use a separate `Shell` per conversation; a shell is not safe to share between
   threads.
 
+<!-- site:skip -->
 ## How .NET enforces them
 
 Each limit has one owner, so a new command or engine uses it rather than keeping a count of its own:
@@ -155,6 +159,8 @@ Each limit has one owner, so a new command or engine uses it rather than keeping
   parameter expansions, its depths) belongs to that stage's flow and moves with it. SQLite measures its native memory
   (256 MB per call, and a process backstop), and the Python guest has its own wasm memory, fuel and epoch, which a
   count of characters can't express; both still take the call's token and deadline.
+
+<!-- /site:skip -->
 
 ## Differences in Python and TypeScript
 

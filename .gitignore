@@ -500,3 +500,6 @@ release.md
 
 # keys stay on this machine
 *.key
+
+# private notes
+SEO-TODO.md

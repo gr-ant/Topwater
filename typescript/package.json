@@ -1,8 +1,9 @@
 {
   "name": "topwater",
   "version": "0.1.0",
-  "description": "A simulated bash shell for LLM agents: in-process interpreter, in-memory Ubuntu-like filesystem, ~100 standard commands.",
+  "description": "A simulated bash shell for LLM agents: in-process interpreter, in-memory Ubuntu-like filesystem, about 140 standard commands.",
   "license": "MIT",
+  "homepage": "https://tpwtr.com/",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/gr-ant/Topwater.git",
@@ -62,6 +63,7 @@
     "ai": "^7.0.181",
     "esbuild": "^0.28.2",
     "langchain": "^1.6.8",
+    "marked": "^18.4.1",
     "playwright": "^1.65.1",
     "typescript": "^7.0.2",
     "vitest": "^5.1.1",

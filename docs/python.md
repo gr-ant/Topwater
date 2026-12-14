@@ -3,7 +3,7 @@
 `python3` runs real CPython 3.14, compiled to WebAssembly, inside the machine. It reads and writes the machine's files
 and nothing else: no host file, socket, process or thread. It is off unless your application turns it on, and the
 interpreter comes in its own package, `Topwater.Python`, so the core packages stay small and free of native code.
-.NET only, experimental (`TW018`); the frozen Python and TypeScript ports don't have it.
+.NET only, experimental (`TW018`); the Python and TypeScript packages don't have it.
 
 - [Enabling it](#enabling-it)
 - [What works](#what-works)
@@ -211,6 +211,7 @@ it checks the decompressed module's hash when it loads it. CPython's own WASI bu
 the `python-3.x-wasi_sdk` builds published from it) is the alternative; it is a plain command module that starts the
 interpreter on every call, where bashkit's snapshot starts already running.
 
+<!-- site:skip -->
 The guest contract: instantiate the module with only `wasi_snapshot_preview1` and `bashkit` imports, call
 `_initialize` if exported, then `bashkit_run() -> i32` (the exit status, unless `proc_exit` ends it first). argv is
 `python3` and the arguments. Exactly one preopen, `/`, at fd 3: the snapshot cached it. Files open as whole buffers
@@ -222,3 +223,5 @@ licences of CPython and the libraries built into it are in [THIRD-PARTY-NOTICES.
 To update the interpreter: copy the four files from a newer bashkit commit into `assets/python-wasm`, change the
 commit in `PROVENANCE`, the hashes in `MANIFEST`, `tools/python_wasm_gz.py` and `Wasi.cs`, run
 `python3 tools/python_wasm_gz.py`, change the `spec/commands/python3.json` version, and run the tests.
+
+<!-- /site:skip -->

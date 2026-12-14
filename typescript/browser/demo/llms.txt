@@ -12,7 +12,7 @@
 
 ## Put it in an app
 
-- [Documentation](https://github.com/gr-ant/Topwater/blob/main/docs/README.md)
+- [Documentation](https://tpwtr.com/docs/): listed below
 - [Source code](https://github.com/gr-ant/Topwater)
 - [NuGet](https://www.nuget.org/packages/Topwater), [PyPI](https://pypi.org/project/topwater/), [npm](https://www.npmjs.com/package/topwater)
 

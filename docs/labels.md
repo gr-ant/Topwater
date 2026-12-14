@@ -4,8 +4,8 @@ C# only, experimental (`TW006`), off by default. With labels on, the machine rem
 mount, a web page, one of your programs) as it moves between files, pipes and commands, and keeps it away from the
 places you say it must not reach: a web host, an API endpoint, a mount.
 
-This is step 1 of the design in decision 052. It is a mechanism with known gaps, listed below. It has not been measured
-against prompt-injection attacks yet, and nothing here claims that it stops them.
+Labels are a mechanism with known gaps, listed under [What labels don't see](#what-labels-dont-see). They have not been
+measured against prompt-injection attacks yet, and nothing here claims that they stop them.
 
 ```csharp
 var shell = new Shell(new ShellOptions
@@ -144,8 +144,8 @@ Labels follow bytes inside the machine. They don't follow:
   listing and file contents are labeled.
 - **What the host does.** Your registered programs and mount sources see what the agent passes them; labels say what a
   program's output is, not what it does with its input.
-- **Principals.** Step 1 has two levels per part, not per-user labels.
+- **Users.** There are two levels per part, not a label for each user.
 
 The floor and the session label make the check over-cautious rather than leaky: a benign script that branches on
-private data and then fetches a public page is refused. Step 2 (labels per variable and a precise control label) would
-win some of that back; it is built only if a measurement shows the cost.
+private data and then fetches a public page is refused. A label for each variable would win some of that back; it
+is not built.

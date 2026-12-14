@@ -19,8 +19,7 @@ As a .NET tool (needs .NET 10 or later):
 dotnet tool install -g Topwater.Cli --prerelease
 ```
 
-As a standalone binary, no .NET needed. Releases from `0.1.0-preview.3` on carry binaries for Linux, macOS and
-Windows (x64 and arm64); until that release is out, use the .NET tool or build from source.
+As a standalone binary for Linux, macOS or Windows (x64 and arm64), with no .NET needed:
 
 ```bash
 curl -fsSL https://tpwtr.com/install.sh | sh          # Linux, macOS: installs to ~/.local/bin
@@ -211,7 +210,7 @@ line break or other control character, so one note is always one line.
 
 ## Docker
 
-From `0.1.0-preview.5` on, each release is also a container image, `ghcr.io/gr-ant/topwater`, for linux/amd64 and
+Each release is also a container image, `ghcr.io/gr-ant/topwater`, for linux/amd64 and
 linux/arm64. Tags: the version (`0.1.0-preview.10`), `preview` for the newest release, and `latest` for the newest
 release without a preview suffix (there is none yet, so use `preview`).
 

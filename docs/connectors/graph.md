@@ -5,7 +5,8 @@ subsites) through Microsoft Graph v1.0. The agent works on it with ordinary comm
 result as a [change set](../mounts.md#change-sets) to review and apply. How it works is in
 [graph-design.md](graph-design.md).
 
-It is in the .NET package only (`Topwater.Connectors`); the Python and TypeScript packages don't have it.
+It is in the .NET package only (`Topwater.Connectors`); the Python and TypeScript packages don't have it. Every build tests
+it against a fake Graph. It was last run against a real SharePoint site, a sandbox tenant, on 2026-11-27.
 
 `GraphSource` and `GraphOptions` are experimental while Topwater is in preview: using them is compile error TW001
 until you suppress it, for example in your project file:
@@ -57,7 +58,7 @@ To make files labelled Confidential in Microsoft Purview private in the machine,
 2. **Authentication > Advanced settings > Allow public client flows: Yes** (the device-code sign-in needs it).
 3. **API permissions > Add > Microsoft Graph > Delegated**: `Files.ReadWrite.All`, `Sites.ReadWrite.All`,
    `offline_access`, `User.Read`. `Sites.Manage.All` is optional: it allows creating and deleting lists and columns,
-   which the connector never does (the sandbox app has it for setting up test lists). For a read-only mount `Files.Read.All` and
+   which the connector never does. For a read-only mount `Files.Read.All` and
    `Sites.Read.All` are enough. Grant admin consent if your tenant requires it.
 4. Note the tenant id and the application (client) id.
 
@@ -99,11 +100,11 @@ tokens its own way.
   ---
   Budget: 12000.0
   Created: "2026-11-27T14:50:01Z"
-  Created By: "Grant Miller"
+  Created By: "Sam Lee"
   DueDate: "2026-12-10T08:00:00Z"
   ID: 4
   Modified: "2026-11-27T14:50:01Z"
-  Modified By: "Grant Miller"
+  Modified By: "Sam Lee"
   Notes: "Waiting on vendor"
   Owner: "Sam"
   Status: "Blocked"
@@ -192,6 +193,7 @@ without `--apply`. With neither option it shows what the agent would see.
 dotnet run --project examples/GraphMount -- --prompt "File the Inbox into Projects and Archive, and mark Status page In progress"
 ```
 
+<!-- site:skip -->
 ## Tests
 
 `tests/Topwater.Tests/GraphTests.cs` runs `tests/connectors/graph/cases.json` against a fake Graph
@@ -206,3 +208,5 @@ fields a real answer has with what the fake gives. They expect a site laid out l
 
 The live tests last ran on 2026-11-27, against a sandbox tenant: all four passed, and the site's Documents library,
 lists and subsites were the same afterwards as before.
+
+<!-- /site:skip -->

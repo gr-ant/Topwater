@@ -1,13 +1,16 @@
 # Mirage
 
-Topwater also works with [Mirage](https://github.com/strukto-ai/mirage), an open-source (Apache-2.0) server that shows
-services such as Notion, Slack, Gmail, GitHub, S3 and Postgres as files. `MirageSource` mounts one folder of a Mirage
-server that **you** run, so each Mirage integration appears in the machine as an ordinary folder, such as `/mnt/notion`.
+Topwater can mount folders from [Mirage](https://github.com/strukto-ai/mirage), an open-source (Apache-2.0) virtual
+terminal for agents with a shell of its own ([how the two compare](../guides/compare.md)). Its server shows services such as Notion, Slack, Gmail, GitHub, S3 and Postgres as files. `MirageSource` mounts one folder of a Mirage
+server that **you** run, so a Mirage integration should appear in the machine as an ordinary folder, such as `/mnt/notion`.
 Topwater's own features still apply on top: mount modes and change sets, [effect approvals](../web.md#approving-writes),
 [labels](../labels.md) and the [audit trail](../audit.md).
 
+**Not tried with a real service yet.** The tests use a fake server and, when run by hand, a Mirage server with its memory
+and disk stores. Nobody has connected Notion, Slack or any other service through it so far, so expect rough edges.
+
 Topwater is not affiliated with or endorsed by Strukto AI, Mirage's publisher. The client is our own, written from
-Mirage's published HTTP API reference. For OneDrive, SharePoint and Outlook use the native
+Mirage's published HTTP API reference. For OneDrive and SharePoint use the native
 [`GraphSource`](graph.md) instead.
 
 It is in the .NET package only (`Topwater.Connectors`). `MirageSource` and `MirageOptions` are experimental while
@@ -123,6 +126,7 @@ shell.Fs.WriteAllText("/VFS.md", shell.VfsMarkdown(options));
 Mount, register programs and write `/VFS.md` before you create the tool (`ShellFunction`, `TopwaterShellExecutor`): the
 tool description is built once, then.
 
+<!-- site:skip -->
 ## Contract tests
 
 `tests/Topwater.Tests/MirageTests.cs` runs the mount against a fake server in every build, and against a real one when
@@ -138,6 +142,8 @@ TOPWATER_MIRAGE_URL=http://127.0.0.1:8765 TOPWATER_MIRAGE_TOKEN=test dotnet test
 ```
 
 Run them before adding a version to `SupportedVersions`.
+
+<!-- /site:skip -->
 
 ## Limits
 

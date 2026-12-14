@@ -2,10 +2,12 @@
 //   dist-browser/topwater.js   the library as one ES module for browsers (same API as the Node package)
 //   dist-browser/worker.js     a ready-made Web Worker that runs a shell (see browser/session.ts)
 //   browser/dist/              the demo (terminal and recording viewer): a folder of static files that works from any static host
+//   browser/dist/docs/         the documentation, from the Markdown in ../docs (see build-docs.mjs)
 //   browser/dist/visualizer/   the machine visualizer from fun/visualizer, in its static mode (the shell runs in the tab)
 import { build } from 'esbuild';
 import { cpSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { buildDocs } from './build-docs.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const common = { bundle: true, format: 'esm', platform: 'browser', target: 'es2022', minify: true, legalComments: 'none', logLevel: 'warning' };
@@ -17,7 +19,7 @@ await build({ ...common, entryPoints: { main: `${root}browser/demo/main.ts`, mac
 
 const site = `${root}browser/dist`;
 // indexnow.txt is public on purpose: it shows search engines that whoever reports a change here owns the site
-for (const f of ['index.html', 'style.css', 'home.css', 'replay.html', 'replay.css', 'robots.txt', 'sitemap.xml', 'llms.txt', 'indexnow.txt']) cpSync(`${root}browser/demo/${f}`, `${site}/${f}`);
+for (const f of ['index.html', 'style.css', 'home.css', 'replay.html', 'replay.css', 'robots.txt', 'sitemap.xml', 'llms.txt', 'indexnow.txt', 'share.png']) cpSync(`${root}browser/demo/${f}`, `${site}/${f}`);
 // the same page at both: /~/ was its first address. Its machine is kept per site, so it is the same one too
 for (const path of ['shell', '~']) {
   mkdirSync(`${site}/${path}`);
@@ -34,6 +36,8 @@ for (const f of ['topwater_lockup.svg', 'topwater_lockup_dark.svg']) {
   if (clear === svg) throw new Error(`assets/brand/${f}: no background to remove`);
   writeFileSync(`${site}/brand/${f}`, clear);
 }
+
+buildDocs(site);
 
 // The machine visualizer: its page marked static, the in-tab backend, the library it runs and the replay episodes.
 const vis = `${site}/visualizer`, visSrc = `${root}../fun/visualizer`;

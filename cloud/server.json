@@ -1,0 +1,10 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "com.tpwtr/topwater",
+  "title": "Topwater",
+  "description": "A simulated Linux machine with one bash tool: files, pipes, jq, git. No sign-in, no real computer.",
+  "websiteUrl": "https://tpwtr.com/",
+  "repository": { "url": "https://github.com/gr-ant/Topwater", "source": "github", "subfolder": "cloud" },
+  "version": "0.1.0",
+  "remotes": [{ "type": "streamable-http", "url": "https://tpwtr.com/mcp" }]
+}

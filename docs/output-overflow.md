@@ -14,7 +14,7 @@ it already has:
 ... [output truncated, 78894 more characters; all 108894 bytes are in /tmp/.output/1.out: read it with head, grep or sed instead of running the command again]
 ```
 
-There is no evidence yet that models do better with it; an A/B run is planned but not done.
+Whether models do better with it has not been measured yet.
 
 ## Turning it on
 

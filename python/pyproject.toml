@@ -38,7 +38,8 @@ smolagents = ["smolagents>=1.20"]
 google-adk = ["google-adk>=2.0"]
 
 [project.urls]
-Homepage = "https://github.com/gr-ant/Topwater"
+Homepage = "https://tpwtr.com/"
+Documentation = "https://tpwtr.com/docs/"
 Repository = "https://github.com/gr-ant/Topwater"
 Issues = "https://github.com/gr-ant/Topwater/issues"
 

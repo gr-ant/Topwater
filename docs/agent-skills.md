@@ -64,7 +64,8 @@ shell.RegisterHostCommand("python3", "/usr/bin/python3", new HostCommandOptions
 
 That Python is a host program, under the rules of [host programs](programs.md#real-host-programs): it is your opt-in, and bubblewrap,
 not Topwater, is what contains it. Topwater adds its limits, labels, approvals and audit trail around the call; it
-is not a Python sandbox. `.js` (`node`) and `.ps1` (`pwsh`) work the same way. Other kinds of script (`.cs`, `.csx`)
+is not a Python sandbox. `.js` scripts work the same way with a host `node`. `.ps1` scripts run with the `pwsh` of
+`Topwater.PowerShell`, which stays in the sandbox ([PowerShell](powershell.md)), or with a host one. Other kinds of script (`.cs`, `.csx`)
 are refused with a message.
 
 ## What happens on a call
@@ -101,6 +102,6 @@ The framework's own approval of `run_skill_script` comes before all of this, whe
 
 ## Not covered
 
-- No Node or PowerShell of Topwater's own; they run only as host programs you register. Python runs in the sandbox
-  with `Topwater.Python` (standard library only), or as a host program.
+- Topwater has no Node of its own; it runs only as a host program you register. Python (standard library only) and a
+  subset of PowerShell run in the sandbox with `Topwater.Python` and `Topwater.PowerShell`, or as host programs.
 - The agent's own shell commands can read `/skills/` too, as any mount.

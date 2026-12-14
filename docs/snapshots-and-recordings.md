@@ -215,10 +215,13 @@ over as in Topwater. Aliases and `set`/`shopt` options don't carry over. `Docker
 whether to skip. User, owner and variable names go into its root setup script quoted, and names no account or variable
 can have are left out.
 
+<!-- site:skip -->
 `tools/ReplayGaps` uses this to measure Topwater against Linux on many sessions at once: it converts the example
 harness's saved transcripts (`runs/*.json`) and public agent trajectories into recordings, replays each on Topwater
 and in a container, and ranks the differences (missing commands, unsupported options, wrong exit codes, wrong output).
 The example harness itself now saves a deterministic recording of every run next to its transcript.
+
+<!-- /site:skip -->
 
 ### The recording viewer
 

@@ -456,9 +456,9 @@ Everything a source returns is treated as untrusted:
   of your own that blocks holds the call until it returns.
 - Paths given to a source are always canonical (`/a/b.md`), built from names that passed the checks above, so the
   agent cannot make a source reach outside its root with `..` or a symbolic link.
-- `LocalFolderSource` on Linux and macOS opens every name relative to its directory without following links, so a
-  directory swapped for a link to somewhere else while it works is not followed. In .NET, TypeScript and on Windows
-  it checks each name for a link just before use, which leaves a small window: if another user, a sync tool or a
+- `LocalFolderSource` never follows links, but how firmly depends on the implementation. Python on Linux and macOS opens
+  every name relative to its directory, so a directory swapped for a link while it works is not followed. .NET,
+  TypeScript, and Python on Windows check each name for a link just before use, which leaves a small window: if another user, a sync tool or a
   program you don't trust can change the folder while the agent works in it, it could swap a directory for a link in
   between and make a read or write land outside the folder. Don't mount a folder others can write to.
 - A file in the folder that is a hard link to a file outside it is that file: reading it reads the outside file. A

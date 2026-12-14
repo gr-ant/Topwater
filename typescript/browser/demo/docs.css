@@ -1,0 +1,64 @@
+/* The docs pages: builds on style.css. Menu, text and the page's sections side by side; one column on a phone. */
+@font-face { font-family: Geist; src: url(../fonts/geist.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Geist Mono"; src: url(../fonts/geist-mono.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
+:root { --ui: Geist, system-ui, sans-serif; --mono: "Geist Mono", ui-monospace, Menlo, Consolas, monospace; }
+html { scroll-padding-top: 24px; }
+body { -webkit-font-smoothing: antialiased; overflow-x: visible; }
+.skip { position: absolute; left: -999px; }
+.skip:focus { left: 16px; top: 8px; z-index: 2; padding: 8px 12px; background: var(--bg); }
+header { max-width: 1360px; align-items: center; flex-wrap: nowrap; padding: 22px 24px; }
+.home { flex: none; }
+.lockup { width: 148px; margin-left: -6px; }
+header nav { display: flex; align-items: center; gap: 24px; font-size: .9rem; }
+header nav a, header nav button { white-space: nowrap; color: inherit; text-decoration: none; opacity: .75; }
+header nav button { padding: 0; border: 0; background: none; }
+header nav :is(a, button):hover { opacity: 1; filter: none; }
+
+.docs { display: grid; grid-template-columns: 220px minmax(0, 1fr) 200px; gap: 56px; max-width: 1360px; margin: 0 auto; padding: 24px; }
+.side, .toc { position: sticky; top: 24px; align-self: start; max-height: calc(100vh - 48px); overflow-y: auto; font-size: .875rem; }
+:is(.side, .menu, .toc) h2 { margin: 22px 0 6px; font-size: .8rem; font-weight: 600; color: var(--fg); }
+:is(.side, .toc) h2:first-child { margin-top: 0; }
+:is(.side, .menu, .toc) ul { list-style: none; margin: 0; padding: 0; }
+:is(.side, .menu, .toc) a { display: block; padding: 4px 0; color: var(--dim); text-decoration: none; }
+:is(.side, .menu, .toc) a:hover, .docs [aria-current] { color: var(--fg); }
+.docs [aria-current] { font-weight: 600; }
+.menu { display: none; }
+
+main { max-width: 76ch; margin: 0; padding: 0 0 64px; line-height: 1.65; }
+main a { text-underline-offset: .2em; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); }
+main a:hover { text-decoration-color: currentColor; }
+h1 { margin: 0 0 20px; font-size: clamp(1.9rem, 4vw, 2.5rem); font-weight: 600; line-height: 1.12; letter-spacing: -.035em; text-wrap: balance; }
+main h2 { margin: 52px 0 12px; font-size: 1.45rem; font-weight: 600; line-height: 1.25; letter-spacing: -.02em; }
+main h3 { margin: 34px 0 8px; font-size: 1.1rem; font-weight: 600; }
+main li { margin: 6px 0; }
+main pre { margin: 18px 0; padding: 14px 16px; overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); font-size: .85rem; line-height: 1.55; }
+main pre code { padding: 0; background: none; font-size: inherit; overflow-wrap: normal; }
+.table { margin: 18px 0; overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: .9rem; line-height: 1.5; }
+th, td { padding: 9px 16px 9px 0; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+td { min-width: 7em; }
+td code { overflow-wrap: break-word; }
+th { font-weight: 600; }
+.anchor { color: var(--dim); font-weight: 400; text-decoration: none; opacity: 0; }
+:is(h2, h3, h4):hover > .anchor, .anchor:focus-visible { opacity: 1; }
+.cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px 40px; padding: 0; list-style: none; }
+.cards li { margin: 0; }
+.cards p { margin: 4px 0 0; color: var(--dim); font-size: .9rem; line-height: 1.5; }
+.steps { display: flex; justify-content: space-between; gap: 24px; margin-top: 64px; padding-top: 20px; border-top: 1px solid var(--border); }
+.steps a { color: inherit; text-decoration: none; }
+.steps a:last-child { text-align: right; }
+.steps small { display: block; color: var(--dim); }
+.source { font-size: .85rem; }
+.source a { color: var(--dim); }
+
+@media (max-width: 1180px) { .docs { grid-template-columns: 220px minmax(0, 1fr); } .toc { display: none; } }
+@media (max-width: 820px) {
+  .docs { display: block; padding: 8px 16px; }
+  header { padding: 18px 16px; }
+  header nav { gap: 16px; }
+  .lockup { width: 116px; }
+  .side { display: none; }
+  .menu { display: block; margin-bottom: 28px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+  .menu a { padding: 7px 0; }
+  .cards { grid-template-columns: minmax(0, 1fr); }
+}

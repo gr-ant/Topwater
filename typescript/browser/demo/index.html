@@ -9,10 +9,10 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Topwater">
 <meta property="og:url" content="https://tpwtr.com/">
-<meta name="twitter:card" content="summary">
+<meta name="twitter:card" content="summary_large_image">
 <meta property="og:title" content="Topwater: a simulated Linux shell for LLM agents">
 <meta property="og:description" content="Give your agent a bash prompt with no computer behind it. For .NET, Python and TypeScript. Try it in your browser.">
-<meta property="og:image" content="https://tpwtr.com/brand/topwater_icon_128.png">
+<meta property="og:image" content="https://tpwtr.com/share.png">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; connect-src 'none'; frame-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: data:">
 <script type="application/ld+json">
 {"@context":"https://schema.org","@type":"SoftwareSourceCode","name":"Topwater","description":"A simulated Linux shell for LLM agents that runs inside a .NET, Python or TypeScript app.","url":"https://tpwtr.com/","codeRepository":"https://github.com/gr-ant/Topwater","license":"https://opensource.org/license/mit","programmingLanguage":["C#","Python","TypeScript"],"author":{"@type":"Person","name":"Grant Miller"}}
@@ -61,7 +61,7 @@
   </div>
   <nav aria-label="Site">
     <a href="https://medium.com/@miller.1501/every-agent-should-live-in-a-terminal-no-exceptions-d49601c23125">Why a terminal?</a>
-    <a href="https://github.com/gr-ant/Topwater/blob/main/docs/README.md">Docs</a>
+    <a href="docs/">Docs</a>
     <a href="https://github.com/gr-ant/Topwater"><svg class="logo" aria-hidden="true"><use href="#l-github"/></svg><span>GitHub</span></a>
     <button id="theme" type="button" class="icon"><svg><use href="#i-theme"/></svg></button>
   </nav>
@@ -174,17 +174,17 @@ When you're done, prove it works. CLI: topwater run "echo ok" prints ok. MCP: li
     <div role="tabpanel" id="get-cli-panel" aria-labelledby="get-cli" hidden>
       <ul class="addons">
         <li>
-          <a href="https://github.com/gr-ant/Topwater/blob/main/docs/cli.md#install">macOS and Linux</a>
+          <a href="docs/cli/#install">macOS and Linux</a>
           <p>A standalone binary.</p>
           <div class="install"><code>curl -fsSL https://tpwtr.com/install.sh | sh</code></div>
         </li>
         <li>
-          <a href="https://github.com/gr-ant/Topwater/blob/main/docs/cli.md#install">Windows</a>
+          <a href="docs/cli/#install">Windows</a>
           <p>A standalone binary, from PowerShell.</p>
           <div class="install"><code>irm https://tpwtr.com/install.ps1 | iex</code></div>
         </li>
         <li>
-          <a href="https://github.com/gr-ant/Topwater/blob/main/docs/cli.md#install">.NET tool</a>
+          <a href="docs/cli/#install">.NET tool</a>
           <p>If you have the .NET 10 SDK.</p>
           <div class="install"><code>dotnet tool install -g Topwater.Cli <span class="flag">--prerelease</span></code></div>
         </li>
@@ -193,22 +193,22 @@ When you're done, prove it works. CLI: topwater run "echo ok" prints ok. MCP: li
     <div role="tabpanel" id="get-mcp-panel" aria-labelledby="get-mcp" hidden>
       <ul class="addons">
         <li>
-          <a href="https://github.com/gr-ant/Topwater/blob/main/docs/cli.md#mcp-server">Claude Code</a>
+          <a href="docs/cli/#mcp-server">Claude Code</a>
           <p>Install the CLI first.</p>
           <div class="install"><code>claude mcp add topwater -- topwater mcp</code></div>
         </li>
         <li>
-          <a href="https://github.com/gr-ant/Topwater/blob/main/docs/cli.md#mcp-server">Codex</a>
+          <a href="docs/cli/#mcp-server">Codex</a>
           <p>Install the CLI first.</p>
           <div class="install"><code>codex mcp add topwater -- topwater mcp</code></div>
         </li>
         <li>
-          <a href="https://github.com/gr-ant/Topwater/blob/main/docs/cli.md#docker">Claude Desktop or Cursor</a>
+          <a href="docs/cli/#docker">Claude Desktop or Cursor</a>
           <p>Add this to the MCP config. It runs in Docker.</p>
           <div class="install"><code>{"mcpServers":{"topwater":{"command":"docker","args":["run","-i","--rm","ghcr.io/gr-ant/topwater:preview","mcp"]}}}</code></div>
         </li>
         <li>
-          <a href="https://github.com/gr-ant/Topwater/blob/main/docs/mcp-server.md">Over HTTP</a>
+          <a href="docs/mcp-server/">Over HTTP</a>
           <p>One machine per caller, in your ASP.NET Core app. Experimental.</p>
           <div class="install"><code>dotnet add package Topwater.Mcp.Server <span class="flag">--prerelease</span></code></div>
         </li>
@@ -217,12 +217,12 @@ When you're done, prove it works. CLI: topwater run "echo ok" prints ok. MCP: li
     <div role="tabpanel" id="get-docker-panel" aria-labelledby="get-docker" hidden>
       <ul class="addons">
         <li>
-          <a href="https://github.com/gr-ant/Topwater/blob/main/docs/cli.md#docker">Interactive shell</a>
+          <a href="docs/cli/#docker">Interactive shell</a>
           <p>Nothing to install but Docker.</p>
           <div class="install"><code>docker run -it --rm ghcr.io/gr-ant/topwater:preview</code></div>
         </li>
         <li>
-          <a href="https://github.com/gr-ant/Topwater/blob/main/docs/cli.md#docker">MCP server</a>
+          <a href="docs/cli/#docker">MCP server</a>
           <p>Over stdio, for any MCP client.</p>
           <div class="install"><code>docker run -i --rm ghcr.io/gr-ant/topwater:preview mcp</code></div>
         </li>
@@ -302,7 +302,7 @@ When you're done, prove it works. CLI: topwater run "echo ok" prints ok. MCP: li
       <p class="depth">20 ft</p>
       <h2>Your functions become commands</h2>
       <p>The model finds them with <code>help</code> and reads <code>--help</code>. HTTP APIs work the same way, and the model never sees the credentials.</p>
-      <a class="more" href="https://github.com/gr-ant/Topwater/blob/main/docs/programs.md">Read the docs</a>
+      <a class="more" href="docs/programs/">Read the docs</a>
     </div>
     <pre class="sample">var shell = new Shell();
 shell.Register(new Tools());
@@ -325,7 +325,7 @@ public class Tools
       <p class="depth">30 ft</p>
       <h2>SharePoint is just a folder</h2>
       <p>A library is a folder of files, and a list is a folder with one file per item. Change something in the terminal and watch the site, or click around the site and watch the terminal. This one is pretend, so break anything. With the .NET package it's your real SharePoint or OneDrive, and you can hold every change until you approve it.</p>
-      <a class="more" href="https://github.com/gr-ant/Topwater/blob/main/docs/connectors/graph.md">Read the docs</a>
+      <a class="more" href="docs/sharepoint-onedrive/">Read the docs</a>
     </div>
     <div class="side">
       <div class="window">
@@ -368,7 +368,7 @@ public class Tools
       <p class="depth">50 ft</p>
       <h2>Runaway commands stop themselves</h2>
       <p>Time, loops, memory, disk and output are capped from the start. The model is told what was cut off and what to do instead.</p>
-      <a class="more" href="https://github.com/gr-ant/Topwater/blob/main/docs/limits.md">Read the docs</a>
+      <a class="more" href="docs/limits/">Read the docs</a>
     </div>
     <div class="try"><code id="sample-limits">while true; do echo "still going"; done | tail -1</code><button type="button" class="run" data-run="sample-limits">Run it</button></div>
     <div class="pair">
@@ -386,7 +386,7 @@ public class Tools
         ["api.github.com"] = () =&gt; $"Bearer {secrets.Get("github")}",
     },
 });</pre>
-        <a class="more" href="https://github.com/gr-ant/Topwater/blob/main/docs/web.md">Read the docs</a>
+        <a class="more" href="docs/web/">Read the docs</a>
       </div>
       <div>
         <h3>Your folders, with changes you approve</h3>
@@ -403,7 +403,7 @@ foreach (var change in shell.PendingChanges("/mnt/notes"))
 
 <span class="c">// Nothing has touched your disk yet. This does it:</span>
 await shell.ApplyChangesAsync("/mnt/notes");</pre>
-        <a class="more" href="https://github.com/gr-ant/Topwater/blob/main/docs/mounts.md">Read the docs</a>
+        <a class="more" href="docs/mounts/">Read the docs</a>
       </div>
     </div>
   </section>
@@ -416,11 +416,11 @@ await shell.ApplyChangesAsync("/mnt/notes");</pre>
     <h3 class="group">Built in</h3>
     <ul class="grid">
         <li>
-          <h3><svg class="logo" aria-hidden="true"><use href="#l-git"/></svg><a href="https://github.com/gr-ant/Topwater/blob/main/docs/machine.md">Git and documents</a></h3>
+          <h3><svg class="logo" aria-hidden="true"><use href="#l-git"/></svg><a href="docs/machine/">Git and documents</a></h3>
           <p>Real git can read what the agent commits. <code>to-markdown</code> turns Word, Excel, PowerPoint and HTML into text.</p>
         </li>
         <li>
-          <h3><svg class="logo" aria-hidden="true"><use href="#l-chain"/></svg><a href="https://github.com/gr-ant/Topwater/blob/main/docs/audit.md">Audit trail</a> <small>Experimental</small></h3>
+          <h3><svg class="logo" aria-hidden="true"><use href="#l-chain"/></svg><a href="docs/audit/">Audit trail</a> <small>Experimental</small></h3>
           <p>One hash-chained line per call, so an edited record shows. .NET only.</p>
         </li>
         <li>
@@ -435,42 +435,42 @@ await shell.ApplyChangesAsync("/mnt/notes");</pre>
     <h3 class="group">Add-ons for .NET</h3>
     <ul class="grid">
         <li>
-          <h3><svg class="logo wide" aria-hidden="true"><use href="#l-dotnet"/></svg><a href="https://github.com/gr-ant/Topwater/blob/main/docs/integrations.md#microsoftextensionsai">Microsoft.Extensions.AI</a></h3>
+          <h3><svg class="logo wide" aria-hidden="true"><use href="#l-dotnet"/></svg><a href="docs/integrations/#microsoftextensionsai">Microsoft.Extensions.AI</a></h3>
           <p>One AIFunction for any .NET model client, Semantic Kernel included.</p>
           <div class="install"><code>dotnet add package Topwater.AI <span class="flag">--prerelease</span></code></div>
         </li>
         <li>
-          <h3><svg class="logo wide" aria-hidden="true"><use href="#l-dotnet"/></svg><a href="https://github.com/gr-ant/Topwater/blob/main/docs/integrations.md#microsoft-agent-framework">Agent Framework</a> <small>Experimental</small></h3>
+          <h3><svg class="logo wide" aria-hidden="true"><use href="#l-dotnet"/></svg><a href="docs/integrations/#microsoft-agent-framework">Agent Framework</a> <small>Experimental</small></h3>
           <p>The shell tool for Microsoft Agent Framework, on the simulated machine.</p>
           <div class="install"><code>dotnet add package Topwater.Agents <span class="flag">--prerelease</span></code></div>
         </li>
         <li>
-          <h3><svg class="logo" aria-hidden="true"><use href="#l-modelcontextprotocol"/></svg><a href="https://github.com/gr-ant/Topwater/blob/main/docs/programs.md#mcp-servers">MCP servers</a></h3>
+          <h3><svg class="logo" aria-hidden="true"><use href="#l-modelcontextprotocol"/></svg><a href="docs/programs/#mcp-servers">MCP servers</a></h3>
           <p>A whole MCP server as one command. Each tool is a subcommand.</p>
           <div class="install"><code>dotnet add package Topwater.Mcp <span class="flag">--prerelease</span></code></div>
         </li>
         <li>
-          <h3><svg class="logo" aria-hidden="true"><use href="#l-sqlite"/></svg><a href="https://github.com/gr-ant/Topwater/blob/main/docs/sqlite.md">SQLite</a></h3>
+          <h3><svg class="logo" aria-hidden="true"><use href="#l-sqlite"/></svg><a href="docs/sqlite/">SQLite</a></h3>
           <p><code>sqlite3</code> on database files inside the simulated disk.</p>
           <div class="install"><code>dotnet add package Topwater.Sqlite <span class="flag">--prerelease</span></code></div>
         </li>
         <li>
-          <h3><svg class="logo" aria-hidden="true"><use href="#l-python"/></svg><a href="https://github.com/gr-ant/Topwater/blob/main/docs/python.md">Python</a> <small>Experimental</small></h3>
+          <h3><svg class="logo" aria-hidden="true"><use href="#l-python"/></svg><a href="docs/python/">Python</a> <small>Experimental</small></h3>
           <p><code>python3</code> is CPython in WebAssembly, with no host access or network.</p>
           <div class="install"><code>dotnet add package Topwater.Python <span class="flag">--prerelease</span></code></div>
         </li>
         <li>
-          <h3><svg class="logo" aria-hidden="true"><use href="#l-prompt"/></svg><a href="https://github.com/gr-ant/Topwater/blob/main/docs/design/powershell.md">PowerShell</a> <small>Experimental</small></h3>
+          <h3><svg class="logo" aria-hidden="true"><use href="#l-prompt"/></svg><a href="docs/powershell/">PowerShell</a> <small>Experimental</small></h3>
           <p><code>pwsh</code> scripts over the same files and programs.</p>
           <div class="install"><code>dotnet add package Topwater.PowerShell <span class="flag">--prerelease</span></code></div>
         </li>
         <li>
-          <h3><svg class="logo" aria-hidden="true"><use href="#l-replay"/></svg><a href="https://github.com/gr-ant/Topwater/blob/main/docs/snapshots-and-recordings.md#recordings">Replay tests</a></h3>
+          <h3><svg class="logo" aria-hidden="true"><use href="#l-replay"/></svg><a href="docs/snapshots-and-recordings/#recordings">Replay tests</a></h3>
           <p>Record an agent once, then run it as a test that fails when an answer changes.</p>
           <div class="install"><code>dotnet add package Topwater.Replay <span class="flag">--prerelease</span></code></div>
         </li>
         <li>
-          <h3><svg class="logo" aria-hidden="true"><use href="#l-docker"/></svg><a href="https://github.com/gr-ant/Topwater/blob/main/docs/containers.md">Containers</a></h3>
+          <h3><svg class="logo" aria-hidden="true"><use href="#l-docker"/></svg><a href="docs/containers/">Containers</a></h3>
           <p>Save the machine as a Docker image, or load a container as a machine.</p>
           <div class="install"><code>dotnet add package Topwater.Containers <span class="flag">--prerelease</span></code></div>
         </li>
@@ -485,6 +485,7 @@ await shell.ApplyChangesAsync("/mnt/notes");</pre>
   <a href="https://www.npmjs.com/package/topwater"><svg class="logo" aria-hidden="true"><use href="#l-npm"/></svg>npm</a>
   <a href="/help">Machines over HTTP</a>
   <a href="/mcp">MCP server</a>
+  <a href="docs/compare/">Compared with just-bash, Mirage and containers</a>
   <a href="https://github.com/gr-ant/Topwater/blob/main/CHANGELOG.md">Changelog</a>
   <a href="https://github.com/gr-ant/Topwater/blob/main/SECURITY.md">Security</a>
   <a href="https://github.com/gr-ant/Topwater/blob/main/LICENSE">MIT license</a>

@@ -221,7 +221,7 @@ By default the machine has no network. `curl` and `wget` exist, but every host f
 (`curl: (6) Could not resolve host`), as on a machine that is offline. `git clone`, `fetch`, `pull` and `push` say
 there is no network, and there is no `ssh`.
 
-The host can open it in four ways:
+The host can open it in five ways:
 
 - [Web access](web.md): `curl` and `wget` reach the sites the host lists, and only those.
 - [Mounted sources](mounts.md): folders from outside the machine, and the `mount` command that lists them.
@@ -239,7 +239,7 @@ What each commonly tried program does:
 
 | Program | Here | Why |
 |---|---|---|
-| `python`, `python3`, `pip`, `pip3`, `node`, `npm`, `perl` | command not found (127) | not part of the machine; a fake interpreter would mislead. Ubuntu itself ships `perl`, so this one differs from a real install |
+| `python`, `python3`, `pip`, `pip3`, `node`, `npm`, `perl` | command not found (127) | not part of the default machine; a fake interpreter would mislead. In .NET a sandboxed [`python3`](python.md) is a separate package. Ubuntu itself ships `perl`, so this one differs from a real install |
 | `apt`, `apt-get`, `apt-cache` | exist; every subcommand prints `E: Packages cannot be installed on this machine: ...` and exits 100, apt's error status | agents reach for apt when a program is missing; saying plainly that nothing can be installed stops them retrying |
 | `dpkg` | exists; prints `dpkg: error: packages cannot be installed or listed ...` and exits 2 | same, with dpkg's status |
 | `sudo apt ...`, `sudo dpkg ...` | the package manager's own message | more useful than the sudoers refusal every other `sudo` command gets |
@@ -247,13 +247,16 @@ What each commonly tried program does:
 | `curl`, `wget` | exist; fail with `Could not resolve host` unless the host allowed the site | see [Network](#network) |
 | `ssh` | command not found | the machine has no [network](#network) |
 
+Three .NET packages add programs when your application registers them: [`python3`](python.md), [`sqlite3`](sqlite.md) and
+[`pwsh`](powershell.md). All three stay inside the machine.
+
 ## Not supported
 
 - Real background jobs. `cmd &` runs to completion before the next command, so `wait` only reports its status.
 - Job control (`fg`, `bg`, `%1`), `>(...)`, `coproc`, `compgen`/`complete` and `caller`.
 - Shell commands run from inside `awk` (`print | "cmd"`).
 - Group permissions: a file has an owner and no group of its own.
-- A real `python`, and network access beyond [web access](web.md) to the sites the host allows.
+- A `python` in the default machine (.NET has an opt-in [`python3`](python.md)), and network access beyond [web access](web.md) to the sites the host allows.
 
 `sleep` really waits, up to the call's time limit, unless the shell has a
 [virtual clock](snapshots-and-recordings.md#deterministic-runs).

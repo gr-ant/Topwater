@@ -22,7 +22,7 @@ Two uses:
 - **Give an agent a safe copy of a real machine.** Import a server's `/var/log` and `/etc` as a snapshot. The agent
   investigates it in the simulation, where it can be forked and rewound and cannot touch the server.
 
-### Snapshot to container
+## Snapshot to container
 
 ```csharp
 using Topwater;
@@ -48,7 +48,7 @@ using (var f = File.Create("context.tar")) ctx.WriteTar(f);   // the same three 
 (the bytes of `layer.tar`) and `Report`. Both methods take an optional `baseImage`, `ContainerExport.DefaultBaseImage`
 (`"ubuntu:24.04"`) by default. `ToBuildContext` is pure: no process, no disk.
 
-### Container to snapshot
+## Container to snapshot
 
 ```csharp
 var result = await ContainerImport.FromContainerAsync("web-1", new ContainerImportOptions { Paths = ["/var/log", "/etc"] });
@@ -74,7 +74,7 @@ Console.WriteLine(result.Report);
 reaches a daemon. Without `Paths`, an import brings only what the container changed since its image, so a stock
 container gives an almost empty machine.
 
-### What the export does
+## What the export does
 
 The export diffs the snapshot against a fresh default `Shell` of the same user and host name, and writes only the files
 that differ in content, mode, owner or type. A change to the modification time alone (`touch` on an existing default
@@ -120,7 +120,7 @@ History goes to `~/.bash_history`, timestamped so a multi-line command stays one
 paths the export wrote or deleted, in `docker diff`'s format but each ended by a NUL rather than a line break (a path
 can hold a line break), so an import can find them again.
 
-### What the import does
+## What the import does
 
 1. `docker inspect` gives `Config.User` (a name, a uid, or `name:group` / `uid:gid`; empty means root),
    `Config.Env` and `Config.WorkingDir` (default `/`).
@@ -146,7 +146,7 @@ Details:
   image, the user's `.bash_history` becomes the history.
 - **Text or bytes.** Valid UTF-8 comes in as text, anything else as exact bytes.
 
-### What carries over
+## What carries over
 
 | | Topwater to container | Container to Topwater |
 |---|---|---|
@@ -179,7 +179,7 @@ Not carried:
 In the round-trip test (a machine with a dozen user files), `docker build` took about 3 s and the import about 2 s. The
 image was 16 KB over `ubuntu:24.04` (78 MB) and the layer 12 KB (Linux x64, Docker 29, `ubuntu:24.04` already pulled).
 
-### Safety
+## Safety
 
 These are host APIs. Nothing in the package registers a command, so the agent inside the shell can never trigger an
 export, a build or an import. Only `Docker` starts processes: the docker CLI, with an argument list and no shell.
