@@ -19,6 +19,8 @@ for (const [path, method, headers, want] of [
   ['/docs/agents/', 'GET', doc, 'page /docs/agents/'],
   ['/docs/%3Cscript%3E', 'GET', doc, 'page other'],
   ['/brand/topwater.svg', 'GET', {}, null],
+  ['/brand/topwater.svg', 'GET', doc, null],
+  ['/docs/index.html', 'GET', doc, 'page /docs/index.html'],
 ]) assert.equal(routeOf(req(path, { method, headers })), want, path);
 
 assert.equal(reasonOf('docs/secret-plans.md: could not be read.'), 'other', 'a file name never gets through');

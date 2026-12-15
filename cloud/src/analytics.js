@@ -33,7 +33,7 @@ export function clientOf(request) {
   return agent ? 'other' : 'none';
 }
 
-const PAGE = /^\/[a-z0-9/_-]{0,120}$/; // the site's own pages; anything else is counted as one
+const PAGE = /^\/[a-z0-9/._-]{0,120}$/; // the site's own pages; anything else is counted as one
 
 /**
  * What a request was, with no ids: `page /docs/agents/`, `new`, `machine run`, `api agents/ID/send`. Null for files the
@@ -54,6 +54,7 @@ export function routeOf(request) {
   if (parts[0] === 'auth') return `auth ${parts[1] ?? ''}`.slice(0, 30);
   if (['new', 'help', 'mcp'].includes(parts[0]) && parts.length === 1) return parts[0];
   if (request.headers.get('sec-fetch-dest') !== 'document' && !/text\/html/.test(request.headers.get('accept') ?? '')) return null;
+  if (/\.(?!html?$)[a-z0-9]+$/i.test(url.pathname)) return null; // a file, such as an image opened on its own
   return `page ${PAGE.test(url.pathname) ? url.pathname : 'other'}`;
 }
 
