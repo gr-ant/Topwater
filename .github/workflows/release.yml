@@ -66,7 +66,7 @@ jobs:
             win-*) mv pub/Topwater.Cli.exe pub/topwater.exe; (cd pub && zip -q ../dist/topwater-${{ matrix.rid }}.zip topwater.exe) ;;
             *) mv pub/Topwater.Cli pub/topwater; chmod 755 pub/topwater; tar -czf dist/topwater-${{ matrix.rid }}.tar.gz -C pub topwater ;;
           esac
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: topwater-${{ matrix.rid }}
           path: dist/*
@@ -98,7 +98,7 @@ jobs:
           grep -x "version = \"$py\"" pyproject.toml
       - run: python -m build
       - run: twine check --strict dist/*
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: python-package
           path: python/dist/*
@@ -125,7 +125,7 @@ jobs:
       - name: Set the version from the tag
         run: npm version --no-git-tag-version "${GITHUB_REF_NAME#v}"
       - run: npm pack   # builds through prepack and lists the files
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: npm-package
           path: typescript/topwater-*.tgz
