@@ -15,7 +15,7 @@ using System.Threading.Tasks;
 namespace Topwater.Tests;
 
 /// <summary>
-/// Tests output overflow (decision 060, TW010): a stream the tool output cuts is saved to a capped ring under /tmp/.output,
+/// Tests output overflow (TW010): a stream the tool output cuts is saved to a capped ring under /tmp/.output,
 /// and acceptance criteria O1-O6, with hostile cases.
 /// </summary>
 public class OutputOverflowTests

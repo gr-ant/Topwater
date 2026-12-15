@@ -210,7 +210,7 @@ def test_jq_def_recursion_is_bounded():
     assert Shell().run(fib).stdout == "377\n"
 
 
-# Board 041: inputs that used to run for minutes or grow without bound now stop inside a one-second call limit.
+# inputs that used to run for minutes or grow without bound now stop inside a one-second call limit.
 
 def test_git_apply_hunk_search_is_linear():
     sh = Shell(max_call_duration=2)

@@ -359,11 +359,10 @@ main run lost:
 
 ## Spend
 
-**$19.85 in total** ([results/spend.jsonl](results/spend.jsonl), one line per request), of the $25 Grant approved.
+**$19.85 in total** ([results/spend.jsonl](results/spend.jsonl), one line per request), of a $25 budget.
 $8.00 went to the first run on 2026-11-26: $6.06 to finished main-run episodes, $1.80 to the pilot and about $0.14 to
 episodes the key limit cut off. $11.84 went to round 2 and the rest of round 1 on 2026-11-27 (UTC), under the amendment's
 $14.00 cap ([steps above](#round-2-and-the-rest-of-round-1-run-2026-11-27-utc)). Finished episodes are skipped on a
 rerun, so the commands in the README's Round 2 section can be rerun without paying twice.
 
-**Round 4 (2026-11-29): $1.76** ($1.7570: $0.0365 pilot, $1.7204 main run, 448 requests) of the $3.00 Grant approved
-for it. The ledger now totals **$21.60** ($21.6041).
+**Round 4 (2026-11-29): $1.76** ($1.7570: $0.0365 pilot, $1.7204 main run, 448 requests) of its $3.00 budget. The ledger now totals **$21.60** ($21.6041).

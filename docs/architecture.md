@@ -5,7 +5,7 @@ and they were laid out the same way: the same files (in each language's casing),
 responsibilities, the same order of sections in each file and, where the language allows, the same names for the
 main functions. This page is the map. `tools/layout.json` is its machine-readable copy, checked in CI (§8).
 
-**Since decision 074 the mirror binds Python and TypeScript only.** Those two ports are frozen, so they stay twins of
+**The mirror binds Python and TypeScript only.** Those two ports are frozen, so they stay twins of
 each other and nothing else is asked of them. C# leads and is free to split, move and add files, for packages, for
 refactors of the `Shell` partials, for a central budget or state type, without anyone editing `layout.json`. The one
 thing C# keeps is a home for every command in `spec/commands`, which §8 checks. The C# column in the tables below shows
@@ -120,10 +120,10 @@ count of its own ([limits](limits.md#how-net-enforces-them)).
 | `HostCommand.cs` / `host.py` | C#, Python | Host commands (bubblewrap) aren't offered in TS |
 | `AttributeBinder.cs` / `binder.py` | C#, Python | Attribute or decorator binding; TS registers plain functions |
 | `OffContext.cs` | C# | |
-| `Approvals.cs` | C# | Effect approvals (decision 052); Python and TS are frozen |
-| `Labels.cs` | C# | Information-flow labels, step 1 (decision 052); Python and TS are frozen |
+| `Approvals.cs` | C# | Effect approvals; Python and TS are frozen |
+| `Labels.cs` | C# | Information-flow labels, step 1; Python and TS are frozen |
 | `AgentVfs.cs` | C# | VFS.md and SKILL.md in the AgentVFS format; Python and TS are frozen |
-| `Audit.cs` | C# | The audit trail (decision 056); Python and TS are frozen |
+| `Audit.cs` | C# | The audit trail; Python and TS are frozen |
 | `IShellStore.cs`, `FileShellStore.cs` | C# | The saved-machine store the MCP server and session machines share; Python and TS are frozen |
 | `containers.py`, `mcp.py`, `web.py` (the web terminal) | Python | |
 | `regex.ts`, `md5.ts`, `sha1.ts`, `compress.ts`, `inflate.ts` | TS | The platform has no POSIX regex, hashes or zlib built in |

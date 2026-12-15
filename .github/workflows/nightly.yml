@@ -1,6 +1,6 @@
 name: Nightly
 
-# The resource-limit hunt (decision 074): a long run of the grammar fuzzer every night, and once a week the mutation
+# The resource-limit hunt: a long run of the grammar fuzzer every night, and once a week the mutation
 # test of the limit calls (tools/mutate_limits.py), which takes hours. Both can be started by hand.
 on:
   schedule:

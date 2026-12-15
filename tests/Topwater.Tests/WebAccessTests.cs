@@ -577,7 +577,7 @@ public class WebAccessTests
         Assert.True(report.Matches, report.ToString());
     }
 
-    // ---------- Board item 030 ----------
+    // ---------- Credentials, encodings, ports and replays ----------
 
     private const string Secret = "SUPERSECRETTOKEN123";
 

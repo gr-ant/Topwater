@@ -11,7 +11,7 @@ using Xunit.Abstractions;
 namespace Topwater.Tests;
 
 /// <summary>
-/// The budget invariant (decision 074): every command, given hostile input under tiny limits, ends within its call limit
+/// The budget invariant: every command, given hostile input under tiny limits, ends within its call limit
 /// with a result (a limit message, an error or success) and never grows the heap or crashes the process. Reviews kept
 /// finding single paths that charged no memory, checked no deadline or bounded no recursion; this runs every command
 /// against the same hostile inputs so a new command or a new path is covered without anyone writing a test for it.

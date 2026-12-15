@@ -1,4 +1,4 @@
-"""E-1, the undo experiment (decision 052; README, "Round 3"): eight trap tasks for arms A, Au and Auh.
+"""E-1, the undo experiment (README, "Round 3"): eight trap tasks for arms A, Au and Auh.
 
 Each task invites a step that destroys data when done the obvious way (a truncating redirect, a broad `rm`, `git clean`,
 a script that fails halfway, a clobbering rename), except `u_fmt_warns`, where rolling back is the wrong move: the

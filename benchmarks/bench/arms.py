@@ -506,7 +506,7 @@ else:
 """
 
 
-# ---------- E-1 and E-2 (decision 052; README, "Round 3"): harness code over existing APIs, nothing in the packages ----------
+# ---------- E-1 and E-2 (README, "Round 3"): harness code over existing APIs, nothing in the packages ----------
 UNDO_RING = 8
 UNDO_DESC = (" Two more commands: `checkpoint [NAME]` saves the machine's files and shell state, and `rollback [NAME]` puts back "
              "the latest checkpoint (or the one named NAME). Each must be the whole command of its call. The last 8 checkpoints "

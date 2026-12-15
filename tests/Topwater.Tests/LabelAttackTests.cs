@@ -13,7 +13,7 @@ using Xunit.Abstractions;
 namespace Topwater.Tests;
 
 /// <summary>
-/// Attacks on information-flow labels from the security review of batch I-2: each script tries to get private data to a
+/// Attacks on information-flow labels from the labels' security review: each script tries to get private data to a
 /// public sink (a request, or a write to the public live mount /mnt/pub), and none may.
 /// </summary>
 public class LabelAttackTests(ITestOutputHelper output)

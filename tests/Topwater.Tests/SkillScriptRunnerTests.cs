@@ -18,7 +18,7 @@ using Topwater.Python;
 namespace Topwater.Tests;
 
 /// <summary>
-/// Tests the Agent Skills script runner (TW013, decision 061, K1-K4): a real <see cref="AgentSkillsProvider"/> whose
+/// Tests the Agent Skills script runner (TW013): a real <see cref="AgentSkillsProvider"/> whose
 /// <c>run_skill_script</c> runs the skill's scripts in a Topwater shell.
 /// </summary>
 public sealed class SkillScriptRunnerTests : IDisposable

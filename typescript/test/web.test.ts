@@ -242,7 +242,7 @@ describe('web policy', () => {
   });
 });
 
-describe('board 030', () => {
+describe('credentials, encodings, ports and replays', () => {
   const SECRET = 'SUPERSECRETTOKEN123';
   /** A host with a credential whose /echo shows the Authorization header it got, gzipped (or deflated) when asked, and honours Range. */
   function credentialHost(policy?: (t: WebTransport) => WebPolicy) {
@@ -441,7 +441,7 @@ describe('recorded web exchanges', () => {
     expect(r.stderr).toBe('curl: (7) Topwater replay: GET http://api.test/hello is not in the recording\n');
   });
 
-  it('retries on a virtual clock stop at the call\'s time limit (board 035 B1)', async () => {
+  it('retries on a virtual clock stop at the call\'s time limit', async () => {
     // the waits move the virtual clock and take no real time, so only the call's limit ends the tries
     const sh = new Shell({ startTime: Date.UTC(2026, 10, 25, 9), maxCallDurationMs: 500 });
     const t0 = Date.now();
@@ -449,7 +449,7 @@ describe('recorded web exchanges', () => {
     expect(Date.now() - t0).toBeLessThan(3000);
   });
 
-  it('-w times on a virtual clock replay (board 035 B2)', async () => {
+  it('-w times on a virtual clock replay', async () => {
     const sh = new Shell({ startTime: Date.UTC(2026, 10, 25, 9), randomSeed: 3 }).allowWeb(fixturePolicy(fixture().transport));
     const rec = startRecording(sh);
     const r = await sh.run("curl -s -o /dev/null -w '%{time_total} %{time_starttransfer} %{speed_download}\\n' http://api.test/hello");

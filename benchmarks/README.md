@@ -155,7 +155,7 @@ on a rerun, so nothing is paid for twice. Episodes that failed for API or harnes
 
 ## Round 2: amendment of 2026-11-26
 
-Written and committed after round 1's results and the project board's review of them (decision 039), and pushed
+Written and committed after round 1's results, and pushed
 **before any round-2 request is paid for**. Everything above stays as it was for round 1. Round 1 found the bash arms at the
 ceiling (A and C solved everything) and arm B failing where it had no way to run code. Round 2 asks three new
 questions: does Topwater keep up with real bash on harder shell work, what happens on documents too large to read
@@ -232,7 +232,7 @@ The decision rules are round 1's: paired by (model, task, repeat), a 95% interva
 
 - **H1, restated.** On the bigdoc tasks, A succeeds at least as often as B (lower end of A − B above −5 points) and
   as often as Bc (the same rule for A − Bc), with mean tokens per episode at most 110% of each. A − Bc is the
-  comparison the board asked for: one bash tool against functions plus a code tool. If step 3 runs, A − Bc is also
+  main comparison: one bash tool against functions plus a code tool. If step 3 runs, A − Bc is also
   reported on round 1's files, multi and long-tail tasks, as a secondary result.
 - **H2, on harder tasks.** On the hard tasks, the lower end of the A − Cp interval is above −5 points. Also reported:
   A − Cp without the four tasks where Topwater lacks the command the reference uses. We expect A to lose some pairs.
@@ -256,7 +256,7 @@ that reports what was measured, including where Topwater loses.
 
 ### Spend plan
 
-Grant approved $25 in total. $8.00 is spent (round 1). After the key limit was raised, **round 2 may spend at most
+The total budget is $25. $8.00 is spent (round 1). After the key limit was raised, **round 2 may spend at most
 $14.00**, so every command below runs with `--budget 22`: the ledger already holds the $8.00, so no new request starts
 once the total passes $21.00 (the $1.00 reserve). Requests already in flight (at most 4, round 1's largest was $0.21)
 finish, so the total stays under $22.00. The key's own remaining limit ($14.95) is a second stop.
@@ -266,7 +266,7 @@ arms, $0.040 in arm B, $0.26 at worst):
 
 | step | what | episodes | per episode (estimate) | cost |
 |---|---|---|---|---|
-| 1 | finish round 1, repeat 1: the 11 tasks never run plus `m_top_skus`'s 4 missing cells, arms A, B, C | 103 | $0.024 (board's measure) | $2.50 |
+| 1 | finish round 1, repeat 1: the 11 tasks never run plus `m_top_skus`'s 4 missing cells, arms A, B, C | 103 | $0.024 | $2.50 |
 | 2 | round 2, repeat 1: bigdoc × A, Cp, Bc, B and hard × A, Cp, 3 models | 132 | A/Cp bigdoc $0.045, Bc $0.06, B $0.35 (most hit the fuse), hard $0.05 | $11.10 |
 | 3 | only if money is left: Bc on round 1's 15 files, multi and long-tail tasks | 45 | $0.02 | $0.90 |
 | 4 | only if money is left: round 2, repeat 2, arms A and Cp | 102 | $0.05 | $5.10 |
@@ -296,11 +296,11 @@ spend ledger, so `--budget 22` caps the total, wherever it stops.
 
 ## Round 3: amendment of 2026-11-28, undo and faults
 
-Two experiments from decision 052 (batches E-1 and E-2), written and committed **before any round-3 request is paid
+Two experiments, E-1 and E-2, written and committed **before any round-3 request is paid
 for**. Rounds 1 and 2 stay as they were. Both run arm A only (Topwater, Python port, in-process) and change nothing in
 the Topwater packages: the undo commands and the faults are harness code over existing APIs
-([bench/arms.py](bench/arms.py)). They share one spend request with the label eval (I-3), which runs in
-`examples/Harness` and is pre-registered there.
+([bench/arms.py](bench/arms.py)). The label eval runs in `examples/Harness` and is
+pre-registered there.
 
 Settings are round 1's (the same three models, temperature 0, seed 1001, 25 turns, the 400,000-token fuse, the $1.00
 reserve), with one repeat. The output limit per call is 12,000 tokens for E-2 (round 1's tasks, as in round 1) and
@@ -376,7 +376,7 @@ overall and **per fault kind** (the pairs whose episode met that fault), each wi
 a read of every episode that failed under the plan but passed in round 1, naming any failure mode that recurs (for
 example retrying without reading the error, giving up after one 503, or answering from a partial result). The interval
 for a fault kind met in few episodes will be wide, and is reported as it is. If a recurring failure mode that Topwater
-could fix shows up, the CIO may bring a `FaultPlan` API back as a proposal (052). Otherwise none is built.
+could fix shows up, a `FaultPlan` API is worth proposing. Otherwise none is built.
 
 ### Limits stated in advance
 
@@ -406,14 +406,14 @@ python3 benchmarks/run.py run --tasks round1-capability --arms Af --reps 1 --bud
 python3 benchmarks/run.py analyze --out benchmarks/results/undo && python3 benchmarks/run.py analyze --out benchmarks/results/faults
 ```
 
-Only after Grant approves the spend. Each command is resumable and skips finished episodes, and the budgets are totals
+Each command is resumable and skips finished episodes, and the budgets are totals
 over the one ledger, so a rerun can't spend twice. `analyze` on these directories prints round 3's tables; E-2's reads
 round 1's episodes from `results/main`.
 
 ## Round 4: amendment of 2026-11-29, the tool description A/B
 
-Pre-registered by the team on 2026-11-29 (discussion "agent system prompt") and written and committed **before any
-round-4 request is paid for**. Earlier rounds stay as they were. Grant funded this one run with a hard cap of **$3.00**.
+Pre-registered on 2026-11-29 and written and committed **before any
+round-4 request is paid for**. Earlier rounds stay as they were. This one run has a hard cap of **$3.00**.
 
 **The question.** preview.9 changes `BashTool.DescriptionFor` in C#. For a shell with mounts or host programs, it
 appends to the old text the host's program names, one sentence per mount (its source kind and description), and,

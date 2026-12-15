@@ -6,7 +6,7 @@ namespace Topwater.Tests;
 
 /// <summary>
 /// What <see cref="BashTool.DescriptionFor"/> adds for the host's programs, the mounts and the AgentVFS files: golden texts
-/// for a plain, a typical and a large machine, hostile descriptions and the size cap (decision 058).
+/// for a plain, a typical and a large machine, hostile descriptions and the size cap.
 /// </summary>
 public class ToolDescriptionTests
 {

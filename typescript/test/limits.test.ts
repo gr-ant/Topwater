@@ -184,7 +184,7 @@ describe('runaway constructs', () => {
     expect(r.stderr).toContain('recursion too deep');
   });
 
-  // Board 041: inputs that used to run for minutes or grow without bound now stop inside a short call limit.
+  // inputs that used to run for minutes or grow without bound now stop inside a short call limit.
   it('git apply hunk search is linear', async () => {
     const sh = quick(2);
     sh.fs.mkdir('/tmp/w', true);

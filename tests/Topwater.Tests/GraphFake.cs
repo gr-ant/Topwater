@@ -249,7 +249,7 @@ public sealed class GraphFake : HttpMessageHandler
         return lid;
     }
 
-    public string AddItem(string lid, JsonObject fields, string who = "Grant Miller")
+    public string AddItem(string lid, JsonObject fields, string who = "Alex Rivera")
     {
         var lst = this.Lists[lid];
         var iid = lst.Next++.ToString(CultureInfo.InvariantCulture);

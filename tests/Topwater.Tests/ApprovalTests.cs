@@ -20,7 +20,7 @@ using Topwater.Mcp;
 namespace Topwater.Tests;
 
 /// <summary>
-/// Tests effect approvals (decision 052, batch I-1): the call waits at the effect, nothing leaves before a yes, and a no
+/// Tests effect approvals: the call waits at the effect, nothing leaves before a yes, and a no
 /// is a final policy refusal.
 /// </summary>
 public class ApprovalTests

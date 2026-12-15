@@ -16,7 +16,7 @@ using Xunit.Abstractions;
 namespace Topwater.Tests;
 
 /// <summary>
-/// The memory gate of decision 049: the standalone server, in its own process under a 1 GB heap limit, survives 16
+/// The memory test: the standalone server, in its own process under a 1 GB heap limit, survives 16
 /// users running the docs/limits.md exhaustion recipes at once, and every call ends with a result or a refusal.
 /// </summary>
 /// <remarks>

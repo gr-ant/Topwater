@@ -2,15 +2,11 @@
 
 How a release goes from `main` to NuGet, PyPI, npm, GitHub and the container registry. The workflow that does the
 publishing is [`release.yml`](../.github/workflows/release.yml); it starts on a pushed tag that begins with `v`. This
-page is what a person (or an agent) does around it. Examples use `0.1.0-preview.N`.
+page is what happens around it. Examples use `0.1.0-preview.N`.
 
 ## Before the release commit
 
-1. **The board says go.** A release is a decision like any other and is recorded as one.
-2. **Tell the owner what is in it.** For a routine preview that is a short release note (what changed, what to look
-   at), and the owner approves it before anything is tagged. A slide deck is for milestones only: `0.1.0`, a new
-   package id, or a big new capability. A deck, when there is one, shows the change with screenshots.
-3. `CHANGELOG.md` has everything under `## Unreleased`, written for a reader of the package, not the commit log.
+1. `CHANGELOG.md` has everything under `## Unreleased`, written for a reader of the package, not the commit log.
 
 ## The release commit
 

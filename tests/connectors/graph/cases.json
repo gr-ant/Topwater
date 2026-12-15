@@ -113,7 +113,7 @@
     {
      "run": "cat '/mnt/sp/Project Tracker/Status page.md'",
      "expect": {
-      "stdout": "---\nBudget: 1200\nCreated: \"2026-01-01T00:00:00Z\"\nCreated By: \"Grant Miller\"\nDueDate: \"2026-12-10T08:00:00Z\"\nID: 1\nModified: \"2026-01-01T00:00:00Z\"\nModified By: \"Grant Miller\"\nNotes: null\nOwner: \"Priya\"\nScore: null\nStatus: \"Not started\"\n# read-only: Created, Created By, ID, Modified, Modified By, Score\n---\n",
+      "stdout": "---\nBudget: 1200\nCreated: \"2026-01-01T00:00:00Z\"\nCreated By: \"Alex Rivera\"\nDueDate: \"2026-12-10T08:00:00Z\"\nID: 1\nModified: \"2026-01-01T00:00:00Z\"\nModified By: \"Alex Rivera\"\nNotes: null\nOwner: \"Priya\"\nScore: null\nStatus: \"Not started\"\n# read-only: Created, Created By, ID, Modified, Modified By, Score\n---\n",
       "stderr": "",
       "exitCode": 0
      }

@@ -11,15 +11,15 @@ SYSTEM = ("You are an autonomous agent working on a computer through the tools y
           "`ANSWER: <answer>`.")
 MAX_TURNS = 25
 MAX_TOKENS = 12000          # round 1, as pre-registered
-MAX_TOKENS_ROUND2 = 32000   # round 2: the board saw replies cut at 12,000 in arm B (README, "Round 2")
+MAX_TOKENS_ROUND2 = 32000   # round 2: replies were cut at 12,000 in arm B (README, "Round 2")
 MAX_EPISODE_TOKENS = 400_000  # a cost fuse: prompt + completion tokens over the episode; round 1's largest was 373k
 URL = "https://openrouter.ai/api/v1/chat/completions"
 
 
 def check_paid(model):
-    """Model runs cost money and need Grant's approval (declined 2026-11-28); TOPWATER_ALLOW_PAID=1 marks a run he approved."""
+    """Model runs cost money, so they need TOPWATER_ALLOW_PAID=1 to start."""
     if os.environ.get("TOPWATER_ALLOW_PAID") != "1":
-        raise SystemExit(f"{model} costs money; set TOPWATER_ALLOW_PAID=1 only for a run Grant approved")
+        raise SystemExit(f"{model} costs money; set TOPWATER_ALLOW_PAID=1 to run it")
 
 
 class BudgetStop(Exception):

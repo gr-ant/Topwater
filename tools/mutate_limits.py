@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mutation test for the resource limits (decision 074).
+"""Mutation test for the resource limits.
 
 Deletes one limit call at a time (a memory charge, a deadline, stack or cancellation check) from the C# sources,
 rebuilds, and runs the tests that should notice: LimitTests, the budget-invariant theory and the grammar fuzzer's

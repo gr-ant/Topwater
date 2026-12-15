@@ -9,7 +9,7 @@ using System.Threading.Tasks;
 namespace Topwater.Tests;
 
 /// <summary>
-/// Resource limits (decision 007): every exhaustion recipe ends in bounded time with its message, and the shell stays usable.
+/// Resource limits: every exhaustion recipe ends in bounded time with its message, and the shell stays usable.
 /// </summary>
 public class LimitTests
 {
@@ -299,7 +299,7 @@ public class LimitTests
         Assert.Contains("recursion too deep", r.Stderr);
     }
 
-    // Board 041: inputs that used to run for minutes or grow without bound now stop inside a short call limit.
+    // inputs that used to run for minutes or grow without bound now stop inside a short call limit.
 
     [Fact]
     public async Task GitApplyHunkSearchIsLinearAsync()

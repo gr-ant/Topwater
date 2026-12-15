@@ -1,6 +1,6 @@
 # Security review: `Topwater.Mcp.Server`
 
-**Gate:** G1 of decision 050 (adding `src/Topwater.Mcp.Server` to the release job). Findings that can take the server
+**Purpose:** the check before `src/Topwater.Mcp.Server` joined the release job. Findings that can take the server
 process down, or let one caller reach another caller's machine, are fixed; the rest are fixed or accepted with a
 reason below.
 
@@ -11,7 +11,7 @@ S7, S11), the rest closed by test or by reading, or accepted with a reason.
 `RequestGuard.cs`, `MachineTool.cs`, `ServerExtensions.cs`, `TopwaterServerOptions.cs`, `TopwaterMachine.cs`, and in
 the core package `IShellStore.cs`, `FileShellStore.cs`, `Approvals.cs` (the approval wait) and `Shell.RunGatedAsync`.
 
-**Scope required by the principal engineer:** approval waits holding a call slot (S1, S1b); labels (S6); destructive
+**Scope:** approval waits holding a call slot (S1, S1b); labels (S6); destructive
 MCP mounts in `ConfigureMachine` (S4); authentication and session isolation (S10, S11); the shell store (S7, S8, S9,
 S17); request size and time limits (S3, S16); concurrency and denial of service (S1, S12, S13); error messages leaking
 other callers' data (S15); and what can end the process (S2, S18).

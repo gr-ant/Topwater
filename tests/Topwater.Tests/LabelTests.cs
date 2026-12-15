@@ -16,7 +16,7 @@ using System.Threading.Tasks;
 namespace Topwater.Tests;
 
 /// <summary>
-/// Tests information-flow labels, step 1 (decision 052, batch I-2): labels follow data through the machine, the call floor
+/// Tests information-flow labels, step 1: labels follow data through the machine, the call floor
 /// covers control flow, the session label covers what the model was shown, and sinks refuse what they don't accept.
 /// </summary>
 public class LabelTests

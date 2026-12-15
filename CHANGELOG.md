@@ -243,7 +243,7 @@ Topwater is in preview: APIs and file formats may change between previews. The p
 
 ### Effect approvals (.NET, experimental)
 
-- **Writes can wait for a person** (`TW005`, decision 052). `ShellOptions.EffectApprover` is asked before each request
+- **Writes can wait for a person** (`TW005`). `ShellOptions.EffectApprover` is asked before each request
   with a method in `WebPolicy.ApprovalMethods` (`curl`, `wget`) or `ApiEndpoint.ApprovalMethods` (`RegisterApi`), and
   before each call to a tool with `ToolSpec.RequiresApproval`. The call waits at the effect with its time limit paused
   (`ShellOptions.MaxApprovalWait`, 5 minutes by default), and the approver sees an `EffectRequest`: the program, the
@@ -282,7 +282,7 @@ Topwater is in preview: APIs and file formats may change between previews. The p
 
 ### Information-flow labels, step 1 (.NET, experimental)
 
-- **Data keeps track of where it came from** (`TW006`, decision 052). With `ShellOptions.Labels` set to
+- **Data keeps track of where it came from** (`TW006`). With `ShellOptions.Labels` set to
   `LabelMode.Enforce`, every file, pipe and command output carries a `DataLabel` (trusted or untrusted, public or
   private). Sources: a mount's `MountOptions.Label` (new `MountAsync` overload), `WebPolicy.Label` and
   `ApiEndpoint.Label` (untrusted by default), `LabelOptions.Programs` for registered programs, and

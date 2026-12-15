@@ -14,7 +14,7 @@ using System.Threading.Tasks;
 namespace Topwater.Tests;
 
 /// <summary>
-/// Tests the audit trail (decision 056, TW007): one chained record per call, what it holds, and that the verifier catches
+/// Tests the audit trail (TW007): one chained record per call, what it holds, and that the verifier catches
 /// every change to a log.
 /// </summary>
 public class AuditTests

@@ -10,7 +10,7 @@ using Xunit.Abstractions;
 namespace Topwater.Tests;
 
 /// <summary>
-/// A grammar fuzzer with a resource oracle (decision 074): random scripts built from the shell's syntax (subshells,
+/// A grammar fuzzer with a resource oracle: random scripts built from the shell's syntax (subshells,
 /// command substitution, arrays, parameter expansion, brace and extglob expansion, pipelines, functions, loops, here-docs)
 /// run under tiny limits in a heap-capped child, and each must finish or stop at a limit within its call budget without
 /// growing the heap or crashing the process. Output is never compared: only resources are.
