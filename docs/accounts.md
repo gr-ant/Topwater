@@ -14,8 +14,19 @@ do, what is stored about you, and how safe that is. It is a free preview, withou
 | An agent's conversation | Encrypted |
 | Names, sites, instructions, rules, and your tools with their commands and MCP addresses | Not encrypted by us, so put no secrets in them |
 | How much you used today | As counts |
+| Usage events, kept 90 days | See below |
 
-There are two cookies, one while you sign in and one that keeps you signed in. There are no ads, no analytics and no tracking.
+There are two cookies, one while you sign in and one that keeps you signed in. There are no ads, no tracking scripts and no
+third-party trackers.
+
+To see how the site is used and find problems, the server writes a usage event for each page view and request, sign-in,
+agent run and model call. An event holds what kind of thing happened (such as "page /docs/agents/" or "machine run"),
+whether it worked or which limit stopped it, how long it took, your country, the kind of program that asked (browser,
+curl, ...) and the site that linked to the page. When you are signed in it also holds a stand-in for your account, a
+code made from your GitHub number with a key only the server has, so people can be counted without their names. An event
+never holds a machine's address, a command, a file or its name, a secret, a message or an IP address. Events are kept in
+Cloudflare's Analytics Engine for 90 days. The server's error log records where in the code an error happened, never
+what was sent.
 
 Everything is at Cloudflare, which runs the service. What you tell an agent, and what its tools answer, goes to a model at
 Cloudflare Workers AI. Requests your machines and agents make go to the sites you chose, from Cloudflare's network.

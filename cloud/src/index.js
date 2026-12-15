@@ -3,7 +3,8 @@
 import { DurableObject } from 'cloudflare:workers';
 import { Shell, ShellSnapshot } from '../../typescript/src/index.js';
 import { serveApi } from './api.js';
-import { serveAuth } from './auth.js';
+import { trackRequest } from './analytics.js';
+import { pseudonym, serveAuth, signedUid } from './auth.js';
 import { mcpGuide, serveMcp } from './mcp.js';
 import { registerOffice } from './office.js';
 import { secretPurpose, standIn, unseal, wayOut } from './vault.js';
@@ -128,14 +129,15 @@ function unasked(request) {
 }
 
 export default {
-  async fetch(request, env) {
-    const accept = request.headers.get('accept') ?? '';
+  async fetch(request, env, ctx) {
+    const started = Date.now(), accept = request.headers.get('accept') ?? '';
     // a browser, or a fetch tool that reads pages; and a program that asked for JSON
     const html = accept.includes('text/html'), json = !html && accept.includes('application/json');
-    const response = await answer(request, env, { html, json });
+    let response = await answer(request, env, { html, json });
     // every mistake is said in the same shape
-    if (!json || response.status < 400 || !response.headers.get('content-type')?.startsWith('text/plain')) return response;
-    return data({ error: (await response.text()).trim() }, response.status, Object.fromEntries(response.headers));
+    if (json && response.status >= 400 && response.headers.get('content-type')?.startsWith('text/plain')) response = data({ error: (await response.text()).trim() }, response.status, Object.fromEntries(response.headers));
+    ctx?.waitUntil(signedUid(request, env).then(uid => pseudonym(env, uid)).catch(() => '').then(who => trackRequest(env, request, response, started, who)).catch(() => {}));
+    return response;
   },
 };
 
@@ -229,7 +231,8 @@ async function answer(request, env, { html, json }) {
       return left === null ? reply(GONE, 404) : reply(guide(origin, address, left));
     }
     return reply('Use POST to run a command, or DELETE to delete the machine.', 405, { allow: 'GET, POST, DELETE' });
-  } catch {
+  } catch (e) {
+    console.error('machine call stopped:', e?.name, e?.stack?.split('\n')[1]?.trim() ?? ''); // no message: it can hold a command
     return reply(STOPPED, 503, { 'x-exit-code': '137' });
   }
 }

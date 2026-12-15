@@ -7,7 +7,7 @@
   },
   "scripts": {
     "dev": "wrangler dev --port 8787 --infer-origin-from-routes=false",
-    "test": "node test.mjs && node test-accounts.mjs"
+    "test": "node test-analytics.mjs && node test.mjs && node test-accounts.mjs"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",

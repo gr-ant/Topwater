@@ -14,12 +14,15 @@
     { "pattern": "tpwtr.com/api/*", "zone_name": "tpwtr.com" },
     { "pattern": "tpwtr.com/auth/*", "zone_name": "tpwtr.com" },
     { "pattern": "tpwtr.com/m/*", "zone_name": "tpwtr.com" },
-    { "pattern": "tpwtr.com/~*", "zone_name": "tpwtr.com" } // the first addresses, and the site's page with a machine in the browser
+    { "pattern": "tpwtr.com/~*", "zone_name": "tpwtr.com" }, // the first addresses, and the site's page with a machine in the browser
+    { "pattern": "tpwtr.com/*", "zone_name": "tpwtr.com" } // the rest is GitHub Pages, passed through and counted (analytics.js)
   ],
   "workers_dev": false,
   "preview_urls": false,
-  // a machine's address is its password, and request logs would keep it
-  "observability": { "enabled": false },
+  // a machine's address is its password, and request logs would keep it: only what the code logs, which is no message
+  "observability": { "enabled": true, "head_sampling_rate": 1, "logs": { "invocation_logs": false } },
+  // usage events for /api/admin: no addresses, commands, files, secrets or messages (analytics.js)
+  "analytics_engine_datasets": [{ "binding": "EVENTS", "dataset": "topwater_events" }],
   // What stops a runaway command once deployed: the clock stands still while a Worker computes, so the shell's own time
   // limit only sees waiting (sleep). The local simulator doesn't enforce this one; there the shell's limit does it.
   "limits": { "cpu_ms": 3000 },

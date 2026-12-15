@@ -1,5 +1,6 @@
 // Sign in with GitHub, only to learn who somebody is: no permissions are asked for, and GitHub's token is revoked as soon
 // as it has answered that. The browser gets a random session token; only its hash is stored.
+import { track } from './analytics.js';
 import { derive } from './vault.js';
 
 export const HSTS = 'max-age=31536000';
@@ -9,6 +10,13 @@ const hex = bytes => [...new Uint8Array(bytes)].map(b => b.toString(16).padStart
 const url64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const random = () => url64(crypto.getRandomValues(new Uint8Array(32)));
 export const hash = async text => hex(await crypto.subtle.digest('SHA-256', encoder.encode(text)));
+
+/** A stable stand-in for an account, so people can be counted without their GitHub id. */
+export async function pseudonym(env, uid) {
+  if (!uid || !env.VAULT_KEY) return '';
+  const key = await crypto.subtle.importKey('raw', await derive(env, 'analytics'), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return [...new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(uid)))].slice(0, 8).map(b => b.toString(16).padStart(2, '0')).join('');
+}
 
 export const account = (env, uid) => env.ACCOUNTS.get(env.ACCOUNTS.idFromName(uid));
 
@@ -25,12 +33,21 @@ async function sign(env, text) {
   return url64(await crypto.subtle.sign('HMAC', key, encoder.encode(text)));
 }
 
+/** The account a session cookie was made for, if its signature holds: no lookup, so it may have been signed out since. */
+async function signed(request, env) {
+  const [uid, secret, signature] = readCookie(request, new URL(request.url), 'session')?.split('.') ?? [];
+  if (!/^\d{1,15}$/.test(uid ?? '') || !secret || !signature || !env.VAULT_KEY) return null;
+  const expected = encoder.encode(await sign(env, `${uid}.${secret}`)), given = encoder.encode(signature);
+  return given.length === expected.length && crypto.subtle.timingSafeEqual(given, expected) ? { uid, secret } : null;
+}
+
+/** For analytics: who asked, as a stand-in, or ''. */
+export const signedUid = async (request, env) => (await signed(request, env))?.uid ?? '';
+
 /** Who is signed in, as `{ uid, session }` (the session's hash), or null. */
 export async function whoIs(request, env) {
-  const [uid, secret, signature] = readCookie(request, new URL(request.url), 'session')?.split('.') ?? [];
-  if (!/^\d{1,15}$/.test(uid ?? '') || !secret || !signature) return null;
-  const expected = encoder.encode(await sign(env, `${uid}.${secret}`)), given = encoder.encode(signature);
-  if (given.length !== expected.length || !crypto.subtle.timingSafeEqual(given, expected)) return null;
+  const { uid, secret } = await signed(request, env) ?? {};
+  if (!uid) return null;
   const session = await hash(secret);
   return await account(env, uid).hasSession(session) ? { uid, session } : null;
 }
@@ -71,8 +88,9 @@ export async function serveAuth(request, env, action) {
   await fetch(`${api}/applications/${env.GITHUB_ID}/token`, { method: 'DELETE', headers: { ...headers, authorization: `Basic ${btoa(`${env.GITHUB_ID}:${env.GITHUB_SECRET}`)}` }, body: JSON.stringify({ access_token: given.access_token }) }).catch(() => {});
   if (!Number.isSafeInteger(user.id) || user.id <= 0) return again('GitHub did not say who you are.');
 
-  const uid = String(user.id), secret = random(), there = account(env, uid);
-  if (!await there.exists() && !await env.GATE.get(env.GATE.idFromName('accounts')).newAccount()) return page('Today\'s new accounts are all given out. Try again tomorrow (UTC).', 429);
+  const uid = String(user.id), secret = random(), there = account(env, uid), known = await there.exists();
+  if (!known && !await env.GATE.get(env.GATE.idFromName('accounts')).newAccount()) return page('Today\'s new accounts are all given out. Try again tomorrow (UTC).', 429);
+  track(env, known ? 'signin' : 'signup', { who: await pseudonym(env, uid), country: request.cf?.country ?? '' });
   await there.signIn(uid, String(user.login).slice(0, 60), await hash(secret), Date.now() + DAYS * 86_400_000);
   return go(PAGES[to] ?? PAGES[1], [cookie(url, 'login', '', 0), cookie(url, 'session', `${uid}.${secret}.${await sign(env, `${uid}.${secret}`)}`, DAYS * 86_400)]);
 }

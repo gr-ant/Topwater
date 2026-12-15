@@ -95,7 +95,8 @@ the tests use a stand-in (`local-config.mjs`).
 - **One Durable Object per machine.** It runs a machine's calls one at a time and keeps one compressed, encrypted
   snapshot of it (files, variables, functions, current folder), the same format as a `.topwater` file.
 - **The address is the password.** It is 128 random bits. The object's name and the encryption key are made from it by
-  SHA-256, and the address itself is not stored. Request logs would hold it, so they are off in `wrangler.jsonc`.
+  SHA-256, and the address itself is not stored. Request logs would hold it, so `wrangler.jsonc` keeps only what the code logs, which is never a message or an address.
+  Usage events for the dashboard at `/api/admin` (`src/analytics.js`) hold routes without ids and refusals as fixed labels.
 - **A machine is deleted 10 minutes after its last command.** Copying a file out doesn't extend that.
 
 ## Limits

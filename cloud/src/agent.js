@@ -6,7 +6,8 @@ import { Agent as Engine, newState } from '../../agent/typescript/src/agent.js';
 import { AgentFileError, checkAgent } from '../../agent/typescript/src/check.js';
 import { chatMessages, chatReply, chatTools } from '../../agent/typescript/src/model.js';
 import { parseYaml } from '../../agent/typescript/src/read.js';
-import { account } from './auth.js';
+import { reasonOf, track } from './analytics.js';
+import { account, pseudonym } from './auth.js';
 import { isSite, seal, standIn, unseal, wayOut } from './vault.js';
 
 /** Cloudflare's own models. `in` and `out`: neurons per million tokens, from its price list. */
@@ -78,8 +79,11 @@ export class Agent extends DurableObject {
   /** `run` is what the next alarm and the page need to know; the conversation is sealed. */
   async #keep(state, more = {}) {
     const sealed = await seal(this.env, this.#purpose, JSON.stringify(state));
-    if (!this.#kv.get('who')) return; // deleted meanwhile
+    const who = this.#kv.get('who'), before = this.#kv.get('run')?.status;
+    if (!who) return; // deleted meanwhile
     this.#kv.put('state', sealed);
+    // a run ends when it stops working: done, waiting for a yes, failed or stopped
+    if (before === 'working' && state.status !== 'working') track(this.env, 'agent', { detail: state.status === 'failed' ? `failed: ${reasonOf(state.reason)}` : state.status, who: await pseudonym(this.env, who.uid), n: state.steps });
     this.#kv.put('run', { status: state.status, reason: state.reason, steps: state.steps, ...more });
   }
 
@@ -165,8 +169,8 @@ export class Agent extends DurableObject {
     // at most: no model here makes more than one token of two bytes
     const most = Math.ceil((new TextEncoder().encode(JSON.stringify(body)).length / 2 * model.in + MAX_ANSWER * model.out) / 1e6);
     const gate = this.env.GATE.get(this.env.GATE.idFromName('model'));
-    if (!await home.useModel(most)) throw final('you have used your share of the free model for today. More tomorrow (UTC).');
-    if (!await gate.useModel(most)) { await home.useModel(-most); throw final('everybody together has used the free model up for today. More tomorrow (UTC).'); }
+    if (!await home.useModel(most)) { track(this.env, 'model', { model: model.id, detail: 'limit: one person' }); throw final('you have used your share of the free model for today. More tomorrow (UTC).'); }
+    if (!await gate.useModel(most)) { track(this.env, 'model', { model: model.id, detail: 'limit: everybody' }); await home.useModel(-most); throw final('everybody together has used the free model up for today. More tomorrow (UTC).'); }
     // MODEL: the tests' stand-in. What a failed call cost is unknown, so it stays counted.
     const asked = this.env.MODEL ? fetch(this.env.MODEL, { method: 'POST', body: JSON.stringify({ model: model.id, ...body }) }).then(r => r.json()) : this.env.AI.run(model.id, body);
     const settled = asked.then(async answer => {
@@ -176,7 +180,12 @@ export class Agent extends DurableObject {
     });
     settled.catch(() => {}); // when it was stopped or took too long, nobody waits for it any more
     let answer;
-    try { answer = await within(settled, MODEL_MS, 'late', signal); } catch (e) { throw e.message === 'late' ? final('it took too long. Try again.') : new Error('it did not answer just now. Try again in a minute.'); }
+    const started = Date.now(), done = (detail, n = most) => track(this.env, 'model', { model: model.id, detail, n, ms: Date.now() - started });
+    try { answer = await within(settled, MODEL_MS, 'late', signal); } catch (e) {
+      done(e.message === 'late' ? 'too slow' : e.message === 'stopped' ? 'stopped' : 'no answer');
+      throw e.message === 'late' ? final('it took too long. Try again.') : new Error('it did not answer just now. Try again in a minute.');
+    }
+    done(answer.choices?.[0]?.finish_reason === 'length' ? 'cut off' : 'ok', answer.usage?.neurons ?? most);
     const reply = chatReply(answer);
     if (answer.choices[0].finish_reason === 'length' && !reply.text && !reply.calls.length) throw final('it ran out of room before it answered. Ask for something smaller.');
     return reply;

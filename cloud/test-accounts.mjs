@@ -24,6 +24,7 @@ const outside = createServer(async (q, r) => {
     const sent = JSON.parse(body), right = createHash('sha256').update(sent.code_verifier ?? '').digest('base64url') === github.challenge;
     return json(sent.code === 'good' && sent.client_secret === 'gh-secret' && right ? { access_token: 'gho_x' } : { error: 'bad_verification_code' });
   }
+  if (url.pathname === '/sql') { seen.push({ sql: body, auth: q.headers.authorization }); return json({ data: body.includes('blob2 AS route, double1') ? [{ route: 'api GET me', status: 401, detail: 'not signed in', n: 3, last: '2026-12-15 10:00:00' }] : [] }); }
   if (url.pathname === '/user') return json({ id: github.user, login: `user${github.user}` });
   if (url.pathname.startsWith('/applications/')) { github.revoked.push(JSON.parse(body).access_token); r.statusCode = 204; return r.end(); }
   seen.push({ host, method: q.method, path: q.url, headers: q.headers, body });
@@ -45,7 +46,7 @@ const outside = createServer(async (q, r) => {
 });
 await new Promise(r => outside.listen(0, '127.0.0.1', r));
 const OUT = `http://127.0.0.1:${outside.address().port}`;
-const vars = { VAULT_KEY: randomBytes(32).toString('base64'), GITHUB_ID: 'gh-id', GITHUB_SECRET: 'gh-secret', GITHUB: OUT, GITHUB_API: OUT, NET: OUT, MODEL: `${OUT}/model` };
+const vars = { VAULT_KEY: randomBytes(32).toString('base64'), GITHUB_ID: 'gh-id', GITHUB_SECRET: 'gh-secret', GITHUB: OUT, GITHUB_API: OUT, NET: OUT, MODEL: `${OUT}/model`, ADMINS: '1', CF_ACCOUNT_ID: 'acct', ANALYTICS_TOKEN: 'an-token', ANALYTICS_SQL: `${OUT}/sql` };
 
 let server, log = '';
 async function start() {
@@ -401,6 +402,19 @@ before_finish:
       for (const word of ['s3cret-value', 'north "1"', 'Sunny in Oslo', 'by-agent', 'Really done', 'One is enough', vars.VAULT_KEY, 'gho_x']) assert.ok(!both.includes(word), `${word} in ${f.name}`);
       assert.ok(!both.includes(anna.split('.')[1]), 'a session');
     }
+  });
+
+  await check('the dashboard: only for its owner, and its numbers come from the queries', async () => {
+    assert.equal((await call('/api/admin', 'GET', undefined, bert)).status, 404);
+    assert.equal((await call('/api/admin')).status, 401);
+    const before = seen.length, page = await call('/api/admin?days=30', 'GET', undefined, anna), html = await page.text();
+    assert.equal(page.status, 200, html);
+    assert.match(page.headers.get('content-type'), /^text\/html/);
+    assert.match(page.headers.get('content-security-policy'), /default-src 'none'; style-src 'unsafe-inline'/);
+    assert.match(html, /last 30 days[\s\S]*<td>api GET me<\/td><td class="n">401<\/td><td>not signed in<\/td><td class="n">3<\/td>/);
+    const queries = seen.slice(before).filter(s => s.sql);
+    assert.equal(queries.length, 10);
+    for (const q of queries) { assert.equal(q.auth, 'Bearer an-token'); assert.match(q.sql, /FROM topwater_events WHERE timestamp > NOW\(\) - INTERVAL '30' DAY/); }
   });
 
   await check('signing out, and deleting an account with everything in it', async () => {

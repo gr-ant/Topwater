@@ -3,6 +3,7 @@
 import { agentOf, savedMachine } from './account.js';
 import { AgentFileError } from '../../agent/typescript/src/check.js';
 import { agentFile, MODELS } from './agent.js';
+import { dashboard, dashboardPage } from './analytics.js';
 import { account, HSTS, signOut, whoIs } from './auth.js';
 import { covers, isSite } from './vault.js';
 
@@ -109,6 +110,7 @@ const filesOf = value => list(value ?? [], 'Files', 200).map(f => {
 export async function serveApi(request, env, parts) {
   try { return await answer(request, env, parts); } catch (e) {
     if (e instanceof Refused) return data({ error: e.message }, e.status);
+    console.error('api error:', e?.name, e?.stack?.split('\n')[1]?.trim() ?? ''); // no message: it can hold what somebody sent
     return data({ error: 'That did not work. Try again.' }, 500);
   }
 }
@@ -124,6 +126,13 @@ async function answer(request, env, [kind, id, action, ...rest]) {
   const { uid } = who, home = account(env, uid);
   const route = `${method} ${kind}${id === undefined ? '' : '/ID'}${action === undefined ? '' : '/' + action}`;
 
+  if (route === 'GET admin') {
+    must(String(env.ADMINS ?? '').split(',').includes(uid), 'Not found', 404);
+    const days = [1, 7, 30, 90].includes(Number(url.searchParams.get('days'))) ? Number(url.searchParams.get('days')) : 7;
+    let body;
+    try { body = await dashboard(env, days); } catch (e) { body = `<p>${String(e.message).replace(/[&<>]/g, c => `&#${c.charCodeAt(0)};`)}</p>`; }
+    return new Response(dashboardPage(body, days), { headers: { ...headers, 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" } });
+  }
   if (route === 'GET me') return data({ ...await home.view(), models: MODELS.map(({ id: model, name, note }) => ({ id: model, name, note })) });
   if (route === 'POST logout') return signOut(request, env, who);
   if (route === 'DELETE me') { await home.erase(); return data({}); }
