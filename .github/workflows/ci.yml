@@ -145,6 +145,7 @@ jobs:
           cache: npm
           cache-dependency-path: typescript/package-lock.json
       - run: npm ci
+      - run: npm audit --omit=dev --audit-level=high
       - run: npm run typecheck
       - run: npm test
 
@@ -163,6 +164,8 @@ jobs:
             agent/typescript/package-lock.json
       - run: npm ci && npm run build
         working-directory: typescript
+      - run: npm audit --omit=dev --audit-level=high
+        working-directory: agent/typescript
       - run: npm ci && npm test
         working-directory: agent/typescript
 
@@ -181,6 +184,7 @@ jobs:
           cache: npm
           cache-dependency-path: cloud/package-lock.json
       - run: npm ci
+      - run: npm audit --omit=dev --audit-level=high
       - run: npm test
 
   # The container image (docker/Dockerfile) on linux/amd64 and linux/arm64, each built from a standalone binary as the
