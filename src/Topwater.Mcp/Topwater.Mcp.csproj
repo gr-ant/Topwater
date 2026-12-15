@@ -15,7 +15,7 @@
   <ItemGroup>
     <PackageReference Include="ModelContextProtocol.Core" Version="2.4.0" />
     <!-- the dependencies here still ask for a version with two denial of service holes (CVE-2026-128145, CVE-2026-136570); .NET 10 has its own copy -->
-    <PackageReference Include="System.Text.Json" Version="10.0.16" Condition="'$(TargetFramework)' == 'net8.0'" />
+    <PackageReference Include="System.Text.Json" Version="11.0.1" Condition="'$(TargetFramework)' == 'net8.0'" />
   </ItemGroup>
 
   <ItemGroup>
