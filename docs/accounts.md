@@ -1,7 +1,7 @@
 # Accounts on tpwtr.com
 
 [Machines](https://tpwtr.com/machines/), [agents](https://tpwtr.com/agents/), [tools](https://tpwtr.com/tools/) and [secrets](https://tpwtr.com/shared/) on tpwtr.com need a GitHub sign-in. This page says what they can
-do, what is stored about you, and how safe that is. It is a free preview run by one person, Grant Miller, without any promise that it stays up. Don't keep your only copy of something there.
+do, what is stored about you, and how safe that is. It is a free preview, without any promise that it stays up. Don't keep your only copy of something there.
 
 ## What is stored
 
