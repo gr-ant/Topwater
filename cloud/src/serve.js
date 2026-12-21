@@ -15,10 +15,13 @@ const USAGE = `usage: api serve FOLDER   serve the API that FOLDER describes, at
        api stop           stop serving it
        api                say what is served
 
-FOLDER holds a SQLite file and api.json, which gives each endpoint one SQL statement:
+FOLDER holds a SQLite file and api.json, which gives each endpoint one SQL statement. Write SQL in a heredoc, as here,
+so that its quotes, such as in 'Grandma''s', can't break the command:
 
   mkdir shop
-  sqlite3 shop/data.db 'create table orders(id integer primary key, sku text not null, qty integer)'
+  sqlite3 shop/data.db <<'END'
+  create table orders(id integer primary key, sku text not null, qty integer check (qty > 0));
+  END
   cat > shop/api.json <<'END'
   { "database": "data.db",
     "endpoints": {
@@ -36,6 +39,7 @@ A GET runs a select; a POST runs an insert, update, delete or select. :name take
 URL (GET) or from a JSON object or form (POST), and is only ever a value, never SQL. Rows come back as JSON.
 
 - The caller has to send every value. For a filter that can be left empty: where :sku = '' or sku = :sku, called with ?sku=
+- To search for part of a name, with capitals or not: where name like '%' || :name || '%'
 - Paths are fixed, so an id is a value too: /order?id=1, not /order/1.
 - An endpoint can't create or change tables: do that here with sqlite3, before or while the API is served. The files are
   used as they are when a call comes, so changes to them and to api.json count at once.
@@ -45,8 +49,9 @@ URL (GET) or from a JSON object or form (POST), and is only ever a value, never 
 - A tool that can only open URLs can read with GET, and add data by running sqlite3 here:
   ADDRESS?run=sqlite3 shop/data.db "insert into orders(sku, qty) values ('net', 3)"
 
-It answers for 30 days after its last use, and takes ${API_CALLS} calls a day. SQL may use ${SQL_MEMORY_MB} MB of memory, and a value or an answer can
-have 2 MB.
+It answers for 30 days after its last use, and takes ${API_CALLS} calls a day. SQL may use ${SQL_MEMORY_MB} MB of memory, and a value or
+an answer can have 2 MB. The API only ever answers JSON: files in the machine come out at ADDRESS/FILE as downloads,
+never as web pages.
 Whoever has the address can also run commands in the machine: give it only to people and programs you trust with that.
 `;
 
