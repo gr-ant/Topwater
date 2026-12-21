@@ -19,7 +19,7 @@ await build({ ...common, entryPoints: { main: `${root}browser/demo/main.ts`, mac
 
 const site = `${root}browser/dist`;
 // indexnow.txt is public on purpose: it shows search engines that whoever reports a change here owns the site
-for (const f of ['index.html', 'style.css', 'home.css', 'replay.html', 'replay.css', 'robots.txt', 'sitemap.xml', 'llms.txt', 'indexnow.txt', 'share.png']) cpSync(`${root}browser/demo/${f}`, `${site}/${f}`);
+for (const f of ['index.html', 'index.md', 'style.css', 'home.css', 'replay.html', 'replay.css', 'robots.txt', 'sitemap.xml', 'llms.txt', 'indexnow.txt', 'share.png']) cpSync(`${root}browser/demo/${f}`, `${site}/${f}`);
 cpSync(`${root}../spec/agent/agent.schema.json`, `${site}/agent.schema.json`);
 // the same page at both: /~/ was its first address. Its machine is kept per site, so it is the same one too
 for (const path of ['shell', '~']) {

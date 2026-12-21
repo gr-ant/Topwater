@@ -3,10 +3,13 @@
 > A simulated Linux shell for LLM agents. It runs inside a .NET, Python or TypeScript app, with a filesystem in memory and
 > no real programs, processes or network behind it. Open source, MIT license.
 
+This site's front page as Markdown: https://tpwtr.com/index.md
+
 ## Use a machine now, without installing anything
 
 - [A new machine](https://tpwtr.com/new): answers with your machine's address. Open ADDRESS?run=ls, or use curl ADDRESS -d 'ls'
 - [How to use a machine](https://tpwtr.com/help): commands, files, Word, Excel and PowerPoint files, limits
+- Serve an API from a machine: put a SQLite file and an api.json in a folder, run `api serve FOLDER`, and programs call ADDRESS/api/... to read and add data. ADDRESS?run=api --help shows an example. It is kept for 30 days after its last use
 - [MCP server](https://tpwtr.com/mcp): the same machines as a remote MCP server, without sign-in
 - [A machine in the browser](https://tpwtr.com/shell/): for people, and agents that have a browser
 

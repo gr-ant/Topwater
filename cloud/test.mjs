@@ -36,7 +36,7 @@ const check = async (name, f) => { await f(); console.log('ok  ', name); };
 
 // stands in for the site, which has the terminal's page at /m/
 let up = true;
-const site = createServer((q, r) => { r.statusCode = up && q.url === '/m/' ? 200 : 404; r.end('the terminal'); });
+const site = createServer((q, r) => { r.statusCode = up && ['/m/', '/index.md'].includes(q.url) ? 200 : 404; r.end(q.url === '/index.md' ? '# Topwater' : 'the terminal'); });
 await new Promise(r => site.listen(0, '127.0.0.1', r));
 
 // one left from a run that was cut off would be tested instead of this code
@@ -202,6 +202,11 @@ try {
     assert.match((await call(`${BASE}/~`)).text, /FIRST, GET A MACHINE/);
     for (const p of ['', '/newsletter', '/new/x', '/help/x', '/machine.js']) assert.equal((await call(BASE + p)).status, 404, `${p} is the site's`);
   });
+  await check('the front page comes as Markdown to a program that asks for it', async () => {
+    const md = await call(`${BASE}/`, 'GET', undefined, { accept: 'text/markdown, text/html, */*' });
+    assert.deepEqual([md.status, md.text, md.headers.get('content-type'), md.headers.get('vary')], [200, '# Topwater', 'text/markdown; charset=utf-8', 'accept']);
+    assert.equal((await call(`${BASE}/`, 'GET', undefined, { accept: 'text/html,*/*;q=0.8' })).status, 404, 'a browser gets the site\'s own');
+  });
   await check('a person\'s browser gets a terminal, and nothing else does', async () => {
     const browser = { accept: 'text/html,*/*', 'sec-fetch-dest': 'document', 'sec-fetch-mode': 'navigate', 'sec-fetch-site': 'none' };
     const r = await fetch(`${BASE}/new`, { headers: { ...browser, 'cf-connecting-ip': '203.0.113.251' }, redirect: 'manual' }), m = r.headers.get('location');
@@ -342,6 +347,22 @@ try {
     const curl = line => execFileSync('sh', ['-c', line.replace('curl', 'curl -s').replace('ADDRESS', m)], { encoding: 'utf8' });
     assert.equal(curl(post), '{"changes":1,"lastInsertRowid":1}\n');
     assert.equal(curl(get), '[{"id":1,"sku":"net","qty":3}]\n');
+    const url = help.match(/ADDRESS(\?run=sqlite3 .*)$/m)[1]; // for a tool that can only open URLs
+    assert.equal((await call(m + url)).text, '[done, no output]\n');
+    assert.equal(JSON.parse(curl(get)).length, 2);
+    // what it says besides
+    await run(m, `sqlite3 shop/data.db 'create table notes(id integer primary key, "order" integer references orders(id), text)'
+cat > shop/api.json <<'END'
+${JSON.stringify({ database: 'data.db', endpoints: { 'GET /some': { sql: "select id from orders where :sku = '' or sku = :sku" }, 'POST /notes': { sql: 'insert into notes("order", text) values (:order, :text)' }, 'POST /drop': { sql: 'delete from orders where id = :id' } } })}
+END`);
+    const api = async (path, body) => { const r = await call(`${m}/api${path}`, body ? 'POST' : 'GET', body); return [r.status, r.text]; };
+    assert.deepEqual(await api('/some?sku='), [200, '[{"id":1},{"id":2}]\n']);
+    assert.deepEqual(await api('/some?sku=x'), [200, '[]\n']);
+    assert.equal((await api('/some'))[0], 400);
+    assert.equal((await api('/notes', '{"order":1,"text":"a"}'))[0], 200);
+    assert.deepEqual(await api('/notes', '{"order":99,"text":"a"}'), [409, '{"error":"FOREIGN KEY constraint failed"}\n']);
+    assert.equal((await api('/drop', '{"id":1}'))[0], 409, 'a row that others refer to');
+    assert.match((await api('/drop', '{"id":77}'))[1], /"changes":0/);
   });
   await check('a machine takes 200 calls', async () => {
     const m = await create();

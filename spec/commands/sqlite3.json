@@ -32,8 +32,9 @@
     "",
     "The database is loaded into memory and written back to its file when sqlite3 exits, only if it changed.",
     "Nothing outside this machine is reachable: ATTACH, .import, .read, .output and .open use machine files,",
-    ".shell runs this machine's bash, and extensions cannot be loaded. Limits: the call's time limit, 256 MB",
-    "of SQLite memory per call, 32 MB per value or statement, and the machine's disk size."
+    ".shell runs this machine's bash, and extensions cannot be loaded. Limits: the call's time limit, SQLite",
+    "memory per call (256 MB, unless this machine was given another amount), 32 MB per value or statement",
+    "(or less, where the machine's own limit on text is lower), and the machine's disk size."
   ],
   "parser": "custom",
   "options": [

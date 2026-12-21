@@ -215,6 +215,8 @@ main { position: relative; }
 .library .note { min-height: 3em; margin: 0; padding: 12px 20px; color: #59626d; font-size: .8rem; }
 .split { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 24px 64px; align-items: center; }
 .split .lead { margin: 0; }
+#online .split { margin-bottom: 64px; }
+#online .grid { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
 .try { display: flex; align-items: center; gap: 20px; padding: 18px 0; border-block: 1px solid var(--hair); }
 .lake .try code { flex: 1; min-width: 0; padding: 0; background: none; font-size: clamp(.85rem, 1.6vw, 1.15rem); }
 .run { flex: none; padding: 8px 18px; border: 0; border-radius: 99px; background: #fff; color: #04182c; font-weight: 500; }

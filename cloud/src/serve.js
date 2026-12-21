@@ -7,6 +7,7 @@ import { parse } from '../../typescript/src/sqlite/parse.js';
 import { SqlError } from '../../typescript/src/sqlite/values.js';
 
 export const SQL_MEMORY_MB = 48; // a Worker has 128 MB for everything
+export const API_CALLS = 1000; // a day, for one machine: they don't count as its 200 calls
 const STATE = '.api-serving'; // in the home folder: which folder is served, so it is kept, and undone, with the machine's other files
 const MAX_CONFIG = 256 << 10, MAX_ENDPOINTS = 200, MAX_ANSWER = 2 << 20, MAX_MS = 10_000; // characters, except the time
 const ALLOWED = { GET: ['select'], POST: ['select', 'insert', 'update', 'delete'] };
@@ -29,10 +30,23 @@ FOLDER holds a SQLite file and api.json, which gives each endpoint one SQL state
 Then:
   curl -d '{"sku":"net","qty":3}' ADDRESS/api/orders
   curl 'ADDRESS/api/orders?sku=net'
+  curl ADDRESS/api/                    lists the endpoints and the values they take: show this to whoever will call them
 
 A GET runs a select; a POST runs an insert, update, delete or select. :name takes the caller's value of that name, from the
-URL (GET) or from a JSON object or form (POST), and is only ever a value, never SQL. Rows come back as JSON. The API uses
-the files as they are when it is called, so changes to them count at once. It answers for 30 days after its last use.
+URL (GET) or from a JSON object or form (POST), and is only ever a value, never SQL. Rows come back as JSON.
+
+- The caller has to send every value. For a filter that can be left empty: where :sku = '' or sku = :sku, called with ?sku=
+- Paths are fixed, so an id is a value too: /order?id=1, not /order/1.
+- An endpoint can't create or change tables: do that here with sqlite3, before or while the API is served. The files are
+  used as they are when a call comes, so changes to them and to api.json count at once.
+- An error comes as {"error": "..."}: 400 for a missing or wrong value, 404 for no such endpoint, 409 when a rule of the table
+  refuses it, such as check (qty > 0), unique or references. Give your tables such rules.
+- A write that matched no row is not an error: it answers with "changes":0.
+- A tool that can only open URLs can read with GET, and add data by running sqlite3 here:
+  ADDRESS?run=sqlite3 shop/data.db "insert into orders(sku, qty) values ('net', 3)"
+
+It answers for 30 days after its last use, and takes ${API_CALLS} calls a day. SQL may use ${SQL_MEMORY_MB} MB of memory, and a value or an answer can
+have 2 MB.
 Whoever has the address can also run commands in the machine: give it only to people and programs you trust with that.
 `;
 
@@ -72,6 +86,7 @@ function withDatabase(shell, path, write, work) {
   if (typeof db === 'string') throw new ConfigError(db);
   let done = false;
   try {
+    db.engine.query('pragma foreign_keys = on'); // SQLite leaves references unchecked otherwise, and an endpoint can't ask for it
     const result = work(db);
     done = true;
     return result;

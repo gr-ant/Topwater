@@ -8,7 +8,7 @@ import { trackRequest } from './analytics.js';
 import { pseudonym, serveAuth, signedUid } from './auth.js';
 import { mcpGuide, serveMcp } from './mcp.js';
 import { registerOffice } from './office.js';
-import { SQL_MEMORY_MB, callApi, registerApi, servedFolder } from './serve.js';
+import { API_CALLS, SQL_MEMORY_MB, callApi, registerApi, servedFolder } from './serve.js';
 import { secretPurpose, standIn, unseal, wayOut } from './vault.js';
 
 export { Account } from './account.js';
@@ -30,8 +30,8 @@ const MCP_PER_NETWORK = 200, MCP_PER_DAY = 500;
 const MODEL_PER_DAY = 9000, NEW_ACCOUNTS_PER_DAY = 200;
 // on all saved machines: at 3 seconds of computing each, the most there can be, a day costs little more than a dollar
 const COMMANDS_PER_DAY = 20_000;
-// an API's calls don't count as the machine's 200; everyone's together cost about a dollar a day at 3 seconds of computing each
-const API_CALLS = 1000, API_CALLS_PER_DAY = 20_000, SERVED_PER_DAY = 200, SERVED_PER_NETWORK = 10, SERVED_PER_NETWORK_MCP = 50;
+// everyone's API calls together cost about a dollar a day at 3 seconds of computing each
+const API_CALLS_PER_DAY = 20_000, SERVED_PER_DAY = 200, SERVED_PER_NETWORK = 10, SERVED_PER_NETWORK_MCP = 50;
 const LIMITS = { maxFileSystemBytes: DISK, maxStringBytes: 2 * MB, maxExtractBytes: DISK, maxExtractEntries: MAX_FILES, maxCallDurationMs: 10_000 };
 const ADDRESS = /^[0-9a-f]{32}$/;
 const GONE = 'There is no machine at this address. Machines are deleted 10 minutes after their last command, or 30 days after the last use of one that serves an API. Open /new for a new one.';
@@ -65,7 +65,8 @@ Then give out the link ${at}/report.docx
 
 SERVE AN API
 Put a SQLite file and an api.json in a folder and run \`api serve FOLDER\`. Programs then call ${at}/api/...
-to read and add data. The machine is then kept for 30 days after its last use. How to, with an example:
+to read and add data, up to 1,000 calls a day, and ${at}/api/ lists what it offers.
+The machine is then kept for 30 days after its last use. How to, with an example:
   ${at}?run=api --help
 
 GOOD TO KNOW
@@ -164,7 +165,14 @@ async function answer(request, env, { html, json }) {
     if (!(await env.ACCOUNT_CALLS.limit({ key: caller(request) })).success) return reply('Too many requests from your network. Wait a minute and try again.', 429, { 'retry-after': '60' });
     return address === 'api' ? serveApi(request, env, rest) : rest.length === 1 ? serveAuth(request, env, rest[0]) : reply('Not found', 404);
   }
-  if (!ours && (rest.length || !['new', 'help', 'mcp'].includes(address))) return site ? fetch(request) : env.SITE ? page(env, url.pathname) : reply('Not found', 404); // the site's own pages
+  if (!ours && (rest.length || !['new', 'help', 'mcp'].includes(address))) { // the site's own pages
+    // the front page as Markdown, for a program that asks for that; browsers don't
+    if (method === 'GET' && url.pathname === '/' && /\btext\/markdown\b/.test(request.headers.get('accept') ?? '')) {
+      const md = await page(env, '/index.md').catch(() => null);
+      if (md?.ok) return reply(md.body, 200, { ...FINDABLE, 'content-type': 'text/markdown; charset=utf-8', vary: 'accept' });
+    }
+    return site ? fetch(request) : env.SITE ? page(env, url.pathname) : reply('Not found', 404);
+  }
   const reading = method === 'GET' || method === 'HEAD';
   // a browser showing a page to somebody; tools that only fetch one don't send this
   const person = html && method === 'GET' && request.headers.get('sec-fetch-dest') === 'document';

@@ -6,6 +6,7 @@
 <title>Topwater: a simulated Linux shell for LLM agents</title>
 <meta name="description" content="Give your LLM agent a bash prompt with no computer behind it. A simulated Linux shell that runs inside your .NET, Python or TypeScript app. Try it in your browser.">
 <link rel="canonical" href="https://tpwtr.com/">
+<link rel="alternate" type="text/markdown" href="index.md" title="This page for agents">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Topwater">
 <meta property="og:url" content="https://tpwtr.com/">
@@ -287,6 +288,63 @@ When you're done, prove it works. CLI: topwater run "echo ok" prints ok. MCP: li
       <input id="folder" type="file" webkitdirectory class="sr" tabindex="-1" aria-label="Folder to upload">
     </div>
   </div>
+
+  <section class="wrap dive" id="online">
+    <div class="split">
+      <div class="lead">
+        <p class="depth">5 ft</p>
+        <h2>Use one here, right now</h2>
+        <p>Your agent can get a machine on tpwtr.com with one request. There is nothing to install, no key and no sign-in, and it works for anything that can run <code>curl</code> or open a link.</p>
+        <a class="more" href="/help">Read the instructions</a>
+      </div>
+      <pre class="sample"><span class="c"># Get a machine. The answer is its address.</span>
+curl https://tpwtr.com/new
+
+<span class="c"># Run a command on it</span>
+curl ADDRESS -d 'echo hi &gt; a.txt; cat a.txt'
+
+<span class="c"># Copy a file out</span>
+curl ADDRESS/a.txt</pre>
+    </div>
+    <h3 class="group">Free, without signing in</h3>
+    <ul class="grid">
+        <li>
+          <h3><a href="/new">A machine at a web address</a></h3>
+          <p>Files, git, <code>jq</code>, <code>sqlite3</code> and the usual commands. Open the address in a browser and you get a terminal on the same machine. Deleted 10 minutes after its last command.</p>
+        </li>
+        <li>
+          <h3><a href="/help">Serve an API</a></h3>
+          <p>A SQLite file, a short <code>api.json</code> and <code>api serve</code>. Other programs can then read and add data at the machine's address. Kept for 30 days after its last use.</p>
+        </li>
+        <li>
+          <h3><a href="/help">Word, Excel and PowerPoint</a></h3>
+          <p>The agent writes Markdown, CSV or JSON, and gives you a link to the finished file.</p>
+        </li>
+        <li>
+          <h3><a href="/mcp">MCP server</a></h3>
+          <p>Add <code>https://tpwtr.com/mcp</code> to an assistant that takes remote MCP servers, and it has the same machines.</p>
+        </li>
+    </ul>
+    <h3 class="group">Free, with a GitHub sign-in</h3>
+    <ul class="grid">
+        <li>
+          <h3><a href="agents/">Agents</a></h3>
+          <p>An agent with a free model, a machine to work on, and rules for what needs your approval.</p>
+        </li>
+        <li>
+          <h3><a href="machines/">Machines that stay</a></h3>
+          <p>They keep their files, reach only the sites you list, and are deleted after 60 days without a command.</p>
+        </li>
+        <li>
+          <h3><a href="tools/">Tools</a></h3>
+          <p>Commands you write in bash, and MCP servers, for your agents to use.</p>
+        </li>
+        <li>
+          <h3><a href="shared/">Secrets</a></h3>
+          <p>Saved encrypted and sent only to the sites you choose. The model never sees them.</p>
+        </li>
+    </ul>
+  </section>
 
   <section class="wrap dive" id="feature-map">
     <div class="lead">
