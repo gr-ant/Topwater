@@ -3,6 +3,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { Shell } from '../src/index.js';
+import { addSqlite } from '../src/sqlite/index.js';
 
 const dir = new URL('../../tests/corpus/', import.meta.url).pathname;
 type Case = { id: string; script: string; setup?: string; stdout?: string; toolOutput?: string; exitCode?: number | null; quiet?: boolean | null };
@@ -11,12 +12,12 @@ for (const f of readdirSync(dir).filter(f => f.endsWith('.jsonl')).sort())
   areas[f.replace(/\.jsonl$/, '')] = readFileSync(dir + f, 'utf8').split('\n').filter(l => l.trim()).map(l => JSON.parse(l));
 const skips: Record<string, string> = JSON.parse(readFileSync(dir + 'skip/typescript.json', 'utf8'));
 
-// Commands this port does not have, from spec/commands: `ports` without "ts", or opt-in (`enabledBy`, a C# package).
+// Commands this port does not have, from spec/commands: `ports` without "ts", or opt-in (`enabledBy`); sqlite3 is turned on for its own area.
 const specDir = new URL('../../spec/commands/', import.meta.url).pathname;
 const absent = new Set<string>();
 for (const f of readdirSync(specDir).filter(f => f.endsWith('.json'))) {
   const d = JSON.parse(readFileSync(specDir + f, 'utf8'));
-  if ((d.ports && !d.ports.includes('ts')) || d.enabledBy) absent.add(d.name);
+  if ((d.ports && !d.ports.includes('ts')) || (d.enabledBy && d.name !== 'sqlite3')) absent.add(d.name);
 }
 // words that may precede the command word of a simple command
 const wrappers = new Set(['!', 'if', 'then', 'do', 'else', 'elif', 'while', 'until', 'time', 'exec', 'sudo', 'xargs', 'env', 'nohup', 'timeout']);
@@ -51,6 +52,7 @@ for (const [area, cases] of Object.entries(areas)) {
       if (reason) { it.skip(`${name} [skipped: ${reason}]`, () => {}); continue; }
       it(name, async () => {
         const sh = new Shell();
+        if (area === 'sqlite3') addSqlite(sh);
         await sh.run('mkdir -p /tmp/w && cd /tmp/w && hash -r');
         if (c.setup != null) await sh.run(c.setup);
         const r = await sh.run(c.script);

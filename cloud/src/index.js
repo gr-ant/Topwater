@@ -2,11 +2,13 @@
 // is one Durable Object, which runs the command in the TypeScript shell and keeps an encrypted snapshot.
 import { DurableObject } from 'cloudflare:workers';
 import { Shell, ShellSnapshot } from '../../typescript/src/index.js';
+import { addSqlite } from '../../typescript/src/sqlite/index.js';
 import { serveApi } from './api.js';
 import { trackRequest } from './analytics.js';
 import { pseudonym, serveAuth, signedUid } from './auth.js';
 import { mcpGuide, serveMcp } from './mcp.js';
 import { registerOffice } from './office.js';
+import { SQL_MEMORY_MB, callApi, registerApi, servedFolder } from './serve.js';
 import { secretPurpose, standIn, unseal, wayOut } from './vault.js';
 
 export { Account } from './account.js';
@@ -18,6 +20,7 @@ const MAX_SAVED = 7.5 * MB; // a stored value is at most 8 MB, and one value is 
 const MAX_FILES = 2000; // files and folders with the system's own 300: saving costs about half a millisecond each
 const MAX_COMMAND = 1 * MB, MAX_TOOL_OUTPUT = 500_000, MAX_HISTORY = 100_000; // characters
 const KEEP_MS = 10 * 60_000; // after the last command
+const KEEP_SERVING_MS = 30 * 86_400_000; // after the last use of a machine that serves an API (serve.js)
 const KEEP_SAVED_MS = 60 * 86_400_000; // the same for a machine somebody saved in their account
 // What one machine, one network and everyone together can use: with these the bill has a ceiling, whoever calls.
 const MAX_CALLS = 200, NEW_PER_NETWORK = 50, NEW_PER_DAY = 2000;
@@ -27,9 +30,11 @@ const MCP_PER_NETWORK = 200, MCP_PER_DAY = 500;
 const MODEL_PER_DAY = 9000, NEW_ACCOUNTS_PER_DAY = 200;
 // on all saved machines: at 3 seconds of computing each, the most there can be, a day costs little more than a dollar
 const COMMANDS_PER_DAY = 20_000;
+// an API's calls don't count as the machine's 200; everyone's together cost about a dollar a day at 3 seconds of computing each
+const API_CALLS = 1000, API_CALLS_PER_DAY = 20_000, SERVED_PER_DAY = 200, SERVED_PER_NETWORK = 10, SERVED_PER_NETWORK_MCP = 50;
 const LIMITS = { maxFileSystemBytes: DISK, maxStringBytes: 2 * MB, maxExtractBytes: DISK, maxExtractEntries: MAX_FILES, maxCallDurationMs: 10_000 };
 const ADDRESS = /^[0-9a-f]{32}$/;
-const GONE = 'There is no machine at this address. Machines are deleted 10 minutes after their last command. Open /new for a new one.';
+const GONE = 'There is no machine at this address. Machines are deleted 10 minutes after their last command, or 30 days after the last use of one that serves an API. Open /new for a new one.';
 
 /** How to use a machine, for the simplest reader there is: with its own address in every example once it has one. */
 function guide(origin, address, callsLeft) {
@@ -58,9 +63,14 @@ MAKE A WORD, EXCEL OR POWERPOINT FILE
   ${at}?run=printf '%23 Q3 review\\n\\n- Nets\\n- Fuel\\n' | office create report.docx -
 Then give out the link ${at}/report.docx
 
+SERVE AN API
+Put a SQLite file and an api.json in a folder and run \`api serve FOLDER\`. Programs then call ${at}/api/...
+to read and add data. The machine is then kept for 30 days after its last use. How to, with an example:
+  ${at}?run=api --help
+
 GOOD TO KNOW
 - Files, variables and the current folder stay between commands. You start in /home/agent.
-- ${callsLeft === undefined ? `A machine takes ${MAX_CALLS} calls` : `${callsLeft} of ${MAX_CALLS} calls are left. The machine`}${callsLeft === undefined ? ', and' : ''} is deleted 10 minutes after its last command, so copy out what you
+- ${callsLeft === undefined ? `A machine takes ${MAX_CALLS} calls` : `${callsLeft} of ${MAX_CALLS} calls are left. The machine`}${callsLeft === undefined ? ', and' : ''} is deleted 10 minutes after its last command unless it serves an API, so copy out what you
   want to keep.
 - It holds ${DISK / MB} MB or about 1,700 files. Files can't be uploaded.
 - In a URL, write & as %26, # as %23, + as %2B and % as %25. If your tool remembers pages, add &n=2, &n=3 and so on to run
@@ -199,13 +209,22 @@ async function answer(request, env, { html, json }) {
     try { path = decodeURIComponent(rest.join('/')); } catch { return reply('That path is not valid.', 400); }
     if (path) {
       if (path.includes('\0') || path.split('/').some(p => !p || p === '.' || p === '..')) return reply('That path is not valid. It is taken from the home folder, such as docs/plan.md.', 400);
+      const api = /^api(?=\/|$)/.test(path), none = "\nThis machine serves no API. To start one: api --help";
+      if (api && (reading || method === 'POST')) {
+        const body = reading ? null : await readBody(request, MAX_COMMAND);
+        if (!reading && !body) return data({ error: 'That is too long: 1 MB is the most.' }, 413);
+        const text = reading ? url.search.slice(1) : new TextDecoder().decode(body);
+        const said = await stub.api(key, reading ? 'GET' : 'POST', path.slice(3) || '/', text, request.headers.get('content-type') ?? '');
+        if (said) return reply(method === 'HEAD' ? null : said.body, said.status, { 'content-type': 'application/json' });
+        if (!reading) return reply(none.trim(), 404);
+      } else if (api) return reply('Use GET or POST for an API.', 405, { allow: 'GET, POST' });
       if (reading) {
         const { error, status, data } = await stub.download(key, path);
-        return error ? reply(error, status) : reply(method === 'HEAD' ? null : data, 200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment' });
+        return error ? reply(error + (api && status === 404 && error !== GONE ? none : ''), status) : reply(method === 'HEAD' ? null : data, 200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment' });
       }
       return reply('Files can only be copied out, with GET. To make one, run a command that writes it.', 405, { allow: 'GET' });
     }
-    if (asked?.trim()) return ran(await stub.run(key, asked), { tell: true, json });
+    if (asked?.trim()) return ran(await stub.run(key, asked, caller(request)), { tell: true, json });
     if (method === 'POST') {
       const body = await readBody(request, MAX_COMMAND);
       if (!body) return reply('That command is too long: 1 MB is the most.', 413);
@@ -214,7 +233,7 @@ async function answer(request, env, { html, json }) {
         try { command = JSON.parse(command).command; } catch { command = undefined; }
         if (typeof command !== 'string') return reply('With Content-Type: application/json, send {"command": "ls"}.', 400);
       }
-      return ran(await stub.run(key, command), { json });
+      return ran(await stub.run(key, command, caller(request)), { json });
     }
     if (method === 'DELETE') {
       if (!await stub.remove()) return reply(GONE, 404);
@@ -261,8 +280,8 @@ async function runTool(request, env, origin, wanted, command) {
       if (error) return { text: error, failed: true };
       id = made;
     }
-    const { stub, key } = await machine(env, id), { error, status, output } = await stub.run(key, command, true);
-    if (error) return { text: status === 404 ? 'That machine is gone, with its files: machines are deleted 10 minutes after their last command. Leave out `machine` to start a new, empty one.' : error, failed: true };
+    const { stub, key } = await machine(env, id), { error, status, output } = await stub.run(key, command, caller(request), true);
+    if (error) return { text: status === 404 ? 'That machine is gone, with its files: machines are deleted 10 minutes after their last command, or 30 days after the last use of one that serves an API. Leave out `machine` to start a new, empty one.' : error, failed: true };
     return { address: `${origin}/m/${id}`, isNew: !wanted, text: output };
   } catch {
     return { text: STOPPED, failed: true };
@@ -270,8 +289,8 @@ async function runTool(request, env, origin, wanted, command) {
 }
 
 /** `tell`: say in the text what a tool that only opens URLs can't see, an exit code or that there was no output. */
-function ran({ error, status, output, exitCode, cwd, callsLeft }, { tell = false, json = false } = {}) {
-  if (json && !error) return data({ output, exitCode, cwd, callsLeft });
+function ran({ error, status, output, exitCode, cwd, callsLeft, serving }, { tell = false, json = false } = {}) {
+  if (json && !error) return data({ output, exitCode, cwd, callsLeft, serving });
   if (tell && exitCode) output += `${output && !output.endsWith('\n') ? '\n' : ''}[exit code ${exitCode}]`;
   else if (tell && !output) output = '[done, no output]';
   return error ? reply(error, status) : reply(output, 200, { 'x-exit-code': String(exitCode) });
@@ -284,6 +303,12 @@ const variables = (env, uid, records) => Promise.all(records.filter(r => !r.secr
 async function machine(env, address) {
   const name = hex(await sha256(`name:${address}`));
   return { stub: env.MACHINES.get(env.MACHINES.idFromName(name)), key: await sha256(`key:${address}`) };
+}
+
+/** The commands that a machine has beyond the shell's own. */
+function equip(shell) {
+  registerOffice(shell);
+  return addSqlite(shell, { maxMemoryMb: SQL_MEMORY_MB });
 }
 
 async function runIn(shell, command) {
@@ -325,10 +350,13 @@ export class Machine extends DurableObject {
 
   get #keepMs() { return Number(this.env.KEEP_MS) || KEEP_MS; } // KEEP_MS: only the tests set it
 
+  /** When a machine is deleted if nobody uses it. */
+  #due(meta) { return meta.used + (meta.saved ? KEEP_SAVED_MS : meta.serving ? Number(this.env.KEEP_SERVING_MS) || KEEP_SERVING_MS : this.#keepMs); }
+
   /** Nothing once the machine is past its time: Cloudflare holds alarms back while a spending limit is reached, so the deletion can be late. */
   #meta() {
     const meta = this.ctx.storage.kv.get('meta');
-    return meta && Date.now() < meta.used + (meta.saved ? KEEP_SAVED_MS : this.#keepMs) ? meta : undefined;
+    return meta && Date.now() < this.#due(meta) ? meta : undefined;
   }
 
   /** Counts a call before it runs, so one that is stopped counts too. Returns why it can't go ahead, or null. */
@@ -343,7 +371,7 @@ export class Machine extends DurableObject {
   /** The machine as last saved. shortcut: read and unpacked on every call, keep the shell in memory if that gets slow */
   async #open(key, limits = LIMITS) {
     const saved = this.ctx.storage.kv.get('machine'), shell = new Shell(limits);
-    registerOffice(shell);
+    equip(shell);
     if (saved) {
       const zip = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: saved.iv }, await this.#key(key), saved.data);
       (await ShellSnapshot.load(new Uint8Array(zip), LIMITS)).restore(shell);
@@ -376,7 +404,7 @@ export class Machine extends DurableObject {
   async createSaved(key, files) {
     return this.#turn(async () => {
       const shell = new Shell(LIMITS), fs = shell.fs.as(shell.options.user), home = `/home/${shell.options.user}`;
-      registerOffice(shell);
+      equip(shell);
       try {
         for (const { path, data } of files) {
           if (path.includes('/')) fs.mkdir(`${home}/${path.slice(0, path.lastIndexOf('/'))}`, true);
@@ -402,7 +430,7 @@ export class Machine extends DurableObject {
       const limits = { ...LIMITS, maxCallDurationMs: Math.min(30, tool?.seconds ?? 30) * 1000 }, main = await this.#open(key, limits);
       // what the agent's author wrote gets a shell of its own on the same files: nothing the model defined can change what it does
       const shell = tool?.own ? new Shell({ ...limits, fileSystem: main.fs }) : main;
-      if (shell !== main) registerOffice(shell);
+      if (shell !== main) equip(shell);
       const web = tool && tool.web !== 'machine' ? (tool.web === 'none' ? { sites: [] } : tool.web) : { sites: access.sites, methods: access.write ? ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] : ['GET'] };
       const given = [...access.records.filter(r => r.secret && r.usable).map(r => [r.name, standIn(r.name)]), ...await variables(this.env, access.uid, access.records)];
       for (const [name, value] of [...given, ...shell === main ? [] : Object.entries(tool.env ?? {})]) shell.environment.set(name, value);
@@ -436,23 +464,53 @@ export class Machine extends DurableObject {
   }
 
   /** `forTool`: the output as the Topwater package gives it to a model, shortened and with the exit code in it. */
-  run(key, command, forTool = false) {
+  run(key, command, network, forTool = false) {
     return this.#turn(async () => {
       const refused = this.#count(true);
       if (refused) return refused;
-      const shell = await this.#open(key), result = forTool ? { output: (await shell.run(command)).toToolOutput() } : await runIn(shell, command);
+      const shell = await this.#open(key);
+      registerApi(shell);
+      const result = forTool ? { output: (await shell.run(command)).toToolOutput() } : await runIn(shell, command);
       let { cwd } = shell;
       if (!await this.#save(shell, key)) {
         result.output += '\nNot saved: the machine would hold too much, so it is as it was before this command.\n';
         ({ cwd } = await this.#open(key));
-      }
-      return { ...result, cwd, callsLeft: this.callsLeft() };
+      } else result.output += await this.#serve(servedFolder(shell) !== null, network, forTool);
+      return { ...result, cwd, callsLeft: this.callsLeft(), ...this.#meta()?.serving && { serving: true } };
+    });
+  }
+
+  /** After a command: starts or ends the longer life of a machine that serves an API. Returns what to say when it can't. */
+  async #serve(serving, network, mcp) {
+    const { kv } = this.ctx.storage, meta = kv.get('meta');
+    if (serving === !!meta.serving) return '';
+    if (serving) {
+      const refused = await this.env.GATE.get(this.env.GATE.idFromName('gate')).serve(network, mcp);
+      if (refused) return `\nNot serving yet: ${refused}\n`;
+    }
+    kv.put('meta', { ...meta, serving });
+    if (!serving) await this.ctx.storage.setAlarm(Date.now() + this.#keepMs);
+    return '';
+  }
+
+  /** One call of the API that the machine serves, or null when it serves none. Its own limits: it doesn't use up the machine's calls. */
+  api(key, method, path, text, type) {
+    return this.#turn(async () => {
+      const meta = this.#meta(), date = new Date().toISOString().slice(0, 10), said = (status, error) => ({ status, body: JSON.stringify({ error }) });
+      if (!meta?.serving) return null;
+      const calls = meta.apiDay === date ? meta.apiCalls : 0;
+      if (calls >= (Number(this.env.API_CALLS) || API_CALLS)) return said(429, `This API has had its ${API_CALLS} calls for today. Try again tomorrow (UTC).`);
+      if (!await this.env.GATE.get(this.env.GATE.idFromName('gate')).useApi()) return said(429, 'All APIs together have had their calls for today. Try again tomorrow (UTC).');
+      this.ctx.storage.kv.put('meta', { ...meta, apiDay: date, apiCalls: calls + 1, used: Date.now() });
+      const shell = await this.#open(key), { status, body, changed } = callApi(shell, servedFolder(shell), method, path, text, type);
+      if (changed && !await this.#save(shell, key)) return said(507, 'Not saved: the machine would hold too much.');
+      return { status, body };
     });
   }
 
   /** What a terminal shows before the first command. Counts as a call: the machine is opened for it. */
   state(key) {
-    return this.#turn(async () => this.#count(false) ?? { cwd: (await this.#open(key)).cwd, callsLeft: this.callsLeft() });
+    return this.#turn(async () => this.#count(false) ?? { cwd: (await this.#open(key)).cwd, callsLeft: this.callsLeft(), ...this.#meta()?.serving && { serving: true } });
   }
   /** The same for a saved machine, with what its page shows besides the terminal. */
   stateSaved(key) {
@@ -483,7 +541,7 @@ export class Machine extends DurableObject {
 
   /** Deletes an unused machine. One used since the alarm was set gets a new alarm, so a call costs one write, not two. */
   async alarm() {
-    const meta = this.ctx.storage.kv.get('meta'), due = (meta?.used ?? 0) + (meta?.saved ? KEEP_SAVED_MS : this.#keepMs);
+    const meta = this.ctx.storage.kv.get('meta'), due = meta ? this.#due(meta) : 0;
     if (Date.now() < due) await this.ctx.storage.setAlarm(due);
     else await this.remove();
   }
@@ -508,6 +566,22 @@ export class Gate extends DurableObject {
     if (day.count >= (Number(this.env.COMMANDS_PER_DAY) || COMMANDS_PER_DAY)) return false;
     this.ctx.storage.kv.put('commands', { ...day, count: day.count + 1 });
     return true;
+  }
+
+  useApi() {
+    const day = this.#today('api');
+    if (day.count >= API_CALLS_PER_DAY) return false;
+    this.ctx.storage.kv.put('api', { ...day, count: day.count + 1 });
+    return true;
+  }
+
+  /** Counts a machine that starts to serve an API, since those are kept for long. Returns why it can't, or null. */
+  async serve(network, mcp) {
+    const { kv } = this.ctx.storage, day = this.#today('served');
+    const key = hex(await sha256((day.salt ??= hex(crypto.getRandomValues(new Uint8Array(16)))) + network)), mine = day.networks?.[key] ?? 0;
+    if (day.count >= SERVED_PER_DAY || mine >= (mcp ? SERVED_PER_NETWORK_MCP : SERVED_PER_NETWORK)) return 'too many APIs were started today. Run a command here tomorrow (UTC) to try again, or api stop to drop it.';
+    kv.put('served', { ...day, count: day.count + 1, networks: { ...day.networks, [key]: mine + 1 } });
+    return null;
   }
 
   /** Sets aside what a model call could cost at most; `neurons` is negative to give back what it didn't. False when the day's free allowance could run out. */

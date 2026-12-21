@@ -10,7 +10,10 @@ It has the usual command-line tools (ls, cat, grep, sed, awk, jq, find, sort, di
 but no Python, internet access or package installation. \
 Make Word, Excel and PowerPoint files with \`office create FILE SOURCE\` from Markdown, CSV or JSON (see \`office --help\`), \
 and read them with \`to-markdown FILE\`. \
-A file can be given to a person as a link. A machine is deleted 10 minutes after its last command.`;
+It has \`sqlite3\`, and \`api serve FOLDER\` turns a folder with a SQLite file and an api.json into an API that programs \
+can call at the machine's address + /api/ (see \`api --help\`). \
+A file can be given to a person as a link. A machine is deleted 10 minutes after its last command, \
+or 30 days after its last use while it serves an API.`;
 
 export const mcpGuide = origin => `This address is an MCP server: a private, simulated Linux machine for your assistant, with one tool, bash.
 

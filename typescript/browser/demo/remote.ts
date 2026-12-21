@@ -2,7 +2,7 @@
 import type { RunResult } from '../session.js';
 import { terminal } from './terminal.js';
 
-interface Answer { output: string; exitCode: number; cwd: string; callsLeft: number; error?: string }
+interface Answer { output: string; exitCode: number; cwd: string; callsLeft: number; serving?: true; error?: string }
 
 const address = location.origin + location.pathname.replace(/\/$/, ''), status = document.getElementById('saved')!;
 
@@ -11,7 +11,7 @@ async function ask(init: RequestInit): Promise<Answer> {
   const answer = await (await fetch(address, { ...init, headers: { accept: 'application/json' } })).json() as Answer;
   if (answer.error) throw new Error(answer.error);
   session.cwd = answer.cwd;
-  status.textContent = `${answer.callsLeft} calls left. Deleted 10 minutes after the last command`;
+  status.textContent = `${answer.callsLeft} calls left. Deleted ${answer.serving ? '30 days after its API was last used' : '10 minutes after the last command'}`;
   return answer;
 }
 

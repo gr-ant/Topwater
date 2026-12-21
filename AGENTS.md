@@ -3,7 +3,8 @@
 Rules for anyone changing this repository, human or AI agent. Topwater has three implementations, C# (`src/`),
 Python (`python/`) and TypeScript (`typescript/`). C# leads: new features (connectors, integrations, limits) go into C#
 only. Python and TypeScript are frozen: they keep passing their suites and get fixes, but no new features, and where
-they already share a behaviour with C# they must keep matching it. The agent file (`spec/agent/`) is the exception: its first
+they already share a behaviour with C# they must keep matching it. `sqlite3` is an exception: TypeScript has it too, with
+its own SQL engine (`typescript/src/sqlite/`), because tpwtr.com's machines run on it; its fixes go there. The agent file (`spec/agent/`) is another: its first
 engine is TypeScript, in its own package (`agent/typescript/`), because tpwtr.com's agents run on it. A change starts in
 `spec/agent/` (schema, wording, a case), then `npm run spec` there; security rules get a hostile case.
 

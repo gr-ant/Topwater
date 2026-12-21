@@ -247,7 +247,7 @@ What each commonly tried program does:
 | `curl`, `wget` | exist; fail with `Could not resolve host` unless the host allowed the site | see [Network](#network) |
 | `ssh` | command not found | the machine has no [network](#network) |
 
-Three .NET packages add programs when your application registers them: [`python3`](python.md), [`sqlite3`](sqlite.md) and
+Three .NET packages (and, for `sqlite3`, the npm package) add programs when your application registers them: [`python3`](python.md), [`sqlite3`](sqlite.md) and
 [`pwsh`](powershell.md). All three stay inside the machine.
 
 ## Not supported

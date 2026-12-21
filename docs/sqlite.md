@@ -1,6 +1,7 @@
 # SQLite in the machine
 
-C# only, experimental (`TW017`), in its own package, `Topwater.Sqlite`. It adds one command, `sqlite3`: real SQLite
+This page is about C#, where it is experimental (`TW017`) and in its own package, `Topwater.Sqlite`; the npm package has
+the same command on another engine, described [at the end](#typescript). It adds one command, `sqlite3`: real SQLite
 (the library, not a reimplementation), run in your process, on database files that live in the machine's in-memory
 filesystem.
 
@@ -202,3 +203,35 @@ identifier carries all of them, about 52 MB. It is a separate package so that th
 of native code, and so that an app that already uses SQLite chooses whether to add it. An app that uses
 Microsoft.Data.Sqlite with the same bundle shares the provider, which is fine; one that uses another provider (such as
 SQLCipher) can't run `sqlite3` (see above).
+
+## TypeScript
+
+```ts
+import { Shell } from 'topwater';
+import { addSqlite } from 'topwater/sqlite';
+
+const shell = addSqlite(new Shell(), { maxMemoryMb: 64 }); // default 256
+```
+
+The command, its options, dot-commands, output modes and messages are the ones above. The engine is not SQLite: it is
+written in TypeScript, without native code, WebAssembly or a dependency, so it runs in Node, a browser and a Cloudflare
+Worker. It reads and writes SQLite's file format, so files go both ways between it and any other SQLite. Its answers are
+compared with those of SQLite 3.45.1 (`typescript/test/sqlite-cases.json`) and its files are checked by real SQLite.
+
+It has the SQL agents use: every kind of join, subqueries, `WITH` (recursive too), `UNION` and the others, grouping, window
+functions, `INSERT ... ON CONFLICT`, `RETURNING`, triggers, views, foreign keys, partial and expression indexes, `STRICT` and
+`WITHOUT ROWID` tables, `ALTER TABLE`, savepoints, and the text, number, date and JSON functions.
+
+It doesn't have the following, and says so when asked:
+
+- full-text search and other virtual tables, generated columns, `EXPLAIN`, `EXCLUDE` in window frames, JSONB, `timediff()`,
+  and `ORDER BY` with `LIMIT` on `UPDATE` and `DELETE`. A file that holds a virtual table or a generated column can be read,
+  except for those tables, but not changed;
+- pragmas about SQLite's insides. What matters to a result or to finding one's way in a schema is there; the rest is refused;
+- a deferred foreign key is checked when the statement ends, not the transaction;
+- `ALTER TABLE` refuses a rename or a drop while a view or trigger uses the name.
+
+A query plan doesn't exist: joins on equality use an index made on the spot, everything else reads whole tables. It is
+made for databases of some megabytes; it reads and writes about 100,000 rows a second. Everything is counted against
+`maxMemoryMb`, the database included, for all the `sqlite3` runs of one tool call together, and the call's time limit is
+checked every 2,000 steps.

@@ -14,7 +14,7 @@ const REASONS = [
   [/Sign in first/, 'not signed in'], [/did not confirm the sign-in|did not say who you are|were not signed in/, 'sign-in failed'],
   [/not set up yet/, 'not set up'], [/too much computing time or memory/, 'stopped: computing time or memory'],
   [/too long/, 'too long'], [/too much at once/, 'too big'], [/not there any more|nothing at this address|not a machine/i, 'gone'],
-  [/needs https/, 'needs https'], [/crawlers or previews/, 'crawler'], [/other sites|this site's own pages/, 'other site'],
+  [/calls for today/, 'limit: API calls per day'], [/needs https/, 'needs https'], [/crawlers or previews/, 'crawler'], [/other sites|this site's own pages/, 'other site'],
   [/took too long/, 'model: too slow'], [/ran out of room/, 'model: answer too long'], [/did not answer/, 'model: no answer'],
   [/went wrong on our side|did not work/, 'server error'],
 ];
@@ -44,7 +44,7 @@ export function routeOf(request) {
   if (parts.length > 1 && !parts.at(-1)) parts.pop();
   if (parts[0] === 'm' || parts[0] === '~') {
     if (parts.length < 2 || !parts[1]) return 'machine page';
-    if (parts.length > 2) return 'machine file';
+    if (parts.length > 2) return parts[2] === 'api' ? 'machine api' : 'machine file';
     return `machine ${method === 'POST' || url.searchParams.get('run') !== null ? 'run' : method === 'DELETE' ? 'delete' : 'state'}`;
   }
   if (parts[0] === 'api') {

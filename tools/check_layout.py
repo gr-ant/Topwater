@@ -88,8 +88,8 @@ def cs_homes(root, layout, specs):
 
 
 def check(root, layout, specs, strict=()):
-    names = set(specs)
-    mirrored = {n for n, s in specs.items() if {"py", "ts"} & set(s.get("ports", ["cs", "py", "ts"]))}
+    names = {n for n, s in specs.items() if "enabledBy" not in s}  # an opt-in command is in no registry, so in no row's commands
+    mirrored = {n for n in names if {"py", "ts"} & set(specs[n].get("ports", ["cs", "py", "ts"]))}
     errors, pending = cs_homes(root, layout, specs), []
     legacy = {p: v for p, v in layout.get("legacy", {}).items() if p not in strict}
 
@@ -202,7 +202,7 @@ def self_test():
                               {"name": "r", "py": "r.py", "ts": None, "note": "x"}]}
         specs = {n: {} for n in ("ls", "gzip", "zcat", "cat")}
         specs["yes"] = {"ports": ["cs"]}                                                 # C#-only: no row needed
-        specs["thing"] = {"ports": ["cs"], "enabledBy": "AddThing"}
+        specs["thing"] = {"ports": ["cs", "ts"], "enabledBy": "AddThing"}                 # opt-in: no row's commands list it
         errors, pending = check(root, layout, specs)
         assert not any(e.startswith(("cs:", "py:")) for e in errors if "command" not in e or "cs:" in e), errors
         assert [e for e in errors if e.startswith("py:")] == [                          # check 6

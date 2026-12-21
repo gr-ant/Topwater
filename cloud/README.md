@@ -55,6 +55,30 @@ curl -o budget.xlsx $M/budget.xlsx
 It is in `src/office.js`, on the MIT-licensed [office-open](https://github.com/DemoMacro/office-open) library, whose
 version is pinned. It only writes documents; `to-markdown` reads them.
 
+## An API from a folder
+
+A machine can answer other programs. A folder holds a SQLite file and an `api.json` that gives each endpoint one SQL statement:
+
+```json
+{ "database": "data.db",
+  "endpoints": {
+    "GET /orders": { "sql": "select * from orders where sku = :sku" },
+    "POST /orders": { "sql": "insert into orders(sku, qty) values (:sku, :qty)" } } }
+```
+
+```sh
+curl $M -d 'api serve shop'
+curl -d '{"sku":"net","qty":3}' $M/api/orders
+curl "$M/api/orders?sku=net"
+```
+
+It is in `src/serve.js`, on the shell's own `sqlite3` engine. What keeps it safe:
+
+- **What a caller sends is only ever a value.** It is bound to `:name` in SQL that the machine's author wrote, and never becomes part of the text.
+- An endpoint is one statement: a `select` for GET, a `select`, `insert`, `update` or `delete` for POST. Nothing else is accepted, and a GET opens the file read-only.
+- An error changes nothing. An answer is always JSON, at most 2 MB, with the headers that keep a browser from running it.
+- **The address is still the whole machine's password.** Whoever can call the API can also run commands, so it is for programs you trust.
+
 ## Accounts: agents, saved machines and secrets
 
 `/agents`, `/machines`, `/tools` and `/shared` (Secrets) are pages of the site (`typescript/browser/demo/account.*`) over the API in `src/api.js`.
@@ -98,6 +122,7 @@ the tests use a stand-in (`local-config.mjs`).
   SHA-256, and the address itself is not stored. Request logs would hold it, so `wrangler.jsonc` keeps only what the code logs, which is never a message or an address.
   Usage events for the dashboard at `/api/admin` (`src/analytics.js`) hold routes without ids and refusals as fixed labels.
 - **A machine is deleted 10 minutes after its last command.** Copying a file out doesn't extend that.
+  One that serves an API is deleted 30 days after its last use, a call of the API included, and `api stop` ends that.
 
 ## Limits
 
@@ -109,6 +134,8 @@ the tests use a stand-in (`local-config.mjs`).
 | Per IP address (IPv6: per /64) | 60 calls and 5 new machines a minute, 50 new machines a day |
 | Per IP address, over MCP | 30 new machines a minute, 200 a day: assistants on the web share their maker's addresses |
 | Everyone together | 2,000 new machines a day, of which at most 500 over MCP |
+| An API | 1,000 calls a day, not counted as the machine's 200; 20,000 a day for all APIs |
+| Machines that start an API | 200 a day, 10 per IP address (50 over MCP) |
 
 Files can't be uploaded: there is only what commands write. Crawlers, link previews, prefetching browsers and other sites'
 pages are turned away; fetch tools that act for a person (`ChatGPT-User`, `Claude-User`) are let in.

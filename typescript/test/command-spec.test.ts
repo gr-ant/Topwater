@@ -4,6 +4,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { Shell } from '../src/index.js';
+import { addSqlite } from '../src/sqlite/index.js';
 import { COMMANDS } from '../src/spec.generated.js';
 
 type Option = { short?: string; long?: string[]; arg?: string; ports?: string[] };
@@ -18,6 +19,7 @@ const specs = new Map<string, Spec>(readdirSync(dir + 'commands').filter(f => f.
   .map(f => JSON.parse(readFileSync(dir + 'commands/' + f, 'utf8')) as Spec)
   .filter(c => (c.ports ?? ['ts']).includes('ts')).map(c => [c.name, c]));
 
+const makeShell = () => addSqlite(new Shell()); // sqlite3 is opt-in
 const lines = (ls: string[], name: string, summary = '') => ls.map(l => l.replaceAll('{name}', name).replaceAll('{summary}', summary) + '\n').join('');
 const q = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
 function* options(c: Spec): Generator<[arg: string, valued: boolean]> {
@@ -29,19 +31,19 @@ function* options(c: Spec): Generator<[arg: string, valued: boolean]> {
 }
 
 it('the built-ins are exactly the spec commands', () => {
-  const registered = new Set(new Shell().commands.keys());
+  const registered = new Set(makeShell().commands.keys());
   expect([...specs.keys()].filter(n => !registered.has(n))).toEqual([]);  // in the spec, not registered
   expect([...registered].filter(n => !specs.has(n))).toEqual([]);        // registered, not in the spec (add it, or mark the port missing)
 });
 
 describe('help and version come from the spec', () => {
   for (const [name, c] of specs) it(name, async () => {
-    const cmd = new Shell().commands.get(name)!;
+    const cmd = makeShell().commands.get(name)!;
     const help = c.help ? lines(c.help, name) : undefined;
     expect(cmd.description).toBe(c.summary);
     expect(cmd.usage).toBe(help);
     if (c.standardOptions === false) return;
-    const sh = new Shell();
+    const sh = makeShell();
     expect((await sh.run(`${q(name)} --help`)).stdout).toBe(help ?? lines(defaults.help, name, c.summary));
     expect((await sh.run(`${q(name)} --version`)).stdout).toBe((c.version ?? defaults.version.replaceAll('{name}', name)) + '\n');
   });
@@ -52,10 +54,10 @@ describe('options and usage errors come from the spec', () => {
     if (c.parser !== 'args') continue;
     it(name, async () => {
       for (const [arg, valued] of options(c)) {
-        const r = await new Shell().run(`cd /tmp && ${q(name)} ${arg}${valued ? ' 1' : ''} </dev/null`);
+        const r = await makeShell().run(`cd /tmp && ${q(name)} ${arg}${valued ? ' 1' : ''} </dev/null`);
         expect(r.stderr, arg).not.toMatch(/invalid option|unrecognized option/);
       }
-      const bad = await new Shell().run(`${q(name)} --no-such-option </dev/null`);
+      const bad = await makeShell().run(`${q(name)} --no-such-option </dev/null`);
       if (c.shellBuiltin) return expect(bad.stderr).toContain("unrecognized option '--no-such-option'");
       const shown = c.reportsAs ?? name;
       expect(bad.stderr).toBe(`${shown}: unrecognized option '--no-such-option'\n` + lines(c.tryHelp ?? defaults.tryHelp, shown));
@@ -74,7 +76,7 @@ describe('options outside the spec are rejected', () => {
         if (o.short) candidates.add('-' + o.short);
         for (const l of o.long ?? []) candidates.add('--' + l);
       }
-      const sh = new Shell();
+      const sh = makeShell();
       for (const arg of [...candidates].filter(a => !accepted.has(a)).sort()) {
         const r = await sh.run(`cd /tmp && ${q(name)} ${arg} </dev/null`);
         expect(r.stderr, `${name} ${arg}`).toMatch(/invalid option|unrecognized option/);
@@ -90,7 +92,7 @@ describe('subcommands come from the spec', () => {
     it(`${name} ${sub}`, async () => {
       const table = COMMANDS.get(name)!.subcommands!.get(sub)!;
       expect(table.summary).toBe(s.summary);
-      const sh = new Shell();
+      const sh = makeShell();
       expect((await sh.run(`${name} help ${sub}`)).stdout).toBe(table.help);
       expect((await sh.run(`${name} ${sub} --help`)).stdout).toBe(table.help);
       if (s.unsupported) {
@@ -100,11 +102,11 @@ describe('subcommands come from the spec', () => {
         return;
       }
       for (const [arg, valued] of options(s as Spec)) {
-        const r = await new Shell().run(`cd /tmp && ${name} init -q r && cd r && ${name} ${sub} ${arg}${valued ? ' 1' : ''} </dev/null`);
+        const r = await makeShell().run(`cd /tmp && ${name} init -q r && cd r && ${name} ${sub} ${arg}${valued ? ' 1' : ''} </dev/null`);
         expect(r.stderr, `${sub} ${arg}`).not.toMatch(/unknown option|unknown switch/);
       }
       if (['help', 'version', 'rev-parse', 'stash'].includes(sub)) return; // these read their own arguments
-      const r = await new Shell().run(`cd /tmp && ${name} init -q r && cd r && ${name} ${sub} --no-such-option </dev/null`);
+      const r = await makeShell().run(`cd /tmp && ${name} init -q r && cd r && ${name} ${sub} --no-such-option </dev/null`);
       expect(r.stderr).toBe(`error: unknown option \`no-such-option'\n${table.help}`);
       expect(r.exitCode).toBe(129);
     }, 60_000);

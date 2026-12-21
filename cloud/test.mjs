@@ -39,6 +39,9 @@ let up = true;
 const site = createServer((q, r) => { r.statusCode = up && q.url === '/m/' ? 200 : 404; r.end('the terminal'); });
 await new Promise(r => site.listen(0, '127.0.0.1', r));
 
+// one left from a run that was cut off would be tested instead of this code
+assert.equal(await fetch(BASE).then(() => 'in use', () => 'free'), 'free', `port ${PORT}: stop what listens there first`);
+
 try {
   await start('--var', `SITE:http://127.0.0.1:${site.address().port}`);
   await check('plain curl: help, a new machine, files in and out', async () => {
@@ -258,6 +261,88 @@ try {
     for (const bad of ['', '{', '[]', '{"jsonrpc":"2.0"}', 'x'.repeat(3 << 20)]) { const { status } = await call(`${BASE}/mcp`, 'POST', bad, headers); assert.ok(status >= 400 && status < 500, `${bad.slice(0, 20)} ${status}`); }
     assert.equal((await call(`${BASE}/mcp`, 'GET', undefined, { accept: 'text/event-stream' })).status, 405);
   });
+  await check('sqlite3 and api serve: an API from a folder', async () => {
+    const m = await create(), j = async (path, method, body, headers) => { const r = await call(`${m}/api${path}`, method, body, headers); assert.match(r.headers.get('content-type'), /^application\/json/, r.text); assert.equal(r.headers.get('x-content-type-options'), 'nosniff'); return [r.status, JSON.parse(r.text)]; };
+    const config = { database: 'data.db', endpoints: {
+      'GET /orders': { sql: 'select * from orders where sku = :sku' }, 'GET /all': { sql: 'select * from orders' }, 'POST /orders': { sql: 'insert into orders(sku, qty) values (:sku, :qty)' },
+      'POST /gone': { sql: 'delete from orders where id = :id returning sku' }, 'GET /big/one': { sql: "select 9007199254740993 b, 1.5 r, x'6869' x, null n, 9e999 i" }, 'GET /long': { sql: "with recursive c(n) as (select 1 union all select n + 1 from c where n < 5000) select n, printf('%1000d', n) t from c" } } };
+    await run(m, "mkdir shop; sqlite3 shop/data.db 'create table orders(id integer primary key, sku text not null unique, qty integer check (qty > 0)); create table secret(s); insert into secret values(42)'");
+    assert.match((await call(`${m}/api/orders?sku=net`)).text, /serves no API/);
+    assert.equal((await call(`${m}/api/orders`, 'POST', '{}')).status, 404);
+    await run(m, `cat > shop/api.json <<'END'\n${JSON.stringify(config)}\nEND`);
+    const said = await run(m, 'api serve shop');
+    assert.ok(said.exit === '0' && /Serving 6 endpoints/.test(said.text) && /POST \/orders +takes sku, qty/.test(said.text), said.text);
+    assert.deepEqual(await j('/orders', 'POST', '{"sku":"net","qty":3}', { 'content-type': 'application/json' }), [200, { changes: 1, lastInsertRowid: 1 }]);
+    assert.deepEqual(await j('/orders', 'POST', '{"sku":"rod","qty":1}', { 'content-type': 'application/x-www-form-urlencoded' }), [200, { changes: 1, lastInsertRowid: 2 }], 'as curl -d sends it');
+    assert.deepEqual(await j('/orders', 'POST', 'sku=a+b%26c&qty=7'), [200, { changes: 1, lastInsertRowid: 3 }]);
+    assert.deepEqual(await j('/orders?sku=net&n=2'), [200, [{ id: 1, sku: 'net', qty: 3 }]]);
+    assert.deepEqual(await j('/orders/?sku=a%20b%26c'), [200, [{ id: 3, sku: 'a b&c', qty: 7 }]]);
+    assert.deepEqual(await j('/gone', 'POST', '{"id":3}'), [200, [{ sku: 'a b&c' }]]);
+    assert.deepEqual(await j('/big/one'), [200, [{ b: '9007199254740993', r: 1.5, x: 'aGk=', n: null, i: null }]]);
+    assert.equal((await run(m, "sqlite3 shop/data.db 'select count(*) from orders'")).text, '2\n', 'the same file from inside');
+    assert.deepEqual((await j('/'))[1].endpoints[0], { method: 'GET', path: '/orders', values: ['sku'] });
+    assert.ok((await call(m, 'GET', undefined, { accept: 'application/json' })).text.includes('"serving":true'));
+
+    // what callers send is only ever a value
+    const all = async () => (await j('/all'))[1], before = await all();
+    for (const evil of ["' or 1=1 --", "'; drop table orders; --", "net' union select 1, s, 2 from secret --", '" or ""="', ':qty', "x'6e6574'", 'net\0', '%', '\\', "');attach 'x' as y;--"]) {
+      assert.deepEqual(await j(`/orders?sku=${encodeURIComponent(evil)}`), [200, []], evil);
+      const [status, { lastInsertRowid: id }] = await j('/orders', 'POST', JSON.stringify({ sku: evil, qty: 1 }));
+      assert.equal(status, 200, evil);
+      assert.deepEqual(await j(`/orders?sku=${encodeURIComponent(evil)}`), [200, [{ id, sku: evil, qty: 1 }]], 'kept as it was sent');
+      assert.equal((await j('/gone', 'POST', JSON.stringify({ id })))[0], 200);
+    }
+    for (const [body, status] of [['{"sku":"net","qty":1}', 409], ['{"sku":"z","qty":-1}', 409], ['{"sku":null,"qty":1}', 409], ['{"qty":1}', 400], ['', 400], ['[1]', 400], ['{', 400], ['{"sku":{"a":1},"qty":1}', 400], ['{"sku":["a"],"qty":1}', 400], ['{"__proto__":{"sku":"p","qty":1}}', 400], ['{"SKU":"p","qty":1}', 400], [`{"sku":"${'x'.repeat(1_100_000)}","qty":1}`, 413], ['{"sku":' + '['.repeat(50_000), 400]]) {
+      assert.equal((await j('/orders', 'POST', body, { 'content-type': 'application/json' }))[0], status, body.slice(0, 40));
+    }
+    for (const p of ['/none', '/orders/x', '/constructor', '/__proto__', '/ORDERS']) assert.equal((await j(p))[0], 404, p);
+    assert.equal((await j('/gone'))[0], 405);
+    for (const p of ['/..%2f..%2fetc%2fpasswd', '/../shop/api.json%00']) assert.notEqual((await call(`${m}/api${p}`)).status, 200, p);
+    assert.equal((await call(`${m}/api/orders`, 'DELETE')).status, 405);
+    assert.equal((await j('/long'))[0], 503);
+    assert.deepEqual(await all(), before, 'none of it changed anything');
+    assert.equal((await call(`${m}/shop/api.json`)).status, 200, 'files still come out');
+
+    // what api.json may hold
+    const refused = async (endpoints, why, database = 'data.db') => {
+      await run(m, `cat > shop/api.json <<'END'\n${typeof endpoints === 'string' ? endpoints : JSON.stringify({ database, endpoints })}\nEND`);
+      const r = await run(m, 'api serve shop');
+      assert.ok(r.exit === '1' && why.test(r.text), `${JSON.stringify(endpoints)}: ${r.text}`);
+      assert.ok((await j('/all'))[0] >= 400);
+    };
+    const get = sql => ({ 'GET /all': { sql } });
+    for (const sql of ['delete from orders', 'insert into orders(sku) values(1)', 'drop table orders', "attach 'x.db' as x", 'pragma user_version', 'create table x(a)', 'begin', 'vacuum', 'with x as (select 1) delete from orders']) await refused(get(sql), /can only run a select/);
+    await refused({ 'POST /all': { sql: 'drop table orders' } }, /can only run/);
+    await refused(get('select 1; drop table orders'), /one SQL statement/);
+    await refused(get('select 1; select'), /syntax|incomplete/);
+    await refused(get('select ?'), /name/);
+    await refused(get('select * from nosuch'), /no such table/);
+    await refused(get(''), /no SQL/);
+    await refused({ 'PUT /x': { sql: 'select 1' } }, /not an endpoint/);
+    await refused({ 'GET /../x': 1 }, /not an endpoint|needs "sql"/);
+    await refused({}, /from 1 to/);
+    await refused('{', /not valid JSON/);
+    await refused('[]', /needs "database"/);
+    await refused(get('select 1'), /no database/, 'none.db');
+    await refused(get('select * from orders'), /not a database/, 'api.json');
+    await run(m, `cat > shop/api.json <<'END'\n${JSON.stringify(config)}\nEND`);
+    assert.deepEqual(await all(), before);
+
+    assert.match((await run(m, 'api')).text, /^Serving \/home\/agent\/shop/);
+    assert.match((await run(m, 'api stop')).text, /^Stopped/);
+    assert.equal((await call(`${m}/api/all`)).status, 404);
+    assert.equal((await run(m, 'api serve')).exit, '2');
+    assert.match((await call(`${m}?run=api --help`)).text, /usage: api serve FOLDER/);
+  });
+  await check('the example in api --help works as it is written', async () => {
+    const m = await create(), help = (await run(m, 'api --help')).text;
+    const steps = help.slice(help.indexOf('  mkdir shop'), help.indexOf('Then:')).replaceAll(/^  /gm, '');
+    assert.equal((await run(m, steps)).exit, '0');
+    const [post, get] = help.match(/^  curl .*$/gm);
+    const curl = line => execFileSync('sh', ['-c', line.replace('curl', 'curl -s').replace('ADDRESS', m)], { encoding: 'utf8' });
+    assert.equal(curl(post), '{"changes":1,"lastInsertRowid":1}\n');
+    assert.equal(curl(get), '[{"id":1,"sku":"net","qty":3}]\n');
+  });
   await check('a machine takes 200 calls', async () => {
     const m = await create();
     await run(m, 'echo x > f');
@@ -309,7 +394,7 @@ try {
   });
 
   await stop();
-  await start('--var', 'KEEP_MS:3000', '--var', 'NEW_PER_NETWORK:3', '--var', 'NEW_PER_DAY:70', '--var', 'MCP_PER_DAY:4');
+  await start('--var', 'KEEP_MS:3000', '--var', 'KEEP_SERVING_MS:12000', '--var', 'API_CALLS:12', '--var', 'NEW_PER_NETWORK:3', '--var', 'NEW_PER_DAY:70', '--var', 'MCP_PER_DAY:5');
   await check('a machine past its time is refused before its alarm deletes it', async () => {
     await wait(3000); // its alarm is still minutes away
     assert.equal((await run(a, 'cat ~/secret')).status, 404);
@@ -321,8 +406,19 @@ try {
     await wait(6500);
     assert.equal((await run(c, 'echo used')).status, 404);
   });
+  await check('a machine that serves an API is kept longer, and has its own limit', async () => {
+    const m = (await call(`${BASE}/mcp`, 'POST', JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'bash', arguments: { command: `mkdir s; sqlite3 s/d.db 'create table t(a)'; echo '{"database":"d.db","endpoints":{"GET /t":{"sql":"select count(*) n from t"},"POST /t":{"sql":"insert into t values(:a)"}}}' > s/api.json; api serve s` } } }), { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'cf-connecting-ip': '198.51.100.19' })).text.match(/http[^"\\]*\/m\/[0-9a-f]{32}/)[0];
+    await wait(5000);
+    assert.equal((await call(`${m}/api/t`)).status, 200, 'past the 3 seconds of other machines');
+    assert.equal((await call(`${m}/api/t`, 'POST', '{"a":1}')).status, 200);
+    for (let i = 0; i < 3; i++) { await wait(5000); assert.equal((await call(`${m}/api/t`)).text, '[{"n":1}]\n', 'use keeps it'); }
+    for (let i = 0; i < 7; i++) assert.equal((await call(`${m}/api/t`)).status, 200);
+    assert.equal((await call(`${m}/api/t`)).status, 429);
+    await wait(14_000);
+    assert.equal((await call(`${m}/api/t`)).status, 404);
+  });
   await check('limits per day', async () => {
-    // two of MCP's four went to the checks above
+    // three of MCP's five went to the checks above
     const tool = async ip => (await call(`${BASE}/mcp`, 'POST', JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'bash', arguments: { command: 'echo ran' } } }), { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'cf-connecting-ip': ip })).text;
     assert.match(await tool('198.51.100.20'), /ran/);
     assert.match(await tool('198.51.100.21'), /ran/);

@@ -107,6 +107,20 @@
     { "name": "commands.gitcore", "cs": "Builtins/GitCore.cs", "py": "commands/gitcore.py", "ts": "commands/gitcore.ts",
       "sections": ["identity and dates", "objects", "the index", "config", "ignore rules", "line diff", "three-way line merge", "quoting"] },
     { "name": "commands.gitpack", "cs": "Builtins/GitPack.cs", "py": "commands/gitpack.py", "ts": "commands/gitpack.ts" },
-    { "name": "commands.mount", "cs": "Builtins/MountCommands.cs", "py": "commands/mount.py", "ts": "commands/mount.ts", "commands": ["mount"] }
+    { "name": "commands.mount", "cs": "Builtins/MountCommands.cs", "py": "commands/mount.py", "ts": "commands/mount.ts", "commands": ["mount"] },
+    { "name": "sqlite.command", "cs": null, "py": null, "ts": "sqlite/command.ts", "note": "the sqlite3 command; opt-in, C# has it in src/Topwater.Sqlite, Python does not" },
+    { "name": "sqlite.compile", "cs": null, "py": null, "ts": "sqlite/compile.ts", "note": "expressions and queries as functions; opt-in, C# has it in src/Topwater.Sqlite, Python does not" },
+    { "name": "sqlite.database", "cs": null, "py": null, "ts": "sqlite/database.ts", "note": "a connection on machine files; opt-in, C# has it in src/Topwater.Sqlite, Python does not" },
+    { "name": "sqlite.dates", "cs": null, "py": null, "ts": "sqlite/dates.ts", "note": "the date and time functions; opt-in, C# has it in src/Topwater.Sqlite, Python does not" },
+    { "name": "sqlite.engine", "cs": null, "py": null, "ts": "sqlite/engine.ts", "note": "runs statements: changes, schema, triggers, foreign keys, transactions, pragmas; opt-in, C# has it in src/Topwater.Sqlite, Python does not" },
+    { "name": "sqlite.file", "cs": null, "py": null, "ts": "sqlite/file.ts", "note": "SQLite's file format; opt-in, C# has it in src/Topwater.Sqlite, Python does not" },
+    { "name": "sqlite.functions", "cs": null, "py": null, "ts": "sqlite/functions.ts", "note": "the SQL functions; opt-in, C# has it in src/Topwater.Sqlite, Python does not" },
+    { "name": "sqlite.index", "cs": null, "py": null, "ts": "sqlite/index.ts", "note": "addSqlite, the package's topwater/sqlite; opt-in, C# has it in src/Topwater.Sqlite, Python does not" },
+    { "name": "sqlite.json", "cs": null, "py": null, "ts": "sqlite/json.ts", "note": "the JSON functions; opt-in, C# has it in src/Topwater.Sqlite, Python does not" },
+    { "name": "sqlite.output", "cs": null, "py": null, "ts": "sqlite/output.ts", "note": "the output modes; opt-in, C# has it in src/Topwater.Sqlite, Python does not" },
+    { "name": "sqlite.parse", "cs": null, "py": null, "ts": "sqlite/parse.ts", "note": "the SQL parser; opt-in, C# has it in src/Topwater.Sqlite, Python does not" },
+    { "name": "sqlite.records", "cs": null, "py": null, "ts": "sqlite/records.ts", "note": ".import's reader; opt-in, C# has it in src/Topwater.Sqlite, Python does not" },
+    { "name": "sqlite.tables", "cs": null, "py": null, "ts": "sqlite/tables.ts", "note": "tables, indexes and schemas in memory; opt-in, C# has it in src/Topwater.Sqlite, Python does not" },
+    { "name": "sqlite.values", "cs": null, "py": null, "ts": "sqlite/values.ts", "note": "values, affinities and comparison; opt-in, C# has it in src/Topwater.Sqlite, Python does not" }
   ]
 }

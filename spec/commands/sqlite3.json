@@ -3,7 +3,7 @@
   "name": "sqlite3",
   "category": "language",
   "summary": "Run SQL against an SQLite database file in this machine",
-  "ports": ["cs"],
+  "ports": ["cs", "ts"],
   "enabledBy": "AddSqlite",
   "standardOptions": false,
   "help": [
@@ -97,5 +97,5 @@
     "libraryTooOld": "sqlite3: Error: SQLite {version} is too old; Topwater.Sqlite needs 3.37 or later",
     "writeFailed": "Error: could not save {file}: {reason}"
   },
-  "notes": "C# only, in the Topwater.Sqlite package (real SQLite through SQLitePCLRaw). Behaviour follows the sqlite3 3.45.1 shell on Ubuntu 24.04; the engine is whatever SQLite the package ships. See docs/sqlite.md."
+  "notes": "Opt-in: C# in the Topwater.Sqlite package (AddSqlite, real SQLite through SQLitePCLRaw), TypeScript as topwater/sqlite (addSqlite, an SQL engine written in TypeScript, for the common part of SQLite's SQL, on real SQLite files). Python does not have it. Behaviour follows the sqlite3 3.45.1 shell on Ubuntu 24.04; the engine is whatever SQLite the package ships. See docs/sqlite.md."
 }

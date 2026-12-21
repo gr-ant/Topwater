@@ -50,6 +50,7 @@ const toolResult = await BashTool.execute(shell, 'ls -la');
 | `shell.RegisterTools(program, specs, invoke)` | `shell.registerTools(program, specs, (tool, args) => ({ text, isError }))` |
 | `shell.MountMcpAsync(program, client)` | `await shell.mountMcp(program, client, { include })` with any MCP client that has `listTools`/`callTool` (the official SDK `Client` fits) |
 | `shell.AllowWeb(new WebPolicy { ... })` | `shell.allowWeb({ domains, methods, credentials, ... })`: [web access](https://github.com/gr-ant/Topwater/blob/main/docs/web.md) for `curl` and `wget` |
+| `shell.AddSqlite()` | `addSqlite(shell)` from `topwater/sqlite`: [`sqlite3`](https://github.com/gr-ant/Topwater/blob/main/docs/sqlite.md#typescript) on database files in the machine |
 | `BashTool.ExecuteAsync(shell, cmd)` | `BashTool.execute(shell, cmd)` |
 | `BashTool.DescriptionFor(shell)` | `BashTool.descriptionFor(shell)` |
 

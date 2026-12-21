@@ -305,7 +305,7 @@ What is not there:
 
 | | |
 |---|---|
-| Python, Node, Perl, compilers | `command not found`, as bash prints it. In .NET, separate packages add a sandboxed [`python3`](docs/python.md), [`pwsh`](docs/powershell.md) and [`sqlite3`](docs/sqlite.md) |
+| Python, Node, Perl, compilers | `command not found`, as bash prints it. In .NET, separate packages add a sandboxed [`python3`](docs/python.md), [`pwsh`](docs/powershell.md) and [`sqlite3`](docs/sqlite.md); the npm package has `sqlite3` as `topwater/sqlite` |
 | Network | None by default. `curl` and `wget` exist and fail as on an offline machine, until you [allow a list of sites](docs/web.md). There is no `ssh`, and `git clone`, `fetch` and `push` say there is no network |
 | Packages | `apt` and `dpkg` exist only to say that nothing can be installed |
 | Background jobs and job control | `cmd &` runs to completion |
