@@ -10,12 +10,12 @@
     "test": "node test-analytics.mjs && node test.mjs && node test-accounts.mjs"
   },
   "devDependencies": {
-    "@modelcontextprotocol/sdk": "1.32.2",
-    "wrangler": "^4.173.1"
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "wrangler": "^4.176.0"
   },
   "dependencies": {
-    "@modelcontextprotocol/client": "2.5.0",
-    "@modelcontextprotocol/server": "2.5.0",
+    "@modelcontextprotocol/client": "2.6.0",
+    "@modelcontextprotocol/server": "2.6.0",
     "@office-open/docx": "0.15.3",
     "@office-open/pptx": "0.15.3",
     "@office-open/xlsx": "0.15.3",
