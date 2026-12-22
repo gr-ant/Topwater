@@ -19,12 +19,12 @@
     "test": "node scripts/spec.mjs --check && npm run build && node --test test/*.test.mjs"
   },
   "dependencies": {
-    "@modelcontextprotocol/client": "2.5.0",
+    "@modelcontextprotocol/client": "2.6.0",
     "topwater": "file:../../typescript",
     "yaml": "^2.8.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.7",
-    "typescript": "^7.0.2"
+    "typescript": "^7.1.2"
   }
 }
