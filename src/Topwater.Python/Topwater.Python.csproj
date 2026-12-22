@@ -22,7 +22,7 @@
 
   <ItemGroup>
     <!-- Apache-2.0 WITH LLVM-exception; carries the native wasmtime library for linux, osx and win, x64 and arm64 -->
-    <PackageReference Include="Wasmtime" Version="50.0.1" />
+    <PackageReference Include="Wasmtime" Version="51.0.2" />
   </ItemGroup>
 
   <ItemGroup>
