@@ -11,6 +11,6 @@
     <Compile Include="..\Shared\*.cs" />
     <ProjectReference Include="..\..\src\Topwater\Topwater.csproj" />
     <!-- signing in is the host's job; the example uses Azure.Identity, the connector needs nothing but HttpClient -->
-    <PackageReference Include="Azure.Identity" Version="1.13.2" />
+    <PackageReference Include="Azure.Identity" Version="1.21.0" />
   </ItemGroup>
 </Project>
